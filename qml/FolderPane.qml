@@ -973,8 +973,8 @@ FocusScope {
                     width: Math.min(pane.width - 120, 360)
                     iconName: "view-filter"
                     clearable: true
-                    placeholderText: "Show only items whose name contains…"
-                    tip: "Type to show only the items in this folder whose names contain these words (Ctrl+I). Esc closes."
+                    placeholderText: "Words or wildcard pattern…"
+                    tip: "Filter names by words or wildcards: *, ?, [abc], [a-z], [!abc] (Ctrl+I). Esc closes."
                     onTextChanged: fm.applyFilter(text)
                     Keys.onEscapePressed: { pane.filterOpen = false; text = ""; pane.forceActiveFocus() }
                     Keys.onDownPressed: pane.forceActiveFocus()

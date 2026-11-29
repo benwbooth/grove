@@ -281,7 +281,8 @@ pub struct FolderModelRust {
     load_started: Option<std::time::Instant>,
     load_ms: i32,
     searching: bool,
-    patterns: Vec<(bool, String)>,
+    patterns: Vec<(bool, grove_core::namefilter::GlobPattern)>,
+    name_filter: grove_core::namefilter::NameMatcher,
     dirs_only: bool,
     group_by: String,
     /// Google Drive badges (canopy.rs) by path: "S/canopy"...
@@ -314,20 +315,13 @@ impl FolderModelRust {
             return false;
         }
         if !self.patterns.is_empty() && !it.e.is_dir {
-            let name = it.e.name.to_lowercase();
-            let ok = self.patterns.iter().any(|(is_mime, p)| if *is_mime { wild_match(p, &it.mime.name) } else { wild_match(p, &name) });
+            let ok = self.patterns.iter().any(|(is_mime, p)| p.matches(if *is_mime { &it.mime.name } else { &it.e.name }));
             if !ok {
                 return false;
             }
         }
-        let f = self.filter.to_string();
-        if !f.is_empty() {
-            // Filter bar: words in any order, case-insensitive; items under
-            // an expanded folder stay when the folder matches.
-            let lower = it.e.name.to_lowercase();
-            if !f.to_lowercase().split_whitespace().all(|w| lower.contains(w)) {
-                return false;
-            }
+        if !self.name_filter.matches(&it.e.name) {
+            return false;
         }
         true
     }
@@ -932,6 +926,7 @@ impl qobject::FolderModel {
 
     fn apply_filter(mut self: Pin<&mut Self>, text: &QString) {
         let _perf = Perf::new("filter", self.rust().all.len());
+        self.as_mut().rust_mut().name_filter = grove_core::namefilter::NameMatcher::new(&text.to_string());
         self.as_mut().set_filter(text.clone());
         self.refilter();
     }
@@ -1301,7 +1296,7 @@ impl qobject::FolderModel {
         let v: Vec<serde_json::Value> = serde_json::from_str(&json.to_string()).unwrap_or_default();
         self.as_mut().rust_mut().patterns = v
             .into_iter()
-            .map(|x| (x["mime"].as_bool().unwrap_or(false), x["pattern"].as_str().unwrap_or("*").to_lowercase()))
+            .map(|x| (x["mime"].as_bool().unwrap_or(false), grove_core::namefilter::GlobPattern::new(x["pattern"].as_str().unwrap_or("*"))))
             .collect();
         self.refilter();
     }
@@ -1431,27 +1426,6 @@ impl Drop for Perf {
         if std::env::var_os("GROVE_PERF").is_some() {
             eprintln!("grove perf: {} ({} items): {:.1} ms on the UI thread", self.0, self.1, self.2.elapsed().as_secs_f64() * 1000.0);
         }
-    }
-}
-
-/// Portal globs include POSIX bracket classes (Qt sends *.[tT][oO]...).
-/// Case is folded by the caller; matching applies to the whole filename.
-pub fn wild_match(p: &str, s: &str) -> bool {
-    let (Ok(p), Ok(s)) = (std::ffi::CString::new(p), std::ffi::CString::new(s)) else { return false };
-    unsafe { libc::fnmatch(p.as_ptr(), s.as_ptr(), 0) == 0 }
-}
-
-#[cfg(test)]
-mod filter_tests {
-    use super::wild_match;
-    #[test]
-    fn portal_globs_match_qt_torrent_filters() {
-        assert!(wild_match("*.[tt][oo][rr][rr][ee][nn][tt]", "example.torrent"));
-        assert!(wild_match("*.torrent", "example.torrent"));
-        assert!(!wild_match("*.[tt][oo][rr][rr][ee][nn][tt]", "example.torrent.zip"));
-        assert!(wild_match("[a-c]?.torrent", "b1.torrent"));
-        assert!(!wild_match("[!a-c]*", "b1.torrent"));
-        assert!(wild_match("*.torrent", "日本語.torrent"));
     }
 }
 

@@ -283,6 +283,12 @@ impl ffi::Grove {
 
     // ---------------- opening ----------------
 
+    pub fn filter_names(&self, query: &QString, names: &QString) -> QString {
+        let names: Vec<String> = serde_json::from_str(&names.to_string()).unwrap_or_default();
+        let matcher = grove_core::namefilter::NameMatcher::substring(&query.to_string());
+        qs(&serde_json::to_string(&names.iter().map(|n| matcher.matches(n)).collect::<Vec<_>>()).unwrap())
+    }
+
     pub fn open_paths(&self, paths: &QString) {
         let paths = paths_of(paths);
         let qt = self.qt_thread();

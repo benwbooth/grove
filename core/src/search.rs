@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Query {
     /// Words that must all appear in the name (case-insensitive), or a
-    /// glob when it has * or ?.
+    /// glob when it has *, ? or brackets.
     #[serde(default)]
     pub name: String,
     /// Text to look for inside files (empty: names only).
@@ -47,44 +47,7 @@ pub struct SmartFolder {
     pub query: Query,
 }
 
-fn glob_to_regex(g: &str) -> String {
-    let mut r = String::from("(?i)^");
-    for c in g.chars() {
-        match c {
-            '*' => r.push_str(".*"),
-            '?' => r.push('.'),
-            c => r.push_str(&regex::escape(&c.to_string())),
-        }
-    }
-    r.push('$');
-    r
-}
-
-pub struct NameMatcher {
-    words: Vec<String>,
-    glob: Option<regex::Regex>,
-}
-
-impl NameMatcher {
-    pub fn new(q: &str) -> NameMatcher {
-        let q = q.trim();
-        if q.contains('*') || q.contains('?') {
-            NameMatcher { words: vec![], glob: regex::Regex::new(&glob_to_regex(q)).ok() }
-        } else {
-            NameMatcher { words: q.split_whitespace().map(|w| w.to_lowercase()).collect(), glob: None }
-        }
-    }
-    pub fn matches(&self, name: &str) -> bool {
-        if let Some(g) = &self.glob {
-            return g.is_match(name);
-        }
-        if self.words.is_empty() {
-            return true;
-        }
-        let lower = name.to_lowercase();
-        self.words.iter().all(|w| lower.contains(w.as_str()))
-    }
-}
+pub use crate::namefilter::NameMatcher;
 
 pub fn kind_matches(kind: &str, e: &Entry) -> bool {
     if kind.is_empty() {
@@ -214,7 +177,7 @@ fn on_path(cmd: &str) -> bool {
 /// regex the index can't answer. Grove's own filters (kind, date, tag) apply.
 pub fn indexed(root: &Path, q: &Query, cancel: &AtomicBool) -> Vec<Entry> {
     let name = q.name.trim();
-    if q.regex || name.contains('*') || name.contains('?') {
+    if q.regex || crate::namefilter::has_glob(name) {
         return vec![];
     }
     let text = format!("{} {}", name, q.content.trim()).trim().to_string();
@@ -317,6 +280,12 @@ mod tests {
         assert_eq!(r[0].note, "a");
         let r = collect(t.path(), Query { name: "report".into(), include_hidden: true, ..Default::default() });
         assert_eq!(r.len(), 2);
+        // A bracket-only pattern must use glob matching, including after a
+        // saved query is deserialized (the same Query used by Smart Folders).
+        let query: Query = serde_json::from_str(r#"{"name":"[Rr]eport 202[0-9].txt"}"#).unwrap();
+        let r = collect(t.path(), query);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].name, "Report 2024.txt");
         let r = collect(t.path(), Query { name: "*.md".into(), ..Default::default() });
         assert_eq!(r.len(), 1);
         let r = collect(t.path(), Query { name: "".into(), kind: "folder".into(), ..Default::default() });

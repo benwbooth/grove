@@ -40,6 +40,13 @@ scroll away before starting.
 
 See docs/NIXOS.md.
 
+Filename filters in open/save dialogs, the folder filter bar, archive windows,
+search and Smart Folders share the same case-insensitive wildcard syntax:
+`*`, `?`, `[abc]`, `[a-z]` and `[!abc]`. Patterns match the whole filename;
+typed name filters keep their usual substring matching for plain words. Use
+`[[]` and `[]]` to match
+literal brackets, for example `[[]notes[]].txt` matches `[notes].txt`.
+
 ### Grove Torrent
 
 `grove-torrent` is a small standalone Rust/cxx-qt app that uploads `.torrent`

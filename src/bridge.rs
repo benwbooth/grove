@@ -132,6 +132,10 @@ pub mod ffi {
         #[qinvokable]
         fn env(self: &Grove, name: &QString) -> QString;
 
+        /// Pure name filtering shared with folder/search/chooser filters.
+        #[qinvokable]
+        fn filter_names(self: &Grove, query: &QString, names: &QString) -> QString;
+
         // --- opening ---
         #[qinvokable]
         fn open_paths(self: &Grove, paths: &QString);

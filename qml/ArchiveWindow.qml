@@ -109,11 +109,13 @@ Window {
             const seen = {}
             const walk = (p, depth) => {
                 for (const r of children(p)) {
-                    if (r.name.toLowerCase().indexOf(f) >= 0) { r.depth = 0; r.where = p.substring(pre.length); out.push(r) }
+                    r.depth = 0; r.where = p.substring(pre.length); out.push(r)
                     if (r.isDir && depth < 64) walk(r.path + "/", depth + 1)
                 }
             }
             walk(pre, 0)
+            const matches = JSON.parse(aw.app.grove.filterNames(filter, JSON.stringify(out.map(r => r.name))))
+            out = out.filter((r, i) => matches[i])
         } else {
             const walk = (p, depth) => {
                 for (const r of children(p)) {
@@ -423,7 +425,7 @@ Window {
                 anchors.right: parent.right; anchors.rightMargin: 10
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
-                GField { id: filterField; width: 180; iconName: "edit-find|search"; clearable: true; placeholderText: "Filter"; tip: "Show only names containing this (Ctrl+F)"; onTextChanged: aw.filter = text
+                GField { id: filterField; width: 180; iconName: "edit-find|search"; clearable: true; placeholderText: "Filter"; tip: "Filter names by words or wildcards: *, ?, [abc], [a-z], [!abc] (Ctrl+F)"; onTextChanged: aw.filter = text
                          Keys.onEscapePressed: { text = ""; list.forceActiveFocus() } }
                 GButton { iconName: "help-contents|help-about"; tip: "Help and shortcuts (F1)"; onClicked: helpMenu.popup() }
                 GMenu {
@@ -859,6 +861,7 @@ Window {
             for (const st of aw.app.grove.env("GROVE_ARC_TEST").split(";")) {
                 const [k, v] = st.split("=")
                 if (k === "enter") aw.enter(v)
+                else if (k === "filter") filterField.text = v
                 else if (k === "expand") aw.toggle(v, true, false)
                 else if (k === "expandall") aw.expandAll(true)
                 else if (k === "openpanel") aw.openOther()

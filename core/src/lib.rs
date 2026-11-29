@@ -30,6 +30,7 @@ pub mod partmap;
 pub mod diskops;
 pub mod recents;
 pub mod rename;
+pub mod namefilter;
 pub mod search;
 pub mod settings;
 pub mod syntaxpref;
