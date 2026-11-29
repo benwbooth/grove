@@ -32,6 +32,7 @@ QtObject {
 
         { id: "viewicons", group: "View", action: "Icons", defaults: ["Ctrl+1"], fixed: "", note: "Finder: ⌘1" },
         { id: "viewlist", group: "View", action: "List", defaults: ["Ctrl+2"], fixed: "", note: "Finder: ⌘2" },
+        { id: "listcolumns", group: "View", action: "Resize list view columns", defaults: [], fixed: "drag a header’s right edge", note: "Double-click the edge to fit contents, including Name. Right-click a header to choose columns. Shift+wheel or swipe sideways to scroll wide lists" },
         { id: "viewcolumns", group: "View", action: "Columns", defaults: ["Ctrl+3"], fixed: "", note: "Finder: ⌘3" },
         { id: "viewgallery", group: "View", action: "Gallery", defaults: ["Ctrl+4"], fixed: "", note: "Finder: ⌘4" },
         { id: "zoomin", group: "View", action: "Bigger icons", defaults: ["Ctrl++", "Ctrl+="], fixed: "", note: "Both" },

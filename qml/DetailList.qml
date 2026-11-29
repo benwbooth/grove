@@ -35,7 +35,7 @@ Item {
         if (showWhere && c.indexOf("where") < 0) c.unshift("where")
         return c.filter(k => allColumns[k] !== undefined)
     }
-    property var widths: ({})
+    property var widths: pane.app ? Object.assign({}, pane.app.settings.list_column_widths || {}) : ({})
     // Durations come later (ffprobe, off the UI thread): re-read on changes.
     property int rev: 0
     function bump() { rev++ }
@@ -47,7 +47,61 @@ Item {
     // (Disk usage mode: the Size column holds "12.4 GB · 3.1%", so it's wider.)
     function colW(k) { return Math.max(widths[k] || allColumns[k].w, k === "size" && pane.usageOn ? 150 : 0) * Theme.pt }
     readonly property real fixedW: { let t = 0; for (const k of columns) t += colW(k); return t }
-    readonly property real wName: Math.max(220, width - fixedW - 30)
+    readonly property real wName: widths.name ? widths.name * Theme.pt : Math.max(220 * Theme.pt, width - fixedW - 30)
+    readonly property real tableWidth: Math.max(width, 30 + wName + fixedW)
+    function setColumnWidth(k, w) {
+        const next = Object.assign({}, widths)
+        next[k] = Math.max(k === "name" ? 100 : 50, w / Theme.pt)
+        widths = next
+    }
+    function saveWidths() {
+        if (pane.app) pane.app.grove.setSetting("list_column_widths", JSON.stringify(widths))
+    }
+    TextMetrics { id: measure; font.family: Theme.family; font.pixelSize: Theme.body }
+    // Work in batches so fitting a large folder keeps the event loop responsive.
+    property int fitGeneration: 0
+    function autoSize(k) {
+        const generation = ++fitGeneration
+        const model = fm
+        const folder = pane.path
+        measure.font.family = Theme.family
+        measure.font.pixelSize = Theme.small
+        measure.font.bold = true
+        measure.text = k === "name" ? "Name" : allColumns[k].label
+        let best = measure.advanceWidth + 32
+        let row = 0
+        function batch() {
+            if (generation !== root.fitGeneration || model !== root.fm || folder !== root.pane.path) return
+            measure.font.family = k === "permissions" ? Theme.mono : Theme.family
+            measure.font.pixelSize = Theme.body
+            measure.font.bold = false
+            const end = Math.min(row + 128, model.count)
+            for (; row < end; row++) {
+                const it = root.pane.itemAt(row)
+                let text = ""
+                let padding = 20
+                switch (k) {
+                case "name": text = it.name + (it.isLink ? "  ↗" : ""); padding = 48 + it.depth * 16 + (root.pane.selectionMode ? 30 : 0); break
+                case "where": text = it.note; break
+                case "modified": text = it.dateText; break
+                case "created": text = it.createdText; break
+                case "added": text = it.addedText; break
+                case "opened": text = it.openedText; break
+                case "size": text = root.pane.usageOn && (root.pane.usageItem(it.path) || it.isDir) ? root.pane.usageLabel(it.path) : it.sizeText; break
+                case "rating": text = root.stars(it.rating); break
+                case "path": text = it.fullPath; break
+                case "tags": best = Math.max(best, 20 + (it.tags.length ? 9 + (it.tags.length - 1) * 6 : 0)); continue
+                case "duration": text = model.durationAt(row); break
+                default: text = it[k] || ""
+                }
+                measure.text = text || ""
+                best = Math.max(best, measure.advanceWidth + padding)
+            }
+            if (row < model.count) Qt.callLater(batch)
+            else { root.setColumnWidth(k, Math.ceil(best)); root.saveWidths() }
+        }
+        batch()
+    }
 
     function positionAt(row) { if (row >= 0) { list.forceLayout(); list.positionViewAtIndex(row, ListView.Contain) } }
     function handleKey(e) {
@@ -84,6 +138,7 @@ Item {
         property string label: ""
         property string key: ""
         property string col: ""
+        z: edge.pressed ? 2 : 0
         property string tip: ""
         property real w: 100
         width: w
@@ -116,18 +171,22 @@ Item {
         GTip { visible: hm.containsMouse; text: (hc.key ? "Sort by " + hc.label.toLowerCase() + " (click again to reverse). " : "") + "Right-click to choose columns." }
         Rectangle { anchors.right: parent.right; width: 1; height: parent.height - 8; anchors.verticalCenter: parent.verticalCenter; color: Theme.separator }
         MouseArea {
-            visible: hc.col !== ""
+            id: edge
+            z: 3
+            hoverEnabled: true
             width: 8; height: parent.height
-            anchors.right: parent.right; anchors.rightMargin: -4
+            anchors.right: parent.right; anchors.rightMargin: 0
             cursorShape: Qt.SplitHCursor
             property real startX: 0
             property real startW: 0
-            onPressed: (m) => { startX = mapToItem(root, m.x, 0).x; startW = hc.w }
+            preventStealing: true
+            onReleased: root.saveWidths()
+            onDoubleClicked: root.autoSize(hc.col)
+            GTip { visible: edge.containsMouse && !edge.pressed; text: "Drag to resize. Double-click to fit contents." }
+            onPressed: (m) => { startX = mapToItem(root, m.x, 0).x; startW = hc.w; if (!root.widths.name) root.setColumnWidth("name", root.wName) }
             onPositionChanged: (m) => {
                 if (!pressed) return
-                const w = Object.assign({}, root.widths)
-                w[hc.col] = Math.max(50, startW + mapToItem(root, m.x, 0).x - startX) / Theme.pt
-                root.widths = w
+                root.setColumnWidth(hc.col, startW + mapToItem(root, m.x, 0).x - startX)
             }
         }
     }
@@ -139,9 +198,10 @@ Item {
         color: Theme.content
         z: 3
         Row {
-            anchors.fill: parent
-            anchors.leftMargin: 10
-            HeaderCell { label: "Name"; key: "name"; w: root.wName }
+            x: 10 - list.contentX
+            width: root.tableWidth - 30
+            height: parent.height
+            HeaderCell { label: "Name"; key: "name"; col: "name"; w: root.wName }
             Repeater {
                 model: root.columns
                 HeaderCell {
@@ -203,12 +263,14 @@ Item {
         reuseItems: true
         cacheBuffer: root.rowH * 20
         boundsBehavior: Flickable.StopAtBounds
+        contentWidth: root.tableWidth
         ScrollBar.vertical: GScrollBar {}
+        ScrollBar.horizontal: GScrollBar {}
         section.property: root.pane.groupBy !== "" ? "section" : ""
         section.criteria: ViewSection.FullString
         section.delegate: Item {
             required property string section
-            width: list.width
+            width: root.tableWidth
             height: Math.round(30 * Theme.pt)
             GLabel { x: 14; anchors.bottom: parent.bottom; anchors.bottomMargin: 5; text: parent.section; font.bold: true; color: Theme.fgSecondary }
             Rectangle { x: 10; width: parent.width - 20; height: 1; anchors.bottom: parent.bottom; color: Theme.separator }
@@ -251,7 +313,7 @@ Item {
             required property string group
             required property string fullPath
             required property string dims
-            width: list.width
+            width: root.tableWidth
             height: root.rowH
             readonly property bool renaming: root.pane.renamingRow === index
             function cell(k) {
@@ -467,11 +529,8 @@ Item {
     function testPixelWheel(n) { kinetic.wheel({ device: { type: PointerDevice.Mouse, name: "test" }, pixelDelta: Qt.point(0, -15 * n), angleDelta: Qt.point(0, 0) }) }
     function testSwipe(n) { for (let i = 0; i < n; i++) kinetic.wheel({ device: { type: PointerDevice.TouchPad, name: "test" }, isEndEvent: true, pixelDelta: Qt.point(0, -40), angleDelta: Qt.point(0, -320) }) }
     Kinetic { id: kinetic; target: list; notch: root.rowH * 3 }
-    WheelHandler { acceptedDevices: PointerDevice.AllDevices;
-        acceptedModifiers: Qt.NoModifier
-        onWheel: (e) => kinetic.wheel(e)
-    }
-    PointHandler { acceptedButtons: Qt.AllButtons; onActiveChanged: if (active) kinetic.stop() }
+    PanWheel { id: pan; flickable: list; notch: root.rowH * 3 }
+    PointHandler { acceptedButtons: Qt.AllButtons; onActiveChanged: if (active) { kinetic.stop(); pan.stop() } }
 
     // The session: where the list was scrolled to.
     function scrollState() { return { y: Math.round(list.contentY) } }
