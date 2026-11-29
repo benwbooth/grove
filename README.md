@@ -49,24 +49,34 @@ literal brackets, for example `[[]notes[]].txt` matches `[notes].txt`.
 
 ### Grove Torrent
 
-`grove-torrent` is a small standalone Rust/cxx-qt app that uploads `.torrent`
-files to qBittorrent's Web UI. Run it without files (or with `--configure`) to
-set the server URL, username, server-side download folder and whether new
-torrents start paused. The default server is `http://localhost:8080`.
-Passwords are saved in the desktop keyring for the server and username, never
-in the JSON settings (`~/.config/grove-torrent/settings.json`). Leave the
-password field blank to keep the saved password. An empty username is only
-for servers configured to allow unauthenticated access.
+`grove-torrent` is a small standalone Rust/cxx-qt app that sends `.torrent`
+files and magnet links to a torrent client's Web UI, covering every client
+Remote Torrent Adder supports: qBittorrent, Transmission, Deluge, ruTorrent,
+flood, BiglyBT, Porla, Tixati, rqbit, QNAP and Synology Download Station,
+Elementum and tTorrent. Run it without files (or with `--configure`) to pick
+the client and set the server URL, username, server-side download folder,
+label/category and whether new torrents start paused. The default server is
+`http://localhost:8080` (qBittorrent). Passwords are saved in the desktop
+keyring for the client, server and username, never in the JSON settings
+(`~/.config/grove-torrent/settings.json`). Leave the password field blank to
+keep the saved password. An empty username is only for servers configured to
+allow unauthenticated access.
 
 Build with `nix develop -c cargo build -p grove-torrent`. The Nix package
 installs the helper and its desktop entry alongside Grove. Set **Grove
 Torrent** as the default application for `application/x-bittorrent` to upload
 files by opening them from any file manager or browser. Alternatively, use
-`grove-torrent FILE.torrent ...`. Successful uploads close automatically;
-failures leave the settings window open for correction and retry. Opening
-settings without files never uploads anything. To provision a password
-without putting it in command arguments, pipe it to
+`grove-torrent FILE.torrent ...` (magnet links work too). Successful uploads
+close automatically; failures leave the settings window open for correction
+and retry. Opening settings without files never uploads anything. To provision
+a password without putting it in command arguments, pipe it to
 `grove-torrent --password-stdin` after configuring the server and username.
 
-The helper uses qBittorrent's [Web UI API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0))
-with cookie authentication and multipart uploads, supporting 4.1+ servers.
+Client integrations mirror Remote Torrent Adder's
+(`src/webuis/`, MIT): qBittorrent's cookie-authenticated
+[Web UI API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0))
+(4.1+ servers), Transmission/BiglyBT RPC with session ids, Deluge's
+authenticated JSON API, ruTorrent's addtorrent endpoint, flood's and Porla's
+token/session APIs, Tixati's and tTorrent's form endpoints, Elementum's
+playuri endpoint, rqbit's REST API, and the QNAP/Synology Download Station
+login + task APIs.

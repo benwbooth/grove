@@ -1,4 +1,4 @@
-use cxx_qt_build::{CxxQtBuilder, QmlModule};
+use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 fn main() {
     if std::env::var_os("QMAKE").is_none() {
         let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.qt-env/bin/qmake");
@@ -21,12 +21,17 @@ fn main() {
             );
         }
     }
-    CxxQtBuilder::new_qml_module(QmlModule::new("GroveTorrent").qml_file("qml/Main.qml"))
-        .crate_include_root(None)
-        .include_dir("include")
-        .qt_module("Quick")
-        .qt_module("QuickControls2")
-        .cpp_file("cpp/app.cpp")
-        .file("src/bridge.rs")
-        .build();
+    CxxQtBuilder::new_qml_module(
+        QmlModule::new("GroveTorrent").qml_files([
+            QmlFile::from("qml/Main.qml"),
+            QmlFile::from("qml/Theme.qml").singleton(true),
+        ]),
+    )
+    .crate_include_root(None)
+    .include_dir("include")
+    .qt_module("Quick")
+    .qt_module("QuickControls2")
+    .cpp_file("cpp/app.cpp")
+    .file("src/bridge.rs")
+    .build();
 }

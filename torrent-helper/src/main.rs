@@ -28,6 +28,10 @@ fn main() {
     }
     let mut paths = Vec::new();
     for arg in args.iter().filter(|s| s.as_str() != "--configure") {
+        if arg.trim_start().to_lowercase().starts_with("magnet:") {
+            paths.push(arg.trim().to_string());
+            continue;
+        }
         let path = if arg.starts_with("file:") {
             QUrl::from(arg.as_str())
                 .to_local_file()

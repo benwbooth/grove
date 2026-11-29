@@ -135,6 +135,16 @@ icon("grove-preview", "#fbfcfe", "#d5dbe4", """
     </linearGradient>
 """)
 
+# --- Grove Torrent: a white magnet on a blue tile (torrent adder) ---------
+icon("grove-torrent", "#5ac8fa", "#0a84ff", """
+  <path d="M372 330 V560 a140 140 0 0 0 280 0 V330" fill="none" stroke="#ffffff" stroke-width="96"/>
+  <rect x="316" y="300" width="112" height="120" rx="10" fill="#ffffff"/>
+  <rect x="596" y="300" width="112" height="120" rx="10" fill="#ffffff"/>
+  <rect x="316" y="376" width="112" height="44" fill="#ff6b6b"/>
+  <rect x="596" y="376" width="112" height="44" fill="#ff6b6b"/>
+  <path d="M452 780 h120" stroke="#ffffff" stroke-opacity="0.85" stroke-width="34" stroke-linecap="round"/>
+""")
+
 # --- Grove Archiver: a box with a zipper ----------------------------------
 teeth = "".join(
     f'    <rect x="{496 if i % 2 else 512}" y="{470 + i * 26}" width="16" height="16" rx="3" fill="#d7dbe2"/>\n'
