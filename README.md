@@ -39,3 +39,27 @@ scroll away before starting.
 ## Install (NixOS)
 
 See docs/NIXOS.md.
+
+### Grove Torrent
+
+`grove-torrent` is a small standalone Rust/cxx-qt app that uploads `.torrent`
+files to qBittorrent's Web UI. Run it without files (or with `--configure`) to
+set the server URL, username, server-side download folder and whether new
+torrents start paused. The default server is `http://localhost:8080`.
+Passwords are saved in the desktop keyring for the server and username, never
+in the JSON settings (`~/.config/grove-torrent/settings.json`). Leave the
+password field blank to keep the saved password. An empty username is only
+for servers configured to allow unauthenticated access.
+
+Build with `nix develop -c cargo build -p grove-torrent`. The Nix package
+installs the helper and its desktop entry alongside Grove. Set **Grove
+Torrent** as the default application for `application/x-bittorrent` to upload
+files by opening them from any file manager or browser. Alternatively, use
+`grove-torrent FILE.torrent ...`. Successful uploads close automatically;
+failures leave the settings window open for correction and retry. Opening
+settings without files never uploads anything. To provision a password
+without putting it in command arguments, pipe it to
+`grove-torrent --password-stdin` after configuring the server and username.
+
+The helper uses qBittorrent's [Web UI API](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0))
+with cookie authentication and multipart uploads, supporting 4.1+ servers.

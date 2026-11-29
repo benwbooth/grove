@@ -49,7 +49,7 @@ Item {
     readonly property real fixedW: { let t = 0; for (const k of columns) t += colW(k); return t }
     readonly property real wName: Math.max(220, width - fixedW - 30)
 
-    function positionAt(row) { if (row >= 0) list.positionViewAtIndex(row, ListView.Contain) }
+    function positionAt(row) { if (row >= 0) { list.forceLayout(); list.positionViewAtIndex(row, ListView.Contain) } }
     function handleKey(e) {
         const shift = (e.modifiers & Qt.ShiftModifier) !== 0
         if (e.key === Qt.Key_Down && !(e.modifiers & Qt.ControlModifier)) { pane.step(1, shift); return true }

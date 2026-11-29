@@ -125,7 +125,7 @@ Item {
 
     function positionAt(row) {
         if (row < 0) return
-        if (!grouped) { grid.positionViewAtIndex(row, GridView.Contain); return }
+        if (!grouped) { grid.forceLayout(); grid.positionViewAtIndex(row, GridView.Contain); return }
         const v = vrOf[row]
         if (v !== undefined && v >= 0) glist.positionViewAtIndex(v, ListView.Contain)
     }

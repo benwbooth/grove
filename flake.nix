@@ -99,10 +99,12 @@
               # (Qt's setup hook sets QMAKE to qtbase's alone.)
               export QMAKE=${qtEnv}/bin/qmake
             '';
-            buildPhase = persistentCargo "grove" "--release -p grove";
+            buildPhase = persistentCargo "grove" "--release -p grove -p grove-torrent";
             installPhase = ''
               runHook preInstall
               install -Dm755 target/release/grove $out/bin/grove
+              install -Dm755 target/release/grove-torrent $out/bin/grove-torrent
+              install -Dm644 data/grove-torrent.desktop $out/share/applications/grove-torrent.desktop
               # grove, grove-player, grove-preview, grove-archiver (scripts/gen-icons.py).
               for f in icons/*.svg; do
                 install -Dm644 "$f" $out/share/icons/hicolor/scalable/apps/$(basename "$f")
@@ -127,6 +129,7 @@
             doCheck = false;
             dontWrapQtApps = true;
             postFixup = ''
+              wrapQtApp $out/bin/grove-torrent
               wrapQtApp $out/bin/grove \
                 --suffix PATH : ${pkgs.lib.makeBinPath (runtimeFor pkgs)} \
                 --set-default GROVE_FONT_DIR ${pkgs.inter}/share/fonts/truetype \

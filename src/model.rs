@@ -1434,30 +1434,25 @@ impl Drop for Perf {
     }
 }
 
-/// `*` and `?` wildcards (case already folded by the caller).
+/// Portal globs include POSIX bracket classes (Qt sends *.[tT][oO]...).
+/// Case is folded by the caller; matching applies to the whole filename.
 pub fn wild_match(p: &str, s: &str) -> bool {
-    let (p, s): (Vec<char>, Vec<char>) = (p.chars().collect(), s.chars().collect());
-    let (mut pi, mut si, mut star, mut mark) = (0usize, 0usize, usize::MAX, 0usize);
-    while si < s.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
-            pi += 1;
-            si += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = pi;
-            mark = si;
-            pi += 1;
-        } else if star != usize::MAX {
-            pi = star + 1;
-            mark += 1;
-            si = mark;
-        } else {
-            return false;
-        }
+    let (Ok(p), Ok(s)) = (std::ffi::CString::new(p), std::ffi::CString::new(s)) else { return false };
+    unsafe { libc::fnmatch(p.as_ptr(), s.as_ptr(), 0) == 0 }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::wild_match;
+    #[test]
+    fn portal_globs_match_qt_torrent_filters() {
+        assert!(wild_match("*.[tt][oo][rr][rr][ee][nn][tt]", "example.torrent"));
+        assert!(wild_match("*.torrent", "example.torrent"));
+        assert!(!wild_match("*.[tt][oo][rr][rr][ee][nn][tt]", "example.torrent.zip"));
+        assert!(wild_match("[a-c]?.torrent", "b1.torrent"));
+        assert!(!wild_match("[!a-c]*", "b1.torrent"));
+        assert!(wild_match("*.torrent", "日本語.torrent"));
     }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
 }
 
 /// computer:///, like Finder's Computer: the system disk, every other

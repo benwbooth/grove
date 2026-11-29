@@ -233,6 +233,11 @@ FocusScope {
     readonly property bool inArchive: path.indexOf("archive://") === 0
     property Item view: viewLoader.item
 
+    function revealSelection() {
+        if (view && view.positionAt && fm.currentRow >= 0) view.positionAt(fm.currentRow)
+    }
+    onViewChanged: Qt.callLater(revealSelection)
+
     signal activated()
 
     FolderModel {
@@ -241,7 +246,8 @@ FocusScope {
             if (pane.pendingRestore) restoreTimer.start()
             if (pane.pendingSelect.length) {
                 fm.selectPaths(JSON.stringify(pane.pendingSelect))
-                if (pane.view && pane.view.positionAt) pane.view.positionAt(fm.currentRow)
+                // Views finish their model-reset layout on the next event turn.
+                Qt.callLater(pane.revealSelection)
                 pane.pendingSelect = []
             }
             if (pane.pendingMenu !== "") {
