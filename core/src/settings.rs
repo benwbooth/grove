@@ -112,6 +112,9 @@ pub struct Settings {
     /// List view columns after the name, in order.
     #[serde(default = "default_columns")]
     pub list_columns: Vec<String>,
+    /// List view column widths in logical points, including the name column.
+    #[serde(default)]
+    pub list_column_widths: HashMap<String, f64>,
     /// Dolphin's Information panel / Finder's preview pane on the right.
     #[serde(default)]
     pub info_panel: bool,
@@ -293,8 +296,12 @@ mod tests {
         assert_eq!(s.default_view, "icons");
         let mut s2 = s.clone();
         s2.show_hidden = true;
+        s2.list_column_widths.insert("name".into(), 720.5);
+        s2.list_column_widths.insert("modified".into(), 200.0);
         save(&s2).unwrap();
-        assert!(load().show_hidden);
+        let restored = load();
+        assert!(restored.show_hidden);
+        assert_eq!(restored.list_column_widths, s2.list_column_widths);
         std::env::remove_var("XDG_CONFIG_HOME");
     }
 }

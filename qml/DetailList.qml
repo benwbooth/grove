@@ -183,7 +183,7 @@ Item {
             onReleased: root.saveWidths()
             onDoubleClicked: root.autoSize(hc.col)
             GTip { visible: edge.containsMouse && !edge.pressed; text: "Drag to resize. Double-click to fit contents." }
-            onPressed: (m) => { startX = mapToItem(root, m.x, 0).x; startW = hc.w; if (!root.widths.name) root.setColumnWidth("name", root.wName) }
+            onPressed: (m) => { ++root.fitGeneration; startX = mapToItem(root, m.x, 0).x; startW = hc.w; if (!root.widths.name) root.setColumnWidth("name", root.wName) }
             onPositionChanged: (m) => {
                 if (!pressed) return
                 root.setColumnWidth(hc.col, startW + mapToItem(root, m.x, 0).x - startX)
@@ -357,6 +357,7 @@ Item {
                 Item {
                     width: root.wName
                     height: parent.height
+                    clip: true
                     // Disk usage mode: the item's share, behind its name.
                     UsageBar {
                         pane: root.pane
@@ -467,6 +468,7 @@ Item {
                         required property string modelData
                         width: root.colW(modelData)
                         height: rowItem.height
+                        clip: true
                         GLabel {
                             visible: parent.modelData !== "tags"
                             anchors.fill: parent

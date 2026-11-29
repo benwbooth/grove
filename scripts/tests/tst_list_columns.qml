@@ -42,7 +42,7 @@ TestCase {
     }
     DetailList { id: view; anchors.fill: parent; pane: testPane }
     function test_resizeAndFit() {
-        // The empty ListModel avoids delegates; fitting reads model entries through pane.itemAt.
+        // Exercise real pointer events on both header edges before populating the model.
         let header = view.children.find(c => c.height === Math.round(26 * Theme.pt))
         verify(header !== undefined)
         let row = header.children[0]
@@ -55,6 +55,8 @@ TestCase {
         let before = view.colW("modified")
         mouseDrag(date, date.width - 3, 12, 80, 0)
         verify(view.colW("modified") > before + 60)
+        compare(testModel.sortKey, "name")
+        compare(JSON.parse(backend.saved).modified, view.widths.modified)
         mouseDoubleClickSequence(name, name.width - 3, 12)
         tryVerify(() => view.wName < original)
         verify(view.wName >= 100 * Theme.pt)
@@ -72,5 +74,14 @@ TestCase {
         // Widths exceeding the viewport remain reachable by scrolling.
         view.setColumnWidth("name", 1400)
         verify(view.tableWidth > view.width)
+        let list = view.children.find(c => c.contentX !== undefined)
+        verify(list !== undefined)
+        list.contentX = 200
+        compare(row.x, -190)
+        testModel.sortKey = "kind"
+        mouseClick(name, 250, 12)
+        compare(testModel.sortKey, "name")
+        mouseWheel(view, 500, 200, 0, -120, Qt.NoButton, Qt.ShiftModifier)
+        tryVerify(() => list.contentX > 200)
     }
 }
