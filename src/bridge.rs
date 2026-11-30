@@ -57,6 +57,8 @@ pub mod ffi {
         fn grove_du_treemap(scan: i32, node: u32, w: u32, h: u32, apparent: bool) -> Vec<u8>;
         /// A file type picture's SVG (icons/filetypes), empty if unknown.
         fn grove_type_icon_svg(name: &str) -> Vec<u8>;
+        /// A toolbar glyph's SVG (icons/glyphs), empty if unknown.
+        fn grove_glyph_svg(name: &str) -> Vec<u8>;
     }
 
     extern "RustQt" {
@@ -698,6 +700,10 @@ fn grove_archive_local(path: &str, extract: bool) -> String {
 
 fn grove_type_icon_svg(name: &str) -> Vec<u8> {
     crate::mime::type_icon_svg(name).to_vec()
+}
+
+fn grove_glyph_svg(name: &str) -> Vec<u8> {
+    crate::glyph_table::svg(name).to_vec()
 }
 
 fn grove_du_treemap(scan: i32, node: u32, w: u32, h: u32, apparent: bool) -> Vec<u8> {

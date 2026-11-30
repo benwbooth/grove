@@ -24,6 +24,7 @@ mod disks;
 mod docconv;
 mod du;
 mod filetype_table;
+mod glyph_table;
 mod hexdoc;
 mod langguess;
 mod gitstatus;

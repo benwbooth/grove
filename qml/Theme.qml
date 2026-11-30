@@ -22,7 +22,8 @@ QtObject {
     function glyph(name) {
         if (!name) return ""
         const ns = name.split("|")
-        return ns.map(n => n.endsWith("-symbolic") ? n : n + "-symbolic").concat(ns).join("|")
+        // grove's own glyphs (grove-glyph:NAME) have no -symbolic variant.
+        return ns.map(n => n.endsWith("-symbolic") || n.indexOf("grove-glyph:") === 0 ? n : n + "-symbolic").concat(ns).join("|")
     }
     function iconUrl(name, tint) {
         if (!name) return ""

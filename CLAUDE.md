@@ -16,6 +16,9 @@ Finder-style file manager with Dolphin's power. Rust + Qt Quick via cxx-qt.
 - File type icons: `scripts/gen-filetype-icons.py` writes icons/filetypes/*.svg
   and src/filetype_table.rs (add extensions there, rerun, commit both);
   mime::type_icon picks one, cpp/native.cpp typeIcon draws it with its label.
+- Toolbar glyphs: `scripts/gen-glyphs.py` writes icons/glyphs/*.svg and
+  src/glyph_table.rs (one line-icon family); use them as
+  `iconName: "grove-glyph:NAME|theme-fallback"` (tinted by GButton).
 - `qml/`: every QML file is registered automatically (build.rs).
 
 Rules (Ben's):

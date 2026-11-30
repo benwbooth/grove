@@ -897,6 +897,27 @@ static QImage typeIcon(const QString& spec, int s)
     return img;
 }
 
+// ---- grove's toolbar glyphs: "grove-glyph:<name>" ----
+// One family of line icons (icons/glyphs, scripts/gen-glyphs.py), drawn
+// from vectors at exactly the pixels asked and filled with the tint.
+static QImage glyphIcon(const QString& name, int s, const QColor& tint)
+{
+    const std::string n = name.toStdString();
+    const rust::Vec<uint8_t> bytes = grove_glyph_svg(rust::Str(n.data(), n.size()));
+    if (bytes.empty()) return {};
+    QSvgRenderer r(QByteArray(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())));
+    if (!r.isValid()) return {};
+    QImage img(s, s, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    r.render(&p, QRectF(0, 0, s, s));
+    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    p.fillRect(img.rect(), tint);
+    p.end();
+    return img;
+}
+
 // ---- theme icons: image://icon/name|fallback|fallback ----
 class IconProvider : public QQuickImageProvider {
 public:
@@ -929,6 +950,12 @@ public:
                 if (t.isNull()) continue;
                 if (size) *size = t.size();
                 return t;
+            }
+            if (n.startsWith(QLatin1String("grove-glyph:"))) {
+                QImage g = glyphIcon(n.mid(12), s, tint.isValid() ? tint : QColor(Qt::black));
+                if (g.isNull()) continue;
+                if (size) *size = g.size();
+                return g;
             }
             if (n.startsWith(QLatin1Char('/'))) { icon = QIcon(n); if (!icon.isNull()) break; continue; }
             if (QIcon::hasThemeIcon(n)) { icon = QIcon::fromTheme(n); matched = n; break; }

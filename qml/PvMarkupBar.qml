@@ -13,15 +13,15 @@ Item {
 
     readonly property var palette: ["#000000", "#545454", "#a8a8a8", "#ffffff", "#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#007aff", "#5856d6", "#af52de", "#ff2d55", "#a2845e"]
     readonly property var shapes: [
-        { t: "line", icon: "draw-line", text: "Line" },
-        { t: "arrow", icon: "draw-arrow", text: "Arrow" },
-        { t: "rect", icon: "draw-rectangle", text: "Rectangle" },
-        { t: "rrect", icon: "draw-rectangle", text: "Rounded Rectangle" },
-        { t: "ellipse", icon: "draw-ellipse", text: "Oval" },
-        { t: "bubble", icon: "draw-text", text: "Speech Bubble" },
-        { t: "star", icon: "draw-star", text: "Star" },
-        { t: "poly", icon: "draw-polygon", text: "Polygon" },
-        { t: "loupe", icon: "zoom-in", text: "Loupe (magnify part of the picture)", image: true }
+        { t: "line", glyph: "shape-line", icon: "draw-line", text: "Line" },
+        { t: "arrow", glyph: "shape-arrow", icon: "draw-arrow", text: "Arrow" },
+        { t: "rect", glyph: "shape-rect", icon: "draw-rectangle", text: "Rectangle" },
+        { t: "rrect", glyph: "shape-rrect", icon: "draw-rectangle", text: "Rounded Rectangle" },
+        { t: "ellipse", glyph: "shape-oval", icon: "draw-ellipse", text: "Oval" },
+        { t: "bubble", glyph: "shape-bubble", icon: "draw-text", text: "Speech Bubble" },
+        { t: "star", glyph: "shape-star", icon: "draw-star", text: "Star" },
+        { t: "poly", glyph: "shape-polygon", icon: "draw-polygon", text: "Polygon" },
+        { t: "loupe", glyph: "zoom-in", icon: "zoom-in", text: "Loupe (magnify part of the picture)", image: true }
     ]
 
     component Sep: Rectangle { width: 1; height: 20; color: Theme.separator; anchors.verticalCenter: parent.verticalCenter }
@@ -65,44 +65,44 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         x: 12
         spacing: 3
-        Tool { t: "textsel"; iconName: "edit-select-text|text-field"; tip: "Text Selection: select text to copy (double-click a word, triple-click a line); click a shape to move it" }
-        Tool { t: "rectsel"; iconName: "select-rectangular|edit-select"; tip: "Rectangular Selection: drag a rectangle to copy or crop (" + mb.win.keyFor("pv.crop") + ")" }
-        Tool { t: "alpha"; visible: !mb.pdf; iconName: "draw-eraser|tool_eraser"; tip: "Instant Alpha: drag from a colour to make the area around it see-through (farther drag: more alike colours)" }
+        Tool { t: "textsel"; iconName: "grove-glyph:text-select|edit-select-text|text-field"; tip: "Text Selection: select text to copy (double-click a word, triple-click a line); click a shape to move it" }
+        Tool { t: "rectsel"; iconName: "grove-glyph:rect-select|select-rectangular|edit-select"; tip: "Rectangular Selection: drag a rectangle to copy or crop (" + mb.win.keyFor("pv.crop") + ")" }
+        Tool { t: "alpha"; visible: !mb.pdf; iconName: "grove-glyph:instant-alpha|draw-eraser|tool_eraser"; tip: "Instant Alpha: drag from a colour to make the area around it see-through (farther drag: more alike colours)" }
         Sep {}
-        Tool { t: "pen"; iconName: "draw-freehand"; tip: "Sketch / Draw: draw freehand" }
-        Tool { t: "marker"; iconName: "draw-highlight|draw-brush"; tip: "Highlighter pen: a wide see-through stroke" }
+        Tool { t: "pen"; iconName: "grove-glyph:sketch|draw-freehand"; tip: "Sketch / Draw: draw freehand" }
+        Tool { t: "marker"; iconName: "grove-glyph:marker|draw-highlight|draw-brush"; tip: "Highlighter pen: a wide see-through stroke" }
         GButton {
             id: shapeBtn
-            iconName: { const s = mb.shapes.find(x => x.t === mb.win.tool); return s ? s.icon : "draw-rectangle" }
+            iconName: { const s = mb.shapes.find(x => x.t === mb.win.tool); return "grove-glyph:" + (s ? s.glyph : "shape-rect") + "|" + (s ? s.icon : "draw-rectangle") }
             checked: mb.shapes.some(x => x.t === mb.win.tool)
             tip: "Shapes: line, arrow, rectangle, oval, speech bubble, star, polygon" + (mb.pdf ? "" : ", loupe") + ". Shift keeps them square"
             onClicked: shapeMenu.popup(shapeBtn, 0, shapeBtn.height)
             anchors.verticalCenter: parent.verticalCenter
         }
-        Tool { t: "text"; iconName: "draw-text|insert-text"; tip: "Text: click where it goes and type" }
+        Tool { t: "text"; iconName: "grove-glyph:text|draw-text|insert-text"; tip: "Text: click where it goes and type" }
         GButton {
             id: signBtn
-            iconName: "document-sign|draw-freehand"
+            iconName: "grove-glyph:sign|document-sign|draw-freehand"
             checked: mb.win.tool === "sign"
             tip: "Sign: put your signature here (make one with your mouse or trackpad first)"
             onClicked: signMenu.popup(signBtn, 0, signBtn.height)
             anchors.verticalCenter: parent.verticalCenter
         }
-        Tool { t: "note"; visible: mb.pdf; iconName: "note|knotes"; tip: "Note: a sticky note on the page" }
+        Tool { t: "note"; visible: mb.pdf; iconName: "grove-glyph:note|note|knotes"; tip: "Note: a sticky note on the page" }
         Sep { visible: mb.pdf }
         GButton {
             id: hlBtn
             visible: mb.pdf
-            iconName: "format-text-color|draw-highlight"
+            iconName: "grove-glyph:text-style|format-text-color|draw-highlight"
             checked: mb.win.tool === "hl" || mb.win.tool === "ul" || mb.win.tool === "so"
             tip: "Highlight, underline or strike through text: pick a style, then select the text"
             onClicked: hlMenu.popup(hlBtn, 0, hlBtn.height)
             anchors.verticalCenter: parent.verticalCenter
         }
         Sep {}
-        GButton { visible: !mb.pdf; iconName: "color-management|preferences-color"; checked: mb.win.adjustColorOpen; tip: "Adjust Color: exposure, contrast, saturation, temperature, levels… (" + mb.win.keyFor("pv.adjustcolor") + ")"; onClicked: mb.win.toggleAdjustColor(); anchors.verticalCenter: parent.verticalCenter }
-        GButton { visible: !mb.pdf; iconName: "transform-scale|zoom-fit-best"; tip: "Adjust Size: change the picture's pixel size or resolution"; onClicked: mb.win.showAdjustSize(); anchors.verticalCenter: parent.verticalCenter }
-        GButton { iconName: "transform-crop|crop"; enabled: mb.win.rectSel !== null; tip: "Crop to the rectangular selection (" + mb.win.keyFor("pv.crop") + ")"; onClicked: mb.win.crop(); anchors.verticalCenter: parent.verticalCenter }
+        GButton { visible: !mb.pdf; iconName: "grove-glyph:adjust-color|color-management|preferences-color"; checked: mb.win.adjustColorOpen; tip: "Adjust Color: exposure, contrast, saturation, temperature, levels… (" + mb.win.keyFor("pv.adjustcolor") + ")"; onClicked: mb.win.toggleAdjustColor(); anchors.verticalCenter: parent.verticalCenter }
+        GButton { visible: !mb.pdf; iconName: "grove-glyph:adjust-size|transform-scale|zoom-fit-best"; tip: "Adjust Size: change the picture's pixel size or resolution"; onClicked: mb.win.showAdjustSize(); anchors.verticalCenter: parent.verticalCenter }
+        GButton { iconName: "grove-glyph:crop|transform-crop|crop"; enabled: mb.win.rectSel !== null; tip: "Crop to the rectangular selection (" + mb.win.keyFor("pv.crop") + ")"; onClicked: mb.win.crop(); anchors.verticalCenter: parent.verticalCenter }
         Sep {}
         // Style: line width, border colour, fill colour, text style.
         GButton {
@@ -191,10 +191,10 @@ Item {
             }
         }
         Sep {}
-        GButton { iconName: "object-rotate-left"; tip: "Rotate Left (" + mb.win.keyFor("pv.rotleft") + ")"; onClicked: mb.win.rotate(-90); anchors.verticalCenter: parent.verticalCenter }
-        GButton { iconName: "object-rotate-right"; tip: "Rotate Right (" + mb.win.keyFor("pv.rotright") + ")"; onClicked: mb.win.rotate(90); anchors.verticalCenter: parent.verticalCenter }
-        GButton { visible: !mb.pdf; iconName: "object-flip-horizontal"; tip: "Flip Horizontal"; onClicked: mb.win.flip(true); anchors.verticalCenter: parent.verticalCenter }
-        GButton { visible: !mb.pdf; iconName: "object-flip-vertical"; tip: "Flip Vertical"; onClicked: mb.win.flip(false); anchors.verticalCenter: parent.verticalCenter }
+        GButton { iconName: "grove-glyph:rotate-left|object-rotate-left"; tip: "Rotate Left (" + mb.win.keyFor("pv.rotleft") + ")"; onClicked: mb.win.rotate(-90); anchors.verticalCenter: parent.verticalCenter }
+        GButton { iconName: "grove-glyph:rotate-right|object-rotate-right"; tip: "Rotate Right (" + mb.win.keyFor("pv.rotright") + ")"; onClicked: mb.win.rotate(90); anchors.verticalCenter: parent.verticalCenter }
+        GButton { visible: !mb.pdf; iconName: "grove-glyph:flip-horizontal|object-flip-horizontal"; tip: "Flip Horizontal"; onClicked: mb.win.flip(true); anchors.verticalCenter: parent.verticalCenter }
+        GButton { visible: !mb.pdf; iconName: "grove-glyph:flip-vertical|object-flip-vertical"; tip: "Flip Vertical"; onClicked: mb.win.flip(false); anchors.verticalCenter: parent.verticalCenter }
     }
 
     GMenu {
