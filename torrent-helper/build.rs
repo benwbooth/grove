@@ -25,6 +25,18 @@ fn main() {
         QmlModule::new("GroveTorrent").qml_files([
             QmlFile::from("qml/Main.qml"),
             QmlFile::from("qml/Theme.qml").singleton(true),
+            QmlFile::from("qml/GCheck.qml"),
+            QmlFile::from("qml/GCombo.qml"),
+            QmlFile::from("qml/GField.qml"),
+            QmlFile::from("qml/GLabel.qml"),
+            QmlFile::from("qml/GlassPanel.qml"),
+            QmlFile::from("qml/GTip.qml"),
+            QmlFile::from("qml/MacComboItem.qml"),
+            QmlFile::from("qml/MacComboPopup.qml"),
+            QmlFile::from("qml/MacMenuBackground.qml"),
+            QmlFile::from("qml/MacMenuStyle.qml"),
+            QmlFile::from("qml/PushButton.qml"),
+            QmlFile::from("qml/Segmented.qml"),
         ]),
     )
     .crate_include_root(None)

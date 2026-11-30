@@ -62,5 +62,7 @@ QtObject {
     readonly property int rowHeight: Math.round(24 * pt)
     readonly property int radius: Math.round(6 * pt)
     readonly property int glassRadius: Math.round(12 * pt)
+    readonly property int windowRadius: Math.round(16 * pt)
     readonly property int spacing: 8
+    readonly property int tooltipDelay: 800
 }

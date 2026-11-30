@@ -5,16 +5,17 @@ import GroveTorrent
 
 // Grove Torrent: send .torrent files and magnet links to a torrent client's
 // Web UI, local or remote. The hearth/macOS 26 look from Grove, Cairn and
-// Canopy: glass header, rounded fields, accent actions. Covers every client
+// Canopy, with autotakeout's controls (G*, PushButton, Segmented) and
+// grouped field cards. Covers every client
 // Remote Torrent Adder supports (qBittorrent, Transmission, Deluge,
 // ruTorrent, flood, BiglyBT, Porla, Tixati, rqbit, QNAP and Synology Download
 // Station, Elementum, tTorrent).
 ApplicationWindow {
     id: win
     width: settingsMode ? 620 : 460
-    height: settingsMode ? 700 : 250
+    height: settingsMode ? 640 : 250
     minimumWidth: 440
-    minimumHeight: settingsMode ? 640 : 230
+    minimumHeight: settingsMode ? 560 : 230
     visible: true
     title: "Grove Torrent"
     color: Theme.window
@@ -106,76 +107,55 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 20
-            spacing: 12
+            spacing: 14
 
             // ---- glass header ----
-            Rectangle {
+            GlassPanel {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 76
-                radius: Theme.glassRadius
-                color: Theme.glass
-                border.width: 1
-                border.color: Theme.glassEdge
+                Layout.preferredHeight: 72
                 RowLayout {
                     anchors.fill: parent
                     anchors.margins: 14
                     spacing: 12
                     Rectangle {
-                        width: 44; height: 44; radius: 11
+                        width: 42; height: 42; radius: 10
                         gradient: Gradient {
                             GradientStop { position: 0; color: Qt.lighter(Theme.accent, 1.25) }
                             GradientStop { position: 1; color: Theme.accent }
                         }
-                        Text {
+                        GLabel {
                             anchors.centerIn: parent
                             text: "⇩"
-                            font.pixelSize: 24
+                            font.pixelSize: 22
                             font.bold: true
                             color: Theme.accentText
-                            renderType: Text.NativeRendering
                         }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 1
-                        Text {
+                        GLabel {
                             text: "Grove Torrent"
-                            font.family: Theme.family
                             font.pixelSize: Theme.title
-                            font.bold: true
-                            color: Theme.fg
-                            renderType: Text.NativeRendering
+                            font.weight: Font.DemiBold
                         }
-                        Text {
+                        GLabel {
+                            Layout.fillWidth: true
                             text: client.name + " · " + (server.text || examples[client.id] || "")
-                            font.family: Theme.family
-                            font.pixelSize: Theme.caption
+                            font.pixelSize: Theme.small
                             color: Theme.fgSecondary
                             elide: Text.ElideMiddle
-                            Layout.fillWidth: true
-                            renderType: Text.NativeRendering
                         }
                     }
-                    Button {
-                        text: Theme.mode === "dark" ? "☾" : Theme.mode === "light" ? "☀" : "◐"
-                        font.pixelSize: 15
-                        implicitWidth: Theme.controlHeight
-                        implicitHeight: Theme.controlHeight
-                        hoverEnabled: true
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Appearance: " + Theme.mode + " (click to change)"
-                        background: Rectangle {
-                            radius: height / 2
-                            color: parent.hovered ? Theme.hover : "transparent"
-                        }
-                        contentItem: Text {
-                            text: parent.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            color: Theme.fgSecondary
-                            renderType: Text.NativeRendering
-                        }
-                        onClicked: Theme.mode = Theme.mode === "auto" ? "dark" : Theme.mode === "dark" ? "light" : "auto"
+                    Segmented {
+                        id: appSeg
+                        current: Theme.mode === "dark" ? 1 : Theme.mode === "light" ? 2 : 0
+                        model: [
+                            { text: "Auto", tip: "Match Hearth's current light/dark setting" },
+                            { text: "Dark", tip: "Always dark" },
+                            { text: "Light", tip: "Always light" }
+                        ]
+                        onPicked: i => Theme.mode = i === 1 ? "dark" : i === 2 ? "light" : "auto"
                     }
                 }
             }
@@ -183,21 +163,19 @@ ApplicationWindow {
             // ---- status ----
             RowLayout {
                 Layout.fillWidth: true
+                visible: helper.status !== "" || helper.busy
                 spacing: 8
                 BusyIndicator {
                     running: helper.busy
                     visible: running
-                    Layout.preferredWidth: 22
-                    Layout.preferredHeight: 22
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
                 }
-                Text {
+                GLabel {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
+                    elide: Text.ElideNone
                     text: helper.status
-                    font.family: Theme.family
-                    font.pixelSize: Theme.body
-                    color: Theme.fg
-                    renderType: Text.NativeRendering
                 }
             }
 
@@ -205,310 +183,206 @@ ApplicationWindow {
             Rectangle {
                 visible: helper.hasFiles
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(30 + fileList.length * 26, 134)
-                radius: Theme.radius
+                Layout.preferredHeight: Math.min(16 + fileList.length * Theme.rowHeight, 140)
+                radius: Theme.glassRadius
                 color: Theme.field
+                border.color: Theme.separator
                 ListView {
                     anchors.fill: parent
-                    anchors.margins: 6
+                    anchors.margins: 8
                     model: fileList
                     clip: true
-                    delegate: RowLayout {
-                        width: ListView.view.width - 12
-                        spacing: 8
-                        Text {
-                            text: (modelData.magnet ? "🧲 " : "📄 ") + ("" + modelData.name).slice(0, 120)
-                            font.family: Theme.family
-                            font.pixelSize: Theme.body
-                            color: Theme.fg
-                            elide: Text.ElideMiddle
-                            Layout.fillWidth: true
-                            renderType: Text.NativeRendering
-                        }
+                    delegate: GLabel {
+                        width: ListView.view.width
+                        height: Theme.rowHeight
+                        leftPadding: 6
+                        text: (modelData.magnet ? "🧲  " : "📄  ") + ("" + modelData.name).slice(0, 120)
+                        elide: Text.ElideMiddle
                     }
                 }
             }
-            ColumnLayout {
+            Rectangle {
                 visible: !helper.hasFiles
                 Layout.fillWidth: true
-                spacing: 6
-                Text {
-                    text: "Magnet link"
-                    font.family: Theme.family
-                    font.pixelSize: Theme.small
-                    color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    TextField {
-                        id: magnetField
+                implicitHeight: magnetCol.implicitHeight + 24
+                radius: Theme.glassRadius
+                color: Theme.field
+                border.color: Theme.separator
+                ColumnLayout {
+                    id: magnetCol
+                    anchors.fill: parent; anchors.margins: 14; spacing: 8
+                    GLabel { text: "Add a Magnet Link"; font.weight: Font.DemiBold }
+                    RowLayout {
                         Layout.fillWidth: true
-                        placeholderText: "magnet:?xt=urn:btih:…"
-                        placeholderTextColor: Theme.fgTertiary
-                        font.family: Theme.family
-                        font.pixelSize: Theme.body
-                        color: Theme.fg
-                        selectionColor: Theme.accent
-                        renderType: Text.NativeRendering
-                        enabled: !helper.busy
-                        background: Rectangle {
-                            radius: height / 2
-                            color: Theme.field
-                            border.width: activeFocus ? 2 : 0
-                            border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.7)
+                        spacing: 8
+                        GField {
+                            id: magnetField
+                            Layout.fillWidth: true
+                            placeholderText: "magnet:?xt=urn:btih:…"
+                            tip: "Paste a magnet link to send it to the client."
+                            enabled: !helper.busy
+                            onAccepted: if (addMagnet.enabled) addMagnet.clicked()
                         }
-                    }
-                    Button {
-                        text: "Add"
-                        enabled: !helper.busy && magnetField.text.trim() !== ""
-                        implicitHeight: Theme.controlHeight
-                        background: Rectangle {
-                            radius: height / 2
-                            color: parent.enabled ? (parent.hovered ? Qt.darker(Theme.accent, 1.1) : Theme.accent) : Theme.field
+                        PushButton {
+                            id: addMagnet
+                            text: "Add"
+                            primary: true
+                            tip: "Send this magnet link with the settings below."
+                            enabled: !helper.busy && magnetField.text.trim() !== ""
+                            onClicked: helper.add_magnet(currentJson(), password.text, magnetField.text.trim())
                         }
-                        contentItem: Text {
-                            text: parent.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            font.family: Theme.family
-                            font.pixelSize: Theme.body
-                            font.bold: true
-                            color: parent.enabled ? Theme.accentText : Theme.fgDisabled
-                            renderType: Text.NativeRendering
-                        }
-                        onClicked: helper.add_magnet(currentJson(), password.text, magnetField.text.trim())
                     }
                 }
             }
 
-            // ---- settings ----
-            ColumnLayout {
+            // ---- settings: connection ----
+            Rectangle {
                 visible: settingsMode
                 Layout.fillWidth: true
-                spacing: 6
+                implicitHeight: connCol.implicitHeight + 24
+                radius: Theme.glassRadius
+                color: Theme.field
+                border.color: Theme.separator
                 enabled: !helper.busy
-
-                Text {
-                    text: "Client"
-                    font.family: Theme.family; font.pixelSize: Theme.small; color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
-                ComboBox {
-                    id: clientBox
-                    Layout.fillWidth: true
-                    model: clients.map(c => c.name)
-                    font.family: Theme.family
-                    font.pixelSize: Theme.body
-                    background: Rectangle { radius: height / 2; color: Theme.field }
-                    contentItem: Text {
-                        leftPadding: 12
-                        verticalAlignment: Text.AlignVCenter
-                        text: parent.displayText
-                        font.family: Theme.family
-                        font.pixelSize: Theme.body
-                        color: Theme.fg
-                        elide: Text.ElideRight
-                        renderType: Text.NativeRendering
-                    }
-                    popup: Popup {
-                        width: parent.width
-                        padding: 4
-                        background: Rectangle { radius: Theme.radius; color: Theme.glassMenu; border.width: 1; border.color: Theme.glassEdge }
-                        contentItem: ListView {
-                            implicitHeight: Math.min(contentHeight, 300)
-                            clip: true
-                            model: parent.parent.model
-                            delegate: ItemDelegate {
-                                width: ListView.view.width
-                                text: modelData
-                                font.family: Theme.family
-                                font.pixelSize: Theme.body
-                                highlighted: ListView.view.currentIndex === index
-                                background: Rectangle {
-                                    radius: Theme.radius
-                                    color: highlighted ? Theme.accent : (hovered ? Theme.hover : "transparent")
+                ColumnLayout {
+                    id: connCol
+                    anchors.fill: parent; anchors.margins: 14; spacing: 10
+                    GLabel { text: "Torrent Client"; font.weight: Font.DemiBold }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        ColumnLayout {
+                            Layout.preferredWidth: 1; Layout.fillWidth: true; spacing: 4
+                            GLabel { text: "Client"; font.pixelSize: Theme.small; color: Theme.fgSecondary }
+                            GCombo {
+                                id: clientBox
+                                Layout.fillWidth: true
+                                model: clients.map(c => c.name)
+                                tip: "Which torrent program's Web UI to send to."
+                                onCurrentIndexChanged: {
+                                    client = clients[currentIndex] || clients[0]
+                                    if (!server.text || Object.values(examples).includes(server.text))
+                                        server.text = examples[client.id] || server.text
                                 }
-                                contentItem: Text {
-                                    text: parent.text
-                                    color: parent.highlighted ? Theme.accentText : Theme.fg
-                                    renderType: Text.NativeRendering
-                                }
-                                onClicked: { clientBox.currentIndex = index; clientBox.popup.close() }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.preferredWidth: 1.4; Layout.fillWidth: true; spacing: 4
+                            GLabel { text: "Server URL"; font.pixelSize: Theme.small; color: Theme.fgSecondary }
+                            GField {
+                                id: server
+                                Layout.fillWidth: true
+                                placeholderText: "http://localhost:8080"
+                                tip: "Full Web UI address; reverse-proxy paths are supported."
                             }
                         }
                     }
-                    onCurrentIndexChanged: {
-                        client = clients[currentIndex] || clients[0]
-                        if (!server.text || Object.values(examples).includes(server.text))
-                            server.text = examples[client.id] || server.text
+                    GLabel {
+                        visible: client.id === "deluge"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap; elide: Text.ElideNone
+                        text: "Deluge logs in with the daemon password; the username is ignored."
+                        font.pixelSize: Theme.small; color: Theme.fgSecondary
+                    }
+                    GLabel {
+                        visible: client.id === "elementum" || client.id === "ttorrent"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap; elide: Text.ElideNone
+                        text: "This client takes no label, folder or paused flag; leave the login blank if it needs none."
+                        font.pixelSize: Theme.small; color: Theme.fgSecondary
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        ColumnLayout {
+                            Layout.preferredWidth: 1; Layout.fillWidth: true; spacing: 4
+                            GLabel { text: "Username"; font.pixelSize: Theme.small; color: Theme.fgSecondary }
+                            GField {
+                                id: username
+                                Layout.fillWidth: true
+                                placeholderText: "Empty only if the server allows it"
+                                tip: "Web UI login name."
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.preferredWidth: 1; Layout.fillWidth: true; spacing: 4
+                            GLabel { text: "Password (kept in the keyring)"; font.pixelSize: Theme.small; color: Theme.fgSecondary }
+                            GField {
+                                id: password
+                                Layout.fillWidth: true
+                                echoMode: TextInput.Password
+                                placeholderText: "Leave blank to keep the saved one"
+                                tip: "Stored in the system keyring, never in the settings file."
+                            }
+                        }
                     }
                 }
-                Text {
-                    visible: client.id === "deluge"
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: "Deluge logs in with the daemon password; the username is ignored."
-                    font.family: Theme.family; font.pixelSize: Theme.caption; color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
-                Text {
-                    visible: client.id === "elementum" || client.id === "ttorrent"
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: "This client takes no label, folder or paused flag; leave the login blank if it needs none."
-                    font.family: Theme.family; font.pixelSize: Theme.caption; color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
+            }
 
-                Text {
-                    text: "Server URL"
-                    font.family: Theme.family; font.pixelSize: Theme.small; color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
-                TextField {
-                    id: server
-                    Layout.fillWidth: true
-                    placeholderText: "http://localhost:8080"
-                    placeholderTextColor: Theme.fgTertiary
-                    font.family: Theme.family; font.pixelSize: Theme.body
-                    color: Theme.fg; selectionColor: Theme.accent
-                    renderType: Text.NativeRendering
-                    ToolTip.visible: hovered; ToolTip.text: "Full Web UI address; reverse-proxy paths are supported."
-                    background: Rectangle {
-                        radius: height / 2; color: Theme.field
-                        border.width: activeFocus ? 2 : 0
-                        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.7)
-                    }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-                        Text {
-                            text: "Username"
-                            font.family: Theme.family; font.pixelSize: Theme.small; color: Theme.fgSecondary
-                            renderType: Text.NativeRendering
+            // ---- settings: downloads ----
+            Rectangle {
+                visible: settingsMode && (client.dir || client.label || client.paused || client.id === "qbittorrent" || client.id === "rutorrent")
+                Layout.fillWidth: true
+                implicitHeight: dlCol.implicitHeight + 24
+                radius: Theme.glassRadius
+                color: Theme.field
+                border.color: Theme.separator
+                enabled: !helper.busy
+                ColumnLayout {
+                    id: dlCol
+                    anchors.fill: parent; anchors.margins: 14; spacing: 10
+                    GLabel { text: "New Torrents"; font.weight: Font.DemiBold }
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 8
+                        visible: client.dir || client.label
+                        ColumnLayout {
+                            visible: client.dir
+                            Layout.preferredWidth: 1.4; Layout.fillWidth: true; spacing: 4
+                            GLabel { text: "Download folder on the server"; font.pixelSize: Theme.small; color: Theme.fgSecondary }
+                            GField {
+                                id: folder
+                                Layout.fillWidth: true
+                                placeholderText: "Empty uses the client's default"
+                                tip: "Path as the torrent client sees it, on its own machine."
+                            }
                         }
-                        TextField {
-                            id: username
-                            Layout.fillWidth: true
-                            placeholderText: "Empty only if the server allows it"
-                            placeholderTextColor: Theme.fgTertiary
-                            font.family: Theme.family; font.pixelSize: Theme.body
-                            color: Theme.fg; selectionColor: Theme.accent
-                            renderType: Text.NativeRendering
-                            background: Rectangle {
-                                radius: height / 2; color: Theme.field
-                                border.width: activeFocus ? 2 : 0
-                                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.7)
+                        ColumnLayout {
+                            visible: client.label
+                            Layout.preferredWidth: 1; Layout.fillWidth: true; spacing: 4
+                            GLabel {
+                                text: client.id === "qbittorrent" ? "Category" : client.id === "flood" ? "Tags" : "Label"
+                                font.pixelSize: Theme.small; color: Theme.fgSecondary
+                            }
+                            GField {
+                                id: labelField
+                                Layout.fillWidth: true
+                                placeholderText: "Optional"
+                                tip: "Filed under this in the client."
                             }
                         }
                     }
-                    ColumnLayout {
+                    Rectangle {
+                        visible: (client.dir || client.label) && (stopped.visible || forceStart.visible || noNamePath.visible)
+                        Layout.fillWidth: true; height: 1; color: Theme.separator
+                    }
+                    GCheck {
+                        id: stopped
+                        visible: client.paused
                         Layout.fillWidth: true
-                        spacing: 6
-                        Text {
-                            text: "Password (keyring)"
-                            font.family: Theme.family; font.pixelSize: Theme.small; color: Theme.fgSecondary
-                            renderType: Text.NativeRendering
-                        }
-                        TextField {
-                            id: password
-                            Layout.fillWidth: true
-                            echoMode: TextInput.Password
-                            placeholderText: "Leave blank to keep the saved one"
-                            placeholderTextColor: Theme.fgTertiary
-                            font.family: Theme.family; font.pixelSize: Theme.body
-                            color: Theme.fg; selectionColor: Theme.accent
-                            renderType: Text.NativeRendering
-                            background: Rectangle {
-                                radius: height / 2; color: Theme.field
-                                border.width: activeFocus ? 2 : 0
-                                border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.7)
-                            }
-                        }
+                        text: "Add torrents paused"
+                        tip: "Added stopped; start them yourself in the client."
                     }
-                }
-                Text {
-                    visible: client.dir
-                    text: "Download folder on the server"
-                    font.family: Theme.family; font.pixelSize: Theme.small; color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
-                TextField {
-                    id: folder
-                    visible: client.dir
-                    Layout.fillWidth: true
-                    placeholderText: "Empty uses the client's default"
-                    placeholderTextColor: Theme.fgTertiary
-                    font.family: Theme.family; font.pixelSize: Theme.body
-                    color: Theme.fg; selectionColor: Theme.accent
-                    renderType: Text.NativeRendering
-                    background: Rectangle {
-                        radius: height / 2; color: Theme.field
-                        border.width: activeFocus ? 2 : 0
-                        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.7)
+                    GCheck {
+                        id: forceStart
+                        visible: client.id === "qbittorrent"
+                        Layout.fillWidth: true
+                        text: "Force start (bypass queueing)"
+                        tip: "Start right away even when the queue is full."
                     }
-                }
-                Text {
-                    visible: client.label
-                    text: client.id === "qbittorrent" ? "Category" : client.id === "flood" ? "Tags" : "Label"
-                    font.family: Theme.family; font.pixelSize: Theme.small; color: Theme.fgSecondary
-                    renderType: Text.NativeRendering
-                }
-                TextField {
-                    id: labelField
-                    visible: client.label
-                    Layout.fillWidth: true
-                    placeholderText: "Optional"
-                    placeholderTextColor: Theme.fgTertiary
-                    font.family: Theme.family; font.pixelSize: Theme.body
-                    color: Theme.fg; selectionColor: Theme.accent
-                    renderType: Text.NativeRendering
-                    background: Rectangle {
-                        radius: height / 2; color: Theme.field
-                        border.width: activeFocus ? 2 : 0
-                        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.7)
-                    }
-                }
-                CheckBox {
-                    id: stopped
-                    visible: client.paused
-                    text: "Add torrents paused"
-                    font.family: Theme.family; font.pixelSize: Theme.body
-                    contentItem: Text {
-                        text: parent.text; leftPadding: parent.indicator.width + parent.spacing
-                        verticalAlignment: Text.AlignVCenter
-                        color: Theme.fg; font.family: Theme.family; font.pixelSize: Theme.body
-                        renderType: Text.NativeRendering
-                    }
-                }
-                CheckBox {
-                    id: forceStart
-                    visible: client.id === "qbittorrent"
-                    text: "Force start (bypass queueing)"
-                    font.family: Theme.family; font.pixelSize: Theme.body
-                    contentItem: Text {
-                        text: parent.text; leftPadding: parent.indicator.width + parent.spacing
-                        verticalAlignment: Text.AlignVCenter
-                        color: Theme.fg; font.family: Theme.family; font.pixelSize: Theme.body
-                        renderType: Text.NativeRendering
-                    }
-                }
-                CheckBox {
-                    id: noNamePath
-                    visible: client.id === "rutorrent"
-                    text: "Don't append the torrent's own folder name"
-                    font.family: Theme.family; font.pixelSize: Theme.body
-                    contentItem: Text {
-                        text: parent.text; leftPadding: parent.indicator.width + parent.spacing
-                        verticalAlignment: Text.AlignVCenter
-                        color: Theme.fg; font.family: Theme.family; font.pixelSize: Theme.body
-                        renderType: Text.NativeRendering
+                    GCheck {
+                        id: noNamePath
+                        visible: client.id === "rutorrent"
+                        Layout.fillWidth: true
+                        text: "Don't append the torrent's own folder name"
+                        tip: "Save straight into the download folder."
                     }
                 }
             }
@@ -516,65 +390,34 @@ ApplicationWindow {
             Item { Layout.fillHeight: true }
 
             RowLayout {
-                Layout.alignment: Qt.AlignRight
+                Layout.fillWidth: true
                 spacing: 8
-                Button {
-                    text: "Test"
+                PushButton {
+                    text: "Test Connection"
                     visible: settingsMode
                     enabled: !helper.busy
-                    implicitHeight: Theme.controlHeight
-                    ToolTip.visible: hovered; ToolTip.text: "Check the server address and login."
-                    background: Rectangle { radius: height / 2; color: parent.hovered ? Theme.hover : Theme.field }
-                    contentItem: Text {
-                        text: parent.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                        font.family: Theme.family; font.pixelSize: Theme.body; color: Theme.fg
-                        renderType: Text.NativeRendering
-                    }
+                    tip: "Check the server address and login."
                     onClicked: helper.test(currentJson(), password.text)
                 }
-                Button {
-                    text: "Settings"
+                Item { Layout.fillWidth: true }
+                PushButton {
+                    text: "Settings…"
                     visible: helper.hasFiles && !helper.configure
                     enabled: !helper.busy
-                    implicitHeight: Theme.controlHeight
-                    ToolTip.visible: hovered; ToolTip.text: "Change the client, server, login and download options."
-                    background: Rectangle { radius: height / 2; color: parent.hovered ? Theme.hover : Theme.field }
-                    contentItem: Text {
-                        text: parent.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                        font.family: Theme.family; font.pixelSize: Theme.body; color: Theme.fg
-                        renderType: Text.NativeRendering
-                    }
+                    tip: "Change the client, server, login and download options."
                     onClicked: helper.configure = true
                 }
-                Button {
+                PushButton {
                     text: "Close"
-                    implicitHeight: Theme.controlHeight
-                    background: Rectangle { radius: height / 2; color: parent.hovered ? Theme.hover : Theme.field }
-                    contentItem: Text {
-                        text: parent.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                        font.family: Theme.family; font.pixelSize: Theme.body; color: Theme.fg
-                        renderType: Text.NativeRendering
-                    }
+                    tip: "Close Grove Torrent."
                     onClicked: Qt.quit()
                 }
-                Button {
+                PushButton {
                     text: helper.hasFiles ? "Save & Retry" : "Save"
                     visible: settingsMode
+                    primary: true
                     enabled: !helper.busy
-                    implicitHeight: Theme.controlHeight
-                    implicitWidth: 130
-                    ToolTip.visible: hovered
-                    ToolTip.text: helper.hasFiles ? "Save settings and retry this upload." : "Save settings for future torrent files."
-                    background: Rectangle {
-                        radius: height / 2
-                        color: parent.enabled ? (parent.hovered ? Qt.darker(Theme.accent, 1.1) : Theme.accent) : Theme.field
-                    }
-                    contentItem: Text {
-                        text: parent.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
-                        font.family: Theme.family; font.pixelSize: Theme.body; font.bold: true
-                        color: parent.enabled ? Theme.accentText : Theme.fgDisabled
-                        renderType: Text.NativeRendering
-                    }
+                    tip: helper.hasFiles ? "Save settings and retry this upload." : "Save settings for future torrent files."
                     onClicked: helper.save(currentJson(), password.text)
                 }
             }
