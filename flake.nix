@@ -71,7 +71,19 @@
                 [ -d "$d/out" ] || continue
                 if [ -n "$(find "$d/out" -type f ! -writable -print -quit 2>/dev/null)" ]; then
                   rm -rf "$d" "$workDir/target/release/.fingerprint/$(basename "$d")"
+                  continue
                 fi
+                # fs::copy also chmods the copy, which only its owner may do:
+                # a writable file another nixbld user left still fails
+                # (tree-sitter's stdlib-symbols.txt, 2026-11-30). For the
+                # scripts that copy, any out/ file this user doesn't own goes.
+                case "$(basename "$d" | sed 's/-[0-9a-f]*$//')" in
+                  tree-sitter|libsqlite3-sys|libssh2-sys|lzfse-sys)
+                    if [ -n "$(find "$d/out" -type f ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
+                      rm -rf "$d" "$workDir/target/release/.fingerprint/$(basename "$d")"
+                    fi
+                    ;;
+                esac
               done
               CARGO_HOME="$NIX_BUILD_TOP/.cargo" CARGO_TARGET_DIR="$workDir/target" \
                 cargo build ${cargoArgs} --offline --locked -j "$NIX_BUILD_CORES"
