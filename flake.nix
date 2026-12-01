@@ -52,6 +52,8 @@
               touch "$workDir"
               # Only rewrite files whose content changed (cargo checks mtimes).
               rsync -rc --no-times --no-perms --chmod=a+rwX --delete ./ "$workDir/src/"
+              # mold links several times faster than the default linker.
+              export RUSTFLAGS="''${RUSTFLAGS:-} -C link-arg=-fuse-ld=mold"
               # The linker wrapper rejects output paths outside the build dir.
               export NIX_ENFORCE_PURITY=0
               cd "$workDir/src"
@@ -101,7 +103,7 @@
             version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             inherit src cargoDeps;
             # bindgenHook: libclang for ffmpeg-sys-next's bindings.
-            nativeBuildInputs = [ pkgs.pkg-config pkgs.qt6.wrapQtAppsHook pkgs.qt6.qtbase pkgs.rsync pkgs.makeWrapper pkgs.rustPlatform.bindgenHook ];
+            nativeBuildInputs = [ pkgs.pkg-config pkgs.qt6.wrapQtAppsHook pkgs.qt6.qtbase pkgs.rsync pkgs.makeWrapper pkgs.rustPlatform.bindgenHook pkgs.mold ];
             # Linked libraries (grove runs no external tools for these).
             buildInputs = qtFor pkgs ++ [ qtEnv pkgs.libGL ] ++ linkedFor pkgs;
             # cxx-qt wants every Qt module under one prefix.
