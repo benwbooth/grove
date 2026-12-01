@@ -21,9 +21,9 @@
       # separate services (FUSE mounts, rclone), not libraries.
       # Only the ones this nixpkgs still has: NixOS 26.11 removed simple-mtpfs,
       # jmtpfs and smbnetfs (unmaintained); phones then use aft-mtp-mount
-      # (android-file-transfer).
+      # (android-file-transfer). iPhones: ifuse.
       runtimeFor = pkgs: with pkgs; builtins.filter (p: (builtins.tryEval p).success)
-        [ yt-dlp sshfs rclone simple-mtpfs android-file-transfer fuse3 cifs-utils smbnetfs ];
+        [ yt-dlp sshfs rclone simple-mtpfs android-file-transfer ifuse fuse3 cifs-utils smbnetfs ];
     in
     {
       packages = forAll (pkgs:

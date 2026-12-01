@@ -15,6 +15,25 @@ pub struct Device {
     pub devnum: u32,
     /// USB vendor:product in hex ("1949:9981"), aft-mtp-mount's -D filter.
     pub usb_id: String,
+    /// USB serial number (an iPhone's UDID, see `apple_udid`).
+    pub serial: String,
+}
+
+impl Device {
+    /// iPhones and iPads: their PTP side only shows the camera roll, and
+    /// not even that to MTP tools; ifuse (Apple's AFC) opens them.
+    pub fn is_apple(&self) -> bool {
+        self.usb_id.starts_with("05ac:")
+    }
+    /// The UDID ifuse/usbmuxd know it by: the USB serial, with the dash
+    /// newer devices have after the chip ID ("00008150-001C3DC12292401C").
+    pub fn apple_udid(&self) -> String {
+        if self.serial.len() == 24 && !self.serial.contains('-') {
+            format!("{}-{}", &self.serial[..8], &self.serial[8..])
+        } else {
+            self.serial.clone()
+        }
+    }
 }
 
 fn read(p: &Path) -> String {
@@ -76,7 +95,7 @@ pub fn devices_in(sys: &Path) -> Vec<Device> {
         };
         let num = |f: &str| read(&p.join(f)).parse::<u32>().unwrap_or(0);
         let usb_id = format!("{}:{}", read(&p.join("idVendor")), read(&p.join("idProduct")));
-        out.push(Device { name, busnum: num("busnum"), devnum: num("devnum"), usb_id });
+        out.push(Device { name, busnum: num("busnum"), devnum: num("devnum"), usb_id, serial: read(&p.join("serial")) });
     }
     out.sort_by_key(|d| (d.busnum, d.devnum));
     // Two of the same kind: number them, so each has its own name.
@@ -145,6 +164,9 @@ mod tests {
         let names: Vec<&str> = d.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["Google Pixel 8", "Amazon Kindle"]);
         assert_eq!(d[0].usb_id, "18d1:0005");
+        let phone = Device { name: "iPhone".into(), busnum: 1, devnum: 2, usb_id: "05ac:12a8".into(), serial: "00008150001C3DC12292401C".into() };
+        assert!(phone.is_apple());
+        assert_eq!(phone.apple_udid(), "00008150-001C3DC12292401C");
         assert_eq!(device_number("Amazon Kindle", "Available devices:\n1: GooglePixel 8\n2: AmazonKindle"), Some("2".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }

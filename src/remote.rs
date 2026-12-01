@@ -4,7 +4,8 @@
 //!   SMB   -> rclone (its smb backend; no root needed)
 //!   WebDAV / cloud (Google Drive... from `rclone config`) -> rclone mount
 //!   Phones (MTP) -> simple-mtpfs, aft-mtp-mount (android-file-transfer:
-//!     NixOS 26.11 removed simple-mtpfs and jmtpfs) or jmtpfs
+//!     NixOS 26.11 removed simple-mtpfs and jmtpfs) or jmtpfs;
+//!     iPhones/iPads -> ifuse (needs usbmuxd and a trusted pairing)
 //! Saved servers live in hearth's accounts service (Settings > Accounts,
 //! see accounts.rs) when it's there: SFTP/SMB/WebDAV servers and their
 //! passwords. Without it, and for rclone drives and phones, in
@@ -282,6 +283,11 @@ fn mount_rclone_named(s: &Server, mp: &std::path::Path) -> Result<(), String> {
 }
 
 fn mount_mtp(s: &Server, mp: &std::path::Path) -> Result<(), String> {
+    let devs = crate::mtp::devices();
+    let found = if s.device.is_empty() { devs.first() } else { devs.iter().find(|d| d.name == s.device) };
+    if let Some(d) = found.filter(|d| d.is_apple()) {
+        return mount_apple(d, mp);
+    }
     // A device's name (from the sidebar): its number in simple-mtpfs's list.
     let dev = if s.device.is_empty() {
         "1".to_string()
@@ -299,9 +305,7 @@ fn mount_mtp(s: &Server, mp: &std::path::Path) -> Result<(), String> {
         // -D vendor:product picks the device (the first one plugged in
         // without a name); FUSE puts it in the background once mounted.
         let mut c = Command::new("aft-mtp-mount");
-        let devs = crate::mtp::devices();
-        let d = if s.device.is_empty() { devs.first() } else { devs.iter().find(|d| d.name == s.device) };
-        match d {
+        match found {
             Some(d) if d.usb_id.len() > 1 => { c.args(["-D", &d.usb_id]); }
             None if !s.device.is_empty() => return Err("The device isn't there any more (unplugged?).".into()),
             _ => {}
@@ -315,6 +319,24 @@ fn mount_mtp(s: &Server, mp: &std::path::Path) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     if !o.status.success() {
         return Err("Couldn't open the phone. Unlock it and choose “File transfer” on its USB notification, then try again.".into());
+    }
+    Ok(())
+}
+
+fn mount_apple(d: &crate::mtp::Device, mp: &std::path::Path) -> Result<(), String> {
+    if !which("ifuse") {
+        return Err("iPhones and iPads need ifuse (libimobiledevice), and it isn't installed.".into());
+    }
+    let mut c = Command::new("ifuse");
+    let udid = d.apple_udid();
+    if !udid.is_empty() {
+        c.args(["-u", &udid]);
+    }
+    let o = c.arg(mp).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        // Not paired yet: the phone asks "Trust This Computer?" once it's
+        // unlocked (usbmuxd starts the pairing), then opening works.
+        return Err(format!("Couldn't open the {}. Unlock it and tap “Trust” if it asks, then try again.", d.name));
     }
     Ok(())
 }
