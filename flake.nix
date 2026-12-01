@@ -50,6 +50,20 @@
               umask 000
               mkdir -p "$workDir/src" "$workDir/target"
               touch "$workDir"
+              # One build at a time in this directory: devloop's builds of the
+              # working tree (home-services devloop/nix-dev-build) run these
+              # same steps, and two syncs into src/ would mix their files.
+              exec {lock}>>"$workDir/.lock"
+              flock "$lock"
+              # Nix seeds GCC with the output's hash (-frandom-seed), which
+              # differs per commit and in devloop's builds; bindgen reruns on
+              # any change to its clang flags, and everything above it with
+              # it. A fixed seed keeps builds deterministic and reusable.
+              for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*-frandom-seed=.*/\1/p'); do
+                case ''${!v} in *-frandom-seed=*)
+                  export "$v=$(sed 's/-frandom-seed=[^ ]*/-frandom-seed=${name}/g' <<<"''${!v}")" ;;
+                esac
+              done
               # Only rewrite files whose content changed (cargo checks mtimes).
               rsync -rc --no-times --no-perms --chmod=a+rwX --delete ./ "$workDir/src/"
               # mold links several times faster than the default linker.
@@ -103,7 +117,7 @@
             version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             inherit src cargoDeps;
             # bindgenHook: libclang for ffmpeg-sys-next's bindings.
-            nativeBuildInputs = [ pkgs.pkg-config pkgs.qt6.wrapQtAppsHook pkgs.qt6.qtbase pkgs.rsync pkgs.makeWrapper pkgs.rustPlatform.bindgenHook pkgs.mold ];
+            nativeBuildInputs = [ pkgs.pkg-config pkgs.qt6.wrapQtAppsHook pkgs.qt6.qtbase pkgs.rsync pkgs.makeWrapper pkgs.rustPlatform.bindgenHook pkgs.mold pkgs.flock ];
             # Linked libraries (grove runs no external tools for these).
             buildInputs = qtFor pkgs ++ [ qtEnv pkgs.libGL ] ++ linkedFor pkgs;
             # cxx-qt wants every Qt module under one prefix.
@@ -117,8 +131,10 @@
               # (Qt's setup hook sets QMAKE to qtbase's alone.)
               export QMAKE=${qtEnv}/bin/qmake
             '';
-            buildPhase = # The dev profile (optimized, incremental): devloop builds this
-            # package on every commit, so small changes must rebuild fast.
+            # The dev profile (optimized, incremental). devloop runs these
+            # same steps on the working tree at every save, in the same
+            # directory, so the system's build of a commit compiles nothing.
+            buildPhase =
             persistentCargo "grove" "--profile dev -p grove -p grove-torrent";
             installPhase = ''
               runHook preInstall
