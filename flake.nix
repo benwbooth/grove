@@ -67,24 +67,22 @@
               # holds a file this user can't write goes, fingerprint
               # included: with only out/ removed cargo still thinks the
               # script ran and the crate then fails to find its outputs.
-              for d in "$workDir"/target/release/build/*; do
+              for d in "$workDir"/target/*/build/*; do
                 [ -d "$d/out" ] || continue
                 if [ -n "$(find "$d/out" -type f ! -writable -print -quit 2>/dev/null)" ]; then
-                  rm -rf "$d" "$workDir/target/release/.fingerprint/$(basename "$d")"
+                  rm -rf "$d" "$(dirname "$(dirname "$d")")/.fingerprint/$(basename "$d")"
                   continue
                 fi
-                # fs::copy also chmods the copy, which only its owner may do:
-                # a writable file another nixbld user left still fails
-                # (tree-sitter's stdlib-symbols.txt, 2026-11-30). For the
-                # scripts that copy, any out/ file this user doesn't own goes.
-                case "$(basename "$d" | sed 's/-[0-9a-f]*$//')" in
-                  tree-sitter|libsqlite3-sys|libssh2-sys|lzfse-sys)
-                    if [ -n "$(find "$d/out" -type f ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
-                      rm -rf "$d" "$workDir/target/release/.fingerprint/$(basename "$d")"
-                    fi
-                    ;;
-                esac
               done
+              # fs::copy also chmods its destination, which only the owner
+              # may: a writable file another nixbld user left in a build
+              # script's out/ still fails (tree-sitter's stdlib-symbols.txt,
+              # 2026-11-30). Copy such files over themselves (mode and times
+              # kept) so this user owns them; cheaper than rerunning scripts.
+              find "$workDir"/target/*/build -path '*/out/*' -type f ! -user "$(id -u)" -print0 2>/dev/null |
+                while IFS= read -r -d "" f; do
+                  cp -p "$f" "$f.own" 2>/dev/null && mv -f "$f.own" "$f" || rm -f "$f.own"
+                done
               CARGO_HOME="$NIX_BUILD_TOP/.cargo" CARGO_TARGET_DIR="$workDir/target" \
                 cargo build ${cargoArgs} --offline --locked -j "$NIX_BUILD_CORES"
               find "$workDir/target" -mindepth 1 -user "$(id -u)" ! -perm -o+w -exec chmod a+rwX {} + 2>/dev/null || true
@@ -111,11 +109,13 @@
               # (Qt's setup hook sets QMAKE to qtbase's alone.)
               export QMAKE=${qtEnv}/bin/qmake
             '';
-            buildPhase = persistentCargo "grove" "--release -p grove -p grove-torrent";
+            buildPhase = # The dev profile (optimized, incremental): devloop builds this
+            # package on every commit, so small changes must rebuild fast.
+            persistentCargo "grove" "--profile dev -p grove -p grove-torrent";
             installPhase = ''
               runHook preInstall
-              install -Dm755 target/release/grove $out/bin/grove
-              install -Dm755 target/release/grove-torrent $out/bin/grove-torrent
+              install -Dm755 target/debug/grove $out/bin/grove
+              install -Dm755 target/debug/grove-torrent $out/bin/grove-torrent
               install -Dm644 data/grove-torrent.desktop $out/share/applications/grove-torrent.desktop
               # grove, grove-player, grove-preview, grove-archiver (scripts/gen-icons.py).
               for f in icons/*.svg; do
