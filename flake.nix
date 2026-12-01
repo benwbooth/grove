@@ -95,7 +95,7 @@
               # script's out/ still fails (tree-sitter's stdlib-symbols.txt,
               # 2026-11-30). Copy such files over themselves (mode and times
               # kept) so this user owns them; cheaper than rerunning scripts.
-              find "$workDir"/target/*/build -path '*/out/*' -type f ! -user "$(id -u)" -print0 2>/dev/null |
+              find "$workDir"/target -path '*/build/*/out/*' -type f ! -user "$(id -u)" -print0 2>/dev/null |
                 while IFS= read -r -d "" f; do
                   cp -p "$f" "$f.own" 2>/dev/null && mv -f "$f.own" "$f" || rm -f "$f.own"
                 done
