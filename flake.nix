@@ -29,7 +29,7 @@
           cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; allowBuiltinFetchGit = true; };
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
-            filter = path: type: !(pkgs.lib.hasInfix "/target" path) && baseNameOf path != ".qt-env" && baseNameOf path != "result";
+            filter = path: type: !(type == "directory" && baseNameOf path == "target") && baseNameOf path != ".qt-env" && baseNameOf path != "result";
           };
           # Build in a persistent target directory (/var/tmp/cargo-nix, exposed
           # to the sandbox by the system flake) so rebuilds only recompile what
