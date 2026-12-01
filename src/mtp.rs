@@ -3,7 +3,7 @@
 //! looking at the USB devices in sysfs: an interface that is MTP (still
 //! image class 6/1, or one that names itself "MTP"). Named by their maker
 //! and product ("Amazon Kindle"). They show in the sidebar by themselves;
-//! opening one mounts it with simple-mtpfs (remote.rs).
+//! opening one mounts it with simple-mtpfs or aft-mtp-mount (remote.rs).
 
 use std::path::Path;
 
@@ -13,6 +13,8 @@ pub struct Device {
     pub name: String,
     pub busnum: u32,
     pub devnum: u32,
+    /// USB vendor:product in hex ("1949:9981"), aft-mtp-mount's -D filter.
+    pub usb_id: String,
 }
 
 fn read(p: &Path) -> String {
@@ -73,7 +75,8 @@ pub fn devices_in(sys: &Path) -> Vec<Device> {
             format!("{maker} {product}")
         };
         let num = |f: &str| read(&p.join(f)).parse::<u32>().unwrap_or(0);
-        out.push(Device { name, busnum: num("busnum"), devnum: num("devnum") });
+        let usb_id = format!("{}:{}", read(&p.join("idVendor")), read(&p.join("idProduct")));
+        out.push(Device { name, busnum: num("busnum"), devnum: num("devnum"), usb_id });
     }
     out.sort_by_key(|d| (d.busnum, d.devnum));
     // Two of the same kind: number them, so each has its own name.
@@ -119,6 +122,8 @@ mod tests {
         std::fs::write(d.join("product"), product).unwrap();
         std::fs::write(d.join("busnum"), bus.to_string()).unwrap();
         std::fs::write(d.join("devnum"), num.to_string()).unwrap();
+        std::fs::write(d.join("idVendor"), "18d1").unwrap();
+        std::fs::write(d.join("idProduct"), format!("{num:04x}")).unwrap();
         for (i, (class, sub, label)) in ifaces.iter().enumerate() {
             let f = d.join(format!("{name}:1.{i}"));
             std::fs::create_dir_all(&f).unwrap();
@@ -139,6 +144,7 @@ mod tests {
         let d = devices_in(s);
         let names: Vec<&str> = d.iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["Google Pixel 8", "Amazon Kindle"]);
+        assert_eq!(d[0].usb_id, "18d1:0005");
         assert_eq!(device_number("Amazon Kindle", "Available devices:\n1: GooglePixel 8\n2: AmazonKindle"), Some("2".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }

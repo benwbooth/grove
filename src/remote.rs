@@ -3,7 +3,8 @@
 //!   SFTP  -> sshfs
 //!   SMB   -> rclone (its smb backend; no root needed)
 //!   WebDAV / cloud (Google Drive... from `rclone config`) -> rclone mount
-//!   Phones (MTP) -> simple-mtpfs (or jmtpfs)
+//!   Phones (MTP) -> simple-mtpfs, aft-mtp-mount (android-file-transfer:
+//!     NixOS 26.11 removed simple-mtpfs and jmtpfs) or jmtpfs
 //! Saved servers live in hearth's accounts service (Settings > Accounts,
 //! see accounts.rs) when it's there: SFTP/SMB/WebDAV servers and their
 //! passwords. Without it, and for rclone drives and phones, in
@@ -294,10 +295,22 @@ fn mount_mtp(s: &Server, mp: &std::path::Path) -> Result<(), String> {
     };
     let o = if which("simple-mtpfs") {
         Command::new("simple-mtpfs").args(["--device", &dev]).arg(mp).output()
+    } else if which("aft-mtp-mount") {
+        // -D vendor:product picks the device (the first one plugged in
+        // without a name); FUSE puts it in the background once mounted.
+        let mut c = Command::new("aft-mtp-mount");
+        let devs = crate::mtp::devices();
+        let d = if s.device.is_empty() { devs.first() } else { devs.iter().find(|d| d.name == s.device) };
+        match d {
+            Some(d) if d.usb_id.len() > 1 => { c.args(["-D", &d.usb_id]); }
+            None if !s.device.is_empty() => return Err("The device isn't there any more (unplugged?).".into()),
+            _ => {}
+        }
+        c.arg(mp).stdin(Stdio::null()).output()
     } else if which("jmtpfs") {
         Command::new("jmtpfs").arg(mp).output()
     } else {
-        return Err("Phones need simple-mtpfs or jmtpfs, and neither is installed.".into());
+        return Err("Phones need simple-mtpfs, aft-mtp-mount (android-file-transfer) or jmtpfs, and none is installed.".into());
     }
     .map_err(|e| e.to_string())?;
     if !o.status.success() {

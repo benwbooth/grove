@@ -33,7 +33,7 @@ Stays external, by nature:
 - apps grove opens files with (desktop entries);
 - pkexec, for changes needing root (it runs grove itself);
 - umount, for mounts from fstab that udisks doesn't manage (setuid);
-- rclone, sshfs, simple-mtpfs/jmtpfs, fusermount: FUSE mounts run as their own processes;
+- rclone, sshfs, simple-mtpfs/aft-mtp-mount/jmtpfs, fusermount: FUSE mounts run as their own processes;
 - hearth-search: hearth's indexer.
 - yt-dlp: mpv's ytdl hook runs it for web addresses in Grove Player (the sites change weekly; only yt-dlp keeps up);
 - hearth-ipc: File › New Screen Recording opens hearth's recorder.

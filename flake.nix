@@ -19,7 +19,11 @@
       linkedFor = pkgs: with pkgs; [ libarchive libgit2 libssh2 openssl zlib ffmpeg-headless vips glib mupdf djvulibre libisofs libburn cups mpv-unwrapped parted ];
       # Programs grove still runs (docs/NO_EXTERNAL_TOOLS.md): drives are
       # separate services (FUSE mounts, rclone), not libraries.
-      runtimeFor = pkgs: with pkgs; [ yt-dlp sshfs rclone simple-mtpfs fuse3 cifs-utils smbnetfs ];
+      # Only the ones this nixpkgs still has: NixOS 26.11 removed simple-mtpfs,
+      # jmtpfs and smbnetfs (unmaintained); phones then use aft-mtp-mount
+      # (android-file-transfer).
+      runtimeFor = pkgs: with pkgs; builtins.filter (p: (builtins.tryEval p).success)
+        [ yt-dlp sshfs rclone simple-mtpfs android-file-transfer fuse3 cifs-utils smbnetfs ];
     in
     {
       packages = forAll (pkgs:

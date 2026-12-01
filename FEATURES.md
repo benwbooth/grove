@@ -176,7 +176,7 @@ grove aims to have everything Finder and Dolphin have. Status: ✅ done,
 | Open in Terminal (tessera, konsole, ...) | ✅ | ✅ | ✅ |
 | Service menus / Quick Actions | ✅ | ✅ | ✅ reads Dolphin service menus; built-in rotate/convert/compress/root |
 | Version control overlays + actions (git: add, commit, pull, push, diff, log) | – | ✅ | ✅ |
-| Remote: SFTP, SMB, WebDAV, cloud (rclone), MTP phones | ✅ | ✅ | ✅ (sshfs, rclone, simple-mtpfs; passwords in the Secret Service keyring) |
+| Remote: SFTP, SMB, WebDAV, cloud (rclone), MTP phones | ✅ | ✅ | ✅ (sshfs, rclone, simple-mtpfs or aft-mtp-mount; passwords in the Secret Service keyring) |
 | Share with nearby devices (AirDrop) | ✅ | – | ✅ LocalSend protocol (send; receiving is left to the LocalSend app) |
 | Customizable toolbar | ✅ | ✅ | ✅ Customize Toolbar… (right-click the toolbar): drag items, space, flexible space; Restore Defaults |
 | Customizable shortcuts | – | ✅ | ✅ Settings › Keyboard: every action, click to record, conflict warnings, reset one or all; Help and menus show your bindings |
