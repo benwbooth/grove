@@ -202,6 +202,15 @@ impl ffi::Grove {
 
     pub fn start(self: Pin<&mut Self>) {
         *QT.get_or_init(|| Mutex::new(None)).lock() = Some(self.qt_thread());
+        // Copies and moves a quit, crash or reboot cut off carry on.
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            for (kind, sources, dest) in claim_interrupted_jobs() {
+                let _ = qt.queue(move |g| {
+                    g.start_job(kind, sources, dest, true);
+                });
+            }
+        });
         // Mounts come and go: watch /proc/self/mountinfo (POLLPRI).
         let qt = self.qt_thread();
         std::thread::spawn(move || unsafe {
@@ -447,13 +456,18 @@ impl ffi::Grove {
 
     // ---------------- file operations ----------------
 
-    pub fn run_job(mut self: Pin<&mut Self>, kind: &QString, sources: &QString, dest: &QString) -> i32 {
+    pub fn run_job(self: Pin<&mut Self>, kind: &QString, sources: &QString, dest: &QString) -> i32 {
         let kind = Kind::from_str(&kind.to_string());
         let sources = paths_of(sources);
         if sources.is_empty() {
             return -1;
         }
-        let dest = PathBuf::from(dest.to_string());
+        self.start_job(kind, sources, PathBuf::from(dest.to_string()), false)
+    }
+
+    /// Start a copy/move/... job; `resume` picks up one a quit, crash or
+    /// reboot cut off (see `resume_interrupted_jobs`).
+    fn start_job(mut self: Pin<&mut Self>, kind: Kind, sources: Vec<PathBuf>, dest: PathBuf, resume: bool) -> i32 {
         let id = self.rust().next_job;
         self.as_mut().rust_mut().next_job += 1;
         let n = sources.len();
@@ -463,6 +477,7 @@ impl ffi::Grove {
             Kind::Duplicate => format!("Duplicating {what}"),
             _ => format!("{} {what} to “{}”", kind.verb(), dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string())),
         };
+        let title = if resume { format!("{title} (picked up where it stopped)") } else { title };
         let state = Arc::new(JobState { ctl: Arc::new(Control::default()), answer: Mutex::new(None) });
         jobs().lock().insert(id, state.clone());
         let qt = self.qt_thread();
@@ -479,7 +494,17 @@ impl ffi::Grove {
             .spawn(move || {
                 let host = JobHost { id, title: title.clone(), qt: qt.clone(), state: state.clone() };
                 let spec = Spec { kind, sources: sources.clone(), dest: dest.clone() };
-                let out = ops::run(&spec, &state.ctl, &host);
+                // Copies and moves are written down while they run, so one
+                // cut off by a quit, crash or reboot is picked up again.
+                let record = matches!(kind, Kind::Copy | Kind::Move).then(|| job_record_path(id));
+                if let Some(path) = &record {
+                    let _ = std::fs::create_dir_all(job_record_dir());
+                    let _ = std::fs::write(path, json!({"kind": kind_name(kind), "sources": sources, "dest": dest}).to_string());
+                }
+                let out = if resume { ops::run_resumed(&spec, &state.ctl, &host) } else { ops::run(&spec, &state.ctl, &host) };
+                if let Some(path) = &record {
+                    let _ = std::fs::remove_file(path);
+                }
                 if let Some(a) = out.undo {
                     ffi::Grove::push_history(&qt, label, a);
                 }
@@ -1883,6 +1908,42 @@ pub fn push_history_any(label: &str, a: Action) {
             let _ = qt.queue(|g| g.refresh_history());
         }
     }
+}
+
+/// Running copy/move jobs, one file each: `<pid>-<job id>.json`.
+fn job_record_dir() -> PathBuf {
+    grove_core::util::state_home().join("grove").join("jobs")
+}
+
+fn job_record_path(id: i32) -> PathBuf {
+    job_record_dir().join(format!("{}-{id}.json", std::process::id()))
+}
+
+/// Jobs of a grove that's gone (quit, crash, reboot) before they finished:
+/// each is claimed (renamed, so only one grove takes it) and returned.
+fn claim_interrupted_jobs() -> Vec<(Kind, Vec<PathBuf>, PathBuf)> {
+    let me = std::process::id();
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(job_record_dir()).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name.split('-').next().and_then(|p| p.parse::<u32>().ok()) else { continue };
+        if !name.ends_with(".json") || pid == me || Path::new(&format!("/proc/{pid}")).exists() {
+            continue;
+        }
+        let claimed = job_record_dir().join(format!("{name}.claimed-{me}"));
+        if std::fs::rename(e.path(), &claimed).is_err() {
+            continue;
+        }
+        let v: Value = std::fs::read_to_string(&claimed).ok().and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default();
+        let _ = std::fs::remove_file(&claimed);
+        let sources: Vec<PathBuf> = v["sources"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(PathBuf::from).collect();
+        let dest = PathBuf::from(v["dest"].as_str().unwrap_or(""));
+        if sources.is_empty() || dest.as_os_str().is_empty() {
+            continue;
+        }
+        out.push((Kind::from_str(v["kind"].as_str().unwrap_or("copy")), sources, dest));
+    }
+    out
 }
 
 fn kind_name(k: Kind) -> &'static str {

@@ -163,6 +163,9 @@ struct Run<'a> {
     errors: Vec<String>,
     denied: bool,
     buf: Vec<u8>,
+    /// Picking up an interrupted job (`run_resumed`).
+    resume: bool,
+    moving: bool,
 }
 
 /// Finder's "keep both" name: "name 2.ext", "name 3.ext"...
@@ -252,6 +255,18 @@ impl<'a> Run<'a> {
         let sm = std::fs::symlink_metadata(src).ok();
         let dm = std::fs::symlink_metadata(dst).ok();
         let both_dirs = sm.as_ref().map(|m| m.is_dir()).unwrap_or(false) && dm.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        if self.resume {
+            // Picking up an interrupted job: what's there is (mostly) its own
+            // work. Folders are gone into again, finished files kept, and a
+            // half-written file is written again.
+            return if both_dirs {
+                Resolution::Merge
+            } else if same_file_done(sm.as_ref(), dm.as_ref()) {
+                Resolution::Skip
+            } else {
+                Resolution::Replace
+            };
+        }
         if let Some(r) = self.apply_all {
             // "Merge" for all means "replace" for files.
             return if r == Resolution::Merge && !both_dirs { Resolution::Replace } else { r };
@@ -299,6 +314,20 @@ impl<'a> Run<'a> {
             return Some((dst, false));
         }
         match self.ask(src, &dst) {
+            Resolution::Skip if self.resume && self.moving => {
+                // Copied before the interruption, not yet deleted: finish the move.
+                let mut sub = Progress::default();
+                scan(src, &mut sub);
+                match remove_tree(src) {
+                    Ok(()) => {
+                        self.prog.done_items += sub.total_items;
+                        self.prog.done_bytes += sub.total_bytes;
+                        self.moved.push((src.to_path_buf(), dst));
+                    }
+                    Err(e) => self.fail(&e, src),
+                }
+                None
+            }
             Resolution::Skip => None,
             Resolution::Cancel => {
                 self.ctl.cancel();
@@ -486,9 +515,31 @@ impl<'a> Run<'a> {
     }
 }
 
+/// A file the interrupted job finished: same size and modification time
+/// (set only once the copy is complete).
+fn same_file_done(src: Option<&std::fs::Metadata>, dst: Option<&std::fs::Metadata>) -> bool {
+    match (src, dst) {
+        (Some(s), Some(d)) => s.is_file() && d.is_file() && s.len() == d.len() && s.mtime() == d.mtime(),
+        _ => false,
+    }
+}
+
 /// Run a job on the current thread.
 pub fn run(spec: &Spec, ctl: &Control, host: &dyn Host) -> Outcome {
+    run_with(spec, ctl, host, false)
+}
+
+/// Pick up a job cut off part way (a quit, crash or reboot): no questions,
+/// work already done is kept (see `Run::ask`), and sources a move already
+/// took are not errors.
+pub fn run_resumed(spec: &Spec, ctl: &Control, host: &dyn Host) -> Outcome {
+    run_with(spec, ctl, host, true)
+}
+
+fn run_with(spec: &Spec, ctl: &Control, host: &dyn Host, resume: bool) -> Outcome {
     let mut r = Run {
+        resume,
+        moving: spec.kind == Kind::Move,
         ctl,
         host,
         prog: Progress::default(),
@@ -524,6 +575,9 @@ pub fn run(spec: &Spec, ctl: &Control, host: &dyn Host) -> Outcome {
             _ => (spec.dest.clone(), spec.dest.join(name)),
         };
         if src.symlink_metadata().is_err() {
+            if resume {
+                continue;
+            }
             r.errors.push(format!("“{}” isn't there any more.", name.to_string_lossy()));
             continue;
         }
