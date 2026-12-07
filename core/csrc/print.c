@@ -41,9 +41,33 @@ static void sb_str(sbuf *b, const char *s) {
     sb_add(b, "\"");
 }
 
+typedef struct { int n; cups_dest_t *dests; } dest_list;
+
+static int keep_dest(void *u, unsigned flags, cups_dest_t *d) {
+    dest_list *l = u;
+    if (!(flags & CUPS_DEST_FLAGS_REMOVED))
+        l->n = cupsCopyDest(d, l->n, &l->dests);
+    return 1;
+}
+
+/* The printers set up in CUPS, at once. Only when there are none, the ones
+ * on the network too: cupsGetDests2 always browses DNS-SD first, which took
+ * 12-23 s here (and found only a second copy of the installed printer), so
+ * the Print sheet sat on "Looking for printers..." all that time. */
+static int list_dests(cups_dest_t **dests) {
+    dest_list l = { 0, NULL };
+    cupsEnumDests(CUPS_DEST_FLAGS_NONE, 0, NULL, 0, CUPS_PRINTER_DISCOVERED, keep_dest, &l);
+    if (l.n == 0) {
+        cupsFreeDests(l.n, l.dests);
+        return cupsGetDests2(CUPS_HTTP_DEFAULT, dests);
+    }
+    *dests = l.dests;
+    return l.n;
+}
+
 char *grove_print_dests(void) {
     cups_dest_t *dests = NULL;
-    int n = cupsGetDests2(CUPS_HTTP_DEFAULT, &dests);
+    int n = list_dests(&dests);
     sbuf b = { 0 };
     sb_add(&b, "[");
     for (int i = 0; i < n; i++) {
