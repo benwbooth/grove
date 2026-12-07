@@ -132,8 +132,8 @@ Item {
     // in one window.
     Component { id: previewComp; PreviewWindow {} }
     property var previews: []
-    function preview(paths) {
-        const w = previewComp.createObject(null, { app: app, initialPaths: paths })
+    function preview(paths, print) {
+        const w = previewComp.createObject(null, { app: app, initialPaths: paths, printOnly: !!print })
         previews = previews.concat([w])
         w.closing.connect(() => Qt.callLater(() => { previews = previews.filter(x => x !== w) }))
         w.show(); w.raise(); w.requestActivate()
@@ -142,7 +142,7 @@ Item {
     function handleOpen(req) {
         const paths = req.paths || []
         if (req.action === "play") { play(paths); return }
-        if (req.action === "preview") { preview(paths); return }
+        if (req.action === "preview") { preview(paths, req.print); return }
         if (req.action === "diskutility") { openDiskUtility(""); return }
         if (archiver.handle(req)) return
         if (req.action === "properties") {

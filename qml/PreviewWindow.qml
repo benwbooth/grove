@@ -15,6 +15,10 @@ ApplicationWindow {
     id: pw
     property var app
     property var initialPaths: []
+    // grove --print: the Print sheet at once, and the window closes with it
+    // (after the job is handed to CUPS; kept open to show an error).
+    property bool printOnly: false
+    property bool printSent: false
     // A tool of its own to the desktop (own size and place); 16:9 at first.
     property string groveAppId: "grove-preview"
     width: Math.round(1280 * Theme.pt)
@@ -596,7 +600,11 @@ ApplicationWindow {
         else job.image = imageSpec(x)
         const s = JSON.stringify(job)
         toast("info", "Printing “" + x.name + "”…")
-        Async.call(app.grove, k => app.grove.pvPrint(k, s), r => toast(r.error ? "error" : "info", r.error ? "Couldn't print: " + r.error : "Sent to the printer"))
+        if (printOnly) printSent = true
+        Async.call(app.grove, k => app.grove.pvPrint(k, s), r => {
+            toast(r.error ? "error" : "info", r.error ? "Couldn't print: " + r.error : "Sent to the printer")
+            if (printOnly && !r.error) pw.close()
+        })
     }
 
     Component { id: chooserComp; FileChooser {} }
@@ -634,6 +642,7 @@ ApplicationWindow {
     Component.onCompleted: {
         Async.call(app.grove, k => app.grove.pvSignatures(k), r => { if (Array.isArray(r)) pw.signatures = r })
         if (initialPaths.length) openFiles(initialPaths, true)
+        if (printOnly) Qt.callLater(() => { if (cur) printSheet.open2(cur); else pw.close() })
         if (app.screenshot !== "") testTimer.start()
     }
 
@@ -1085,7 +1094,7 @@ ApplicationWindow {
     PvInspector { id: inspector; win: pw; x: pw.width - width - 20; y: Theme.toolbarHeight + markupBar.height + 12 }
     PvAdjustSize { id: sizeSheet; win: pw }
     PvExportSheet { id: exportSheet; win: pw }
-    PvPrintSheet { id: printSheet; win: pw }
+    PvPrintSheet { id: printSheet; win: pw; onClosed: if (pw.printOnly && !pw.printSent) pw.close() }
     PvSignatureSheet { id: sigSheet; win: pw }
     Sheet {
         id: passSheet
