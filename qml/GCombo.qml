@@ -30,5 +30,10 @@ ComboBox {
     // the current choice over the button with its text lined up.
     delegate: MacComboItem { combo: c }
     popup: MacComboPopup { combo: c; dark: Theme.dark; accent: Theme.accent; textX: 12 }
-    GTip { visible: c.hovered && c.tip !== "" && !c.popup.visible; text: c.tip }
+    // A choice too long for the button shows whole in the tip.
+    readonly property bool cut: c.contentItem.truncated === true
+    GTip {
+        visible: c.hovered && (c.tip !== "" || c.cut) && !c.popup.visible
+        text: c.cut ? c.displayText + (c.tip !== "" ? "\n" + c.tip : "") : c.tip
+    }
 }

@@ -43,6 +43,7 @@ Sheet {
             }
         }
         Column {
+            id: opts
             width: parent.width - 166
             spacing: 8
             Row {
@@ -50,7 +51,7 @@ Sheet {
                 GLabel { text: "Printer"; width: 80; anchors.verticalCenter: parent.verticalCenter }
                 GCombo {
                     id: printerBox
-                    width: 220
+                    width: opts.width - 88
                     model: ps.printers.map(p => (p.info || p.name) + (p.state === 5 ? " (stopped)" : ""))
                     tip: "Where to print"
                     displayText: ps.loading ? "Looking for printers…" : ps.printers.length ? currentText : "No printers"
@@ -73,7 +74,7 @@ Sheet {
                 GLabel { text: "Paper"; width: 80; anchors.verticalCenter: parent.verticalCenter }
                 GCombo {
                     id: media
-                    width: 220
+                    width: opts.width - 88
                     readonly property var list: ps.printer ? ps.printer.media || [] : []
                     model: list.map(m => ps.mediaName(m))
                     currentIndex: Math.max(0, list.findIndex(m => ps.printer && m.name === ps.printer.defaultMedia))
