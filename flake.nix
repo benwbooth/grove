@@ -29,7 +29,7 @@
       packages = forAll (pkgs:
         let
           qtEnv = qtEnvFor pkgs;
-          # (allowBuiltinFetchGit: tree-sitter-tessh, from Tessera's repository.)
+          # (allowBuiltinFetchGit: tree-sitter-bensh, from Tessera's repository.)
           cargoDeps = pkgs.rustPlatform.importCargoLock { lockFile = ./Cargo.lock; allowBuiltinFetchGit = true; };
           src = pkgs.lib.cleanSourceWith {
             src = ./.;
