@@ -29,8 +29,8 @@ fn known_here(name: &str) -> Option<MimeRec> {
     if let Some(k) = grove_core::gdocs::kind(&l) {
         return Some(MimeRec { name: k.mime.into(), icon: k.icon.into(), generic: k.icon.into(), comment: k.comment.into() });
     }
-    if l.ends_with(".tsh") || l.ends_with(".tessh") {
-        return Some(MimeRec { name: "text/x-tessh".into(), icon: "text-x-script".into(), generic: "text-x-script".into(), comment: "tessh script".into() });
+    if l.ends_with(".ben") || l.ends_with(".bensh") || l.ends_with(".tsh") || l.ends_with(".tessh") {
+        return Some(MimeRec { name: "text/x-bensh".into(), icon: "text-x-script".into(), generic: "text-x-script".into(), comment: "bensh script".into() });
     }
     None
 }

@@ -567,7 +567,7 @@ TYPES = [
     ("ksh csh tcsh", "script", "steel", None),
     ("ps1 psm1 psd1", "script", "blue", None),
     ("bat cmd", "script", "grey", None),
-    ("tsh tessh", "script", "indigo", "TESSH"),
+    ("ben bensh tsh tessh", "script", "indigo", "BENSH"),
     ("awk sed", "script", "olive", None),
     ("tcl exp", "script", "sky", None),
     ("vim vimrc", "code", "emerald", "VIM"),

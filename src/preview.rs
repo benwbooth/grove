@@ -84,7 +84,7 @@ pub(crate) fn syntax_for<'a>(ss: &'a SyntaxSet, text: &str, name: &str) -> &'a s
 /// language menu; "tessh" has its own grammar).
 pub fn syntax_names() -> Vec<String> {
     let mut v: Vec<String> = syntaxes().syntaxes().iter().filter(|s| !s.hidden).map(|s| s.name.clone()).collect();
-    v.push("tessh".into());
+    v.push("bensh".into());
     v.sort_by_key(|n| n.to_lowercase());
     v.dedup();
     v
@@ -92,26 +92,28 @@ pub fn syntax_names() -> Vec<String> {
 
 /// The language the colouring would pick for this file by itself.
 pub fn detected_name(text: &str, name: &str) -> String {
-    if is_tessh(name, text) {
-        return "tessh".into();
+    if is_bensh(name, text) {
+        return "bensh".into();
     }
     syntax_for(syntaxes(), text, name).name.clone()
 }
 
 /// Whether the name (or the first line, like a shebang) picks a language.
 pub fn known_by_name(name: &str, text: &str) -> bool {
-    is_tessh(name, text) || syntax_for(syntaxes(), text, name).name != "Plain Text"
+    is_bensh(name, text) || syntax_for(syntaxes(), text, name).name != "Plain Text"
 }
 
-// ---- tessh: coloured by its own grammar (tree-sitter-tessh), as Tessera
+// ---- bensh: coloured by its own grammar (tree-sitter-bensh), as Tessera
 // colours it, in the theme's colours: one grammar for both to keep up ----
 
-/// Tessera's shell language: .tsh, .tessh, or a #!…tessh first line.
-fn is_tessh(name: &str, text: &str) -> bool {
+/// bensh shell language: .ben, .bensh, .tsh, .tessh, or a #!…bensh/tessh first line.
+fn is_bensh(name: &str, text: &str) -> bool {
     let l = name.to_lowercase();
-    l.ends_with(".tsh")
+    l.ends_with(".ben")
+        || l.ends_with(".bensh")
+        || l.ends_with(".tsh")
         || l.ends_with(".tessh")
-        || text.lines().next().is_some_and(|f| f.starts_with("#!") && f.split(|c: char| c == '/' || c.is_whitespace()).any(|w| w == "tessh"))
+        || text.lines().next().is_some_and(|f| f.starts_with("#!") && f.split(|c: char| c == '/' || c.is_whitespace()).any(|w| w == "bensh" || w == "tessh"))
 }
 
 /// Theme scopes for each of tree-sitter-tessh's kinds, the first a theme
@@ -155,7 +157,7 @@ fn tessh_runs(text: &str, theme: &syntect::highlighting::Theme) -> Vec<Vec<(synt
     };
     // (Later spans over earlier, as Tessera has them.)
     let mut kind: Vec<Option<&'static str>> = vec![None; text.len()];
-    for (s, e, k) in tree_sitter_tessh::highlight::spans(text) {
+    for (s, e, k) in tree_sitter_bensh::highlight::spans(text) {
         for b in &mut kind[s.min(text.len())..e.min(text.len())] {
             *b = Some(k);
         }
@@ -209,7 +211,7 @@ fn runs_html(lines: &[Vec<(syntect::highlighting::Color, String)>], trailing: bo
 /// The first `max_lines` lines as coloured runs (light theme), for text
 /// thumbnails: [[["#rrggbb", "text"], ...], ...].
 pub fn highlight_runs(text: &str, name: &str, max_lines: usize) -> Vec<Vec<(String, String)>> {
-    if is_tessh(name, text) {
+    if is_bensh(name, text) {
         let shown: String = text.lines().take(max_lines).map(|l| format!("{l}\n")).collect();
         return tessh_runs(&shown, &themes().themes["InspiredGitHub"])
             .into_iter()
@@ -255,11 +257,11 @@ impl Highlighter {
     pub fn with_language(text: &str, name: &str, dark: bool, lang: Option<&str>) -> Self {
         let ss = syntaxes();
         let theme = &themes().themes[if dark { "base16-ocean.dark" } else { "InspiredGitHub" }];
-        let chosen = lang.filter(|l| *l != "tessh").and_then(|l| ss.find_syntax_by_name(l));
+        let chosen = lang.filter(|l| *l != "bensh" && *l != "tessh").and_then(|l| ss.find_syntax_by_name(l));
         let tessh = match lang {
-            Some("tessh") => true,
+            Some("bensh" | "tessh") => true,
             Some(_) if chosen.is_some() => false,
-            _ => is_tessh(name, text),
+            _ => is_bensh(name, text),
         };
         let syntax = chosen.unwrap_or_else(|| syntax_for(ss, text, name));
         Highlighter { h: syntect::easy::HighlightLines::new(syntax, theme), tessh: tessh.then_some(theme) }
@@ -305,7 +307,7 @@ pub fn highlight(text: &str, name: &str, dark: bool) -> String {
     let theme = &themes().themes[if dark { "base16-ocean.dark" } else { "InspiredGitHub" }];
     // Limit lines so the rich text stays quick.
     let shown: String = text.lines().take(2000).map(|l| format!("{l}\n")).collect();
-    if is_tessh(name, text) {
+    if is_bensh(name, text) {
         return runs_html(&tessh_runs(&shown, theme), true);
     }
     let mut h = syntect::easy::HighlightLines::new(syntax, theme);
@@ -691,21 +693,22 @@ mod tests {
     }
 
     #[test]
-    fn tessh_by_name_and_shebang() {
+    fn bensh_by_name_and_shebang() {
+        assert!(super::known_by_name("build.ben", ""));
         assert!(super::known_by_name("build.tsh", ""));
-        assert!(super::known_by_name("x.tessh", ""));
-        assert!(super::known_by_name("run", "#!/usr/bin/env tessh\nls\n"));
-        let h = super::highlight("name = world\nprint hello $name  # hi\nls -la ~/src | head -3\ncat <<END\nhi $name\nEND\n", "a.tsh", true);
+        assert!(super::known_by_name("x.bensh", ""));
+        assert!(super::known_by_name("run", "#!/usr/bin/env bensh\nls\n"));
+        let h = super::highlight("name = world\nprint hello $name  # hi\nls -la ~/src | head -3\ncat <<END\nhi $name\nEND\n", "a.ben", true);
         assert!(h.matches("<span").count() > 6, "{h}");
         assert_eq!(h.matches('\n').count(), 6, "{h}");
-        let mut hl = super::Highlighter::new("", "a.tsh", false);
+        let mut hl = super::Highlighter::new("", "a.ben", false);
         assert_eq!(hl.html("echo hi 2>&1\nls").matches('\n').count(), 1);
     }
 
     #[test]
     fn chosen_language() {
         let names = super::syntax_names();
-        assert!(names.iter().any(|n| n == "Rust") && names.iter().any(|n| n == "tessh"));
+        assert!(names.iter().any(|n| n == "Rust") && names.iter().any(|n| n == "bensh"));
         assert!(names.windows(2).all(|w| w[0].to_lowercase() <= w[1].to_lowercase()));
         assert_eq!(super::detected_name("fn a() {}", "notes.txt"), "Plain Text");
         // A .txt chosen as Rust: coloured; an unknown name falls back.

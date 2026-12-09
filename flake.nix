@@ -168,7 +168,7 @@
               install -Dm644 data/grove-git.desktop $out/share/applications/grove-git.desktop
               install -Dm644 data/grove-chooser.desktop $out/share/applications/grove-chooser.desktop
               install -Dm644 data/grove.portal $out/share/xdg-desktop-portal/portals/grove.portal
-              install -Dm644 data/mime/grove-tessh.xml $out/share/mime/packages/grove-tessh.xml
+              install -Dm644 data/mime/grove-bensh.xml $out/share/mime/packages/grove-bensh.xml
               mkdir -p $out/share/dbus-1/services
               for f in data/dbus/*.service; do
                 sed "s|@bin@|$out/bin/grove|" "$f" > $out/share/dbus-1/services/$(basename "$f")

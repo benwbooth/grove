@@ -727,7 +727,7 @@ pub fn run_argv(path: &Path) -> Option<Vec<String>> {
         "ps1" => &["pwsh"],
         "r" => &["Rscript"],
         "jl" => &["julia"],
-        "tsh" | "tessh" => &["tessh"],
+        "ben" | "bensh" | "tsh" | "tessh" => &["bensh", "tessh"],
         "awk" => &["awk", "-f"],
         _ => &[],
     };
