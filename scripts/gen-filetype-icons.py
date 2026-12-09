@@ -87,6 +87,14 @@ def g_script(c, d):
     return f'<path d="M-52 -34 L-16 0 L-52 34" {S(16)}/>' + rr(0, 26, 56, 15, 7.5)
 
 
+def g_tile(c, d):
+    # Four rounded tiles (2x2 grid, top-right outlined) for .ben / bensh tiles & scripts.
+    return (rr(-50, -46, 44, 40, 10)
+            + f'<rect x="6" y="-42" width="40" height="32" rx="8" {S(9)}/>'
+            + rr(-50, 6, 44, 40, 10)
+            + rr(6, 6, 44, 40, 10))
+
+
 def g_sliders(c, d):
     out = "".join(f'<path d="M-58 {y} H58" {S(10)}/>' for y in (-34, 0, 34))
     for x, y in ((-22, -34), (28, 0), (-6, 34)):
@@ -567,7 +575,7 @@ TYPES = [
     ("ksh csh tcsh", "script", "steel", None),
     ("ps1 psm1 psd1", "script", "blue", None),
     ("bat cmd", "script", "grey", None),
-    ("ben bensh tsh tessh", "script", "indigo", "BENSH"),
+    ("ben bensh tsh tessh", "tile", "indigo", "BEN"),
     ("awk sed", "script", "olive", None),
     ("tcl exp", "script", "sky", None),
     ("vim vimrc", "code", "emerald", "VIM"),
