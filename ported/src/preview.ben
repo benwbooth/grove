@@ -1,0 +1,610 @@
+## Auto-ported from preview.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## Quick Look: what to show for a file (images, media, PDF, code with
+## syntax highlighting, Markdown, archive listings, folder summaries).
+# use serde_json::{json,Value}
+# use std::io::Read
+# use std::path::Path
+# use std::sync::OnceLock
+# use syntect::highlighting::ThemeSet
+# use syntect::parsing::SyntaxSet
+# rs:preview.rs:11
+def syntaxes -> SyntaxSet
+  # rs:preview.rs:12
+  S = OnceLock_new
+  S.get_or_init fn ()
+    mut b = two_face_syntax_extra_newlines.into_builder
+    for src in [include_str_macro "../data/syntaxes/PowerShell.sublime-syntax"]
+      _m0 = syntect_parsing_SyntaxDefinition_load_from_str src true None
+      match _m0
+        Ok ->
+          mut d = _m0.unwrap
+          b.add d
+        Err ->
+          mut e = _m0.unwrap
+          print "grove: a syntax didn't load: $e"
+    b.build
+
+# rs:preview.rs:29
+def themes -> ThemeSet
+  # rs:preview.rs:30
+  T = OnceLock_new
+  T.get_or_init ThemeSet_load_defaults
+
+# rs:preview.rs:34
+def TEXT_LIMIT -> i64
+  256 * 1024
+# rs:preview.rs:36
+def is_texty mime:String parents:Array[String] -> bool
+  (mime.starts_with "text/" or parents.any (fn (p) = p == "text/plain")) or rs_compat.matches_pat mime
+
+# rs:preview.rs:42
+def read_head p:Path limit:i64 -> Option[Tuple[String, bool]]
+  mut f = (open p).ok?
+  mut buf = array_repeat 0 limit
+  mut n = 0
+  while n < limit
+    mut k = (f.read buf[rs_compat.range_from n]).ok?
+    if k == 0
+      break
+    n += k
+  buf.truncate n
+  mut name = (p.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  mut enc = grove_core_textenc_detect buf name
+  mut utf16 = rs_compat.matches_pat enc
+  if not utf16 and (buf.take 8000).any (fn (b) = b == 0)
+    return None
+  mut truncated = n == limit
+  Some [grove_core_textenc_decode buf enc, truncated]
+
+# rs:preview.rs:65
+def syntax_for ss:SyntaxSet text:String name:String -> SyntaxReference
+  mut ext = ((Path_new name).extension |> map (fn (e) = e.to_string_lossy.to_lower)).unwrap_or_default
+  ((((((ss.find_syntax_by_extension name).or_else (fn () = ss.find_syntax_by_extension name.to_lower)).or_else (fn () = ss.find_syntax_by_extension ext)).or_else (fn () = ss.find_syntax_by_token ext)).or_else (fn () = match_expr ext)).or_else (fn () = text.lines.next.and_then (fn (l) = ss.find_syntax_by_first_line l))).unwrap_or_else (fn () = ss.find_syntax_plain_text)
+
+## Every language the colouring knows, by name, sorted (the viewer's
+## language menu; "tessh" has its own grammar).
+# rs:preview.rs:85
+def syntax_names -> Array[String]
+  mut v: Array[String] = (syntaxes.syntaxes |> filter (fn (s) = not s.hidden)) |> map (fn (s) = s.name)
+  v.push "bensh"
+  v.sort_by_key (fn (n) = n.to_lower)
+  v.dedup
+  v
+
+## The language the colouring would pick for this file by itself.
+# rs:preview.rs:94
+def detected_name text:String name:String -> String
+  if is_bensh name text
+    return "bensh"
+  (syntax_for syntaxes text name).name
+
+## Whether the name (or the first line, like a shebang) picks a language.
+# rs:preview.rs:102
+def known_by_name name:String text:String -> bool
+  is_bensh name text or ((syntax_for syntaxes text name).name != "Plain Text")
+
+## bensh shell language: .bensh, .tsh, .tessh, or a #!…bensh/tessh first line.
+# rs:preview.rs:110
+def is_bensh name:String text:String -> bool
+  mut l = name.to_lower
+  ((l.ends_with ".bensh" or l.ends_with ".tsh") or l.ends_with ".tessh") or text.lines.next.is_some_and (fn (f) = f.starts_with "#!" and (f.split (fn (c) = (c == "/") or c.is_whitespace)).any (fn (w) = (w == "bensh") or (w == "tessh")))
+
+## Theme scopes for each of tree-sitter-tessh's kinds, the first a theme
+## colours used (themes name functions and operators differently).
+# rs:preview.rs:120
+def tessh_scopes kind:String -> Array[String]
+  _m1 = kind
+  match _m1
+    "keyword" -> ["keyword.control", "keyword"]
+    "string" -> ["string.quoted", "string"]
+    "comment" -> ["comment.line", "comment"]
+    "number" -> ["constant.numeric"]
+    "constant" -> ["constant.language", "constant"]
+    "function" -> ["entity.name.function", "variable.function", "support.function", "meta.function-call"]
+    "operator" -> ["keyword.operator", "support.function", "constant.character.escape"]
+    "property" -> ["variable.parameter", "entity.other.attribute-name"]
+    "variable" -> ["variable.other", "variable"]
+    "embedded" -> ["punctuation.section.embedded", "punctuation.definition.template-expression"]
+    "escape" -> ["constant.character.escape"]
+    "attribute" -> ["entity.other.attribute-name", "variable.parameter"]
+    "punctuation" -> ["punctuation"]
+    _ -> []
+
+## A tessh text's lines as coloured pieces (no newlines).
+# rs:preview.rs:141
+def tessh_runs text:String theme:Theme -> Array[Array[Tuple[Color, String]]]
+  mut hl = syntect_highlighting_Highlighter_new theme
+  mut plain = theme.settings.foreground ?? syntect_highlighting_Color_BLACK
+  mut cache: Map[String, Color] = rs_compat.default_val
+  mut colour = fn (k)
+    _opt2 = k
+    if _opt2.is_none
+      return plain
+    mut k = _opt2.unwrap
+    (cache.entry k).or_insert_with (fn () = ((((tessh_scopes k) |> filter_map (fn (sc) = (Scope_new sc).ok)) |> map (fn (sc) = (hl.style_for_stack [sc]).foreground)).rs_compat.str_find (fn (c) = c != plain)) ?? plain)
+  mut kind: Array[Option[String]] = array_repeat None text.length
+  for _for3 in tree_sitter_bensh_highlight_spans text
+    mut s = _for3[0]
+    mut e = _for3[1]
+    mut k = _for3[2]
+    for b in kind[s.rs_compat.min_i64 text.length:e.rs_compat.min_i64 text.length]
+      b = Some k
+  mut out = []
+  mut at = 0
+  for line in text.split "\n"
+    mut r_end = at + line.length
+    mut runs: Array[Tuple[Color, String]] = []
+    mut s = at
+    while s < r_end
+      mut k = kind[s]
+      mut e = s + 1
+      while (e < r_end) and (kind[e] == k)
+        e += 1
+      while not (text.is_char_boundary e)
+        e += 1
+      mut piece = text[s:e].trim_end_matches "\r"
+      if not piece.is_empty
+        runs.push [colour k, piece]
+      s = e
+    out.push runs
+    at = r_end + 1
+  if text.ends_with "\n"
+    out.pop
+  out
+
+## Lines of runs as `<pre>` HTML, a newline after each when `trailing`.
+# rs:preview.rs:195
+def runs_html lines:Array[Array[Tuple[Color, String]]] trailing:bool -> String
+  mut out = "<pre style=\"margin:0\">"
+  for _for4 in lines.enumerate
+    mut i = _for4[0]
+    mut runs = _for4[1]
+    for _for5 in runs
+      mut c = _for5[0]
+      mut piece = _for5[1]
+      mut esc = ((piece.replace ["&", "&amp;"]).replace ["<", "&lt;"]).replace [">", "&gt;"]
+      out += "<span style=\"color:#${c.r}${c.g}${c.b}\">$esc</span>"
+    if trailing or ((i + 1) < lines.length)
+      out.push "\n"
+  out += "</pre>"
+  out
+
+## The first `max_lines` lines as coloured runs (light theme), for text
+## thumbnails: [[["#rrggbb", "text"], ...], ...].
+# rs:preview.rs:212
+def highlight_runs text:String name:String max_lines:i64 -> Array[Array[Array[String]]]
+  if is_bensh name text
+    mut shown = (text.lines.take max_lines) |> map (fn (l) = "$l\n")
+    return (tessh_runs shown themes.themes["InspiredGitHub"]) |> map (fn (runs) = runs |> map (fn (c, t) = ["#${c.r}${c.g}${c.b}", t]))
+  mut ss = syntaxes
+  mut syntax = syntax_for ss text name
+  mut theme = themes.themes["InspiredGitHub"]
+  mut h = syntect_easy_HighlightLines_new syntax theme
+  mut out = []
+  for line in (syntect_util_LinesWithEndings_from text).take max_lines
+    mut regions = (h.highlight_line line ss).unwrap_or_default
+    mut runs = (regions |> map fn (st, piece)
+      mut c = st.foreground
+      ["#${c.r}${c.g}${c.b}", piece.trim_end_matches ["\n", "\r"]]) |> filter (fn (_, t) = not t.is_empty)
+    out.push runs
+  out
+
+## Syntax colouring carried across blocks of one file (Quick Look shows
+## a file as many blocks; the parser state runs on from one to the next).
+## (tessh: each block coloured on its own, by its grammar.)
+# rs:preview.rs:243
+struct Highlighter
+  h: HighlightLines
+  tessh: Option[Theme]
+
+def Highlighter_default -> Highlighter
+  Highlighter
+    tessh: None
+
+# --- impl Highlighter (rs:preview.rs:248) ---
+# rs:preview.rs:250
+def Highlighter_new text:String name:String dark:bool -> Highlighter
+  Highlighter_with_language text name dark None
+
+# rs:preview.rs:256
+def Highlighter_with_language text:String name:String dark:bool lang:Option[String] -> Highlighter
+  mut ss = syntaxes
+  mut theme = themes.themes[rs_compat.if_else dark "base16-ocean.dark" "InspiredGitHub"]
+  mut chosen = (lang |> filter (fn (l) = (l != "bensh") and (l != "tessh"))).and_then (fn (l) = ss.find_syntax_by_name l)
+  mut tessh = match_expr lang
+  mut syntax = chosen.unwrap_or_else (fn () = syntax_for ss text name)
+  Highlighter { h: (syntect_easy_HighlightLines_new syntax theme), tessh: (tessh.then_some theme) }
+
+# rs:preview.rs:270
+def Highlighter_html inout self:Highlighter block:String -> String
+  _if6 = self.tessh
+  if _if6.is_some
+    mut theme = _if6.unwrap
+    return runs_html (tessh_runs block theme) false
+  mut ss = syntaxes
+  mut out = String_with_capacity (block.length * 3)
+  out += "<pre style=\"margin:0\">"
+  mut with_nl = "$block\n"
+  for line in syntect_util_LinesWithEndings_from with_nl
+    mut regions = (self.h.highlight_line line ss).unwrap_or_default
+    for _for7 in regions
+      mut style = _for7[0]
+      mut piece = _for7[1]
+      mut c = style.foreground
+      mut piece = (piece.rs_compat.str_strip_suffix "\n") ?? piece
+      mut esc = ((piece.replace ["&", "&amp;"]).replace ["<", "&lt;"]).replace [">", "&gt;"]
+      out += "<span style=\"color:#${c.r}${c.g}${c.b}\">$esc</span>"
+    if line.ends_with "\n"
+      out.push "\n"
+  if out.ends_with "\n"
+    out.pop
+  out += "</pre>"
+  out
+
+## .md / .markdown / .mdown / .mkd (lower-case name).
+# rs:preview.rs:299
+def is_markdown_name lower:String -> bool
+  [".md", ".markdown", ".mdown", ".mkd", ".mkdn"].any (fn (e) = lower.ends_with e)
+
+# rs:preview.rs:303
+def highlight text:String name:String dark:bool -> String
+  mut ss = syntaxes
+  mut syntax = syntax_for ss text name
+  mut theme = themes.themes[rs_compat.if_else dark "base16-ocean.dark" "InspiredGitHub"]
+  mut shown = (text.lines.take 2000) |> map (fn (l) = "$l\n")
+  if is_bensh name text
+    return runs_html (tessh_runs shown theme) true
+  mut h = syntect_easy_HighlightLines_new syntax theme
+  mut out = "<pre style=\"margin:0\">"
+  for line in syntect_util_LinesWithEndings_from shown
+    mut regions = (h.highlight_line line ss).unwrap_or_default
+    for _for8 in regions
+      mut style = _for8[0]
+      mut piece = _for8[1]
+      mut c = style.foreground
+      mut esc = ((piece.replace ["&", "&amp;"]).replace ["<", "&lt;"]).replace [">", "&gt;"]
+      out += "<span style=\"color:#${c.r}${c.g}${c.b}\">$esc</span>"
+  out += "</pre>"
+  out
+
+# rs:preview.rs:326
+def preview path:String dark:bool -> Value
+  mut p = Path_new path
+  mut meta = match_expr (metadata p)
+  mut name = (p.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  if meta.is_dir
+    mut files = 0
+    mut dirs = 0
+    mut names = []
+    _if9 = read_dir p
+    if _if9.is_some
+      mut rd = _if9.unwrap
+      for e in rd.flatten
+        mut n = e.file_name.to_string_lossy.into_owned
+        if n.starts_with "."
+          continue
+        if e.path.is_dir
+          dirs += 1
+        else
+          files += 1
+        if names.length < 12
+          names.push n
+    names.sort_by (fn (a, b) = grove_core_util_natural_cmp a b)
+    return json_macro names
+  mut m = crate_mime_deep path
+  mut parents = crate_mime_with_parents m.name
+  mut base = json_macro (grove_core_util_human_size meta.length)
+  mut with = fn (v_in)
+    mut v = v_in
+    for _for10 in base.as_object.unwrap
+      mut k = _for10[0]
+      mut x = _for10[1]
+      v[k] = x
+    v
+  mut lower = name.to_lower
+  _if11 = grove_core_gdocs_kind name
+  if _if11.is_some
+    mut k = _if11.unwrap
+    mut l = grove_core_gdocs_link p
+    return with (json_macro (not k.export.is_empty))
+  if crate_table_is_table_name lower
+    return with (json_macro "table")
+  if crate_table_is_sqlite path
+    return with (json_macro true)
+  mut never = rs_compat.atomic_new false
+  if (crate_docconv_kind name).is_some
+    return with (json_macro true)
+  _m12 = previews_kind_of parents name
+  match _m12
+    Kind.Picture ->
+      if crate_bridge_ffi_grove_can_read_image (crate_bridge_ffi_QString_from path)
+        _tup13 = ((imagesize_size path) |> map (fn (s) = [s.width, s.height])) ?? [0, 0]
+        mut w = _tup13[0]
+        mut h = _tup13[1]
+        return with (json_macro h)
+      _if14 = grove_core_vips_viewable_copy p
+      if _if14.is_some
+        mut copy = _if14.unwrap
+        mut c = copy.to_string_lossy.into_owned
+        _tup15 = ((imagesize_size c) |> map (fn (s) = [s.width, s.height])) ?? [0, 0]
+        mut w = _tup15[0]
+        mut h = _tup15[1]
+        return with (json_macro h)
+      return with (json_macro "thumb")
+    Kind.Video ->
+      mut secs = ((crate_media_probe path) |> map (fn (x) = x[2])) ?? 0.0
+      return with (json_macro secs)
+    Kind.Pdf -> return with (pdf_json p never)
+    Kind.Epub ->
+      mut count = rs_compat.if_else (previews_kind_of parents name == Kind.Comic) ((previews_archive_names p never) |> filter (fn (n) = previews_is_picture_name n)).count 0
+      return with (json_macro count)
+    Kind.Font -> return with (json_macro "font")
+    Kind.Office ->
+      if grove_core_worddoc_is_plain_text p
+        return with (json_macro "code")
+    Kind.Office ->
+      if lower.ends_with ".hlp" and not (grove_core_winhelp_is_winhelp p)
+        return with (json_macro "code")
+    Kind.Office ->
+      mut has_text = (previews_office_text p 2000 never).is_some
+      mut help = lower.ends_with ".hlp" or lower.ends_with ".chm"
+      return with (json_macro (not help and previews_has_libreoffice))
+    _ ->
+      0
+  if lower.ends_with ".torrent" or (m.name == "application/x-bittorrent")
+    _if16 = torrent_json p
+    if _if16.is_some
+      mut v = _if16.unwrap
+      mut out = with v
+      out["kindText"] = v["kindText"]
+      return out
+  if crate_archive_is_archive m.name name
+    mut entries = (crate_archive_list path).unwrap_or_default
+    mut total = entries.length
+    mut shown = (entries.take 500) |> map (fn (e) = json_macro e.is_dir)
+    return with (json_macro total)
+  if is_texty m.name parents or (meta.length < TEXT_LIMIT)
+    dark
+    _if17 = read_head p 8192
+    if _if17.is_some
+      _tu18 = _if17.unwrap
+      mut text = _tu18[0]
+      if ((m.name == "text/markdown") or (m.name == "text/x-markdown")) or is_markdown_name lower
+        return with (json_macro "markdown")
+      if ((((m.name == "text/html") or (m.name == "application/xhtml+xml")) or lower.ends_with ".html") or lower.ends_with ".htm") or lower.ends_with ".xhtml"
+        return with (json_macro "html")
+      if is_texty m.name parents or not text.is_empty
+        mut v = with (json_macro "code")
+        if not (known_by_name name text)
+          _if19 = crate_langguess_guess_ext path text
+          if _if19.is_some
+            mut ext = _if19.unwrap
+            mut lang = (syntax_for syntaxes "" "x.$ext").name
+            if lang != "Plain Text"
+              v["kindText"] = json_macro "$lang (recognised from its contents)"
+        return v
+  _if20 = crate_media_probe path
+  if _if20.is_some
+    _tu21 = _if20.unwrap
+    mut w = _tu21[0]
+    mut _h = _tu21[1]
+    mut secs = _tu21[2]
+    if secs > 0.0
+      return with (json_macro secs)
+  mut unknown = rs_compat.matches_pat m.name or m.comment.is_empty
+  if unknown
+    _if22 = (grove_core_magika_identify p) |> filter (fn (g) = not (rs_compat.matches_pat g.label))
+    if _if22.is_some
+      mut g = _if22.unwrap
+      mut kt = "${g.description} (recognised from its contents)"
+      if (g.group == "image") and crate_bridge_ffi_grove_can_read_image (crate_bridge_ffi_QString_from path)
+        mut v = with (json_macro path)
+        v["kindText"] = json_macro kt
+        return v
+      if g.mime == "application/pdf"
+        mut v = with (pdf_json p (rs_compat.atomic_new false))
+        v["kindText"] = json_macro kt
+        return v
+      if g.group == "archive"
+        _if23 = crate_archive_list path
+        if _if23.is_some
+          mut entries = _if23.unwrap
+          mut total = entries.length
+          mut shown = (entries.take 500) |> map (fn (e) = json_macro e.is_dir)
+          mut v = with (json_macro total)
+          v["kindText"] = json_macro kt
+          return v
+      mut v = with (json_macro g.label)
+      v["kindText"] = json_macro kt
+      return v
+  with (json_macro unknown)
+
+## A PDF for Quick Look's page view: page count and sizes (or, without
+## pdftoppm/pdfinfo, QtPdf's own view).
+# rs:preview.rs:527
+enum Ben
+  Int(i64)
+  Bytes(Array[i64])
+  List(Array[Ben])
+  Dict(Array[Tuple[Array[i64], Ben]])
+
+# --- impl Ben (rs:preview.rs:534) ---
+# rs:preview.rs:535
+def Ben_get self:Ben k:String -> Option[Ben]
+  _m24 = self
+  match _m24
+    Ben.Dict(d) -> (d.rs_compat.str_find (fn (key, _) = key == k)) |> map (fn (_, v) = v)
+    _ -> None
+
+# rs:preview.rs:541
+def Ben_text self:Ben -> Option[String]
+  _m25 = self
+  match _m25
+    Ben.Bytes(b) -> Some (String_from_utf8_lossy b).into_owned
+    _ -> None
+
+# rs:preview.rs:547
+def Ben_int self:Ben -> Option[i64]
+  _m26 = self
+  match _m26
+    Ben.Int(i) -> Some i
+    _ -> None
+
+# rs:preview.rs:555
+def ben_parse b:Array[i64] inout i:i64 depth:i64 -> Option[Ben]
+  if depth > 64
+    return None
+  _m27 = b.get i?
+  match _m27
+    "i" ->
+      mut r_end = i + b[rs_compat.range_from i].position (fn (c) = c == "e")?
+      mut n = (from_utf8 b[(i + 1):r_end]).ok?.parse.ok?
+      i = r_end + 1
+      Some (Ben.Int n)
+    "l" ->
+      i += 1
+      mut v = []
+      while b.get i? != "e"
+        v.push (ben_parse b i (depth + 1)?)
+      i += 1
+      Some (Ben.List v)
+    "d" ->
+      i += 1
+      mut v = []
+      while b.get i? != "e"
+        _le28 = ben_parse b i (depth + 1)?
+        match _le28
+          Ben.Bytes(k) -> 0
+          _ ->
+            return None
+        mut k = _le28
+        mut val = ben_parse b i (depth + 1)?
+        v.push [k, val]
+      i += 1
+      Some (Ben.Dict v)
+    _ ->
+      if (_m27 >= "0" and _m27 <= "9")
+        mut colon = i + b[rs_compat.range_from i].position (fn (c) = c == ":")?
+        mut n = (from_utf8 b[i:colon]).ok?.parse.ok?
+        mut start = colon + 1
+        mut r_end = start.checked_add n?
+        mut bytes = (b.get (start..r_end)?).to_vec
+        i = r_end
+        Some (Ben.Bytes bytes)
+    _ -> None
+
+## A torrent's files (as an archive-style listing) and its facts.
+# rs:preview.rs:600
+def torrent_json p:Path -> Option[Value]
+  mut data = (read p).ok?
+  if data.length > (64 << 20)
+    return None
+  mut i = 0
+  mut root = ben_parse data i 0?
+  mut info = root.get "info"?
+  mut name = (((info.get "name.utf-8").or_else (fn () = info.get "name")).and_then Ben_text).unwrap_or_default
+  mut entries = []
+  mut seen_dirs = Set {}
+  mut total: i64 = 0
+  _m29 = info.get "files"
+  match _m29
+    Some ->
+      mut files = _m29.unwrap
+      for f in files
+        mut size = ((f.get "length").and_then Ben_int) ?? 0
+        total += size
+        mut parts = match_expr ((f.get "path.utf-8").or_else (fn () = f.get "path"))
+        mut acc = name
+        for d in parts.take (parts.length.rs_compat.saturating_sub 1)
+          acc = "$acc/$d"
+          if seen_dirs.insert acc
+            entries.push (json_macro true)
+        entries.push (json_macro false)
+    _ ->
+      total = ((info.get "length").and_then Ben_int) ?? 0
+      entries.push (json_macro false)
+  mut n = (entries |> filter (fn (e) = e["dir"] == false)).count
+  if (info.get "files").is_some
+    entries.insert 0 (json_macro true)
+  mut shown = entries.take 2000
+  mut trackers = ((root.get "announce").and_then Ben_text).unwrap_or_default
+  Some (json_macro ,)
+
+# rs:preview.rs:650
+def pdf_json p:Path cancel:AtomicBool -> Value
+  if previews_can_draw_pdf
+    _if30 = previews_pdf_info p 3000 cancel
+    if _if30.is_some
+      mut info = _if30.unwrap
+      mut sizes = info.sizes |> map (fn (w, h) = json_macro [w, h])
+      return json_macro info.title
+  json_macro p
+
+## An office document as a PDF (LibreOffice), for Quick Look.
+# rs:preview.rs:662
+def office_pdf path:String -> Value
+  mut never = rs_compat.atomic_new false
+  _m31 = grove_core_previews_office_pdf (Path_new path) never
+  match _m31
+    Some ->
+      mut pdf = _m31.unwrap
+      pdf_json pdf never
+    None -> json_macro "LibreOffice couldn't convert it"
+
+# --- mod tests (rs:preview.rs:671) ---
+# rs:preview.rs:673
+def finds_many_languages -> i64
+  mut ss = syntaxes
+  mut bad = []
+  for n in ["s.ps1", "RUN.BAT", "Makefile", "CMakeLists.txt", "a.toml", "x.nix", "v.vbs", "a.ts", "a.lua", "a.asm", "a.s", "c.ini", "Dockerfile", "a.qml", "a.kt", "a.swift", "a.zig", "a.dart", "a.ex", "a.hs", "a.vue", "a.svelte", "a.cs", "a.fs", "a.vb", "a.ahk", "a.reg", "a.proto", "a.graphql", "a.glsl", "a.cue", "a.srt", "a.diff", "a.r", "a.jl", "a.nim", "a.tcl", "a.pas", "a.f90", "a.cob", "a.v", "a.vhd", "a.scss", "a.less"]
+    mut got = (syntax_for ss "" n).name
+    if got == "Plain Text"
+      bad.push n
+  assert_eq_macro bad ["a.cue", "a.srt", "a.cob"] "no syntax for {bad:?}"
+
+# rs:preview.rs:685
+def highlighter_blocks -> i64
+  mut h = Highlighter.new "fn a() {}\n" "a.rs" false
+  mut a = h.html "fn a() {\n    1 < 2"
+  assert_macro (a.starts_with "<pre" and a.ends_with "</pre>")
+  assert_macro (a.contains "&lt;")
+  assert_eq_macro (a.matches "\n").count 1
+  assert_macro (is_markdown_name "readme.markdown")
+
+# rs:preview.rs:695
+def bensh_by_name_and_shebang -> i64
+  assert_macro (known_by_name "build.bensh" "")
+  assert_macro (known_by_name "build.tsh" "")
+  assert_macro (known_by_name "x.bensh" "")
+  assert_macro (known_by_name "run" "#!/usr/bin/env bensh\nls\n")
+  mut h = highlight "name = world\nprint hello \$name  # hi\nls -la ~/src | head -3\ncat <<END\nhi \$name\nEND\n" "a.bensh" true
+  assert_macro ((h.matches "<span").count > 6) "{h}"
+  assert_eq_macro (h.matches "\n").count 6 "{h}"
+  mut hl = Highlighter.new "" "a.bensh" false
+  assert_eq_macro ((hl.html "echo hi 2>&1\nls").matches "\n").count 1
+
+# rs:preview.rs:708
+def chosen_language -> i64
+  mut names = syntax_names
+  assert_macro (names.any (fn (n) = n == "Rust") and names.any (fn (n) = n == "bensh"))
+  assert_macro ((names.windows 2).all (fn (w) = w[0].to_lower <= w[1].to_lower))
+  assert_eq_macro (detected_name "fn a() {}" "notes.txt") "Plain Text"
+  mut plain = (Highlighter.with_language "" "notes.txt" false None).html "fn a() {}"
+  mut rust = (Highlighter.with_language "" "notes.txt" false (Some "Rust")).html "fn a() {}"
+  assert_macro ((rust.matches "<span").count > (plain.matches "<span").count) "{rust}"
+  mut odd = (Highlighter.with_language "" "notes.txt" false (Some "No Such")).html "fn a() {}"
+  assert_eq_macro odd plain
+
+# rs:preview.rs:722
+def highlights_rust -> i64
+  mut h = highlight "fn main() { let x = 1; }\n" "a.rs" true
+  assert_macro (h.contains "<span style=\"color:#")
+  assert_macro (h.contains "main")
+

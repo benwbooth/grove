@@ -1,0 +1,116 @@
+## Auto-ported from FoldersPanel.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Grove
+# qml:FoldersPanel.qml:7 (Item)
+ui.Box
+  id = fp
+  # qml:FoldersPanel.qml:9 (Kinetic)
+  ui.Kinetic
+    id = fpKinetic
+    target = lv
+    notch = 60
+  # qml:FoldersPanel.qml:10 (WheelHandler)
+  ui.WheelHandler
+    acceptedDevices = PointerDevice.AllDevices
+    acceptedModifiers = Qt.NoModifier
+    onWheel = (e) => fpKinetic.wheel(e)
+  mut win: Any = None
+  mut currentPath: String = win.activePane ? win.activePane.path : ""
+  # qml:FoldersPanel.qml:13 (FolderModel)
+  ui.FolderModel
+    id = tree
+    Component.onCompleted = { applyDirsOnly(true); applyShowHidden(false); applySort("name", false); loadPath("/") }
+  # qml:FoldersPanel.qml:17 (GlassPanel)
+  ui.GlassPanel
+    anchors.fill = parent
+    tint = Theme.sidebar
+  # qml:FoldersPanel.qml:18 (GLabel)
+  ui.GLabel
+    x = 12
+    y = 10
+    text = "Folders"
+    font.pixelSize = Theme.small
+    font.bold = true
+    color = Theme.fgTertiary
+  # qml:FoldersPanel.qml:19 (ListView)
+  ui.List
+    id = lv
+    anchors.fill = parent
+    anchors.topMargin = 30
+    anchors.bottomMargin = 8
+    clip = true
+    model = tree
+    reuseItems = true
+    interactive = false
+    ScrollBar.vertical:
+      # qml:FoldersPanel.qml:28 (GScrollBar)
+      ui.GScrollBar
+    delegate:
+      # qml:FoldersPanel.qml:30 (Item)
+      ui.Box
+        id = r
+        mut index: i64 = None
+        mut name: String = None
+        mut path: String = None
+        mut expanded: bool = None
+        mut depth: i64 = None
+        mut iconName: String = None
+        width = lv.width
+        height = Theme.sidebarRow - 4
+        # qml:FoldersPanel.qml:40 (Rectangle)
+        ui.Rect
+          anchors.fill = parent
+          anchors.leftMargin = 6
+          anchors.rightMargin = 6
+          radius = 6
+          color = r.path == = fp.currentPath ? Theme.selectedInactive : ma.containsMouse ? Theme.hover : "transparent"
+        # qml:FoldersPanel.qml:45 (GLabel)
+        ui.GLabel
+          x = 10 + r.depth * 14
+          width = 14
+          anchors.verticalCenter = parent.verticalCenter
+          text = "›"
+          rotation = r.expanded ? 90 : 0
+          color = Theme.fgSecondary
+          # qml:FoldersPanel.qml:52 (MouseArea)
+          ui.MouseArea
+            anchors.fill = parent
+            anchors.margins = - 4
+            onClicked = tree.toggleExpanded(r.index)
+        # qml:FoldersPanel.qml:54 (GIcon)
+        ui.GIcon
+          id = ic
+          x = 26 + r.depth * 14
+          anchors.verticalCenter = parent.verticalCenter
+          size = 16
+          name = r.iconName
+        # qml:FoldersPanel.qml:55 (GLabel)
+        ui.GLabel
+          anchors.left = ic.right
+          anchors.leftMargin = 6
+          anchors.right = parent.right
+          anchors.rightMargin = 8
+          anchors.verticalCenter = parent.verticalCenter
+          text = r.name
+          font.pixelSize = Theme.small
+        # qml:FoldersPanel.qml:56 (MouseArea)
+        ui.MouseArea
+          id = ma
+          anchors.fill = parent
+          anchors.leftMargin = 24 + r.depth * 14
+          hoverEnabled = true
+          acceptedButtons = Qt.LeftButton | Qt.MiddleButton
+          onClicked = (m) => m.button == = Qt.MiddleButton ? fp.win.newTab(r.path,[]) : fp.win.go(r.path)
+          onDoubleClicked = tree.toggleExpanded(r.index)
+        # qml:FoldersPanel.qml:65 (FolderDrop)
+        ui.FolderDrop
+          anchors.fill = parent
+          pane = fp.win.activePane
+          path = r.path
+        # qml:FoldersPanel.qml:66 (GTip)
+        ui.GTip
+          visible = ma.containsMouse
+          text = r.path + " — click to open, double-click or the triangle to show its folders"

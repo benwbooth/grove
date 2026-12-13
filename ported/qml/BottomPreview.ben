@@ -1,0 +1,257 @@
+## Auto-ported from BottomPreview.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:BottomPreview.qml:9 (Rectangle)
+ui.Rect
+  id = bp
+  mut pane: Any = None
+  mut item: Any = null
+  mut info: Any = ({ }
+  mut viewer: Any = viewer
+  mut dragH: i64 = 0
+  savedH: i64 = pane and pane.app and pane.app.settings.list_preview_height > 0 ? pane.app.settings.list_preview_height : 260
+  implicitHeight = dragH > 0 ? dragH : savedH
+  color = Theme.content
+  # qml:BottomPreview.qml:22
+  def settle -> Any
+    { if(!pane or !pane.model) return const fm = pane.model const r = fm.currentRow const it = r >= 0 and fm.selectionCount == = 1 ? pane.itemAt(r) : null if(it and item and it.path == = item.path and it.mtime == = item.mtime and it.size == = item.size) return if(!it and !item) return item = it and !it.isDir ? it : null if(!item or item.path.indexOf("/") != = 0) { info = { }; return } const path = item.path, life = bp.life Async.call(pane.grove, k => pane.grove.info(k, path), r2 => { if(life.alive and bp.item and bp.item.path == = path) bp.info = r2 }) }
+  mut life: Any = ({ alive : true }
+  Component.onDestruction = life.alive = false
+  # qml:BottomPreview.qml:36 (Connections)
+  ui.Connections
+    target = bp.pane ? bp.pane.model : null
+    # qml:BottomPreview.qml:38
+    def onCurrentRowChanged -> Any
+      { Qt.callLater(bp.settle) }
+    # qml:BottomPreview.qml:39
+    def onSelectionCountChanged -> Any
+      { Qt.callLater(bp.settle) }
+  Component.onCompleted = Qt.callLater(settle)
+  onPaneChanged = Qt.callLater(settle)
+  # qml:BottomPreview.qml:45 (Rectangle)
+  ui.Rect
+    id = edge
+    width = parent.width
+    height = 6
+    z = 2
+    color = edgeMouse.containsMouse or edgeMouse.pressed ? Theme.hover : Theme.window
+    # qml:BottomPreview.qml:51 (Rectangle)
+    ui.Rect
+      anchors.bottom = parent.bottom
+      width = parent.width
+      height = 1
+      color = Theme.separator
+    # qml:BottomPreview.qml:52 (Rectangle)
+    ui.Rect
+      anchors.centerIn = parent
+      width = 36
+      height = 2
+      radius = 1
+      color = Theme.fgTertiary
+    # qml:BottomPreview.qml:53 (MouseArea)
+    ui.MouseArea
+      id = edgeMouse
+      anchors.fill = parent
+      anchors.topMargin = - 3
+      hoverEnabled = true
+      cursorShape = Qt.SizeVerCursor
+      mut startY: i64 = 0
+      mut startH: i64 = 0
+      onPressed = (m) => { startY = mapToItem(null, 0, m.y).y; startH = bp.implicitHeight }
+      onPositionChanged = (m) => { if(!pressed) return const y = mapToItem(null, 0, m.y).y const maxH = bp.pane ? bp.pane.height - 160 : 800 bp.dragH = Math.max(120, Math.min(maxH, startH -(y - startY))) }
+      onReleased = { if(bp.dragH > 0) { bp.pane.win.setSetting("list_preview_height", Math.round(bp.dragH)); } }
+      onDoubleClicked = { bp.dragH = 0; bp.pane.win.setSetting("list_preview_height", 0) }
+    # qml:BottomPreview.qml:72 (GTip)
+    ui.GTip
+      visible = edgeMouse.containsMouse and !edgeMouse.pressed
+      text = "Drag to resize the preview; double-click for its usual height (F11 hides it)"
+  onSavedHChanged = dragH = 0
+  # qml:BottomPreview.qml:78 (Rectangle)
+  ui.Rect
+    anchors:
+      top = edge.bottom
+      left = parent.left
+      right = parent.right
+      bottom = parent.bottom
+    color = Theme.rowAlt
+  # qml:BottomPreview.qml:80 (Item)
+  ui.Box
+    id = body
+    anchors:
+      top = edge.bottom
+      left = parent.left
+      right = parent.right
+      bottom = parent.bottom
+    factsW: i64 = Math.round(Math.max(190, Math.min(280, width * 0.32)))
+    # qml:BottomPreview.qml:86 (Rectangle)
+    ui.Rect
+      id = card
+      anchors:
+        top = parent.top
+        bottom = parent.bottom
+        left = parent.left
+        right = rule.left
+        margins = 10
+      radius = Math.round(8 * Theme.pt)
+      color = Theme.content
+      border.width = 1
+      border.color = Theme.separator
+      # qml:BottomPreview.qml:93 (Item)
+      ui.Box
+        anchors.fill = parent
+        anchors.margins = 1
+        clip = true
+        # qml:BottomPreview.qml:97 (FileViewer)
+        ui.FileViewer
+          id = viewer
+          anchors.fill = parent
+          slim = true
+          app = bp.pane ? bp.pane.app : null
+          item = bp.item
+          active = bp.visible and !!bp.item
+      # qml:BottomPreview.qml:106 (GLabel)
+      ui.GLabel
+        anchors.centerIn = parent
+        visible = !bp.item
+        text = bp.pane and bp.pane.model and bp.pane.model.selectionCount > 1 ? bp.pane.model.selectionCount + " items selected" : "Select a file to preview it"
+        color = Theme.fgTertiary
+    # qml:BottomPreview.qml:113 (Rectangle)
+    ui.Rect
+      id = rule
+      anchors:
+        right = facts.left
+        top = parent.top
+        bottom = parent.bottom
+        topMargin = 10
+        bottomMargin = 10
+      width = 1
+      color = Theme.separator
+      visible = facts.visible
+    # qml:BottomPreview.qml:115 (GButton)
+    ui.GButton
+      z = 3
+      anchors.right = parent.right
+      anchors.top = parent.top
+      anchors.margins = 8
+      iconName = "view-split-left-right"
+      iconSize = 14
+      tip = "Show the Information panel at the side instead (View > Information Panel Below Files)"
+      onClicked = bp.pane.win.placeInfo(false)
+    # qml:BottomPreview.qml:125 (Item)
+    ui.Box
+      id = facts
+      anchors:
+        top = parent.top
+        bottom = parent.bottom
+        right = parent.right
+      width = visible ? body.factsW : 0
+      visible = !!bp.item
+      clip = true
+      # qml:BottomPreview.qml:131 (Column)
+      ui.Column
+        anchors:
+          top = parent.top
+          left = parent.left
+          right = parent.right
+          margins = 16
+          topMargin = 14
+          rightMargin = 40
+        spacing = 10
+        # qml:BottomPreview.qml:134 (Row)
+        ui.Row
+          width = parent.width
+          spacing = 10
+          # qml:BottomPreview.qml:137 (GIcon)
+          ui.GIcon
+            id = factIcon
+            size = 36
+            name = bp.item ?(bp.item.icon or bp.item.iconName or "") : ""
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:BottomPreview.qml:138 (Column)
+          ui.Column
+            width = parent.width - factIcon.width - 10
+            anchors.verticalCenter = parent.verticalCenter
+            spacing = 2
+            # qml:BottomPreview.qml:142 (GLabel)
+            ui.GLabel
+              width = parent.width
+              text = bp.item ? bp.item.name : ""
+              font.bold = true
+              font.pixelSize = Math.round(Theme.body * 1.08)
+              wrapMode = Text.WrapAnywhere
+              maximumLineCount = 2
+              elide = Text.ElideRight
+            # qml:BottomPreview.qml:143 (GLabel)
+            ui.GLabel
+              width = parent.width
+              text = (bp.info.kind or(bp.item ? bp.item.kind : "")) +(bp.info.sizeText ? " · " + bp.info.sizeText : "")
+              color = Theme.fgSecondary
+              font.pixelSize = Theme.small
+              elide = Text.ElideRight
+        # qml:BottomPreview.qml:146 (Rectangle)
+        ui.Rect
+          width = parent.width
+          height = 1
+          color = Theme.separator
+          visible = bp.info.path != = undefined
+        # qml:BottomPreview.qml:147 (Grid)
+        ui.Grid
+          id = grid
+          width = parent.width
+          columns = 2
+          columnSpacing = 10
+          rowSpacing = 5
+          visible = bp.info.path != = undefined
+          keyW: i64 = Math.round(parent.width * 0.36)
+          # qml:BottomPreview.qml:155 (GLabel)
+          ui.GLabel
+            width = grid.keyW
+            horizontalAlignment = Text.AlignRight
+            text = "Modified"
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+          # qml:BottomPreview.qml:156 (GLabel)
+          ui.GLabel
+            width = grid.width - grid.keyW - 10
+            elide = Text.ElideRight
+            text = bp.info.mtime ? new Date(bp.info.mtime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "--"
+            font.pixelSize = Theme.small
+          # qml:BottomPreview.qml:157 (GLabel)
+          ui.GLabel
+            width = grid.keyW
+            horizontalAlignment = Text.AlignRight
+            text = "Created"
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+          # qml:BottomPreview.qml:158 (GLabel)
+          ui.GLabel
+            width = grid.width - grid.keyW - 10
+            elide = Text.ElideRight
+            text = bp.info.btime ? new Date(bp.info.btime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "--"
+            font.pixelSize = Theme.small
+          # qml:BottomPreview.qml:159 (GLabel)
+          ui.GLabel
+            width = grid.keyW
+            horizontalAlignment = Text.AlignRight
+            text = "Opens with"
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+            visible = !!bp.info.defaultApp
+          # qml:BottomPreview.qml:160 (GLabel)
+          ui.GLabel
+            width = grid.width - grid.keyW - 10
+            elide = Text.ElideRight
+            text = bp.info.defaultApp ? bp.info.defaultApp.name : ""
+            font.pixelSize = Theme.small
+            visible = !!bp.info.defaultApp
+        # qml:BottomPreview.qml:162 (OpenButtons)
+        ui.OpenButtons
+          pane = bp.pane
+          item = bp.item
+        # qml:BottomPreview.qml:163 (PushButton)
+        ui.PushButton
+          text = "More Info…"
+          tip = "Open the Get Info window (Alt+Return)"
+          onClicked = bp.pane.win.showInfo([bp.item.path])

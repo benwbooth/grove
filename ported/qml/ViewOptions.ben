@@ -1,0 +1,353 @@
+## Auto-ported from ViewOptions.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:ViewOptions.qml:8 (Popup)
+ui.Dialog
+  id = vo
+  mut win: Any = None
+  pane: Any = win ? win.activePane : null
+  icons: bool = pane and pane.viewMode == = "icons"
+  modal = false
+  focus = true
+  closePolicy = Popup.CloseOnEscape
+  width = Math.round(300 * Theme.pt)
+  padding = 16
+  topPadding = 14.001
+  leftPadding = 16.001
+  background:
+    # qml:ViewOptions.qml:20 (GlassPanel)
+    ui.GlassPanel
+      tint = Theme.glassMenu
+      radius = Theme.glassRadius
+  swatches: Any = ["#ffffff", "#f2f2f7", "#e5e5ea", "#1c1c1e", "#2c2c2e", "#dbeafe", "#d1fae5", "#fef3c7", "#fee2e2", "#ede9fe", "#fce7f3", "#e0f2fe"] component
+  Caption:
+    # qml:ViewOptions.qml:24 (GLabel)
+    ui.GLabel
+      font.pixelSize = Theme.small
+      color = Theme.fgSecondary
+  OptSlider:
+    # qml:ViewOptions.qml:25 (Slider)
+    ui.Slider
+      id = sl
+      mut tip: String = ""
+      width = parent.width
+      height = 20
+      snapMode = Slider.SnapAlways
+      hoverEnabled = true
+      background:
+        # qml:ViewOptions.qml:32 (Rectangle)
+        ui.Rect
+          x = sl.leftPadding
+          y = sl.topPadding + sl.availableHeight / 2 - 2
+          width = sl.availableWidth
+          height = 4
+          radius = 2
+          color = Theme.separator
+          # qml:ViewOptions.qml:36 (Rectangle)
+          ui.Rect
+            width = sl.visualPosition * parent.width
+            height = parent.height
+            radius = 2
+            color = Theme.accent
+      handle:
+        # qml:ViewOptions.qml:38 (Rectangle)
+        ui.Rect
+          x = sl.leftPadding + sl.visualPosition *(sl.availableWidth - width)
+          y = sl.topPadding + sl.availableHeight / 2 - height / 2
+          width = 16
+          height = 16
+          radius = 8
+          color = "white"
+          border.color = Qt.rgba(0, 0, 0, 0.25)
+      # qml:ViewOptions.qml:45 (GTip)
+      ui.GTip
+        visible = sl.hovered and sl.tip != = ""
+        text = sl.tip
+  Line:
+    # qml:ViewOptions.qml:47 (Rectangle)
+    ui.Rect
+      width = parent.width
+      height = 1
+      color = Theme.separator
+  contentItem:
+    # qml:ViewOptions.qml:49 (Column)
+    ui.Column
+      spacing = 8
+      # qml:ViewOptions.qml:51 (Item)
+      ui.Box
+        width = parent.width
+        height = titleL.height
+        # qml:ViewOptions.qml:54 (GLabel)
+        ui.GLabel
+          id = titleL
+          width = parent.width - 30
+          text = vo.pane ? vo.pane.title : ""
+          font.bold = true
+          elide = Text.ElideMiddle
+        # qml:ViewOptions.qml:61 (GButton)
+        ui.GButton
+          anchors.right = parent.right
+          anchors.verticalCenter = parent.verticalCenter
+          width = 22
+          height = 22
+          iconName = "window-close"
+          iconSize = 10
+          tip = "Close View Options (Esc or Ctrl+J)"
+          onClicked = vo.close()
+      # qml:ViewOptions.qml:70 (Caption)
+      ui.Caption
+        text = vo.icons ? "Icon view options for this folder" : "These options are for icon view (Ctrl+1)"
+        width = parent.width
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+      # qml:ViewOptions.qml:71 (GCheck)
+      ui.GCheck
+        text = "Always open in " +(vo.pane ?({ icons : "icon", list : "list", columns : "column", gallery : "gallery" }
+        this = "this") + " view" checked : vo.pane and vo.pane.alwaysOpenIn tip : "This folder always opens in this view. Otherwise folders keep the view you're browsing in, as in Finder." onToggled : vo.pane.setViewOption("alwaysOpenIn", checked)
+      # qml:ViewOptions.qml:77 (Line)
+      ui.Line
+      # qml:ViewOptions.qml:80 (Row)
+      ui.Row
+        width = parent.width
+        spacing = 8
+        # qml:ViewOptions.qml:83 (Caption)
+        ui.Caption
+          text = "Group by:"
+          width = 72
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:ViewOptions.qml:84 (GCombo)
+        ui.GCombo
+          id = groupBox
+          width = parent.width - 80
+          values: Any = ["", "kind", "date", "size", "name", "tags"]
+          model = ["None", "Kind", "Date Modified", "Size", "Name", "Tags"]
+          currentIndex = vo.pane ? Math.max(0, values.indexOf(vo.pane.groupBy)) : 0
+          onActivated = (i) => vo.pane.setGroupBy(values[i])
+          tip = "Show items in groups with headings (turns stacks off)"
+      # qml:ViewOptions.qml:94 (Row)
+      ui.Row
+        width = parent.width
+        spacing = 8
+        # qml:ViewOptions.qml:97 (Caption)
+        ui.Caption
+          text = "Sort by:"
+          width = 72
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:ViewOptions.qml:98 (GCombo)
+        ui.GCombo
+          width = parent.width - 80
+          values: Any = ["name", "kind", "modified", "created", "added", "accessed", "size"]
+          model = ["Name", "Kind", "Date Modified", "Date Created", "Date Added", "Last Opened", "Size"]
+          currentIndex = vo.pane ? Math.max(0, values.indexOf(vo.pane.model.sortKey)) : 0
+          onActivated = (i) => { vo.pane.model.applySort(values[i], vo.pane.model.descending); vo.pane.rememberView() }
+          tip = "The order of items (within each group)"
+      # qml:ViewOptions.qml:107 (Row)
+      ui.Row
+        width = parent.width
+        spacing = 8
+        # qml:ViewOptions.qml:110 (Caption)
+        ui.Caption
+          text = "Stacks:"
+          width = 72
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:ViewOptions.qml:111 (GCombo)
+        ui.GCombo
+          width = parent.width - 80
+          values: Any = ["", "kind", "date"]
+          model = ["Off", "By Kind", "By Date Modified"]
+          currentIndex = vo.pane ? Math.max(0, values.indexOf(vo.pane.stacks)) : 0
+          onActivated = (i) => vo.pane.setStacks(values[i])
+          tip = "Pile loose files of one kind (or date) into stacks you can open in place (View › Use Stacks)"
+      # qml:ViewOptions.qml:120 (Line)
+      ui.Line
+      # qml:ViewOptions.qml:123 (Item)
+      ui.Box
+        width = parent.width
+        height = 16
+        # qml:ViewOptions.qml:125 (Caption)
+        ui.Caption
+          text = "Icon size:"
+        # qml:ViewOptions.qml:126 (Caption)
+        ui.Caption
+          anchors.right = parent.right
+          text = vo.pane ? vo.pane.iconSize + " × " + vo.pane.iconSize : ""
+      # qml:ViewOptions.qml:128 (OptSlider)
+      ui.OptSlider
+        sizes: Any = [16, 24, 32, 48, 64, 96, 128, 192, 256]
+        from = 0
+        to = 8
+        stepSize = 1
+        value = vo.pane ? Math.max(0, sizes.indexOf(vo.pane.iconSize)) : 4
+        onMoved = { vo.pane.iconSize = sizes[value]; vo.pane.rememberView() }
+        tip = "How big icons and previews are (Ctrl+= / Ctrl+-)"
+      # qml:ViewOptions.qml:135 (Caption)
+      ui.Caption
+        text = "Grid spacing:"
+      # qml:ViewOptions.qml:136 (OptSlider)
+      ui.OptSlider
+        from = 1
+        to = 10
+        stepSize = 1
+        value = vo.pane ?(vo.pane.gridSpacing or 4) : 4
+        onMoved = vo.pane.setViewOption("gridSpacing", value)
+        tip = "Room between icons in the grid"
+      # qml:ViewOptions.qml:142 (Row)
+      ui.Row
+        width = parent.width
+        spacing = 8
+        # qml:ViewOptions.qml:145 (Caption)
+        ui.Caption
+          text = "Text size:"
+          width = 72
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:ViewOptions.qml:146 (GCombo)
+        ui.GCombo
+          width = 90
+          values: Any = [10, 11, 12, 13, 14, 15, 16]
+          model = values.map(v => v + " pt")
+          currentIndex = vo.pane ? Math.max(0, values.indexOf(vo.pane.textSize or 13)) : 3
+          onActivated = (i) => vo.pane.setViewOption("textSize", values[i] == = 13 ? 0 : values[i])
+          tip = "Size of the names under (or next to) icons"
+      # qml:ViewOptions.qml:155 (Row)
+      ui.Row
+        spacing = 8
+        # qml:ViewOptions.qml:157 (Caption)
+        ui.Caption
+          text = "Label position:"
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:ViewOptions.qml:158 (GButton)
+        ui.GButton
+          text = "Bottom"
+          flat = false
+          capsule = true
+          checked = vo.pane and vo.pane.labelPos != = "right"
+          tip = "Names under the icons"
+          onClicked = vo.pane.setViewOption("labelPos", "bottom")
+        # qml:ViewOptions.qml:164 (GButton)
+        ui.GButton
+          text = "Right"
+          flat = false
+          capsule = true
+          checked = vo.pane and vo.pane.labelPos == = "right"
+          tip = "Names to the right of the icons"
+          onClicked = vo.pane.setViewOption("labelPos", "right")
+      # qml:ViewOptions.qml:171 (GCheck)
+      ui.GCheck
+        text = "Preview pane under the files"
+        visible = vo.pane and(vo.pane.viewMode == = "list" or vo.pane.viewMode == = "icons")
+        checked = vo.pane and vo.pane.app and vo.pane.app.settings.list_preview != = false
+        tip = "List and icon views: the selected file's preview and details under the list (drag its top edge to resize)"
+        onToggled = vo.pane.win.setSetting("list_preview", checked)
+      # qml:ViewOptions.qml:178 (GCheck)
+      ui.GCheck
+        text = "Show item info"
+        checked = vo.pane and vo.pane.itemInfo
+        tip = "A second line under names: picture size, or file size"
+        onToggled = vo.pane.setViewOption("itemInfo", checked)
+      # qml:ViewOptions.qml:184 (GCheck)
+      ui.GCheck
+        text = "Show icon preview"
+        checked = vo.pane and vo.pane.previewsOn
+        tip = "Pictures, videos and PDFs in this folder show their contents (Dolphin's per-folder previews; the default is in Settings)"
+        onToggled = vo.pane.setViewOption("previews", checked)
+      # qml:ViewOptions.qml:190 (Line)
+      ui.Line
+      # qml:ViewOptions.qml:193 (Caption)
+      ui.Caption
+        text = "Background:"
+      # qml:ViewOptions.qml:194 (Row)
+      ui.Row
+        spacing = 6
+        # qml:ViewOptions.qml:196 (GButton)
+        ui.GButton
+          text = "Default"
+          flat = false
+          capsule = true
+          checked = vo.pane and vo.pane.background == = ""
+          tip = "The window's own background"
+          onClicked = vo.pane.setViewOption("background", "")
+        # qml:ViewOptions.qml:202 (GButton)
+        ui.GButton
+          text = "Colour"
+          flat = false
+          capsule = true
+          checked = vo.pane and vo.pane.background.indexOf("color:") == = 0
+          tip = "A plain colour behind the icons (pick one below)"
+          onClicked = vo.pane.setViewOption("background", "color:" +(Theme.dark ? "#2c2c2e" : "#f2f2f7"))
+        # qml:ViewOptions.qml:208 (GButton)
+        ui.GButton
+          text = "Picture"
+          flat = false
+          capsule = true
+          checked = vo.pane and vo.pane.background.indexOf("picture:") == = 0
+          tip = "A picture behind the icons: drop one on the well below, or choose it"
+          onClicked = vo.choosePicture()
+      # qml:ViewOptions.qml:215 (Flow)
+      ui.Flow
+        visible = vo.pane and vo.pane.background.indexOf("color:") == = 0
+        width = parent.width
+        spacing = 6
+        # qml:ViewOptions.qml:219 (Repeater)
+        ui.List
+          model = vo.swatches
+          # qml:ViewOptions.qml:221 (Rectangle)
+          ui.Rect
+            mut modelData: String = None
+            width = 20
+            height = 20
+            radius = 10
+            color = modelData
+            border.width = vo.pane and vo.pane.background == = "color:" + modelData ? 2 : 1
+            border.color = vo.pane and vo.pane.background == = "color:" + modelData ? Theme.accent : Theme.glassEdge
+            # qml:ViewOptions.qml:227 (MouseArea)
+            ui.MouseArea
+              id = swm
+              anchors.fill = parent
+              hoverEnabled = true
+              onClicked = vo.pane.setViewOption("background", "color:" + parent.modelData)
+            # qml:ViewOptions.qml:228 (GTip)
+            ui.GTip
+              visible = swm.containsMouse
+              text = "Use " + parent.modelData + " behind the icons"
+      # qml:ViewOptions.qml:232 (Rectangle)
+      ui.Rect
+        visible = vo.pane and vo.pane.background.indexOf("picture:") == = 0
+        width = parent.width
+        height = 70
+        radius = 8
+        color = Theme.field
+        border.width = well.containsDrag ? 2 : 1
+        border.color = well.containsDrag ? Theme.accent : Theme.separator
+        # qml:ViewOptions.qml:240 (Image)
+        ui.Image
+          anchors.fill = parent
+          anchors.margins = 4
+          fillMode = Image.PreserveAspectCrop
+          asynchronous = true
+          sourceSize.width = 300
+          source = vo.pane and vo.pane.background.indexOf("picture:") == = 0 ? "file://" + encodeURI(vo.pane.background.substring(8)) : ""
+        # qml:ViewOptions.qml:248 (GLabel)
+        ui.GLabel
+          anchors.centerIn = parent
+          visible = vo.pane and vo.pane.background == = "picture:"
+          text = "Drop a picture here"
+          color = Theme.fgSecondary
+        # qml:ViewOptions.qml:254 (DropArea)
+        ui.DropArea
+          id = well
+          anchors.fill = parent
+          keys = ["text/uri-list"]
+          onDropped = (d) => { const u = d.urls.length ? d.urls[0].toString() : "" if(u.indexOf("file://") == = 0) vo.pane.setViewOption("background", "picture:" + decodeURIComponent(u.substring(7))) }
+      # qml:ViewOptions.qml:264 (Line)
+      ui.Line
+      # qml:ViewOptions.qml:265 (PushButton)
+      ui.PushButton
+        anchors.horizontalCenter = parent.horizontalCenter
+        text = "Use as Defaults"
+        tip = "Use these options for every folder that hasn't got its own"
+        onClicked = vo.pane.useAsDefaults()
+  # qml:ViewOptions.qml:273
+  def choosePicture -> Any
+    { const p = vo.pane p.setViewOption("background", p.background.indexOf("picture:") == = 0 ? p.background : "picture:") if(vo.win.app.screenshot != = "") return vo.win.chooseFiles("Choose a Background Picture", { filters :[{ name : "Pictures", patterns :[{ mime : true, pattern : "image/*" }] }], currentFolder : vo.win.app.grove.home() + "/Pictures" }, paths => { if(paths.length) p.setViewOption("background", "picture:" + paths[0]) }) }

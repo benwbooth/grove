@@ -1,0 +1,170 @@
+## Auto-ported from hexdoc.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## HexDoc: any file as a hex dump, the whole of it. The view is a list of
+## rows of 1 KB (64 lines of 16 bytes); a row asks for its bytes when it
+## comes on screen and they're read and formatted on a worker thread, so
+## a file of any size scrolls without being loaded (or the UI thread ever
+## touching the disk).
+# use cxx_qt::{CxxQtType,Threading}
+# use cxx_qt_lib::QString
+# use std::io::{Read,Seek,SeekFrom}
+# use std::pin::Pin
+# use std::sync::mpsc
+# @attr [cxx_qt ::bridge ]
+# --- mod qobject (rs:hexdoc.rs:14) ---
+# macro include!(...)
+# type QString = String
+# @attr [qobject ]
+# type HexDoc = HexDocRust
+# --- impl HexDoc (rs:hexdoc.rs:30) ---
+## A row's text is ready (HTML: offsets, hex, characters).
+# @attr [qsignal ]
+# rs:hexdoc.rs:36
+def row_ready self:Any row:i64 html:String -> i64
+  0
+
+## Show this file (its size decides the rows).
+# @attr [qinvokable ]
+# rs:hexdoc.rs:43
+def open self:Any path:String -> i64
+  0
+
+## Read and format row `row` (answers with rowReady).
+# @attr [qinvokable ]
+# rs:hexdoc.rs:46
+def request self:Any row:i64 -> i64
+  0
+
+# rs:hexdoc.rs:50
+def ROW_BYTES -> i64
+  1024
+# rs:hexdoc.rs:51
+def LINE -> i64
+  16
+# rs:hexdoc.rs:54
+struct HexDocRust
+  path: String
+  size: f64
+  rows: i64
+  dark: bool
+  gen: i64
+  tx: Option[Sender[Array[i64]]]
+
+def HexDocRust_default -> HexDocRust
+  HexDocRust
+    path: ""
+    size: 0.0
+    rows: 0
+    dark: false
+    gen: 0
+    tx: None
+
+# --- impl HexDoc (rs:hexdoc.rs:63) ---
+# rs:hexdoc.rs:64
+def HexDoc_open inout self:HexDoc path:String -> i64
+  mut p = path
+  mut size = ((metadata p) |> map (fn (m) = m.length)) ?? 0
+  self.as_mut.rust_mut.gen += 1
+  _tup0 = mpsc_channel
+  mut tx = _tup0[0]
+  mut rx = _tup0[1]
+  self.as_mut.rust_mut.tx = Some tx
+  mut qt = self.qt_thread
+  mut dark = self.rust.dark
+  ((rs_compat.default_new.name "grove-hex").spawn fn ()
+    _opt1 = open p
+    if _opt1.is_none
+      return 0
+    mut f = _opt1.unwrap
+    while true
+      _wl2 = rx.recv
+      if _wl2.is_none
+        break
+      _wt3 = _wl2.unwrap
+      mut gen = _wt3[0]
+      mut row = _wt3[1]
+      mut buf = array_repeat 0 ROW_BYTES
+      mut off = row * ROW_BYTES
+      mut n = ((f.seek (SeekFrom.Start off)).and_then (fn (_) = read_full f buf)) ?? 0
+      buf.truncate n
+      mut html = format_row off buf dark
+      qt.queue fn (h_in)
+        mut h = h_in
+        if h.rust.gen == gen
+          h.as_mut.row_ready row (QString_from html)).ok
+  self.as_mut.set_path path
+  self.as_mut.set_size (size as f64)
+  self.as_mut.set_rows ((size.div_ceil ROW_BYTES).rs_compat.min_i64 2147483647)
+
+# rs:hexdoc.rs:97
+def HexDoc_request self:HexDoc row:i64 -> i64
+  _if4 = self.rust.tx
+  if _if4.is_some
+    mut tx = _if4.unwrap
+    tx.send [self.rust.gen, row]
+
+# rs:hexdoc.rs:104
+def read_full inout f:File inout buf:Array[i64] -> Result[i64]
+  mut n = 0
+  while n < buf.length
+    mut k = f.read buf[rs_compat.range_from n]?
+    if k == 0
+      break
+    n += k
+  Ok n
+
+## "00000400  7f 45 4c 46 02 01 01 00  00 00 …  |.ELF....|" lines as HTML.
+# rs:hexdoc.rs:117
+def format_row offset:i64 bytes:Array[i64] dark:bool -> String
+  _tup5 = rs_compat.if_else dark ["#7f8794", "#e6e6e6", "#5a606b", "#8fc1ff"] ["#8a8f98", "#1d1d1f", "#b0b4ba", "#2a62c9"]
+  mut off_c = _tup5[0]
+  mut hex_c = _tup5[1]
+  mut zero_c = _tup5[2]
+  mut txt_c = _tup5[3]
+  mut out = String_with_capacity ((bytes.length * 12) + 256)
+  out += "<pre style=\"margin:0\">"
+  for _for6 in (bytes.chunks LINE).enumerate
+    mut i = _for6[0]
+    mut chunk = _for6[1]
+    if i > 0
+      out.push "\n"
+    out += "<span style=\"color:$off_c\">${offset + (i * LINE)}</span>  "
+    for j in 0..LINE
+      if j == 8
+        out.push " "
+      _m7 = chunk.get j
+      match _m7
+        Some ->
+          mut b = _m7.unwrap
+          mut c = rs_compat.if_else (b == 0) zero_c hex_c
+          out += "<span style=\"color:$c\">$b</span> "
+        None -> out += "   "
+    out += " <span style=\"color:$off_c\">|</span><span style=\"color:$txt_c\">"
+    for b in chunk
+      _m8 = b
+      match _m8
+        "<" -> out += "&lt;"
+        ">" -> out += "&gt;"
+        "&" -> out += "&amp;"
+        _ ->
+          if (_m8 >= 0x20 and _m8 <= 0x7e)
+            out.push b
+        _ -> out.push "·"
+    out += "</span><span style=\"color:$off_c\">|</span>"
+  out += "</pre>"
+  out
+
+# --- mod tests (rs:hexdoc.rs:155) ---
+# rs:hexdoc.rs:157
+def row_format -> i64
+  mut h = format_row 0x400 "\x7fELF<x>\0" true
+  assert_macro (h.contains "00000400")
+  assert_macro (h.contains "7f</span>")
+  assert_macro (h.contains "&lt;x&gt;")
+  assert_macro (h.contains "·ELF" or h.contains "·")
+

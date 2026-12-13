@@ -1,0 +1,307 @@
+## Auto-ported from util.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## Small shared pieces: XDG directories, file URIs, natural sort order,
+## local time stamps, and plain-language error messages.
+# use std::cmp::Ordering
+# use std::path::{Path,PathBuf}
+# rs:util.rs:7
+def home -> Path
+  ((var_os "HOME") |> map Path).unwrap_or_else (fn () = Path "/")
+
+# rs:util.rs:11
+def xdg var:String fallback:String -> Path
+  _m0 = var_os var
+  match _m0
+    Some ->
+      mut v = _m0.unwrap
+      if (Path_new v).is_absolute
+        Path v
+    _ -> home.join fallback
+
+# rs:util.rs:18
+def data_home -> Path
+  xdg "XDG_DATA_HOME" ".local/share"
+
+# rs:util.rs:21
+def config_home -> Path
+  xdg "XDG_CONFIG_HOME" ".config"
+
+# rs:util.rs:24
+def cache_home -> Path
+  xdg "XDG_CACHE_HOME" ".cache"
+
+# rs:util.rs:27
+def state_home -> Path
+  xdg "XDG_STATE_HOME" ".local/state"
+
+## $XDG_DATA_DIRS (system data directories), most important first.
+# rs:util.rs:32
+def data_dirs -> Array[Path]
+  mut v = (var "XDG_DATA_DIRS").unwrap_or_default
+  mut out: Array[Path] = ((v.split ":") |> filter (fn (s) = not s.is_empty)) |> map Path
+  if out.is_empty
+    out = ["/usr/local/share", "/usr/share"]
+  out
+
+## $XDG_CONFIG_DIRS, most important first.
+# rs:util.rs:42
+def config_dirs -> Array[Path]
+  mut v = (var "XDG_CONFIG_DIRS").unwrap_or_default
+  mut out: Array[Path] = ((v.split ":") |> filter (fn (s) = not s.is_empty)) |> map Path
+  if out.is_empty
+    out = ["/etc/xdg"]
+  out
+
+## grove's own config directory (~/.config/grove), created on demand.
+# rs:util.rs:52
+def grove_config -> Path
+  mut d = config_home.join "grove"
+  create_dir_all d
+  d
+
+# rs:util.rs:58
+def grove_state -> Path
+  mut d = state_home.join "grove"
+  create_dir_all d
+  d
+
+## Characters GLib's g_filename_to_uri leaves alone in a path (so the MD5
+## of a URI matches what GNOME apps and thumbnailers compute).
+# rs:util.rs:66
+def PATH_SET -> AsciiSet
+  ((((((((((((((((percent_encoding.NON_ALPHANUMERIC.remove "!").remove "\$").remove "&").remove "'").remove "(").remove ")").remove "*").remove "+").remove ",").remove "-").remove ".").remove "/").remove ":").remove "=").remove "@").remove "_").remove "~"
+## file:// URI for an absolute path, escaped like GLib does.
+# rs:util.rs:86
+def file_uri path:Path -> String
+  "file://${percent_encoding_percent_encode path.as_os_str PATH_SET}"
+
+## Percent-encode a path for a .trashinfo Path= line (same escaping).
+# rs:util.rs:92
+def escape_path path:Path -> String
+  percent_encoding_percent_encode path.as_os_str PATH_SET
+
+# rs:util.rs:97
+def unescape_path s:String -> Path
+  mut bytes = percent_encoding_percent_decode_str s
+  Path (from_vec bytes)
+
+## A path from a file:// URI (or a plain path). None for other schemes.
+# rs:util.rs:104
+def path_from_uri uri:String -> Option[Path]
+  _if1 = uri.rs_compat.str_strip_prefix "file://"
+  if _if1.is_some
+    mut rest = _if1.unwrap
+    mut rest = rs_compat.if_else (rest.starts_with "/") rest (rs_compat.if_else ((rest[0:(rest.rs_compat.str_find "/"?)]) != "localhost") 0 0 & rest[rs_compat.range_from (rest.rs_compat.str_find "/"?)])
+    mut rest = (rest.split ["?", "#"]).next ?? rest
+    Some (unescape_path rest)
+  elif uri.starts_with "/"
+    Some (Path uri)
+  else
+    None
+
+## Finder/Dolphin-style ordering: case-insensitive, runs of digits compared
+## by value ("file2" before "file10").
+# rs:util.rs:128
+def natural_cmp a:String b:String -> Ordering
+  mut ai = a.rs_compat.str_chars.peekable
+  mut bi = b.rs_compat.str_chars.peekable
+  while true
+    _m2 = [ai.peek, bi.peek]
+    match _m2
+      _ ->
+        if (_m2[0].is_none) and (_m2[1].is_none)
+          return a.cmp b
+      _ ->
+        if (_m2[0].is_none) and (_m2[1].is_some)
+          return 0
+      _ ->
+        if (_m2[0].is_some) and (_m2[1].is_none)
+          return 0
+      _ ->
+        mut x = _m2[0].unwrap
+        mut y = _m2[1].unwrap
+        if ((_m2[0].is_some) and (_m2[1].is_some)) and (x.is_ascii_digit and y.is_ascii_digit)
+          mut na = ""
+          while true
+            _wl3 = ai.peek |> filter (fn (c) = c.is_ascii_digit)
+            if _wl3.is_none
+              break
+            mut c = _wl3.unwrap
+            na.push c
+            ai.next
+          mut nb = ""
+          while true
+            _wl4 = bi.peek |> filter (fn (c) = c.is_ascii_digit)
+            if _wl4.is_none
+              break
+            mut c = _wl4.unwrap
+            nb.push c
+            bi.next
+          mut ta = na.trim_start_matches "0"
+          mut tb = nb.trim_start_matches "0"
+          mut o = (ta.length.cmp tb.length).then_with (fn () = ta.cmp tb)
+          if o != 0
+            return o
+      _ ->
+        mut x = _m2[0].unwrap
+        mut y = _m2[1].unwrap
+        if (_m2[0].is_some) and (_m2[1].is_some)
+          mut o = rs_compat.if_else (x.is_ascii and y.is_ascii) (x.to_lower.cmp y.to_lower) (x.to_lower.cmp y.to_lower)
+          if o != 0
+            return o
+          ai.next
+          bi.next
+
+## "YYYY-MM-DDThh:mm:ss" in local time (the trash spec's DeletionDate).
+# rs:util.rs:171
+def local_timestamp secs:i64 -> String
+  "${tm.tm_year + 1900}-${tm.tm_mon + 1}-${tm.tm_mday}T${tm.tm_hour}:${tm.tm_min}:${tm.tm_sec}"
+
+## Parse "YYYY-MM-DDThh:mm:ss" (local time) back to seconds.
+# rs:util.rs:189
+def parse_local_timestamp s:String -> Option[i64]
+  mut s = s.trim
+  _tup5 = s.split_once "T"?
+  mut d = _tup5[0]
+  mut t = _tup5[1]
+  mut dp = ((d.split "-") |> map (fn (x) = x.parse.ok))?
+  mut tp = ((t.split ":") |> map (fn (x) = ((x.split ".").next ?? "0").parse.ok))?
+  if (dp.length != 3) or (tp.length < 2)
+    return None
+  Some (libc.mktime (rs_compat.zeroed))
+
+# rs:util.rs:210
+def now_secs -> i64
+  ((now.duration_since UNIX_EPOCH) |> map (fn (d) = d.as_secs)) ?? 0
+
+## EACCES/EPERM: refused for lack of rights (administrator rights may
+## get past it).
+# rs:util.rs:216
+def is_denied e:Error -> bool
+  (e.kind == PermissionDenied) or rs_compat.matches_pat e.raw_os_error
+
+# rs:util.rs:220
+def may_write_dir dir:Path -> bool
+  _opt6 = rs_compat.default_new dir.as_os_str
+  if _opt6.is_none
+    return false
+  mut c = _opt6.unwrap
+  libc.access c.as_ptr (libc.W_OK | libc.X_OK) == 0
+
+## Making something in `dir` is refused to this user (its folder isn't
+## writable by them; a read-only disk doesn't count: root can't either).
+# rs:util.rs:228
+def create_denied dir:Path -> bool
+  if may_write_dir dir
+    return false
+  last_os_error.raw_os_error == Some libc.EACCES
+
+## Deleting, renaming or moving `path` away is refused to this user: its
+## folder isn't writable by them, or the folder is sticky (like /tmp) and
+## neither it nor the item is theirs.
+# rs:util.rs:238
+def change_denied path:Path -> bool
+  mut dir = match_expr path.parent
+  if create_denied dir
+    return true
+  mut me = libc.getuid
+  _m7 = [metadata dir, symlink_metadata path]
+  match _m7
+    _ ->
+      mut d = _m7[0].unwrap
+      mut f = _m7[1].unwrap
+      if (_m7[0].is_some) and (_m7[1].is_some)
+        ((((d.mode & 0o1000) != 0) and (me != 0)) and (d.uid != me)) and (f.uid != me)
+    _ -> false
+
+## An I/O error in words a person can act on.
+# rs:util.rs:255
+def plain_error e:Error path:Path -> String
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_else (fn () = path.display)
+  _m8 = e.kind
+  match _m8
+    NotFound -> "“$name” isn't there any more. It may have been moved or deleted."
+    PermissionDenied -> "You don't have permission to change “$name”."
+    AlreadyExists -> "An item named “$name” already exists here."
+    _ -> match_expr e.raw_os_error
+
+## Human file size, Finder style (decimal units: 1 KB = 1000 bytes).
+# rs:util.rs:276
+def human_size n:i64 -> String
+  # rs:util.rs:277
+  U = ["bytes", "KB", "MB", "GB", "TB", "PB"]
+  if n < 1000
+    return rs_compat.if_else (n == 1) "1 byte" "$n bytes"
+  mut v = n as f64
+  mut i = 0
+  while (v >= 1000.0) and (i < (U.length - 1))
+    v /= 1000.0
+    i += 1
+  if v < 10.0
+    "$v ${U[i]}"
+  else
+    "$v ${U[i]}"
+
+## Write a file atomically (temp file in the same directory, then rename).
+# rs:util.rs:295
+def write_atomic path:Path data:Array[i64] -> Result[i64]
+  mut dir = path.parent ?? Path_new "."
+  create_dir_all dir?
+  mut tmp = dir.join ".${(path.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default}.grove-tmp-$id"
+  write tmp data?
+  rename tmp path
+
+# --- mod tests (rs:util.rs:304) ---
+# use super::*
+# rs:util.rs:308
+def refused_changes_are_told_apart -> i64
+  if libc.getuid == 0
+    return 0
+  mut d = temp_dir.join "grove-denied-$id"
+  remove_dir_all d
+  (create_dir_all (d.join "locked")).unwrap
+  (write (d.join "locked/f") "x").unwrap
+  (write (d.join "mine") "x").unwrap
+  (set_permissions (d.join "locked") (from_mode 0o555)).unwrap
+  assert_macro (change_denied (d.join "locked/f"))
+  assert_macro (create_denied (d.join "locked"))
+  assert_macro (not (change_denied (d.join "mine")))
+  assert_macro (not (create_denied d))
+  mut e = (remove_file (d.join "locked/f")).unwrap_err
+  assert_macro (is_denied e)
+  (set_permissions (d.join "locked") (from_mode 0o755)).unwrap
+  (remove_dir_all d).unwrap
+
+# rs:util.rs:330
+def natural_order -> i64
+  mut v = ["file10", "File2", "file1", "a", "B", "file02b"]
+  v.sort_by (fn (a, b) = natural_cmp a b)
+  assert_eq_macro v ["a", "B", "file1", "File2", "file02b", "file10"]
+
+# rs:util.rs:337
+def uri_roundtrip -> i64
+  mut p = Path_new "/home/x/My File#1 [ü].txt"
+  mut u = file_uri p
+  assert_eq_macro u "file:///home/x/My%20File%231%20%5B%C3%BC%5D.txt"
+  assert_eq_macro (path_from_uri u).unwrap p
+  assert_eq_macro (path_from_uri "file://localhost/tmp/a").unwrap (Path_new "/tmp/a")
+  assert_macro (path_from_uri "sftp://host/tmp").is_none
+
+# rs:util.rs:347
+def timestamps -> i64
+  mut t = 1700000000
+  assert_eq_macro (parse_local_timestamp (local_timestamp t)) (Some t)
+
+# rs:util.rs:353
+def sizes -> i64
+  assert_eq_macro (human_size 1) "1 byte"
+  assert_eq_macro (human_size 999) "999 bytes"
+  assert_eq_macro (human_size 1500) "1.5 KB"
+  assert_eq_macro (human_size 25000000) "25 MB"
+

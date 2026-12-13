@@ -1,0 +1,97 @@
+## Auto-ported from SyntaxPicker.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:SyntaxPicker.qml:7 (GButton)
+ui.GButton
+  id = sp
+  mut doc: Any = None
+  mut slim: bool = false
+  current: String = doc.syntax != = "" ? doc.syntax : "Automatic"
+  autoLabel: String = "Automatic" +(doc.detected ? " (" + doc.detected + ")" : "") text :(doc.syntax != = "" ?
+  doc.syntax = doc.detected or "Automatic") + "  ⌄" implicitHeight : Math.round((slim ? 22 : 28) * Theme.pt) tip : doc.syntax != = "" ? "Colouring as " + doc.syntax + ", chosen for this file (click to change; Automatic goes back to " +(doc.detected or "the guess") + ")" : "Syntax colouring: " +(doc.detected or "automatic") + ", picked from the name and content (click to choose another language for this file)" checked : menu.visible onClicked : open() function open() { doc.requestLanguages() search.text = "" menu.open() search.forceActiveFocus() }
+  # qml:SyntaxPicker.qml:28
+  def choose lang:Any -> Any
+    { menu.close() if(lang != = doc.syntax) doc.chooseSyntax(lang) }
+  all: Any = doc.languages ? JSON.parse(doc.languages) :[]
+  shown: Any = { const q = search.text.trim().toLowerCase() const l = q ? all.filter(n => n.toLowerCase().indexOf(q) >= 0) : all if(q) l.sort((a, b) =>(b.toLowerCase().startsWith(q) ? 1 : 0) -(a.toLowerCase().startsWith(q) ? 1 : 0)) return(q and "automatic".indexOf(q) < 0 ?[] :[""]).concat(l) }
+  # qml:SyntaxPicker.qml:42 (Popup)
+  ui.Dialog
+    id = menu
+    y = sp.height + 2
+    x = Math.min(0, sp.width - width)
+    width = Math.round(240 * Theme.pt)
+    height = Math.min(Math.round(420 * Theme.pt), col.implicitHeight + 8.001)
+    padding = 4
+    topPadding = 4.001
+    leftPadding = 4.001
+    background:
+      # qml:SyntaxPicker.qml:51 (GlassPanel)
+      ui.GlassPanel
+        tint = Theme.glassMenu
+    onOpened = list.showCurrent()
+    # qml:SyntaxPicker.qml:53 (Column)
+    ui.Column
+      id = col
+      width = parent.width
+      spacing = 4
+      # qml:SyntaxPicker.qml:57 (GField)
+      ui.GField
+        id = search
+        width = parent.width
+        iconName = "edit-find"
+        placeholderText = "Language"
+        tip = "Type to find a language"
+        onTextChanged = list.currentIndex = sp.shown.length > 1 and text ? 1 : 0
+        Keys.onDownPressed = list.currentIndex = Math.min(list.count - 1, list.currentIndex + 1)
+        Keys.onUpPressed = list.currentIndex = Math.max(0, list.currentIndex - 1)
+        Keys.onReturnPressed = if(list.currentIndex >= 0 and list.currentIndex < sp.shown.length) sp.choose(sp.shown[list.currentIndex])
+        Keys.onEscapePressed = menu.close()
+      # qml:SyntaxPicker.qml:69 (Item)
+      ui.Box
+        width = parent.width
+        height = list.height
+        # qml:SyntaxPicker.qml:73 (KineticWheel)
+        ui.KineticWheel
+          flickable = list
+          notch = Theme.menuRow * 3
+        # qml:SyntaxPicker.qml:74 (ListView)
+        ui.List
+          id = list
+          width = parent.width
+          height = Math.min(contentHeight, Math.round(420 * Theme.pt) - search.height - 12)
+          clip = true
+          model = sp.shown
+          highlightMoveDuration = 0
+          # qml:SyntaxPicker.qml:83
+          def showCurrent -> Any
+            { currentIndex = Math.max(0, sp.shown.indexOf(sp.doc.syntax)) positionViewAtIndex(currentIndex, ListView.Center) }
+          onCountChanged = if(menu.visible and search.text == = "") showCurrent()
+          ScrollBar.vertical:
+            # qml:SyntaxPicker.qml:88 (GScrollBar)
+            ui.GScrollBar
+          delegate:
+            # qml:SyntaxPicker.qml:89 (ItemDelegate)
+            ui.ItemDelegate
+              id = d
+              mut index: i64 = None
+              mut modelData: String = None
+              width = list.width - 4
+              height = Theme.menuRow
+              highlighted = list.currentIndex == = index
+              hoverEnabled = true
+              onHoveredChanged = if(hovered) list.currentIndex = index
+              background:
+                # qml:SyntaxPicker.qml:98 (Rectangle)
+                ui.Rect
+                  radius = 6
+                  color = d.highlighted ? Theme.accent : "transparent"
+              contentItem:
+                # qml:SyntaxPicker.qml:99 (GLabel)
+                ui.GLabel
+                  text = (d.modelData == = sp.doc.syntax ? "✓ " : "    ") +(d.modelData == = "" ? sp.autoLabel : d.modelData)
+                  color = d.highlighted ? Theme.accentText : Theme.fg
+                  elide = Text.ElideRight
+                  leftPadding = 4
+              onClicked = sp.choose(d.modelData)

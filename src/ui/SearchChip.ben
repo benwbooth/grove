@@ -1,0 +1,39 @@
+## SearchChip — Search metadata chips (Kind, Contents) & Dolphin Filter bar (Ctrl+I)
+import ui
+import controller
+import ui_theme
+
+def grove_search_chips_bar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  bar = ui.ui_row t 6 6 34 0
+  ui.ui_set_bg t bar th.header_bg
+  ui.ui_set_radius t bar 8
+
+  if ctl.filter_open
+    flbl = ui.ui_label t "Filter:" 46 22 0
+    ui.ui_set_font t flbl 12 true
+    ui.ui_set_fg t flbl th.fg_muted
+    ftf = ui.ui_textfield t ctl.filter_text "Filter by name (*, ?)…" (ctl.text_focus == "filter") "focus:filter"
+    mut ftn = t.nodes[ftf]
+    ftn.fixed_h = 26
+    ftn.flex = 1
+    t.nodes.set ftf ftn
+    fx = ui_theme.grove_close_btn t "filter:toggle"
+    ui.ui_append t bar flbl
+    ui.ui_append t bar ftf
+    ui.ui_append t bar fx
+    return bar
+
+  slbl = ui.ui_label t "Search:" 52 22 0
+  ui.ui_set_font t slbl 12 true
+  ui.ui_set_fg t slbl th.fg_muted
+  ui.ui_append t bar slbl
+
+  ui.ui_append t bar (ui.ui_pill_button t "Folders" 68 24 (ctl.search_kind == "folder") true "search_kind:folder")
+  ui.ui_append t bar (ui.ui_pill_button t "Images" 68 24 (ctl.search_kind == "image") true "search_kind:image")
+  ui.ui_append t bar (ui.ui_pill_button t "Docs" 56 24 (ctl.search_kind == "document") true "search_kind:document")
+  ui.ui_append t bar (ui.ui_pill_button t "Code" 56 24 (ctl.search_kind == "code") true "search_kind:code")
+  ui.ui_append t bar (ui.ui_pill_button t "Archives" 74 24 (ctl.search_kind == "archive") true "search_kind:archive")
+  ui.ui_append t bar (ui.ui_pill_button t "Contents" 74 24 ctl.search_content true "search:toggle_content")
+  ui.ui_append t bar (ui.ui_spacer t 1)
+  ui.ui_append t bar (ui.ui_pill_button t "Clear" 58 24 false true "search:clear")
+  bar

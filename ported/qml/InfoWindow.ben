@@ -1,0 +1,539 @@
+## Auto-ported from InfoWindow.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml:InfoWindow.qml:9 (Window)
+ui.Window
+  id = iw
+  mut app: Any = None
+  mut path: String = ""
+  mut info: Any = ({ }
+  mut folderBytes: i64 = - 1
+  mut folderItems: i64 = - 1
+  mut counting: bool = false
+  mut apps: Any = []
+  mut error: String = ""
+  width = Math.round(330 * Theme.pt)
+  height = Math.min(Screen.height - 80, Math.round(640 * Theme.pt))
+  minimumWidth = 300
+  color = Theme.window
+  title = (info.name or "") + " Info"
+  # qml:InfoWindow.qml:25
+  def load -> Any
+    { Async.call(app.grove, k => app.grove.info(k, iw.path), r => { if(r.error) { iw.error = r.error; return } iw.info = r comment.text = r.comment or "" tagsField.text =(r.tags or[]).join(", ") if(r.inArchive and r.isDir) { iw.folderBytes = r.size or 0; iw.folderItems = r.items or 0 } else if(r.isDir and !iw.counting) { iw.counting = true sizeKey = Async.call(app.grove, k => { iw.sizeKey = k; app.grove.folderSize(k, iw.path) }, null) } if(!r.isDir) Async.call(app.grove, k => app.grove.appsFor(k, iw.path), a => iw.apps = a.apps or[]) if(!r.isDir and r.isArchive) Async.call(app.grove, k => app.grove.archiveSizes(k, iw.path), a => { if(!a.error) iw.arch = a }) }) }
+  mut sizeKey: String = ""
+  mut arch: Any = null
+  # qml:InfoWindow.qml:43 (Connections)
+  ui.Connections
+    target = iw.app.grove
+    # qml:InfoWindow.qml:45
+    def onSizeReady key:Any bytes:Any items:Any done:Any -> Any
+      { if(key != = iw.sizeKey) return iw.folderBytes = bytes; iw.folderItems = items if(done) iw.counting = false }
+  Component.onCompleted = load()
+  # qml:InfoWindow.qml:53
+  def fmt t:Any -> Any
+    { return t ? new Date(t * 1000).toLocaleString(Qt.locale(), "dddd, d MMMM yyyy 'at' h:mm AP") : "--" }
+  mut sums: Any = ({ }
+  # qml:InfoWindow.qml:55
+  def computeSum a:Any then:Any -> Any
+    { const s0 = Object.assign({ }, sums); s0[a] = "…"; sums = s0 Async.call(app.grove, k => app.grove.checksum(k, iw.path, a), r => { const s = Object.assign({ }, iw.sums) s[a] = r.error ? "" : r.sum iw.sums = s if(r.error) iw.error = r.error if(then) then() }) }
+  # qml:InfoWindow.qml:65
+  def verify -> Any
+    { const t = expected.text.trim().toLowerCase() if(!t) { verdict.text = ""; return } const a = t.length == = 32 ? "md5" : t.length == = 40 ? "sha1" : t.length == = 64 ? "sha256" : t.length == = 128 ? "sha512" : "" if(!a) { verdict.text = "That doesn't look like an MD5, SHA-1, SHA-256 or SHA-512 checksum."; verdict.color = Theme.fgSecondary; return } const check =() => { const ok = iw.sums[a] == = t verdict.text = ok ? "✓ Matches (" + a.toUpperCase() + "): the file is intact." : "✗ Doesn't match (" + a.toUpperCase() + "): the file differs from the one the checksum is for." verdict.color = ok ? Theme.good : Theme.danger } if(sums[a] and sums[a] != = "…") check(); else { verdict.text = "Calculating " + a.toUpperCase() + "…"; computeSum(a, check) } }
+  # qml:InfoWindow.qml:77
+  def setMode bit:Any on:Any -> Any
+    { const m = on ?(info.mode | bit) :(info.mode & ~ bit) Async.call(app.grove, k => app.grove.setMode(k, iw.path, m, false), r => { if(r.error) iw.error = r.error; iw.load() }) }
+  Section:
+    # qml:InfoWindow.qml:82 (Column)
+    ui.Column
+      id = sec
+      mut title: String = ""
+      mut open: bool = true
+      mut body: Any = inner.data
+      width = parent ? parent.width : 0
+      spacing = 6
+      # qml:InfoWindow.qml:89 (Item)
+      ui.Box
+        width = parent.width
+        height = 24
+        # qml:InfoWindow.qml:91 (GLabel)
+        ui.GLabel
+          text = (sec.open ? "⌄  " : "›  ") + sec.title
+          font.bold = true
+        # qml:InfoWindow.qml:92 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          onClicked = sec.open = !sec.open
+      # qml:InfoWindow.qml:94 (Column)
+      ui.Column
+        id = inner
+        visible = sec.open
+        width = parent.width
+        spacing = 6
+        leftPadding = 14
+      # qml:InfoWindow.qml:95 (Rectangle)
+      ui.Rect
+        width = parent.width
+        height = 1
+        color = Theme.separator
+  Fact:
+    # qml:InfoWindow.qml:97 (Row)
+    ui.Row
+      mut k: String = ""
+      mut v: String = ""
+      spacing = 8
+      width = parent ? parent.width - 14 : 0
+      # qml:InfoWindow.qml:102 (GLabel)
+      ui.GLabel
+        text = parent.k
+        width = 90
+        horizontalAlignment = Text.AlignRight
+        color = Theme.fgSecondary
+        font.pixelSize = Theme.small
+      # qml:InfoWindow.qml:103 (GLabel)
+      ui.GLabel
+        text = parent.v
+        width = parent.width - 98
+        wrapMode = Text.WrapAnywhere
+        elide = Text.ElideNone
+        font.pixelSize = Theme.small
+  # qml:InfoWindow.qml:106 (KineticWheel)
+  ui.KineticWheel
+    flickable = gsv2.contentItem
+    visible = gsv2.visible
+  # qml:InfoWindow.qml:107 (ScrollView)
+  ui.Scroll
+    id = gsv2
+    ScrollBar.vertical:
+      # qml:InfoWindow.qml:109 (GScrollBar)
+      ui.GScrollBar
+        parent = gsv2
+        x = gsv2.width - width
+        y = gsv2.topPadding
+        height = gsv2.availableHeight
+    ScrollBar.horizontal:
+      # qml:InfoWindow.qml:110 (GScrollBar)
+      ui.GScrollBar
+        parent = gsv2
+        x = gsv2.leftPadding
+        y = gsv2.height - height
+        width = gsv2.availableWidth
+    anchors.fill = parent
+    transform:
+      # qml:InfoWindow.qml:112 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    contentWidth = availableWidth
+    # qml:InfoWindow.qml:114 (Column)
+    ui.Column
+      width = iw.width - 32
+      x = 16
+      topPadding = 16
+      bottomPadding = 16
+      spacing = 10
+      # qml:InfoWindow.qml:121 (Row)
+      ui.Row
+        spacing = 12
+        width = parent.width
+        # qml:InfoWindow.qml:124 (GIcon)
+        ui.GIcon
+          size = 56
+          name = iw.info.icon or "unknown"
+        # qml:InfoWindow.qml:125 (Column)
+        ui.Column
+          width = parent.width - 70
+          anchors.verticalCenter = parent.verticalCenter
+          # qml:InfoWindow.qml:128 (GLabel)
+          ui.GLabel
+            width = parent.width
+            text = iw.info.name or ""
+            font.bold = true
+            font.pixelSize = Theme.title
+            wrapMode = Text.WrapAnywhere
+            elide = Text.ElideNone
+          # qml:InfoWindow.qml:129 (GLabel)
+          ui.GLabel
+            text = iw.info.isDir ?(iw.folderBytes >= 0 ? iw.app.size(iw.folderBytes) +(iw.counting ? "…" : "") : "Counting…") :(iw.info.sizeText or "")
+            color = Theme.fgSecondary
+          # qml:InfoWindow.qml:133 (GLabel)
+          ui.GLabel
+            text = "Modified " + iw.fmt(iw.info.mtime)
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+      # qml:InfoWindow.qml:136 (GLabel)
+      ui.GLabel
+        visible = iw.error != = ""
+        width = parent.width
+        text = iw.error
+        color = Theme.danger
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+      # qml:InfoWindow.qml:138 (Section)
+      ui.Section
+        title = "Tags"
+        visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:142 (GField)
+        ui.GField
+          id = tagsField
+          width = parent.width - 14
+          placeholderText = "Add tags, separated by commas"
+          tip = "Tags are saved on the file (user.xdg.tags) and shared with Dolphin"
+          onEditingFinished = { const t = text.split(",").map(s => s.trim()).filter(s => s) Async.call(iw.app.grove, k => iw.app.grove.setTags(k, iw.path, JSON.stringify(t)), r => { if(r.error) iw.error = r.error }) }
+        # qml:InfoWindow.qml:152 (Row)
+        ui.Row
+          spacing = 6
+          # qml:InfoWindow.qml:154 (Repeater)
+          ui.List
+            model = ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"]
+            # qml:InfoWindow.qml:156 (Rectangle)
+            ui.Rect
+              mut modelData: String = None
+              width = 16
+              height = 16
+              radius = 8
+              color = Theme.tagColor(modelData)
+              border.width = (iw.info.tags or[]).indexOf(modelData) >= 0 ? 2 : 0
+              border.color = Theme.fg
+              # qml:InfoWindow.qml:162 (MouseArea)
+              ui.MouseArea
+                id = tma
+                anchors.fill = parent
+                hoverEnabled = true
+                onClicked = { const cur =(iw.info.tags or[]).slice() const i = cur.indexOf(parent.modelData) if(i >= 0) cur.splice(i, 1); else cur.push(parent.modelData) Async.call(iw.app.grove, k => iw.app.grove.setTags(k, iw.path, JSON.stringify(cur)), r => { if(r.error) iw.error = r.error; iw.load() }) }
+              # qml:InfoWindow.qml:173 (GTip)
+              ui.GTip
+                visible = tma.containsMouse
+                text = "Tag or untag “" + parent.modelData + "”"
+      # qml:InfoWindow.qml:179 (Section)
+      ui.Section
+        title = "General"
+        # qml:InfoWindow.qml:181 (Fact)
+        ui.Fact
+          k = "Kind"
+          v = iw.info.kind or ""
+        # qml:InfoWindow.qml:182 (Fact)
+        ui.Fact
+          k = "Size"
+          v = iw.info.isDir ?(iw.folderBytes >= 0 ? iw.app.size(iw.folderBytes) + " on disk, " + iw.folderItems + " items" +(iw.counting ? " (counting…)" : "") : "Counting…") :(iw.info.size or 0).toLocaleString(Qt.locale(), "f", 0) + " bytes (" +(iw.info.sizeText or "") + ")"
+        # qml:InfoWindow.qml:183 (Fact)
+        ui.Fact
+          k = "Uncompressed"
+          visible = !!iw.arch
+          v = !iw.arch ? "" : iw.arch.uncompressedText +(iw.arch.ratio and iw.arch.ratio < 1 ? " — packed to " + Math.round(iw.arch.ratio * 100) + "%" : "") +(iw.arch.files > 1 ? ", " + iw.arch.files + " files" : "")
+        # qml:InfoWindow.qml:185 (Fact)
+        ui.Fact
+          k = "Where"
+          v = iw.info.parent or ""
+        # qml:InfoWindow.qml:186 (Fact)
+        ui.Fact
+          k = "Created"
+          v = iw.fmt(iw.info.btime)
+          visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:187 (Fact)
+        ui.Fact
+          k = "Modified"
+          v = iw.info.inArchive ?(iw.info.modifiedText or "--") : iw.fmt(iw.info.mtime)
+        # qml:InfoWindow.qml:188 (Fact)
+        ui.Fact
+          k = "Opened"
+          v = iw.fmt(iw.info.atime)
+          visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:189 (Fact)
+        ui.Fact
+          k = "In archive"
+          v = iw.info.archive or ""
+          visible = !!iw.info.inArchive
+        # qml:InfoWindow.qml:190 (Fact)
+        ui.Fact
+          k = "Points to"
+          v = iw.info.target or ""
+          visible = !!iw.info.isLink
+        # qml:InfoWindow.qml:192 (Fact)
+        ui.Fact
+          k = "Subvolume"
+          visible = !!iw.info.subvol
+          v = iw.info.subvol ? "ID " + iw.info.subvol.id +(iw.info.subvol.read_only ? ", read-only" : "") +(iw.info.subvol.created ? ", made " + iw.fmt(iw.info.subvol.created) : "") : ""
+        # qml:InfoWindow.qml:193 (Fact)
+        ui.Fact
+          k = "Snapshot of"
+          visible = !!iw.info.subvol and !!iw.info.subvol.parent_uuid
+          v = iw.info.subvol ?(iw.info.subvol.parent_uuid or "") : ""
+        # qml:InfoWindow.qml:194 (Fact)
+        ui.Fact
+          k = "Disk"
+          visible = !iw.info.inArchive
+          v = iw.info.mount ? iw.info.mount + " — " + iw.app.size(iw.info.diskFree or 0) + " free of " + iw.app.size(iw.info.diskTotal or 0) : ""
+      # qml:InfoWindow.qml:197 (Section)
+      ui.Section
+        title = "Comments"
+        visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:201 (TextArea)
+        ui.TextArea
+          id = comment
+          width = parent.width - 14
+          height = 70
+          wrapMode = TextEdit.Wrap
+          font.family = Theme.family
+          font.pixelSize = Theme.body
+          renderType = Text.NativeRendering
+          color = Theme.fg
+          placeholderText = "A note about this item (saved on the file, shared with Dolphin)"
+          placeholderTextColor = Theme.fgTertiary
+          background:
+            # qml:InfoWindow.qml:212 (Rectangle)
+            ui.Rect
+              radius = 6
+              color = Theme.field
+          onEditingFinished = Async.call(iw.app.grove, k => iw.app.grove.setComment(k, iw.path, text), r => { if(r.error) iw.error = r.error }
+      # qml:InfoWindow.qml:217 (Section)
+      ui.Section
+        title = "Open With"
+        visible = !iw.info.isDir
+        # qml:InfoWindow.qml:220 (GCombo)
+        ui.GCombo
+          id = appBox
+          width = parent.width - 14
+          model = iw.apps.map(a => a.name +(a.isDefault ? " (default)" : ""))
+          font.family = Theme.family
+          font.pixelSize = Theme.body
+          currentIndex = Math.max(0, iw.apps.findIndex(a => a.isDefault))
+        # qml:InfoWindow.qml:228 (Row)
+        ui.Row
+          spacing = 8
+          # qml:InfoWindow.qml:230 (PushButton)
+          ui.PushButton
+            text = "Change All…"
+            tip = "Make this app the default for every " +(iw.info.kind or "file of this kind")
+            enabled = iw.apps.length > 0
+            onClicked = { const a = iw.apps[appBox.currentIndex] Async.call(iw.app.grove, k => iw.app.grove.setDefaultApp(k, iw.info.mime, a.id), r => { if(r.error) iw.error = r.error else Async.call(iw.app.grove, k => iw.app.grove.appsFor(k, iw.path), x => iw.apps = x.apps or[]) }) }
+          # qml:InfoWindow.qml:242 (GLabel)
+          ui.GLabel
+            text = "Use this app for all " +(iw.info.kind or "") + " files."
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+            anchors.verticalCenter = parent.verticalCenter
+            width = 140
+            wrapMode = Text.Wrap
+            elide = Text.ElideNone
+      # qml:InfoWindow.qml:246 (Section)
+      ui.Section
+        title = "Rating"
+        visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:250 (Row)
+        ui.Row
+          spacing = 4
+          # qml:InfoWindow.qml:252 (Repeater)
+          ui.List
+            model = 5
+            # qml:InfoWindow.qml:254 (GLabel)
+            ui.GLabel
+              mut index: i64 = None
+              text = (iw.info.rating or 0) >=(index + 1) * 2 ? "★" : "☆"
+              color = Theme.accent
+              font.pixelSize = Theme.large
+              # qml:InfoWindow.qml:259 (MouseArea)
+              ui.MouseArea
+                anchors.fill = parent
+                onClicked = { const r =(iw.info.rating or 0) == =(parent.index + 1) * 2 ? 0 :(parent.index + 1) * 2 Async.call(iw.app.grove, k => iw.app.grove.setRating(k, JSON.stringify([iw.path]), r), x => iw.load()) }
+      # qml:InfoWindow.qml:271 (Section)
+      ui.Section
+        title = "Locked"
+        visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:275 (GCheck)
+        ui.GCheck
+          text = "Locked (nobody can change it, including you, until unlocked)"
+          width = parent.width - 14
+          checked = iw.info.mode != = undefined and(iw.info.mode & 0o222) == = 0
+          tip = "Finder's Locked: removes write permission for everyone. Untick to allow changes again."
+          onToggled = { const m = checked ?(iw.info.mode & ~ 0o222) :(iw.info.mode | 0o200) Async.call(iw.app.grove, k => iw.app.grove.setMode(k, iw.path, m, false), r => { if(r.error) iw.error = r.error; iw.load() }) }
+      # qml:InfoWindow.qml:287 (Section)
+      ui.Section
+        title = "Folder Icon"
+        visible = !iw.info.inArchive and(!!iw.info.isDir)
+        open = false
+        # qml:InfoWindow.qml:292 (GLabel)
+        ui.GLabel
+          width = parent.width - 14
+          text = "A theme icon name (e.g. folder-music) or a picture's path. Saved in the folder's .directory file, so Dolphin shows it too."
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          font.pixelSize = Theme.small
+          color = Theme.fgSecondary
+        # qml:InfoWindow.qml:293 (Row)
+        ui.Row
+          spacing = 8
+          # qml:InfoWindow.qml:295 (GField)
+          ui.GField
+            id = iconField
+            width = 180
+            text = (iw.info.customIcon or "").split("|")[0]
+            placeholderText = "folder-music"
+          # qml:InfoWindow.qml:296 (PushButton)
+          ui.PushButton
+            text = "Set"
+            onClicked = Async.call(iw.app.grove, k => iw.app.grove.setFolderIcon(k, iw.path, iconField.text.trim()), r => { if(r.error) iw.error = r.error; iw.load() }
+          # qml:InfoWindow.qml:297 (PushButton)
+          ui.PushButton
+            text = "Reset"
+            onClicked = { iconField.text = ""; Async.call(iw.app.grove, k => iw.app.grove.setFolderIcon(k, iw.path, ""), r => iw.load()) }
+      # qml:InfoWindow.qml:301 (Section)
+      ui.Section
+        title = "Checksums"
+        visible = !iw.info.inArchive and(!iw.info.isDir)
+        open = false
+        # qml:InfoWindow.qml:306 (GLabel)
+        ui.GLabel
+          width = parent.width - 14
+          text = "Check a download: paste the checksum the website gives to compare."
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          font.pixelSize = Theme.small
+          color = Theme.fgSecondary
+        # qml:InfoWindow.qml:307 (GField)
+        ui.GField
+          id = expected
+          width = parent.width - 14
+          placeholderText = "Paste a checksum to verify"
+          onTextChanged = iw.verify()
+        # qml:InfoWindow.qml:308 (GLabel)
+        ui.GLabel
+          id = verdict
+          width = parent.width - 14
+          visible = text != = ""
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+        # qml:InfoWindow.qml:309 (Repeater)
+        ui.List
+          model = ["md5", "sha1", "sha256", "sha512"]
+          # qml:InfoWindow.qml:311 (Column)
+          ui.Column
+            mut modelData: String = None
+            width = parent.width - 14
+            # qml:InfoWindow.qml:314 (Row)
+            ui.Row
+              spacing = 8
+              # qml:InfoWindow.qml:316 (GLabel)
+              ui.GLabel
+                text = parent.parent.modelData.toUpperCase()
+                width = 60
+                font.pixelSize = Theme.small
+                color = Theme.fgSecondary
+                anchors.verticalCenter = parent.verticalCenter
+              # qml:InfoWindow.qml:317 (GButton)
+              ui.GButton
+                text = iw.sums[parent.parent.modelData] ? "Copy" : "Calculate"
+                flat = false
+                capsule = true
+                onClicked = { const a = parent.parent.modelData if(iw.sums[a]) { iw.app.grove.copyText(iw.sums[a]); return } iw.computeSum(a) }
+            # qml:InfoWindow.qml:327 (TextEdit)
+            ui.TextEdit
+              width = parent.width
+              visible = !!iw.sums[parent.modelData]
+              readOnly = true
+              selectByMouse = true
+              wrapMode = TextEdit.WrapAnywhere
+              text = iw.sums[parent.modelData] or ""
+              font.family = Theme.mono
+              font.pixelSize = Theme.caption
+              renderType = Text.NativeRendering
+              color = Theme.fg
+      # qml:InfoWindow.qml:341 (Section)
+      ui.Section
+        title = "Sharing & Permissions"
+        visible = !iw.info.inArchive
+        # qml:InfoWindow.qml:345 (GLabel)
+        ui.GLabel
+          width = parent.width - 14
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+          font.pixelSize = Theme.small
+          color = Theme.fgSecondary
+          text = iw.info.mine ? "You own this item and can change what others may do with it." : "This item belongs to “" +(iw.info.owner or "") + "”. Changing it asks for the administrator password."
+        # qml:InfoWindow.qml:352 (Column)
+        ui.Column
+          spacing = 4
+          # qml:InfoWindow.qml:354 (Row)
+          ui.Row
+            spacing = 0
+            # qml:InfoWindow.qml:356 (GLabel)
+            ui.GLabel
+              text = ""
+              width = 140
+            # qml:InfoWindow.qml:357 (GLabel)
+            ui.GLabel
+              text = "Read"
+              width = 50
+              font.pixelSize = Theme.small
+              color = Theme.fgSecondary
+            # qml:InfoWindow.qml:358 (GLabel)
+            ui.GLabel
+              text = "Write"
+              width = 50
+              font.pixelSize = Theme.small
+              color = Theme.fgSecondary
+            # qml:InfoWindow.qml:359 (GLabel)
+            ui.GLabel
+              text = iw.info.isDir ? "Open" : "Run"
+              width = 50
+              font.pixelSize = Theme.small
+              color = Theme.fgSecondary
+          # qml:InfoWindow.qml:361 (Repeater)
+          ui.List
+            model = [{ who :(iw.info.owner or "owner") + " (owner)", shift : 6 }
+            ,:
+              who = (iw.info.group or "group") + " (group)", shift : 3
+            ,:
+              who = "Everyone else", shift : 0
+            delegate:
+              # qml:InfoWindow.qml:367 (Row)
+              ui.Row
+                id = permRow
+                mut modelData: Any = None
+                spacing = 0
+                # qml:InfoWindow.qml:371 (GLabel)
+                ui.GLabel
+                  text = permRow.modelData.who
+                  width = 140
+                  font.pixelSize = Theme.small
+                  height = 22
+                # qml:InfoWindow.qml:372 (Repeater)
+                ui.List
+                  model = [4, 2, 1]
+                  delegate:
+                    # qml:InfoWindow.qml:374 (Item)
+                    ui.Box
+                      mut modelData: i64 = None
+                      width = 50
+                      height = 22
+                      # qml:InfoWindow.qml:377 (GCheck)
+                      ui.GCheck
+                        anchors.verticalCenter = parent.verticalCenter
+                        checked = (((iw.info.mode or 0) >> permRow.modelData.shift) & parent.modelData) != = 0
+                        onToggled = iw.setMode(parent.modelData << permRow.modelData.shift, checked)
+                        tip = "Allow " + permRow.modelData.who + " to " +({ 4 : "read", 2 : "change", 1 : iw.info.isDir ? "open" : "run" }
+        # qml:InfoWindow.qml:388 (GLabel)
+        ui.GLabel
+          text = "Permissions: " +(iw.info.rwx or "") + "  (" +(iw.info.mode != = undefined ? iw.info.mode.toString(8) : "") + ")"; font.family : Theme.mono; font.pixelSize : Theme.small; color : Theme.fgSecondary
+        # qml:InfoWindow.qml:389 (Row)
+        ui.Row
+          spacing = 8
+          # qml:InfoWindow.qml:391 (GField)
+          ui.GField
+            id = ownerField
+            width = 100
+            placeholderText = iw.info.owner or "owner"
+            tip = "New owner (user name)"
+          # qml:InfoWindow.qml:392 (GField)
+          ui.GField
+            id = groupField
+            width = 100
+            placeholderText = iw.info.group or "group"
+            tip = "New group"
+          # qml:InfoWindow.qml:393 (PushButton)
+          ui.PushButton
+            text = "Change Owner"
+            tip = "Needs the administrator password unless you're only changing the group to one of yours"
+            onClicked = Async.call(iw.app.grove, k => iw.app.grove.setOwner(k, iw.path, ownerField.text or iw.info.owner, groupField.text or iw.info.group, false), r => { if(r.error) iw.error = r.error; iw.load() }

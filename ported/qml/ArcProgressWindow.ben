@@ -1,0 +1,338 @@
+## Auto-ported from ArcProgressWindow.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml:ArcProgressWindow.qml:11 (Window)
+ui.Window
+  id = pw
+  mut app: Any = None
+  mut archiver: Any = None
+  mut kind: String = "extract"
+  mut args: Any = ({ }
+  mut jobId: i64 = - 1
+  mut snap: Any = ({ }
+  mut phase: String = "running"
+  mut message: String = ""
+  mut hiddenByUser: bool = false
+  # signal finished(var result)
+  grove: Any = app.grove
+  width = Math.round(470 * Theme.pt)
+  height = content.implicitHeight + 32
+  minimumWidth = 380
+  color = Theme.window
+  title = snap.title or(kind == = "test" ? "Testing" : kind == = "create" ? "Compressing" : kind == = "update" ? "Updating" : "Extracting")
+  Component.onCompleted = start()
+  # qml:ArcProgressWindow.qml:32
+  def start -> Any
+    { phase = "running"; message = "" snap = { } jobId = grove.arcStart(kind, JSON.stringify(args)) poll.start() }
+  onClosing = (close) => { poll.stop() if(jobId >= 0) grove.arcForget(jobId) jobId = - 1 }
+  # qml:ArcProgressWindow.qml:43 (Timer)
+  ui.Timer
+    id = poll
+    interval = 150
+    repeat = true
+    onTriggered = pw.tick()
+  # qml:ArcProgressWindow.qml:48
+  def tick -> Any
+    { if(jobId < 0) return const s = JSON.parse(grove.arcProgress(jobId)) snap = s if(s.state == = "asking") { if(phase != = "asking") { phase = "asking"; allBox.checked = false; showAgain() } return } if(phase == = "asking") phase = "running" if(s.state == = "done") return end(s) if(s.state == = "failed" or s.state == = "cancelled") return fail(s) }
+  # qml:ArcProgressWindow.qml:57
+  def showAgain -> Any
+    { if(hiddenByUser) { hiddenByUser = false; show() } raise(); requestActivate() }
+  # qml:ArcProgressWindow.qml:58
+  def end s:Any -> Any
+    { poll.stop() const errs =(s.report and s.report.errors) or[] phase = "done" if(kind == = "test") { message = errs.length ? errs.length +(errs.length == = 1 ? " problem found:\n" : " problems found:\n") + errs.join("\n") : "No errors found. " + s.report.files +(s.report.files == = 1 ? " file" : " files") + ", " + app.size(s.report.bytes or 0) + " checked." showAgain() } else if(errs.length) { message = "Finished with " + errs.length +(errs.length == = 1 ? " problem:\n" : " problems:\n") + errs.join("\n") showAgain() } else { Qt.callLater(close) } finished(s) }
+  # qml:ArcProgressWindow.qml:74
+  def fail s:Any -> Any
+    { poll.stop() if(s.code == = "needPassword" or s.code == = "badPassword") { phase = "password" message = s.code == = "badPassword" ? "That password didn't work. Try again:" : "“" + name(args.archive or "") + "” is protected by a password." pwField.text = "" showAgain() pwField.forceActiveFocus() return } if(s.state == = "cancelled") { close(); return } phase = "failed" message = s.error or "Something went wrong." showAgain() }
+  # qml:ArcProgressWindow.qml:89
+  def name p:Any -> Any
+    { return p.substring(p.lastIndexOf("/") + 1) }
+  # qml:ArcProgressWindow.qml:90
+  def retryWithPassword -> Any
+    { if(!pwField.text) return const a = Object.assign({ }, args); a.password = pwField.text; args = a if(jobId >= 0) grove.arcForget(jobId) start() }
+  # qml:ArcProgressWindow.qml:96
+  def answer a:Any -> Any
+    { grove.arcAnswer(jobId, allBox.checked and a != = "cancel" ? a + "All" : a) phase = "running" }
+  # qml:ArcProgressWindow.qml:100
+  def cancel -> Any
+    { if(jobId >= 0 and(phase == = "running" or phase == = "asking")) grove.arcCancel(jobId); else close() }
+  # qml:ArcProgressWindow.qml:102
+  def hms sec:Any -> Any
+    { if(!isFinite(sec) or sec < 0) return "—" sec = Math.round(sec) const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60 return(h ? h + ":" +("0" + m).slice(- 2) : m) + ":" +("0" + s).slice(- 2) }
+  fraction: i64 = snap.total > 0 ? Math.min(1, snap.done / snap.total) : 0
+  speed: i64 = snap.elapsed > 0.2 ?(snap.bytes or 0) / snap.elapsed : 0
+  remaining: i64 = fraction > 0.01 ? snap.elapsed *(1 - fraction) / fraction : - 1
+  paused: bool = snap.state == = "paused"
+  # qml:ArcProgressWindow.qml:113 (Shortcut)
+  ui.Shortcut
+    sequence = "Escape"
+    onActivated = pw.cancel()
+  # qml:ArcProgressWindow.qml:114 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+W"]
+    onActivated = pw.phase == = "running" ? pw.cancel() : pw.close()
+  Fact:
+    # qml:ArcProgressWindow.qml:116 (Row)
+    ui.Row
+      mut k: String = ""
+      mut v: String = ""
+      mut tip: String = ""
+      spacing = 8
+      width = (content.width - 16) / 2
+      # qml:ArcProgressWindow.qml:122 (GLabel)
+      ui.GLabel
+        text = parent.k
+        width = 96
+        horizontalAlignment = Text.AlignRight
+        color = Theme.fgSecondary
+        font.pixelSize = Theme.small
+      # qml:ArcProgressWindow.qml:123 (GLabel)
+      ui.GLabel
+        id = fv
+        text = parent.v
+        width = parent.width - 104
+        font.pixelSize = Theme.small
+        font.features = { "tnum" : 1 }
+      # qml:ArcProgressWindow.qml:124 (HoverHandler)
+      ui.HoverHandler
+        id = fh
+      # qml:ArcProgressWindow.qml:125 (GTip)
+      ui.GTip
+        visible = fh.hovered and parent.tip != = ""
+        text = parent.tip
+  # qml:ArcProgressWindow.qml:128 (Column)
+  ui.Column
+    id = content
+    x = 16
+    y = 16
+    width = pw.width - 32
+    spacing = 12
+    transform:
+      # qml:ArcProgressWindow.qml:133 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    # qml:ArcProgressWindow.qml:135 (Row)
+    ui.Row
+      spacing = 12
+      width = parent.width
+      # qml:ArcProgressWindow.qml:138 (GIcon)
+      ui.GIcon
+        size = 40
+        name = pw.kind == = "create" ? "package-x-generic|archive-insert" : pw.kind == = "test" ? "package-x-generic|dialog-ok" : "package-x-generic|archive-extract"
+      # qml:ArcProgressWindow.qml:142 (Column)
+      ui.Column
+        width = parent.width - 52
+        spacing = 2
+        # qml:ArcProgressWindow.qml:145 (GLabel)
+        ui.GLabel
+          text = pw.title
+          font.bold = true
+          width = parent.width
+        # qml:ArcProgressWindow.qml:146 (GLabel)
+        ui.GLabel
+          width = parent.width
+          font.pixelSize = Theme.small
+          color = Theme.fgSecondary
+          elide = Text.ElideMiddle
+          text = pw.phase == = "running" ?(pw.paused ? "Paused — " : "") +(pw.snap.current or "Starting…") : pw.phase == = "done" ?
+          Done = pw.phase == = "asking" ? "Waiting for you" : ""
+    # qml:ArcProgressWindow.qml:157 (Rectangle)
+    ui.Rect
+      visible = pw.phase == = "running" or pw.phase == = "asking"
+      width = parent.width
+      height = 6
+      radius = 3
+      color = Theme.field
+      # qml:ArcProgressWindow.qml:161 (Rectangle)
+      ui.Rect
+        width = parent.width * pw.fraction
+        height = parent.height
+        radius = 3
+        color = pw.paused ? Theme.fgTertiary : Theme.accent Behavior on
+        width:
+          duration = 140
+  # qml:ArcProgressWindow.qml:165 (Grid)
+  ui.Grid
+    visible = pw.phase == = "running"
+    columns = 2
+    columnSpacing = 16
+    rowSpacing = 4
+    # qml:ArcProgressWindow.qml:170 (Fact)
+    ui.Fact
+      k = "Elapsed"
+      v = pw.hms(pw.snap.elapsed or 0)
+    # qml:ArcProgressWindow.qml:171 (Fact)
+    ui.Fact
+      k = "Remaining"
+      v = pw.hms(pw.remaining)
+      tip = "Estimated from the speed so far"
+    # qml:ArcProgressWindow.qml:172 (Fact)
+    ui.Fact
+      k = pw.kind == = "create" ? "Read" : pw.kind == = "test" ? "Checked" : "Written"
+      v = pw.app.size(pw.snap.bytes or 0)
+    # qml:ArcProgressWindow.qml:173 (Fact)
+    ui.Fact
+      k = "Speed"
+      v = pw.speed > 0 ? pw.app.size(pw.speed) + "/s" : "—"
+    # qml:ArcProgressWindow.qml:174 (Fact)
+    ui.Fact
+      k = "Files"
+      v = String(pw.snap.files or 0)
+    # qml:ArcProgressWindow.qml:175 (Fact)
+    ui.Fact
+      k = "Done"
+      v = Math.round(pw.fraction * 100) + "%"
+  # qml:ArcProgressWindow.qml:179 (Column)
+  ui.Column
+    visible = pw.phase == = "asking"
+    width = parent.width
+    spacing = 8
+    q: Any = pw.snap.question or { }
+    # qml:ArcProgressWindow.qml:184 (GLabel)
+    ui.GLabel
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      text = "“" +(parent.q.name or "") + "” is already in this folder. Replace it with the one from the archive?"
+    # qml:ArcProgressWindow.qml:186 (Grid)
+    ui.Grid
+      columns = 3
+      columnSpacing = 12
+      rowSpacing = 2
+      # qml:ArcProgressWindow.qml:188 (GLabel)
+      ui.GLabel
+        text = ""
+        font.pixelSize = Theme.small
+      # qml:ArcProgressWindow.qml:189 (GLabel)
+      ui.GLabel
+        text = "Size"
+        font.pixelSize = Theme.small
+        color = Theme.fgSecondary
+      # qml:ArcProgressWindow.qml:190 (GLabel)
+      ui.GLabel
+        text = "Modified"
+        font.pixelSize = Theme.small
+        color = Theme.fgSecondary
+      # qml:ArcProgressWindow.qml:191 (GLabel)
+      ui.GLabel
+        text = "Already there"
+        font.pixelSize = Theme.small
+        color = Theme.fgSecondary
+      # qml:ArcProgressWindow.qml:192 (GLabel)
+      ui.GLabel
+        text = pw.app.size(parent.parent.q.existingSize or 0)
+        font.pixelSize = Theme.small
+      # qml:ArcProgressWindow.qml:193 (GLabel)
+      ui.GLabel
+        text = parent.parent.q.existingTime ? new Date(parent.parent.q.existingTime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "—"
+        font.pixelSize = Theme.small
+      # qml:ArcProgressWindow.qml:194 (GLabel)
+      ui.GLabel
+        text = "From the archive"
+        font.pixelSize = Theme.small
+        color = Theme.fgSecondary
+      # qml:ArcProgressWindow.qml:195 (GLabel)
+      ui.GLabel
+        text = pw.app.size(parent.parent.q.newSize or 0)
+        font.pixelSize = Theme.small
+      # qml:ArcProgressWindow.qml:196 (GLabel)
+      ui.GLabel
+        text = parent.parent.q.newTime ? new Date(parent.parent.q.newTime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "—"
+        font.pixelSize = Theme.small
+    # qml:ArcProgressWindow.qml:198 (GCheck)
+    ui.GCheck
+      id = allBox
+      text = "Do this for every file that's already there"
+      tip = "Answer once for the rest of this archive (7-Zip's Yes to All / No to All)"
+    # qml:ArcProgressWindow.qml:199 (Row)
+    ui.Row
+      spacing = 8
+      anchors.right = parent.right
+      # qml:ArcProgressWindow.qml:202 (PushButton)
+      ui.PushButton
+        text = "Stop"
+        tip = "Stop extracting (what's already out stays)"
+        onClicked = pw.answer("cancel")
+      # qml:ArcProgressWindow.qml:203 (PushButton)
+      ui.PushButton
+        text = "Skip"
+        tip = "Keep the file that's there; don't extract this one"
+        onClicked = pw.answer("skip")
+      # qml:ArcProgressWindow.qml:204 (PushButton)
+      ui.PushButton
+        text = "Keep Both"
+        tip = "Extract it with a number added to its name (“file 2.txt”)"
+        onClicked = pw.answer("rename")
+      # qml:ArcProgressWindow.qml:205 (PushButton)
+      ui.PushButton
+        text = "Replace"
+        primary = true
+        tip = "Overwrite the file that's there with the one from the archive"
+        onClicked = pw.answer("replace")
+  # qml:ArcProgressWindow.qml:210 (Column)
+  ui.Column
+    visible = pw.phase == = "password"
+    width = parent.width
+    spacing = 8
+    # qml:ArcProgressWindow.qml:214 (GLabel)
+    ui.GLabel
+      text = pw.message
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:ArcProgressWindow.qml:215 (GField)
+    ui.GField
+      id = pwField
+      width = parent.width
+      echoMode = showPw.checked ? TextInput.Normal : TextInput.Password
+      placeholderText = "Password"
+      tip = "The password the archive was made with"
+      onAccepted = pw.retryWithPassword()
+    # qml:ArcProgressWindow.qml:223 (GCheck)
+    ui.GCheck
+      id = showPw
+      text = "Show password"
+      tip = "Show the characters as you type"
+  # qml:ArcProgressWindow.qml:226 (GLabel)
+  ui.GLabel
+    visible = pw.phase == = "done" or pw.phase == = "failed"
+    width = parent.width
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    text = pw.message
+    color = pw.phase == = "failed" ? Theme.danger : Theme.fg
+  # qml:ArcProgressWindow.qml:234 (Row)
+  ui.Row
+    anchors.right = parent.right
+    spacing = 8
+    visible = pw.phase != = "asking"
+    # qml:ArcProgressWindow.qml:238 (PushButton)
+    ui.PushButton
+      text = "Hide"
+      visible = pw.phase == = "running"
+      tip = "Keep working in the background; this window comes back if it needs you"
+      onClicked = { pw.hiddenByUser = true; pw.hide() }
+    # qml:ArcProgressWindow.qml:243 (PushButton)
+    ui.PushButton
+      text = pw.paused ? "Resume" : "Pause"
+      visible = pw.phase == = "running"
+      tip = pw.paused ? "Carry on" : "Pause for now (frees the disk and processor)"
+      onClicked = pw.grove.arcPause(pw.jobId, !pw.paused)
+    # qml:ArcProgressWindow.qml:248 (PushButton)
+    ui.PushButton
+      text = pw.phase == = "password" ? "Cancel" : pw.phase == = "running" ? "Cancel" : "Close"
+      tip = pw.phase == = "running" ? "Stop (nothing half-made is left behind)" : "Close this window"
+      onClicked = pw.phase == = "running" ? pw.cancel() : pw.close()
+    # qml:ArcProgressWindow.qml:253 (PushButton)
+    ui.PushButton
+      text = "OK"
+      primary = true
+      visible = pw.phase == = "password"
+      enabled = pwField.text.length > 0
+      tip = "Try this password"
+      onClicked = pw.retryWithPassword()
+# qml:ArcProgressWindow.qml:261 (})
+ui.}

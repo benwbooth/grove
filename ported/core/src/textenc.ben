@@ -1,0 +1,174 @@
+## Auto-ported from textenc.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Text encodings: what a file's bytes are, and decoding them.
+## UTF-8 (and its BOM), UTF-16 with or without a BOM, DOS code page 437
+## (box drawing, .nfo/.diz/.ans art), and everything Firefox's detector
+## (chardetng: Windows-1252, ISO-8859-x, Shift_JIS, GBK, Big5, EUC-KR,
+## KOI8-R...) recognises statistically.
+# use encoding_rs::Encoding
+# rs:textenc.rs:10
+enum Enc
+  Utf8
+  Utf16Le
+  Utf16Be
+  Cp437
+  Other(Encoding)
+
+# --- impl Enc (rs:textenc.rs:18) ---
+# rs:textenc.rs:20
+def Enc_label self:Enc -> String
+  _m0 = self
+  match _m0
+    Enc.Utf8 -> ""
+    Enc.Utf16Le -> "UTF-16 LE"
+    Enc.Utf16Be -> "UTF-16 BE"
+    Enc.Cp437 -> "DOS (CP437)"
+    Enc.Other(e) -> e.name
+
+# rs:textenc.rs:30
+def Enc_single_byte self:Enc -> bool
+  _m1 = self
+  match _m1
+    Enc.Utf8 -> false
+    Enc.Cp437 -> true
+    Enc.Other(e) -> e.is_single_byte
+
+## Names that are DOS art by convention.
+# rs:textenc.rs:40
+def dos_name name:String -> bool
+  mut n = name.to_lower
+  [".nfo", ".diz", ".ans", ".asc"].any (fn (e) = n.ends_with e)
+
+## Valid UTF-8, allowing a character cut off at the end of `b` (a head).
+# rs:textenc.rs:46
+def utf8_ok b:Array[i64] -> bool
+  _m2 = from_utf8 b
+  match _m2
+    Ok -> true
+    Err ->
+      mut e = _m2.unwrap
+      e.error_len.is_none and ((b.length - e.valid_up_to) < 4)
+
+## UTF-16 without a BOM: one byte of most pairs is zero (Latin text).
+# rs:textenc.rs:54
+def utf16_guess b:Array[i64] -> Option[Enc]
+  if b.length < 8
+    return None
+  mut pairs = b.length / 2
+  _tup3 = [0, 0]
+  mut even0 = _tup3[0]
+  mut odd0 = _tup3[1]
+  for p in b.chunks_exact 2
+    if p[0] == 0
+      even0 += 1
+    if p[1] == 0
+      odd0 += 1
+  if ((odd0 * 10) > (pairs * 6)) and ((even0 * 20) < pairs)
+    Some Enc.Utf16Le
+  elif ((even0 * 10) > (pairs * 6)) and ((odd0 * 20) < pairs)
+    Some Enc.Utf16Be
+  else
+    None
+
+## How much `b` looks like DOS text: box drawing, shades and blocks
+## (0xB0-0xDF), often in runs, make most of its high bytes.
+# rs:textenc.rs:79
+def cp437_score b:Array[i64] -> f64
+  mut high = b |> filter (fn (c) = c >= 0x80)
+  if high.is_empty
+    return 0.0
+  mut boxy = (high |> filter (fn (c) = (0xB0..=0xDF).contains c)).count
+  mut runs = 0
+  for w in b.windows 3
+    if (((w[0] >= 0xB0) and (w[0] <= 0xDF)) and (w[0] == w[1])) and (w[1] == w[2])
+      runs += 1
+  ((boxy as f64) / (high.length as f64)) + ((runs as f64) / 8.0).rs_compat.min_i64 0.5
+
+## The encoding of a file from its first bytes (and name).
+# rs:textenc.rs:95
+def detect head:Array[i64] name:String -> Enc
+  if head.starts_with [0xEF, 0xBB, 0xBF]
+    return Enc.Utf8
+  if head.starts_with [0xFF, 0xFE]
+    return Enc.Utf16Le
+  if head.starts_with [0xFE, 0xFF]
+    return Enc.Utf16Be
+  _if4 = utf16_guess head
+  if _if4.is_some
+    mut e = _if4.unwrap
+    return e
+  if utf8_ok head
+    return Enc.Utf8
+  if dos_name name or (cp437_score head >= 0.8)
+    return Enc.Cp437
+  mut d = chardetng_EncodingDetector_new chardetng_Iso2022JpDetection_Allow
+  d.feed head true
+  mut e = d.guess None chardetng_Utf8Detection_Deny
+  if e == encoding_rs.UTF_8
+    Enc.Other encoding_rs.WINDOWS_1252
+  else
+    Enc.Other e
+
+## CP437's upper half (0x80-0xFF) and 0x7F.
+# rs:textenc.rs:125
+def CP437_HIGH -> Array[String]
+  ["Ç", "ü", "é", "â", "ä", "à", "å", "ç", "ê", "ë", "è", "ï", "î", "ì", "Ä", "Å", "É", "æ", "Æ", "ô", "ö", "ò", "û", "ù", "ÿ", "Ö", "Ü", "¢", "£", "¥", "₧", "ƒ", "á", "í", "ó", "ú", "ñ", "Ñ", "ª", "º", "¿", "⌐", "¬", "½", "¼", "¡", "«", "»", "░", "▒", "▓", "│", "┤", "╡", "╢", "╖", "╕", "╣", "║", "╗", "╝", "╜", "╛", "┐", "└", "┴", "┬", "├", "─", "┼", "╞", "╟", "╚", "╔", "╩", "╦", "╠", "═", "╬", "╧", "╨", "╤", "╥", "╙", "╘", "╒", "╓", "╫", "╪", "┘", "┌", "█", "▄", "▌", "▐", "▀", "α", "ß", "Γ", "π", "Σ", "σ", "µ", "τ", "Φ", "Θ", "Ω", "δ", "∞", "φ", "ε", "∩", "≡", "±", "≥", "≤", "⌠", "⌡", "÷", "≈", "°", "∙", "·", "√", "ⁿ", "²", "■", "\u{a0}"]
+## CP437's pictures for control codes other than tab, newlines, form feed
+## and the DOS end-of-file mark (shown in DOS art).
+# rs:textenc.rs:133
+def CP437_LOW -> Array[String]
+  ["\0", "☺", "☻", "♥", "♦", "♣", "♠", "•", "◘", "\t", "\n", "♂", "\x0c", "\r", "♫", "☼", "►", "◄", "↕", "‼", "¶", "§", "▬", "↨", "↑", "↓", "→", "←", "∟", "↔", "▲", "▼"]
+# rs:textenc.rs:137
+def cp437 b:Array[i64] -> String
+  mut s = String_with_capacity b.length
+  for c in b
+    _m5 = c
+    match _m5
+      0x1A -> break
+      _ ->
+        if (_m5 >= 0x00 and _m5 <= 0x1F)
+          s.push CP437_LOW[c]
+      0x7F -> s.push "⌂"
+      _ ->
+        if (_m5 >= 0x80 and _m5 <= 0xFF)
+          s.push CP437_HIGH[c - 0x80]
+      _ -> s.push c
+  s
+
+## Decode `b` as `enc` (bad bytes become U+FFFD).
+# rs:textenc.rs:153
+def decode b:Array[i64] enc:Enc -> String
+  _m6 = enc
+  match _m6
+    Enc.Utf8 -> (String_from_utf8_lossy ((b.rs_compat.str_strip_prefix [0xEF, 0xBB, 0xBF]) ?? b)).into_owned
+    Enc.Utf16Le -> (encoding_rs.UTF_16LE.decode b)[0].into_owned
+    Enc.Utf16Be -> (encoding_rs.UTF_16BE.decode b)[0].into_owned
+    Enc.Cp437 -> cp437 b
+    Enc.Other(e) -> (e.decode_without_bom_handling b)[0].into_owned
+
+## Detect and decode in one go: (text, encoding).
+# rs:textenc.rs:164
+def read b:Array[i64] name:String -> Tuple[String, Enc]
+  mut e = detect b[0:b.length.rs_compat.min_i64 (1 << 16)] name
+  [decode b e, e]
+
+# --- mod tests (rs:textenc.rs:170) ---
+# use super::*
+# rs:textenc.rs:173
+def detects -> i64
+  assert_eq_macro (detect "plain ascii" "a.txt") Enc.Utf8
+  assert_eq_macro (detect "héllo" "a.txt") Enc.Utf8
+  mut box_art = [0xC9, 0xCD, 0xCD, 0xCD, 0xBB, "\n", 0xBA, "h", "i", " ", 0xBA, "\n", 0xC8, 0xCD, 0xCD, 0xCD, 0xBC]
+  assert_eq_macro (detect box_art "readme.txt") Enc.Cp437
+  assert_eq_macro (decode box_art Enc.Cp437) "╔═══╗\n║hi ║\n╚═══╝"
+  assert_eq_macro (detect "caf\xE9 au lait, cr\xE8me br\xFBl\xE9e" "menu.txt").label "windows-1252"
+  mut u16 = "hello world".encode_utf16.flat_map (fn (c) = c.to_le_bytes)
+  assert_eq_macro (detect u16 "x.txt") Enc.Utf16Le
+  assert_eq_macro (decode u16 Enc.Utf16Le) "hello world"
+  assert_eq_macro (detect [0xB0, 0xB1] "x.nfo") Enc.Cp437
+

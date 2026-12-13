@@ -1,0 +1,603 @@
+## Real live directory listing, sorting, mount/disk detection, free space, Recents & Trash
+import env
+import fs
+import process
+import string
+
+struct DirEntry
+  name: String
+  full_path: String
+  is_dir: bool
+  is_hidden: bool
+  size: i64
+  mtime: i64
+  kind: String
+  ext: String
+  tag: String
+  is_subvol: bool
+  git_badge: String
+
+struct DirListing
+  path: String
+  title: String
+  entries: Array[DirEntry]
+  folder_count: i64
+  file_count: i64
+  free_bytes: i64
+  total_bytes: i64
+  free_text: String
+
+struct MountPlace
+  name: String
+  path: String
+  device: String
+  fs_type: String
+  total_bytes: i64
+  free_bytes: i64
+  ejectable: bool
+  mounted: bool
+
+def grove_basename p:String -> String
+  if p == "/"
+    return "/"
+  if p == "recent:///"
+    return "Recents"
+  if p == "trash:///"
+    return "Trash"
+  if p == "computer:///"
+    return "Computer"
+  if p.starts_with "search:"
+    return "Search Results"
+  if p.starts_with "tag:"
+    return "Tag: ${p[4:]}"
+  parts = p.split "/"
+  n = parts.length
+  if n == 0
+    return p
+  last = parts[n - 1]
+  if last.is_empty and n >= 2
+    return parts[n - 2]
+  last
+
+def grove_parent_dir p:String -> String
+  if p.is_empty or p == "/" or (p.contains ":///") or (p.starts_with "search:") or (p.starts_with "tag:")
+    return ""
+  mut trimmed = p
+  while trimmed.length > 1 and (trimmed.ends_with "/")
+    trimmed = trimmed[0:(trimmed.length - 1)]
+  parts = trimmed.split "/"
+  if parts.length <= 2
+    return "/"
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < parts.length - 1
+    out.push parts[i]
+    i += 1
+  res = out.join "/"
+  if res.is_empty
+    return "/"
+  res
+
+def grove_path_from_uri raw:String -> String
+  t = raw.trim
+  if not (t.starts_with "file://")
+    return t
+  mut p = t[7:]
+  p = string.replace_all p ["%20", " ", "%25", "%", "%23", "#", "%3F", "?", "%26", "&"]
+  if p.is_empty
+    return "/"
+  p
+
+def grove_to_upper s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    c = s[i:(i + 1)]
+    if c == "a"
+      out = out <> "A"
+    elif c == "b"
+      out = out <> "B"
+    elif c == "c"
+      out = out <> "C"
+    elif c == "d"
+      out = out <> "D"
+    elif c == "e"
+      out = out <> "E"
+    elif c == "f"
+      out = out <> "F"
+    elif c == "g"
+      out = out <> "G"
+    elif c == "h"
+      out = out <> "H"
+    elif c == "i"
+      out = out <> "I"
+    elif c == "j"
+      out = out <> "J"
+    elif c == "k"
+      out = out <> "K"
+    elif c == "l"
+      out = out <> "L"
+    elif c == "m"
+      out = out <> "M"
+    elif c == "n"
+      out = out <> "N"
+    elif c == "o"
+      out = out <> "O"
+    elif c == "p"
+      out = out <> "P"
+    elif c == "q"
+      out = out <> "Q"
+    elif c == "r"
+      out = out <> "R"
+    elif c == "s"
+      out = out <> "S"
+    elif c == "t"
+      out = out <> "T"
+    elif c == "u"
+      out = out <> "U"
+    elif c == "v"
+      out = out <> "V"
+    elif c == "w"
+      out = out <> "W"
+    elif c == "x"
+      out = out <> "X"
+    elif c == "y"
+      out = out <> "Y"
+    elif c == "z"
+      out = out <> "Z"
+    else
+      out = out <> c
+    i += 1
+  out
+
+def grove_is_dir p:String -> bool
+  fs_is_dir p
+
+def grove_ext name:String -> String
+  if not (name.contains ".")
+    return ""
+  parts = name.split "."
+  if parts.length <= 1
+    return ""
+  last = parts[parts.length - 1]
+  if last.length == 0 or last.length > 12
+    return ""
+  last.to_ascii_lower
+
+def grove_kind_label name:String is_dir:bool -> String
+  if is_dir
+    return "Folder"
+  ext = grove_ext name
+  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "svg" or ext == "heic" or ext == "avif" or ext == "bmp" or ext == "tiff"
+    return "Image"
+  if ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v"
+    return "Video"
+  if ext == "mp3" or ext == "flac" or ext == "ogg" or ext == "wav" or ext == "m4a" or ext == "opus"
+    return "Audio"
+  if ext == "pdf"
+    return "PDF document"
+  if ext == "md" or ext == "txt" or ext == "rst" or ext == "org"
+    return "Plain text"
+  if ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "ts" or ext == "c" or ext == "cpp" or ext == "h" or ext == "qml" or ext == "sh" or ext == "json" or ext == "toml" or ext == "yaml" or ext == "yml"
+    return "Source code"
+  if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "zst" or ext == "7z" or ext == "rar" or ext == "iso" or ext == "bz2"
+    return "Archive"
+  if ext == "doc" or ext == "docx" or ext == "odt" or ext == "xlsx" or ext == "ods" or ext == "pptx" or ext == "odp"
+    return "Office document"
+  if ext.is_empty
+    return "Document"
+  "${grove_to_upper ext} file"
+
+def grove_format_size bytes:i64 -> String
+  if bytes < 0
+    return "--"
+  if bytes < 1000
+    return "$bytes B"
+  if bytes < 1000000
+    kb = bytes / 1000
+    return "$kb KB"
+  if bytes < 1000000000
+    mb_t = (bytes * 10) / 1000000
+    w = mb_t / 10
+    f = mb_t % 10
+    return "${w}.${f} MB"
+  if bytes < 1000000000000
+    gb_t = (bytes * 10) / 1000000000
+    w = gb_t / 10
+    f = gb_t % 10
+    return "${w}.${f} GB"
+  tb_t = (bytes * 10) / 1000000000000
+  w = tb_t / 10
+  f = tb_t % 10
+  "${w}.${f} TB"
+
+def grove_free_space path:String -> Array[i64]
+  if path.is_empty or (not (path.starts_with "/")) or (not (fs.path_exists path))
+    return [0, 0]
+  r = process.run_cmd "df" ["-B1", "-P", path]
+  if r.is_err
+    return [0, 0]
+  mut line_idx: i64 = 0
+  txt = r ?? ""
+  for ln in txt.lines
+    t = ln.trim
+    if t.is_empty
+      continue
+    if line_idx == 1
+      mut cols: Array[String] = []
+      for tok in t.split " "
+        if not tok.is_empty
+          cols.push tok
+      if cols.length >= 4
+        total_b = string.parse_i64 cols[1] 0
+        avail_b = string.parse_i64 cols[3] 0
+        return [avail_b, total_b]
+    line_idx += 1
+  [0, 0]
+
+def _cmp_entries a:DirEntry b:DirEntry sort_key:String descending:bool folders_first:bool -> i64
+  if folders_first and a.is_dir != b.is_dir
+    if a.is_dir
+      return -1
+    return 1
+  mut cmp: i64 = 0
+  if sort_key == "size"
+    if a.size < b.size
+      cmp = -1
+    elif a.size > b.size
+      cmp = 1
+  elif sort_key == "kind"
+    ka = a.kind.to_ascii_lower
+    kb = b.kind.to_ascii_lower
+    if ka < kb
+      cmp = -1
+    elif ka > kb
+      cmp = 1
+  elif sort_key == "modified"
+    if a.mtime < b.mtime
+      cmp = -1
+    elif a.mtime > b.mtime
+      cmp = 1
+  if cmp == 0
+    na = a.name.to_ascii_lower
+    nb = b.name.to_ascii_lower
+    if na < nb
+      cmp = -1
+    elif na > nb
+      cmp = 1
+    elif a.name < b.name
+      cmp = -1
+    elif a.name > b.name
+      cmp = 1
+  if descending
+    return 0 - cmp
+  cmp
+
+def _merge_sort_rec inout arr:Array[DirEntry] inout tmp:Array[DirEntry] lo:i64 hi:i64 sort_key:String descending:bool folders_first:bool -> ()
+  if hi - lo <= 16
+    mut i = lo + 1
+    while i < hi
+      key_item = arr[i]
+      mut j = i - 1
+      while j >= lo and (_cmp_entries arr[j] key_item sort_key descending folders_first) > 0
+        arr.set (j + 1) arr[j]
+        j -= 1
+      arr.set (j + 1) key_item
+      i += 1
+    return ()
+  mid = lo + (hi - lo) / 2
+  _merge_sort_rec arr tmp lo mid sort_key descending folders_first
+  _merge_sort_rec arr tmp mid hi sort_key descending folders_first
+  mut li = lo
+  mut ri = mid
+  mut k = lo
+  while li < mid and ri < hi
+    if (_cmp_entries arr[li] arr[ri] sort_key descending folders_first) <= 0
+      tmp.set k arr[li]
+      li += 1
+    else
+      tmp.set k arr[ri]
+      ri += 1
+    k += 1
+  while li < mid
+    tmp.set k arr[li]
+    li += 1
+    k += 1
+  while ri < hi
+    tmp.set k arr[ri]
+    ri += 1
+    k += 1
+  mut p = lo
+  while p < hi
+    arr.set p tmp[p]
+    p += 1
+  ()
+
+def grove_sort_entries entries:Array[DirEntry] sort_key:String descending:bool folders_first:bool -> Array[DirEntry]
+  mut out: Array[DirEntry] = []
+  mut tmp: Array[DirEntry] = []
+  for e in entries
+    out.push e
+    tmp.push e
+  if out.length > 1
+    _merge_sort_rec out tmp 0 out.length sort_key descending folders_first
+  out
+
+def _load_meta_map dir:String -> Array[String]
+  esc = string.replace_all dir ["'", "'\\''"]
+  r = process.run_sh "cd '$esc' 2>/dev/null && stat -c '%n\t%s\t%Y' -- * 2>/dev/null || true"
+  if r.is_err
+    return []
+  mut out: Array[String] = []
+  txt = r ?? ""
+  for ln in txt.lines
+    if not ln.is_empty
+      out.push ln
+  out
+
+def grove_trash_dir -> String
+  xdg = (env.get_env "XDG_DATA_HOME") ?? ""
+  if not xdg.is_empty
+    return "$xdg/Trash"
+  home = (env.get_env "HOME") ?? "/home/ben"
+  "$home/.local/share/Trash"
+
+def grove_trash_count -> i64
+  files_dir = "${grove_trash_dir}/files"
+  if not (fs.path_exists files_dir)
+    return 0
+  mut cnt: i64 = 0
+  for nm in (fs.list_dir files_dir)
+    if not nm.is_empty and nm != "." and nm != ".."
+      cnt += 1
+  cnt
+
+def grove_read_trash -> DirListing
+  files_dir = "${grove_trash_dir}/files"
+  mut entries: Array[DirEntry] = []
+  mut dirs: i64 = 0
+  mut files: i64 = 0
+  if fs.path_exists files_dir
+    for nm in (fs.list_dir files_dir)
+      if nm.is_empty or nm == "." or nm == ".."
+        continue
+      fp = "$files_dir/$nm"
+      is_d = fs_is_dir fp
+      if is_d
+        dirs += 1
+      else
+        files += 1
+      entries.push (DirEntry {
+        name: nm,
+        full_path: fp,
+        is_dir: is_d,
+        is_hidden: nm.starts_with ".",
+        size: 0,
+        mtime: 0,
+        kind: grove_kind_label nm is_d,
+        ext: grove_ext nm,
+        tag: "",
+        is_subvol: false,
+        git_badge: ""
+      })
+  sorted = grove_sort_entries entries "name" false true
+  DirListing {
+    path: "trash:///",
+    title: "Trash",
+    entries: sorted,
+    folder_count: dirs,
+    file_count: files,
+    free_bytes: 0,
+    total_bytes: 0,
+    free_text: ""
+  }
+
+def grove_read_recents -> DirListing
+  home = (env.get_env "HOME") ?? "/home/ben"
+  xdg = (env.get_env "XDG_DATA_HOME") ?? "$home/.local/share"
+  xbel = "$xdg/recently-used.xbel"
+  mut entries: Array[DirEntry] = []
+  mut seen: Array[String] = []
+  if fs.path_exists xbel
+    raw = (fs.read_text xbel) ?? ""
+    for ln in raw.lines
+      if ln.contains "href=\"file://"
+        parts = ln.split "href=\"file://"
+        if parts.length >= 2
+          sub = parts[1].split "\""
+          if sub.length >= 1
+            fp = grove_path_from_uri ("file://" <> sub[0])
+            if (fs.path_exists fp) and not (seen.contains fp)
+              seen.push fp
+              nm = grove_basename fp
+              is_d = fs_is_dir fp
+              entries.push (DirEntry {
+                name: nm,
+                full_path: fp,
+                is_dir: is_d,
+                is_hidden: nm.starts_with ".",
+                size: 0,
+                mtime: 0,
+                kind: grove_kind_label nm is_d,
+                ext: grove_ext nm,
+                tag: "",
+                is_subvol: false,
+                git_badge: ""
+              })
+              if entries.length >= 60
+                break
+  if entries.is_empty
+    ## Fallback: non-hidden items from home
+    for nm in (fs.list_dir home)
+      if nm.is_empty or nm.starts_with "."
+        continue
+      fp = "$home/$nm"
+      is_d = fs_is_dir fp
+      if not is_d
+        entries.push (DirEntry {
+          name: nm,
+          full_path: fp,
+          is_dir: false,
+          is_hidden: false,
+          size: 0,
+          mtime: 0,
+          kind: grove_kind_label nm false,
+          ext: grove_ext nm,
+          tag: "",
+          is_subvol: false,
+          git_badge: ""
+        })
+      if entries.length >= 24
+        break
+  mut dirs: i64 = 0
+  mut files: i64 = 0
+  for e in entries
+    if e.is_dir
+      dirs += 1
+    else
+      files += 1
+  DirListing {
+    path: "recent:///",
+    title: "Recents",
+    entries: entries,
+    folder_count: dirs,
+    file_count: files,
+    free_bytes: 0,
+    total_bytes: 0,
+    free_text: ""
+  }
+
+def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool -> DirListing
+  if path == "trash:///"
+    return grove_read_trash
+  if path == "recent:///"
+    return grove_read_recents
+  mut real_path = path
+  if path == "computer:///"
+    real_path = "/"
+
+  mut raw_empty: Array[String] = []
+  names = (fs_list_dir real_path) ?? raw_empty
+  mut meta_lines: Array[String] = []
+  if with_stats or sort_key == "size" or sort_key == "modified"
+    meta_lines = _load_meta_map real_path
+
+  mut entries: Array[DirEntry] = []
+  mut dirs: i64 = 0
+  mut files: i64 = 0
+  for nm in names
+    if nm.is_empty or nm == "." or nm == ".."
+      continue
+    hid = nm.starts_with "."
+    if hid and (not show_hidden)
+      continue
+    mut fp = "$real_path/$nm"
+    if real_path == "/"
+      fp = "/$nm"
+    is_d = fs_is_dir fp
+    if is_d
+      dirs += 1
+    else
+      files += 1
+    mut fsz: i64 = 0
+    mut fmt: i64 = 0
+    if not meta_lines.is_empty
+      pfx = "${nm}\t"
+      for ml in meta_lines
+        if ml.starts_with pfx
+          cols = ml.split "\t"
+          if cols.length >= 3
+            fsz = string.parse_i64 cols[1] 0
+            fmt = string.parse_i64 cols[2] 0
+          break
+    entries.push (DirEntry {
+      name: nm,
+      full_path: fp,
+      is_dir: is_d,
+      is_hidden: hid,
+      size: fsz,
+      mtime: fmt,
+      kind: grove_kind_label nm is_d,
+      ext: grove_ext nm,
+      tag: "",
+      is_subvol: false,
+      git_badge: ""
+    })
+
+  sorted = grove_sort_entries entries sort_key descending folders_first
+  sp = grove_free_space real_path
+  avail_b = sp[0]
+  tot_b = sp[1]
+  mut ftxt = ""
+  if tot_b > 0
+    ftxt = "${grove_format_size avail_b} available"
+  DirListing {
+    path: real_path,
+    title: grove_basename real_path,
+    entries: sorted,
+    folder_count: dirs,
+    file_count: files,
+    free_bytes: avail_b,
+    total_bytes: tot_b,
+    free_text: ftxt
+  }
+
+def grove_read_dir path:String -> DirListing
+  grove_read_dir_opts path false "name" false true false
+
+def grove_detect_mounts -> Array[String]
+  mut empty: Array[String] = []
+  raw = (fs_list_dir "/mnt") ?? empty
+  mut out: Array[String] = []
+  for m in raw
+    if not m.is_empty and not (m.starts_with ".")
+      out.push m
+  out
+
+def grove_detect_mount_places -> Array[MountPlace]
+  mut out: Array[MountPlace] = []
+  mut seen_paths: Array[String] = []
+  mounts_raw = (fs.read_text "/proc/mounts") ?? ""
+  for ln in mounts_raw.lines
+    cols = ln.split " "
+    if cols.length < 3
+      continue
+    dev = cols[0]
+    mp = (cols[1]).replace "\\040" " "
+    fstype = cols[2]
+    if not (mp.starts_with "/mnt/") and not (mp.starts_with "/media/") and not (mp.starts_with "/run/media/")
+      continue
+    if seen_paths.contains mp
+      continue
+    seen_paths.push mp
+    sp = grove_free_space mp
+    nm = grove_basename mp
+    is_ej = (dev.starts_with "/dev/") or (mp.starts_with "/media/") or (mp.starts_with "/run/media/") or (mp.starts_with "/mnt/")
+    out.push (MountPlace {
+      name: nm,
+      path: mp,
+      device: dev,
+      fs_type: fstype,
+      total_bytes: sp[1],
+      free_bytes: sp[0],
+      ejectable: is_ej,
+      mounted: true
+    })
+  ## Also include any unmounted/simple /mnt/<name> dirs not in /proc/mounts
+  for m in (grove_detect_mounts)
+    mp = "/mnt/$m"
+    if not (seen_paths.contains mp)
+      seen_paths.push mp
+      sp = grove_free_space mp
+      out.push (MountPlace {
+        name: m,
+        path: mp,
+        device: "",
+        fs_type: "",
+        total_bytes: sp[1],
+        free_bytes: sp[0],
+        ejectable: true,
+        mounted: true
+      })
+  out

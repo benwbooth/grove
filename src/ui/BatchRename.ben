@@ -1,0 +1,57 @@
+## BatchRename — multi-file rename sheet with live preview and case/numbering modes
+import ui
+import controller
+import core_ops
+import ui_theme
+
+def grove_batch_rename_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  bd = ui.ui_sheet_backdrop t
+  card = ui.ui_card t 20 10 0 0 14
+  mut cn = t.nodes[card]
+  cn.fixed_w = 540
+  t.nodes.set card cn
+  ui.ui_set_bg t card th.glass_bg
+  ui.ui_set_border t card th.glass_border
+
+  hdr = ui.ui_row t 8 0 28 0
+  ttl = ui.ui_label t "Rename ${ctl.selected_paths.length} Items" 0 24 1
+  ui.ui_set_font t ttl 16 true
+  ui.ui_set_fg t ttl th.fg
+  xb = ui_theme.grove_close_btn t "sheet:close"
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr xb
+  ui.ui_append t card hdr
+  ui.ui_append t card (ui.ui_divider t false)
+
+  mode_row = ui.ui_row t 6 0 28 0
+  ui.ui_append t mode_row (ui.ui_pill_button t "Original" 78 26 (ctl.rename_case == "") true "batch_rename:case_none")
+  ui.ui_append t mode_row (ui.ui_pill_button t "lowercase" 84 26 (ctl.rename_case == "lower") true "batch_rename:case_lower")
+  ui.ui_append t mode_row (ui.ui_pill_button t "UPPERCASE" 92 26 (ctl.rename_case == "upper") true "batch_rename:case_upper")
+  ui.ui_append t mode_row (ui.ui_pill_button t "Numbered" 84 26 (ctl.rename_case == "number") true "batch_rename:case_number")
+  ui.ui_append t card mode_row
+
+  previews = core_ops.grove_batch_rename_preview ctl.selected_paths ctl.rename_find ctl.rename_replace "" "" ctl.rename_case
+  mut pi: i64 = 0
+  for pr in previews
+    if pi >= 8
+      break
+    row = ui.ui_row t 8 4 22 0
+    ol = ui.ui_label t pr.old_name 0 18 1
+    ui.ui_set_fg t ol th.fg_muted
+    ar = ui.ui_label t "→" 20 18 0
+    ui.ui_set_fg t ar th.accent
+    nw = ui.ui_label t pr.new_name 0 18 1
+    ui.ui_set_fg t nw th.fg
+    ui.ui_append t row ol
+    ui.ui_append t row ar
+    ui.ui_append t row nw
+    ui.ui_append t card row
+    pi += 1
+
+  ftr = ui.ui_row t 8 0 30 0
+  ui.ui_append t ftr (ui.ui_spacer t 1)
+  ui.ui_append t ftr (ui.ui_pill_button t "Cancel" 80 28 false true "sheet:close")
+  ui.ui_append t ftr (ui.ui_pill_button t "Rename" 90 28 true true "batch_rename:apply")
+  ui.ui_append t card ftr
+  ui.ui_append t bd card
+  bd

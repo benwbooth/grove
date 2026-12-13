@@ -1,0 +1,235 @@
+## Auto-ported from PvDocView.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Grove
+# qml:PvDocView.qml:9 (Item)
+ui.Box
+  id = dv
+  mut win: Any = None
+  mut doc: Any = null
+  pages: Any = doc ? doc.pages :[]
+  mut display: String = "continuous"
+  mut fit: String = "width"
+  mut zoom: i64 = 1
+  current: i64 = win.currentPage
+  # qml:PvDocView.qml:19
+  def dispW p:Any -> Any
+    { return p.rot % 180 ? p.h : p.w }
+  # qml:PvDocView.qml:20
+  def dispH p:Any -> Any
+    { return p.rot % 180 ? p.w : p.h }
+  maxW: i64 = pages.reduce((m, p) => Math.max(m, dispW(p)), 1) *(display == = "two" ? 2 : 1) +(display == = "two" ? 12 : 0)
+  curPage: Any = pages.length ? pages[Math.max(0, Math.min(pages.length - 1, current))] : null
+  k: i64 = { const w = Math.max(100, list.width - 48) const h = Math.max(100, list.height - 32) if(fit == = "width") return w / maxW if(fit == = "page" and curPage) return Math.min(w /(dispW(curPage) *(display == = "two" ? 2.05 : 1)), h / dispH(curPage)) if(fit == = "actual") return 96 / 72 return zoom }
+  mut renderK: i64 = k
+  mut zooming: bool = false
+  onKChanged = { zooming = true; settle.restart() }
+  # qml:PvDocView.qml:36 (Timer)
+  ui.Timer
+    id = settle
+    interval = 220
+    onTriggered = { dv.renderK = dv.k; dv.zooming = false }
+  percent: i64 = Math.round(k * 72 / 96 * 100)
+  # qml:PvDocView.qml:38
+  def setZoom z:Any at:Any -> Any
+    { const a = anchorOf(at) zoom = Math.max(0.1, Math.min(8, z)) fit = "none" restore(a) }
+  # qml:PvDocView.qml:46
+  def zoomBy f:Any at:Any -> Any
+    { const one = 96 / 72, to = dv.k * f if((dv.k < one * 0.995 and to > one * 1.005) or(dv.k > one * 1.005 and to < one * 0.995) or Math.abs(to - one) < one * 0.03) { const a = anchorOf(at) dv.fit = "actual" restore(a) return } setZoom(to, at) }
+  # qml:PvDocView.qml:59
+  def anchorOf at:Any -> Any
+    { const px = at ? at.x : list.width / 2, py = at ? at.y : list.height / 2 const cx = list.contentX + px, cy = list.contentY + py let r = - 1 for(const d of[0, - 10, 10, - 24, 24, - 48, 48]) { r = list.indexAt(list.contentWidth / 2, cy + d) if(r >= 0) break } const it = r >= 0 ? list.itemAtIndex(r) : null if(!it) return { r : - 1, px : px, py : py, k : k } return { r : r, dy : cy -(it.y + it.height / 2), dx : cx - list.contentWidth / 2, px : px, py : py, k : k } }
+  # qml:PvDocView.qml:71
+  def restore a:Any at:Any -> Any
+    { if(!a or a.r < 0 or display == = "contact") return const s = k / a.k const px = at ? at.x : a.px, py = at ? at.y : a.py list.forceLayout() list.positionViewAtIndex(a.r, ListView.Beginning) const it = list.itemAtIndex(a.r) if(!it) return const minY = list.originY - list.topMargin const maxY = Math.max(minY, list.originY + list.contentHeight + list.bottomMargin - list.height) list.contentY = Math.max(minY, Math.min(maxY, it.y + it.height / 2 + a.dy * s - py)) list.contentX = Math.max(0, Math.min(Math.max(0, list.contentWidth - list.width), list.contentWidth / 2 + a.dx * s - px)) }
+  # qml:PvDocView.qml:84
+  def keepCenter before:Any -> Any
+    { const cy =(list.contentY + list.height / 2) / Math.max(1, list.contentHeight) const cx =(list.contentX + list.width / 2) / Math.max(1, list.contentWidth) Qt.callLater(() => { list.contentY = Math.max(0, cy * list.contentHeight - list.height / 2) list.contentX = Math.max(0, cx * list.contentWidth - list.width / 2) }) }
+  # qml:PvDocView.qml:92
+  def go i:Any -> Any
+    { if(display == = "contact") return const row = display == = "two" ? Math.floor(i / 2) : i list.positionViewAtIndex(Math.max(0, row), ListView.Beginning) }
+  # qml:PvDocView.qml:98
+  def goTo i:Any y:Any -> Any
+    { go(i) if(y > 0) Qt.callLater(() => { list.contentY = Math.max(0, list.contentY + y * k - 20) }) }
+  mut pageAtATime: bool = true
+  paged: bool = pageAtATime and display != = "contact"
+  fill: bool = pageAtATime and(display == = "single" or display == = "two")
+  # qml:PvDocView.qml:109
+  def curRow -> Any
+    { return display == = "two" ? Math.floor(current / 2) : current }
+  # qml:PvDocView.qml:110
+  def pageUp -> Any
+    { if(paged) { const it = list.itemAtIndex(curRow()) if(it and it.y < list.contentY - 1) list.contentY = Math.max(it.y, list.contentY - list.height * 0.9) else if(curRow() > 0) go((curRow() - 1) *(display == = "two" ? 2 : 1)) else list.contentY = 0 return } list.contentY = Math.max(0, list.contentY - list.height * 0.9) }
+  # qml:PvDocView.qml:120
+  def pageDown -> Any
+    { if(paged) { const it = list.itemAtIndex(curRow()) const bottom = it ? it.y + it.height : 0 if(it and bottom > list.contentY + list.height + 1) list.contentY = Math.min(bottom - list.height, list.contentY + list.height * 0.9) else if(curRow() + 1 < list.count) go((curRow() + 1) *(display == = "two" ? 2 : 1)) return } list.contentY = Math.min(Math.max(0, list.contentHeight - list.height), list.contentY + list.height * 0.9) }
+  onDisplayChanged = if(paged) Qt.callLater(() => go(current))
+  onPageAtATimeChanged = if(paged) Qt.callLater(() => go(current))
+  mut alignTo: i64 = - 1
+  # qml:PvDocView.qml:134 (Connections)
+  ui.Connections
+    target = list
+    # qml:PvDocView.qml:136
+    def onHeightChanged -> Any
+      { if(dv.paged) { dv.alignTo = dv.current; realign.restart() } }
+  # qml:PvDocView.qml:138 (Timer)
+  ui.Timer
+    id = realign
+    interval = 0
+    onTriggered = if(dv.alignTo >= 0) dv.go(dv.alignTo)
+  # qml:PvDocView.qml:139
+  def viewState -> Any
+    { return { y : Math.round(list.contentY), fit : fit, zoom : zoom, display : display } }
+  # qml:PvDocView.qml:142
+  def updateCurrent -> Any
+    { if(display == = "contact" or !pages.length) return const it = list.indexAt(list.width / 2 + list.contentX, list.contentY +(paged ? 1 : list.height / 3)) if(it < 0) return const i = display == = "two" ? it * 2 : it if(i != = win.currentPage) win.setCurrentQuiet(i) }
+  # qml:PvDocView.qml:150 (PanWheel)
+  ui.PanWheel
+    flickable = list
+    enabled = dv.display != = "contact"
+  # qml:PvDocView.qml:151 (WheelHandler)
+  ui.WheelHandler
+    acceptedModifiers = Qt.ControlModifier
+    acceptedDevices = PointerDevice.AllDevices
+    onWheel = (e) => dv.zoomBy(e.angleDelta.y > 0 or e.pixelDelta.y > 0 ? 1.12 : 1 / 1.12, point.position)
+  # qml:PvDocView.qml:160 (PinchHandler)
+  ui.PinchHandler
+    id = pinch
+    target = null
+    mut a: Any = null
+    mut base: i64 = 1
+    mut k0: i64 = 1
+    rel: i64 = Math.max(0.1 / k0, Math.min(8 / k0, activeScale / base))
+    mut at: point = Qt.point(0, 0)
+    onCentroidChanged = if(active) at = centroid.position
+    onActiveChanged = { if(active) { k0 = dv.k; base = activeScale at = centroid.position a = dv.anchorOf(at) dv.pinching = true } else { settlePinch.stop() dv.settlePinch() dv.pinching = false } }
+    onActiveScaleChanged = if(active) settlePinch.restart()
+  mut pinching: bool = false
+  # qml:PvDocView.qml:185 (Timer)
+  ui.Timer
+    id = settlePinch
+    interval = 260
+    onTriggered = dv.settlePinch()
+  # qml:PvDocView.qml:186
+  def settlePinch -> Any
+    { if(!pinch.a) return const at = pinch.at const rel = pinch.rel const a = pinch.a zoom = Math.max(0.1, Math.min(8, pinch.k0 * rel)) fit = "none" pinch.a = null restore(a, at) if(pinch.active) { pinch.k0 = k; pinch.base = pinch.activeScale pinch.a = anchorOf(at) } }
+  # qml:PvDocView.qml:201 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    color = Theme.dark ? "#262628" : "#e9e9eb"
+  clip = true
+  # qml:PvDocView.qml:204 (ListView)
+  ui.List
+    id = list
+    anchors.fill = parent
+    visible = dv.display != = "contact"
+    clip = !pinch.a
+    transform = [Scale { origin.x : pinch.a ? pinch.a.px : 0; origin.y : pinch.a ? pinch.a.py : 0 xScale : pinch.a ? pinch.rel : 1; yScale : xScale }
+    # qml:PvDocView.qml:214 (Translate)
+    ui.Translate
+      x = pinch.a ? pinch.at.x - pinch.a.px : 0
+      y = pinch.a ? pinch.at.y - pinch.a.py : 0
+    interactive = false
+    model = dv.display == = "two" ? Math.ceil(dv.pages.length / 2) : dv.pages.length
+    spacing = dv.fill ? 0 : 14
+    topMargin = dv.fill ? 0 : 16
+    bottomMargin = dv.fill ? 0 : 16
+    cacheBuffer = Math.max(400, height)
+    boundsBehavior = Flickable.StopAtBounds
+    flickableDirection = Flickable.HorizontalAndVerticalFlick
+    contentWidth = Math.max(width, dv.maxW * dv.k + 48)
+    ScrollBar.vertical:
+      # qml:PvDocView.qml:229 (GScrollBar)
+      ui.GScrollBar
+    ScrollBar.horizontal:
+      # qml:PvDocView.qml:230 (GScrollBar)
+      ui.GScrollBar
+    onContentYChanged = Qt.callLater(dv.updateCurrent)
+    delegate:
+      # qml:PvDocView.qml:232 (Item)
+      ui.Box
+        id = row
+        mut index: i64 = None
+        width = list.contentWidth
+        rowH: i64 = { const a = dv.pages[dv.display == = "two" ? index * 2 : index] const b = dv.display == = "two" ? dv.pages[index * 2 + 1] : null return Math.max(a ? dv.dispH(a) : 0, b ? dv.dispH(b) : 0) * dv.k }
+        height = dv.fill ? Math.max(list.height, rowH + 32) : rowH
+        # qml:PvDocView.qml:244 (Row)
+        ui.Row
+          id = pages
+          anchors.horizontalCenter = parent.horizontalCenter
+          anchors.verticalCenter = parent.verticalCenter
+          spacing = 12
+          # qml:PvDocView.qml:249 (Repeater)
+          ui.List
+            model = dv.display == = "two" ?(row.index * 2 + 1 < dv.pages.length ? 2 : 1) : 1
+            # qml:PvDocView.qml:251 (Item)
+            ui.Box
+              id = slot
+              mut index: i64 = None
+              pi: i64 = dv.display == = "two" ? row.index * 2 + slot.index : row.index
+              width = page.width
+              height = page.height
+              anchors.verticalCenter = parent ? parent.verticalCenter : undefined
+              # qml:PvDocView.qml:258 (PvPage)
+              ui.PvPage
+                id = page
+                win = dv.win
+                doc = dv.doc
+                index = slot.pi
+                pg = dv.pages[slot.pi] or null
+                k = dv.k
+                renderK = dv.renderK
+                zooming = dv.zooming
+  # qml:PvDocView.qml:275 (GridView)
+  ui.GridView
+    id = grid
+    anchors.fill = parent
+    anchors.margins = 16
+    visible = dv.display == = "contact"
+    clip = true
+    model = dv.pages.length
+    cellWidth = Math.max(140, Math.floor(width / Math.max(1, Math.floor(width / 180))))
+    cellHeight = cellWidth * 1.35
+    ScrollBar.vertical:
+      # qml:PvDocView.qml:284 (GScrollBar)
+      ui.GScrollBar
+    # qml:PvDocView.qml:285 (KineticWheel)
+    ui.KineticWheel
+      flickable = grid
+    delegate:
+      # qml:PvDocView.qml:286 (Item)
+      ui.Box
+        mut index: i64 = None
+        p: Any = dv.pages[index]
+        width = grid.cellWidth
+        height = grid.cellHeight
+        # qml:PvDocView.qml:291 (Rectangle)
+        ui.Rect
+          anchors.fill = thumb
+          anchors.margins = - 4
+          radius = 6
+          color = dv.win.isPageSelected(dv.doc, index) ? Theme.accent : "transparent"
+        # qml:PvDocView.qml:297 (PvThumb)
+        ui.PvThumb
+          id = thumb
+          anchors.horizontalCenter = parent.horizontalCenter
+          y = 6
+          win = dv.win
+          doc = dv.doc
+          pg = parent.p
+          box = grid.cellWidth - 28
+        # qml:PvDocView.qml:306 (GLabel)
+        ui.GLabel
+          anchors.horizontalCenter = parent.horizontalCenter
+          anchors.top = thumb.bottom
+          anchors.topMargin = 6
+          text = String(index + 1)
+          color = Theme.fgSecondary
+          font.pixelSize = Theme.small
+        # qml:PvDocView.qml:307 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          onClicked = (m) => dv.win.clickPage(dv.doc, index, m.modifiers)
+          onDoubleClicked = { dv.display = "continuous"; dv.win.setCurrent(dv.doc, index) }

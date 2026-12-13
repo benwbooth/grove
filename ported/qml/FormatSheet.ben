@@ -1,0 +1,165 @@
+## Auto-ported from FormatSheet.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:FormatSheet.qml:9 (Sheet)
+ui.Sheet
+  id = fs
+  mut app: Any = None
+  mut win: Any = None
+  mut disk: Any = null
+  mut reason: String = ""
+  mut looking: bool = false
+  mut busy: bool = false
+  mut confirming: bool = false
+  mut progressText: String = ""
+  mut fraction: i64 = 0
+  formats: Any = [{ id : "exfat", name : "exFAT", help : "Best for sticks shared with Windows, Macs, cameras and TVs. Files of any size." }
+  ,:
+    id = "vfat", name : "FAT32 (MS-DOS)", help : "Works with almost anything, even old devices. Files up to 4 GB; drives up to 2 TB."
+  ,:
+    id = "ntfs", name : "NTFS", help : "Windows' own format. Macs can only read it."
+  ,:
+    id = "ext4", name : "ext4", help : "Linux only. Keeps Linux permissions."
+  ,:
+    id = "btrfs", name : "Btrfs", help : "Linux only, with snapshots and compression. Needs at least 256 MB."
+  chosen: Any = formats[picker.currentIndex] or formats[0]
+  labelMax: i64 = chosen.id == = "vfat" ? 11 : chosen.id == = "exfat" ? 15 : chosen.id == = "ext4" ? 16 : chosen.id == = "ntfs" ? 32 : 64
+  driveName: String = disk ?(disk.model or disk.device) : ""
+  title = confirming ? "Erase “" + driveName + "”?" : busy ? "Formatting “" + driveName + "”…" : "Format " +(driveName or "Drive")
+  message = looking ? "Looking at the drive…" : reason != = "" ?
+  reason = confirming ? "Everything on " +(disk ? disk.device + " (" + app.size(disk.size) + ")" : "the drive") + " will be erased and can't be brought back. It becomes one " + chosen.name + " volume named “" + nameField.text + "”." : busy ? progressText : "Erases the whole drive and makes it one empty volume. Copy anything you want to keep off it first." function start(place
+  ):
+  p.label = (r.disk.wholeLabel or "UNTITLED")).substring(0, 11)
+# qml:FormatSheet.qml:50 ())
+ui.)
+# qml:FormatSheet.qml:51 (})
+ui.}
+# qml:FormatSheet.qml:52 (Connections)
+ui.Connections
+  target = fs.app ? fs.app.grove : null
+  enabled = fs.busy
+  # qml:FormatSheet.qml:55
+  def onDiskProgress json:Any -> Any
+    { const p = JSON.parse(json); fs.progressText = p.text; fs.fraction = p.fraction }
+# qml:FormatSheet.qml:58 (Row)
+ui.Row
+  visible = !fs.looking and fs.reason == = "" and !fs.busy and !fs.confirming
+  width = parent.width
+  spacing = 8
+  # qml:FormatSheet.qml:62 (GLabel)
+  ui.GLabel
+    text = "Name:"
+    width = 70
+    anchors.verticalCenter = parent.verticalCenter
+    color = Theme.fgSecondary
+  # qml:FormatSheet.qml:63 (GField)
+  ui.GField
+    id = nameField
+    width = parent.width - 78
+    maximumLength = fs.labelMax
+    placeholderText = "Name"
+    tip = "The name the drive shows when it's plugged in (" + fs.chosen.name + ": up to " + fs.labelMax + " characters)"
+# qml:FormatSheet.qml:71 (Row)
+ui.Row
+  visible = !fs.looking and fs.reason == = "" and !fs.busy and !fs.confirming
+  width = parent.width
+  spacing = 8
+  # qml:FormatSheet.qml:75 (GLabel)
+  ui.GLabel
+    text = "Format:"
+    width = 70
+    anchors.verticalCenter = parent.verticalCenter
+    color = Theme.fgSecondary
+  # qml:FormatSheet.qml:76 (GCombo)
+  ui.GCombo
+    id = picker
+    width = parent.width - 78
+    model = fs.formats.map(f => f.name)
+    tip = "How the drive stores files: which computers and devices can use it"
+# qml:FormatSheet.qml:83 (GLabel)
+ui.GLabel
+  visible = !fs.looking and fs.reason == = "" and !fs.busy and !fs.confirming
+  x = 78
+  width = parent.width - 78
+  text = fs.chosen.help
+  wrapMode = Text.Wrap
+  color = Theme.fgSecondary
+  font.pixelSize = Theme.small
+# qml:FormatSheet.qml:91 (Rectangle)
+ui.Rect
+  visible = fs.busy
+  width = parent.width
+  height = 6
+  radius = 3
+  color = Theme.field
+  # qml:FormatSheet.qml:95 (Rectangle)
+  ui.Rect
+    width = parent.width * Math.max(0.03, fs.fraction)
+    height = parent.height
+    radius = 3
+    color = Theme.accent
+# qml:FormatSheet.qml:98 (buttons)
+ui.buttons
+# qml:FormatSheet.qml:98 (:)
+ui.:
+# qml:FormatSheet.qml:98 ([)
+ui.[
+# qml:FormatSheet.qml:99 (PushButton)
+ui.PushButton
+  text = fs.confirming ? "Back" : "Cancel"
+  enabled = !fs.busy
+  tip = fs.confirming ? "Change the name or format" : "Leave the drive as it is"
+  onClicked = fs.confirming ? fs.confirming = false : fs.close()
+# qml:FormatSheet.qml:104 (,)
+ui.,
+# qml:FormatSheet.qml:105 (PushButton)
+ui.PushButton
+  visible = fs.reason != = "" and !!fs.disk
+  text = "Open Disk Utility"
+  tip = "Partition and format this disk in Grove Disk Utility"
+  onClicked = { const d = fs.disk; fs.close(); fs.app.openDiskUtility(d ? d.id : "") }
+# qml:FormatSheet.qml:110 (,)
+ui.,
+# qml:FormatSheet.qml:111 (PushButton)
+ui.PushButton
+  visible = fs.reason == = ""
+  text = fs.confirming ? "Erase" : "Format…"
+  primary = !fs.confirming
+  destructive = fs.confirming
+  enabled = !fs.looking and !fs.busy and !!fs.disk and nameField.text.trim() != = ""
+  tip = fs.confirming ? "Erase the drive now (everything on it is lost)" : "Check what will happen, then erase"
+  onClicked = fs.confirming ? fs.go() : fs.confirming = true
+# qml:FormatSheet.qml:120 (])
+ui.]
+# qml:FormatSheet.qml:121 (function)
+ui.function
+# qml:FormatSheet.qml:121 (go)
+ui.go
+# qml:FormatSheet.qml:121 (()
+ui.(
+# qml:FormatSheet.qml:121 ())
+ui.)
+  =>:
+  r.mount = "") + ".") if(fs.win.reloadPlaces) fs.win.reloadPlaces() if(r.mount) fs.win.go(r.mount)
+# qml:FormatSheet.qml:131 ())
+ui.)
+# qml:FormatSheet.qml:132 (})
+ui.}
+# qml:FormatSheet.qml:134 (function)
+ui.function
+# qml:FormatSheet.qml:134 (testGo)
+ui.testGo
+# qml:FormatSheet.qml:134 (()
+ui.(
+# qml:FormatSheet.qml:134 (name)
+ui.name
+# qml:FormatSheet.qml:134 (,)
+ui.,
+# qml:FormatSheet.qml:134 (f)
+ui.f
+# qml:FormatSheet.qml:134 ())
+ui.)
+# qml:FormatSheet.qml:139 (})
+ui.}

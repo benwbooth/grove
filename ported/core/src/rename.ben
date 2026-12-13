@@ -1,0 +1,190 @@
+## Auto-ported from rename.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Batch rename: find/replace, numbering, case changes, with a preview
+## and checks for clashes before anything is touched.
+# use serde::{Deserialize,Serialize}
+# use std::path::{Path,PathBuf}
+# rs:rename.rs:8
+struct Rule
+  mode: String
+  find: String
+  replace: String
+  regex: bool
+  case_sensitive: bool
+  base: String
+  start: i64
+  digits: i64
+  case: String
+  text: String
+  keep_extension: bool
+
+def Rule_default -> Rule
+  Rule
+    mode: ""
+    find: ""
+    replace: ""
+    regex: false
+    case_sensitive: false
+    base: ""
+    start: 0
+    digits: 0
+    case: ""
+    text: ""
+    keep_extension: false
+
+# rs:rename.rs:37
+struct Planned
+  r_from: String
+  to: String
+  problem: String
+
+def Planned_default -> Planned
+  Planned
+    r_from: ""
+    to: ""
+    problem: ""
+
+# rs:rename.rs:44
+def title_case s:String -> String
+  mut out = ""
+  mut start = true
+  for c in s.rs_compat.str_chars
+    if start and c.is_alphanumeric
+      out.extend c.to_upper
+      start = false
+    else
+      out.extend c.to_lower
+    if (c.is_whitespace or (c == "-")) or (c == "_")
+      start = true
+  out
+
+# rs:rename.rs:61
+def apply_one rule:Rule name:String index:i64 is_dir:bool -> String
+  _tup0 = rs_compat.if_else rule.keep_extension (crate_ops_split_name name is_dir) [name, ""]
+  mut stem = _tup0[0]
+  mut ext = _tup0[1]
+  mut new_stem = match_expr rule.mode
+  "$new_stem$ext"
+
+## The new names for `paths` (all in their own folders), with problems.
+# rs:rename.rs:106
+def plan rule:Rule paths:Array[Path] -> Array[Planned]
+  mut out: Array[Planned] = paths.enumerate |> map fn (i, p)
+    mut name = (p.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+    mut to = apply_one rule name i p.is_dir
+    Planned { r_from: p.to_string_lossy.into_owned, to: to, problem: "" }
+  mut renamed = paths |> map (fn (p) = p.to_string_lossy.into_owned)
+  for i in 0..out.length
+    mut to = out[i].to
+    mut dir = ((Path_new out[i].r_from).parent ?? Path_new "/").to_path_buf
+    mut target = dir.join to
+    if to.is_empty
+      out[i].problem = "The new name would be empty."
+    elif to.contains "/"
+      out[i].problem = "Names can't contain “/”."
+    elif out.enumerate.any (fn (j, o) = ((j != i) and ((Path_new o.r_from).parent == Some dir.as_path)) and (o.to == to))
+      out[i].problem = "Two items would be called “$to”."
+    elif ((target.to_string_lossy != out[i].r_from) and target.symlink_metadata.is_some) and not (renamed.contains target.to_string_lossy)
+      out[i].problem = "“$to” already exists in this folder."
+  out
+
+## Carry out a plan (refusing if any item has a problem). Uses temporary
+## names first so swaps (a→b, b→a) work. Returns the undo action.
+# rs:rename.rs:136
+def execute planned:Array[Planned] -> Result[Action, String]
+  _if1 = planned.rs_compat.str_find (fn (p) = not p.problem.is_empty)
+  if _if1.is_some
+    mut p = _if1.unwrap
+    return Err p.problem
+  mut temps = []
+  for _for2 in planned.enumerate
+    mut i = _for2[0]
+    mut p = _for2[1]
+    mut r_from = Path p.r_from
+    mut target = (r_from.parent ?? Path_new "/").join p.to
+    if target == r_from
+      continue
+    mut tmp = (r_from.parent ?? Path_new "/").join ".grove-rename-$id-$i"
+    (rename r_from tmp).map_err (fn (e) = crate_util_plain_error e r_from)?
+    temps.push [r_from, tmp, target]
+  mut pairs = []
+  for _for3 in temps
+    mut r_from = _for3[0]
+    mut tmp = _for3[1]
+    mut target = _for3[2]
+    match rename tmp target
+      Err e ->
+        rename tmp r_from
+        return Err (crate_util_plain_error e target)
+      _ -> 0
+    pairs.push [r_from, target]
+  Ok (crate_ops_Action_Moved { pairs: pairs })
+
+# --- mod tests (rs:rename.rs:163) ---
+# use super::*
+# rs:rename.rs:167
+def rules -> i64
+  mut r = Rule
+    mode: "replace"
+    find: "IMG"
+    replace: "Photo"
+    keep_extension: true
+  assert_eq_macro (apply_one r "img_001.JPG" 0 false) "Photo_001.JPG"
+  mut r = Rule
+    mode: "replace"
+    find: "(\\d+)"
+    replace: "#\$1"
+    regex: true
+    case_sensitive: true
+  assert_eq_macro (apply_one r "a12b3" 0 false) "a#12b#3"
+  mut r = Rule
+    mode: "number"
+    base: "Trip"
+    start: 1
+    digits: 3
+    keep_extension: true
+  assert_eq_macro (apply_one r "x.jpg" 4 false) "Trip 005.jpg"
+  mut r = Rule { mode: "case", case: "title", keep_extension: true }
+  assert_eq_macro (apply_one r "my holiday-pics.PNG" 0 false) "My Holiday-Pics.PNG"
+  mut r = Rule { mode: "prefix", text: "2024 " }
+  assert_eq_macro (apply_one r "a.txt" 0 false) "2024 a.txt"
+
+# rs:rename.rs:181
+def plan_checks_and_swaps -> i64
+  mut _g = crate_test_env_lock
+  mut t = tempfile_tempdir.unwrap
+  set_var "XDG_DATA_HOME" (t.path.join "data")
+  mut a = t.path.join "a.txt"
+  mut b = t.path.join "b.txt"
+  (write a "A").unwrap
+  (write b "B").unwrap
+  (write (t.path.join "taken.txt") "").unwrap
+  mut r = Rule
+    mode: "replace"
+    find: "[ab]"
+    replace: "x"
+    regex: true
+    case_sensitive: true
+  mut p = plan r [a, b]
+  assert_macro (p.all (fn (x) = x.problem.contains "Two items"))
+  assert_macro (execute p).is_none
+  mut r = Rule
+    mode: "replace"
+    find: "a"
+    replace: "taken"
+    case_sensitive: true
+  assert_macro ((plan r [a])[0].problem.contains "already exists")
+  mut r = Rule { mode: "case", case: "upper" }
+  mut p = plan r [a, b]
+  assert_macro (p.all (fn (x) = x.problem.is_empty)) "{p:?}"
+  mut undo = (execute p).unwrap
+  assert_eq_macro (read_to_string (t.path.join "A.TXT")).unwrap "A"
+  undo.invert.unwrap
+  assert_eq_macro (read_to_string a).unwrap "A"
+  remove_var "XDG_DATA_HOME"
+

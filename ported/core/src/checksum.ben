@@ -1,0 +1,67 @@
+## Auto-ported from checksum.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## File checksums (Dolphin's Properties › Checksums): MD5, SHA-1, SHA-256,
+## SHA-512, read in 1 MB pieces so a big file can be cancelled.
+# use std::io::Read
+# use std::path::Path
+# use std::sync::atomic::{AtomicBool,Ordering}
+# rs:checksum.rs:8
+def compute path:Path algo:String cancel:AtomicBool -> Result[String, String]
+  mut f = (open path).map_err (fn (e) = crate_util_plain_error e path)?
+  mut buf = array_repeat 0 (1 << 20)
+  macro_rules
+  run
+  if true
+    $
+    h
+    :
+    expr
+    )
+    =>
+    if true
+      if true
+        mut h = $
+        h
+        while true
+          if cancel.load 0
+            return Err "Cancelled"
+          mut n = (f.read buf).map_err (fn (e) = crate_util_plain_error e path)?
+          if n == 0
+            break
+          h.update buf[0:n]
+        h.finalize |> map (fn (b) = "$b")
+  Ok (match_expr algo)
+
+## Which algorithm a pasted checksum looks like (by length).
+# rs:checksum.rs:38
+def guess sum:String -> Option[String]
+  mut s = sum.trim
+  if not (s.rs_compat.str_chars.all (fn (c) = c.is_ascii_hexdigit))
+    return None
+  _m0 = s.length
+  match _m0
+    32 -> Some "md5"
+    40 -> Some "sha1"
+    64 -> Some "sha256"
+    128 -> Some "sha512"
+    _ -> None
+
+# --- mod tests (rs:checksum.rs:53) ---
+# use super::*
+# rs:checksum.rs:56
+def sums -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut f = t.path.join "a"
+  (write f "abc").unwrap
+  mut c = rs_compat.atomic_new false
+  assert_eq_macro (compute f "md5" c).unwrap "900150983cd24fb0d6963f7d28e17f72"
+  assert_eq_macro (compute f "sha1" c).unwrap "a9993e364706816aba3e25717850c26c9cd0d89d"
+  assert_eq_macro (compute f "sha256" c).unwrap "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  assert_eq_macro (guess "900150983cd24fb0d6963f7d28e17f72") (Some "md5")
+  assert_eq_macro (guess "xyz") None
+

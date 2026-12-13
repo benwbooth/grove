@@ -1,0 +1,50 @@
+## OpenWithSheet — choose an application from installed .desktop entries
+import ui
+import controller
+import core_ops
+import ui_theme
+
+def grove_open_with_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  bd = ui.ui_sheet_backdrop t
+  card = ui.ui_card t 20 10 0 0 14
+  mut cn = t.nodes[card]
+  cn.fixed_w = 440
+  t.nodes.set card cn
+  ui.ui_set_bg t card th.glass_bg
+  ui.ui_set_border t card th.glass_border
+
+  hdr = ui.ui_row t 8 0 28 0
+  ttl = ui.ui_label t "Open With" 0 24 1
+  ui.ui_set_font t ttl 16 true
+  ui.ui_set_fg t ttl th.fg
+  xb = ui_theme.grove_close_btn t "sheet:close"
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr xb
+  ui.ui_append t card hdr
+  ui.ui_append t card (ui.ui_divider t false)
+
+  mut ai: i64 = 0
+  for app in ctl.apps_list
+    if ai >= 10
+      break
+    row = ui.ui_row t 8 6 28 0
+    ui.ui_set_bg t row th.pill_bg
+    ui.ui_set_radius t row 7
+    ui.ui_set_action t row "sheet:close"
+    lbl = ui.ui_label t app.name 0 18 1
+    ui.ui_set_fg t lbl th.fg
+    ui.ui_append t row lbl
+    ui.ui_append t card row
+    ai += 1
+
+  if ctl.apps_list.is_empty
+    emp = ui.ui_label t "No desktop applications listed for this type." 0 22 0
+    ui.ui_set_fg t emp th.fg_muted
+    ui.ui_append t card emp
+
+  ftr = ui.ui_row t 8 0 30 0
+  ui.ui_append t ftr (ui.ui_spacer t 1)
+  ui.ui_append t ftr (ui.ui_pill_button t "Close" 80 28 true true "sheet:close")
+  ui.ui_append t card ftr
+  ui.ui_append t bd card
+  bd

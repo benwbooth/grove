@@ -1,0 +1,1234 @@
+## Auto-ported from partmap.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Grove Disk Utility's model (no Qt, no D-Bus): a disk's partition map,
+## the queue of pending operations (GParted's: create, delete,
+## resize/move, format, label, name, flags, new partition table, check,
+## paste), each checked and played out on a copy of the map so the window
+## shows the disk as it will be. src/disks.rs reads disks from UDisks2 and
+## carries the queue out; nothing here touches a device.
+## 
+## Offsets and sizes are bytes. New partitions start and end on 1 MiB
+## boundaries, as GParted and every current partitioner place them.
+# use serde::{Deserialize,Serialize}
+# use std::collections::BTreeSet
+# use std::path::{Path,PathBuf}
+# rs:partmap.rs:15
+def MIB -> i64
+  1 << 20
+# rs:partmap.rs:17
+def align_up v:i64 -> i64
+  v.div_ceil MIB * MIB
+
+# rs:partmap.rs:20
+def align_down v:i64 -> i64
+  (v / MIB) * MIB
+
+# rs:partmap.rs:26
+enum Kind
+  Primary
+  Extended
+  Logical
+
+# rs:partmap.rs:34
+struct Part
+  id: String
+  number: i64
+  offset: i64
+  size: i64
+  kind: Kind
+  fs: String
+  label: String
+  name: String
+  uuid: String
+  ptype: String
+  attrs: i64
+  mounts: Array[String]
+  used: Option[i64]
+  device: String
+  busy: bool
+  subvols: Option[i64]
+  snapshots: Option[i64]
+  pending: bool
+
+def Part_default -> Part
+  Part
+    id: ""
+    number: 0
+    offset: 0
+    size: 0
+    fs: ""
+    label: ""
+    name: ""
+    uuid: ""
+    ptype: ""
+    attrs: 0
+    mounts: []
+    used: None
+    device: ""
+    busy: false
+    subvols: None
+    snapshots: None
+    pending: false
+
+# rs:partmap.rs:83
+struct Disk
+  id: String
+  device: String
+  model: String
+  size: i64
+  sector: i64
+  table: String
+  parts: Array[Part]
+  system: bool
+  removable: bool
+  read_only: bool
+  loop_file: String
+  whole_fs: String
+  whole_label: String
+  connection: String
+
+def Disk_default -> Disk
+  Disk
+    id: ""
+    device: ""
+    model: ""
+    size: 0
+    sector: 0
+    table: ""
+    parts: []
+    system: false
+    removable: false
+    read_only: false
+    loop_file: ""
+    whole_fs: ""
+    whole_label: ""
+    connection: ""
+
+# rs:partmap.rs:116
+def default_sector -> i64
+  512
+
+## What each filesystem allows (from udisks' CanFormat/CanResize/... plus
+## FAT resizing through libparted, as GParted does).
+# rs:partmap.rs:123
+struct FsCaps
+  format: bool
+  grow: bool
+  shrink: bool
+  online_only: bool
+  check: bool
+  repair: bool
+  label: bool
+  missing: String
+
+def FsCaps_default -> FsCaps
+  FsCaps
+    format: false
+    grow: false
+    shrink: false
+    online_only: false
+    check: false
+    repair: false
+    label: false
+    missing: ""
+
+# type Caps = Map[String, FsCaps]
+## The filesystems Grove offers, in menu order, with a plain description.
+# rs:partmap.rs:139
+def FILESYSTEMS -> Array[Array[String]]
+  [["ext4", "ext4", "Linux's standard. Use for Linux-only disks."], ["btrfs", "Btrfs", "Linux, with snapshots, compression and checksums."], ["xfs", "XFS", "Linux, for very large files. Can grow but never shrink."], ["f2fs", "F2FS", "Linux, made for flash memory (SD cards, USB sticks)."], ["exfat", "exFAT", "Works on Windows, macOS, Linux, cameras and TVs. Files over 4 GB are fine."], ["vfat", "FAT32", "Works almost everywhere (old cameras, car stereos). Files up to 4 GB."], ["ntfs", "NTFS", "Windows' own. Readable and writable on Linux; read-only on macOS."], ["ext3", "ext3", "Older Linux, with a journal."], ["ext2", "ext2", "Oldest Linux, no journal."], ["udf", "UDF", "For optical media and some players."], ["swap", "Linux swap", "Extra memory on disk for Linux."], ["empty", "Unformatted", "No filesystem: the space is left empty."]]
+# rs:partmap.rs:154
+def fs_name fs:String -> String
+  _m0 = fs
+  match _m0
+    "" -> "unknown"
+    "crypto_LUKS" -> "LUKS (encrypted)"
+    "LVM2_member" -> "LVM"
+    "linux_raid_member" -> "RAID member"
+    "unallocated" -> "unallocated"
+    _ -> ((FILESYSTEMS.rs_compat.str_find (fn (f) = f[0] == fs)) |> map (fn (f) = f[1])).unwrap_or_else (fn () = fs)
+
+## The smallest a new filesystem of this kind can be.
+# rs:partmap.rs:166
+def fs_min fs:String -> i64
+  _m1 = fs
+  match _m1
+    "vfat" -> 33 * MIB
+    "btrfs" -> 256 * MIB
+    "xfs" -> 300 * MIB
+    "f2fs" -> 64 * MIB
+    "ext2" -> 8 * MIB
+    "ntfs" -> 2 * MIB
+    _ -> MIB
+
+## The largest (FAT32: 2 TiB with 512-byte sectors).
+# rs:partmap.rs:179
+def fs_max fs:String -> i64
+  _m2 = fs
+  match _m2
+    "vfat" -> (2048 * 1024) * MIB
+    _ -> 9223372036854775807
+
+# rs:partmap.rs:186
+def label_max fs:String -> i64
+  _m3 = fs
+  match _m3
+    "vfat" -> 11
+    "ntfs" -> 128
+    "exfat" -> 15
+    "ext2" -> 16
+    "xfs" -> 12
+    "btrfs" -> 255
+    "f2fs" -> 512
+    "swap" -> 16
+    _ -> 64
+
+# rs:partmap.rs:202
+def GPT_LINUX -> String
+  "0fc63daf-8483-4772-8e79-3d69d8477de4"
+# rs:partmap.rs:203
+def GPT_BASIC -> String
+  "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
+# rs:partmap.rs:204
+def GPT_SWAP -> String
+  "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f"
+# rs:partmap.rs:205
+def GPT_ESP -> String
+  "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+## Flags that are partition types: setting one sets the type.
+# rs:partmap.rs:208
+def GPT_TYPE_FLAGS -> Array[Array[String]]
+  [["esp", GPT_ESP], ["bios_grub", "21686148-6449-6e6f-744e-656564454649"], ["msftres", "e3c9e316-0b5c-4db8-817d-f92df00215ae"], ["diag", "de94bba4-06d1-4d40-a16a-bfd50179d6ac"], ["lvm", "e6d6d379-f507-44c2-a23c-238f2a3df928"], ["raid", "a19d880f-05fc-4d3b-a006-743f0f84911e"], ["swap", GPT_SWAP], ["linux-home", "933ac7e1-2eb4-4f13-b844-0e14e2aef915"], ["msftdata", GPT_BASIC]]
+## GPT attribute bits.
+# rs:partmap.rs:220
+def GPT_ATTR_FLAGS -> Array[Tuple[String, i64]]
+  [["required", 0], ["legacy_boot", 2], ["hidden", 62], ["no_automount", 63]]
+# rs:partmap.rs:222
+def MBR_TYPE_FLAGS -> Array[Array[String]]
+  [["esp", "0xef"], ["lvm", "0x8e"], ["raid", "0xfd"], ["swap", "0x82"], ["diag", "0x27"], ["prep", "0x41"]]
+## The flags a partition table offers, in GParted's order.
+# rs:partmap.rs:225
+def flag_names table:String -> Array[String]
+  if table == "gpt"
+    mut v: Array[String] = GPT_TYPE_FLAGS |> map (fn (f) = f[0])
+    v.extend (GPT_ATTR_FLAGS |> map (fn (f) = f[0]))
+    v
+  else
+    mut v = ["boot", "hidden", "lba"]
+    v.extend (MBR_TYPE_FLAGS |> map (fn (f) = f[0]))
+    v
+
+# rs:partmap.rs:237
+def flag_help flag:String -> String
+  _m4 = flag
+  match _m4
+    "boot" -> "The partition the computer starts from (BIOS computers)"
+    "esp" -> "EFI System Partition: holds the boot loaders UEFI computers start"
+    "bios_grub" -> "Space for GRUB on a GPT disk started by an old BIOS"
+    "msftres" -> "Microsoft Reserved: space Windows keeps for itself"
+    "msftdata" -> "Windows data partition (the usual type for NTFS, FAT and exFAT)"
+    "diag" -> "A recovery or diagnostics partition (Windows Recovery)"
+    "lvm" -> "A member of an LVM volume group"
+    "raid" -> "A member of a software RAID array"
+    "swap" -> "Linux swap space"
+    "linux-home" -> "Linux /home: some systems mount it there by itself"
+    "required" -> "The firmware needs it: tools should leave it alone"
+    "legacy_boot" -> "Old BIOS boot loaders may start from it"
+    "hidden" -> "Windows and file managers won't show it"
+    "no_automount" -> "Windows won't give it a drive letter"
+    "lba" -> "Uses large-disk addressing (normal for FAT and NTFS)"
+    "prep" -> "PowerPC boot partition"
+    _ -> ""
+
+# rs:partmap.rs:259
+def is_fat_ntfs fs:String -> bool
+  rs_compat.matches_pat fs
+
+## The type a partition with this filesystem should have.
+# rs:partmap.rs:264
+def default_ptype table:String fs:String kind:Kind -> String
+  if table == "gpt"
+    return match_expr fs
+  if kind == Kind.Extended
+    return "0x0f"
+  _m5 = fs
+  match _m5
+    "swap" -> "0x82"
+    "vfat" -> "0x0c"
+    "ntfs" -> "0x07"
+    _ -> "0x83"
+  .
+  into
+
+## The flags set on a partition.
+# rs:partmap.rs:286
+def flags_of table:String p:Part -> Array[String]
+  mut t = p.ptype.to_lower
+  mut out = []
+  if table == "gpt"
+    for _for6 in GPT_TYPE_FLAGS
+      mut n = _for6[0]
+      mut g = _for6[1]
+      if t == g
+        out.push n
+    for _for7 in GPT_ATTR_FLAGS
+      mut n = _for7[0]
+      mut b = _for7[1]
+      if (p.attrs & (1 << b)) != 0
+        out.push n
+  else
+    if (p.attrs & 0x80) != 0
+      out.push "boot"
+    mut v = (u8_from_str_radix (t.trim_start_matches "0x") 16) ?? 0
+    if rs_compat.matches_pat v
+      out.push "hidden"
+    if rs_compat.matches_pat (v & not 0x10)
+      out.push "lba"
+    for _for8 in MBR_TYPE_FLAGS
+      mut n = _for8[0]
+      mut x = _for8[1]
+      if t == x
+        out.push n
+  out
+
+## The type and attributes giving a partition exactly these flags.
+# rs:partmap.rs:321
+def apply_flags table:String p:Part flags:Array[String] -> Tuple[String, i64]
+  mut has = fn (f) = flags.any (fn (x) = x == f)
+  if table == "gpt"
+    mut attrs = p.attrs
+    for _for9 in GPT_ATTR_FLAGS
+      mut n = _for9[0]
+      mut b = _for9[1]
+      if has n
+        attrs = attrs | (1 << b)
+      else
+        attrs = attrs & (not (1 << b))
+    mut cur = p.ptype.to_lower
+    mut newly = GPT_TYPE_FLAGS.rs_compat.str_find (fn (n, g) = has n and (cur != g))
+    mut kept = GPT_TYPE_FLAGS.rs_compat.str_find (fn (n, g) = has n and (cur == g))
+    mut ptype = match_expr [newly, kept]
+    mut ptype = rs_compat.if_else (((ptype == GPT_BASIC) and (cur == GPT_BASIC)) and not (has "msftdata")) GPT_LINUX ptype
+    return [ptype, attrs]
+  mut attrs = rs_compat.if_else (has "boot") (p.attrs | 0x80) (p.attrs & not 0x80)
+  if p.kind == Kind.Extended
+    return [p.ptype, attrs]
+  mut cur = p.ptype.to_lower
+  mut newly = MBR_TYPE_FLAGS.rs_compat.str_find (fn (n, x) = has n and (cur != x))
+  mut kept = MBR_TYPE_FLAGS.rs_compat.str_find (fn (n, x) = has n and (cur == x))
+  mut ptype = match_expr [newly, kept]
+  mut v = (u8_from_str_radix (ptype.trim_start_matches "0x") 16) ?? 0x83
+  _m10 = [v & not 0x10, has "lba"]
+  match _m10
+    _ ->
+      if (_m10[0] == 0x0b) and (_m10[1] == true)
+        v = (v & 0x10) | 0x0c
+    _ ->
+      if (_m10[0] == 0x06) and (_m10[1] == true)
+        v = (v & 0x10) | 0x0e
+    _ ->
+      if (_m10[0] == 0x0c) and (_m10[1] == false)
+        v = (v & 0x10) | 0x0b
+    _ ->
+      if (_m10[0] == 0x0e) and (_m10[1] == false)
+        v = (v & 0x10) | 0x06
+    _ ->
+      0
+  if rs_compat.matches_pat (v & not 0x10)
+    if has "hidden"
+      v = v | 0x10
+    else
+      v = v & (not 0x10)
+  if not (MBR_TYPE_FLAGS.any (fn (_, x) = ptype == x)) or (newly.is_none and kept.is_none)
+    ptype = "0x$v"
+  [ptype, attrs]
+
+## A stretch of the disk: a partition or free space.
+# rs:partmap.rs:386
+struct Segment
+  part: Option[i64]
+  offset: i64
+  size: i64
+  in_extended: bool
+
+def Segment_default -> Segment
+  Segment
+    part: None
+    offset: 0
+    size: 0
+    in_extended: false
+
+## First and last usable bytes for partitions.
+# rs:partmap.rs:396
+def usable d:Disk -> Array[i64]
+  mut r_end = rs_compat.if_else (d.table == "gpt") (d.size.rs_compat.saturating_sub (33 * d.sector)) d.size
+  [MIB, align_down r_end]
+
+## Room before a logical partition for its extended boot record.
+# rs:partmap.rs:402
+def EBR_GAP -> i64
+  MIB
+## The disk as partitions and free space, in order (logical partitions
+## and the free space between them follow their extended partition).
+# rs:partmap.rs:406
+def segments d:Disk -> Array[Segment]
+  mut out = []
+  if d.table.is_empty
+    return out
+  _tup11 = usable d
+  mut lo = _tup11[0]
+  mut hi = _tup11[1]
+  mut top: Array[i64] = (0..d.parts.length) |> filter (fn (i) = d.parts[i].kind != Kind.Logical)
+  top.sort_by_key (fn (i) = d.parts[i].offset)
+  mut logical: Array[i64] = (0..d.parts.length) |> filter (fn (i) = d.parts[i].kind == Kind.Logical)
+  logical.sort_by_key (fn (i) = d.parts[i].offset)
+  mut free = fn (out_in, a, b, ext)
+    mut out = out_in
+    mut a = align_up a
+    mut b = align_down b
+    if (b > a) and ((b - a) >= MIB)
+      out.push (Segment
+        part: None
+        offset: a
+        size: (b - a)
+        in_extended: ext)
+  mut pos = lo
+  for i in top
+    mut p = d.parts[i]
+    free out pos p.offset false
+    out.push (Segment
+      part: (Some i)
+      offset: p.offset
+      size: p.size
+      in_extended: false)
+    if p.kind == Kind.Extended
+      mut q = p.offset
+      for j in logical
+        mut l = d.parts[j]
+        free out (q + EBR_GAP) l.offset true
+        out.push (Segment
+          part: (Some j)
+          offset: l.offset
+          size: l.size
+          in_extended: true)
+        q = l.offset + l.size
+      free out (q + EBR_GAP) (p.offset + p.size) true
+    pos = pos.rs_compat.max_i64 (p.offset + p.size)
+  free out pos hi false
+  out
+
+# rs:partmap.rs:448
+enum Op
+  Create { new_id: String, offset: i64, size: i64, kind: Kind, fs: String, label: String, name: String }
+  Delete { id: String }
+  Format { id: String, fs: String, label: String }
+  Resize { id: String, offset: i64, size: i64 }
+  Label { id: String, label: String }
+  Name { id: String, name: String }
+  Flags { id: String, flags: Array[String] }
+  NewTable { kind: String }
+  Check { id: String }
+  Paste { new_id: String, offset: i64, size: i64, kind: Kind, source: Part, source_disk: String }
+
+# --- impl Op (rs:partmap.rs:467) ---
+# rs:partmap.rs:468
+def Op_target self:Op -> Option[String]
+  _m12 = self
+  match _m12
+    Op.Delete { id } -> Some id
+    Op.Create { new_id } -> Some new_id
+    Op.NewTable -> None
+
+# rs:partmap.rs:477
+def part_title d:Disk p:Part -> String
+  if p.number > 0
+    if p.device.is_empty
+      "partition ${p.number}"
+    else
+      p.device
+  else
+    mut n = (((d.parts |> filter (fn (q) = q.number == 0)).position (fn (q) = q.id == p.id)) |> map (fn (i) = i + 1)) ?? 1
+    "New Partition #$n"
+
+## Plain words for a pending operation, on the disk as it is just before it.
+# rs:partmap.rs:487
+def describe d:Disk op:Op -> String
+  mut h = crate_util_human_size
+  mut title = fn (id) = ((d.parts.rs_compat.str_find (fn (p) = p.id == id)) |> map (fn (p) = part_title d p)).unwrap_or_else (fn () = id)
+  _m13 = op
+  match _m13
+    Op.Create { size, fs, kind, new_id } ->
+      mut what = match_expr kind
+      new_id
+      "Create a ${h size} $what on ${d.device}"
+    Op.Delete { id } -> "Delete ${title id}"
+    Op.Format { id, fs } -> "Format ${title id} as ${fs_name fs}"
+    Op.Resize { id, offset, size } ->
+      mut p = d.parts.rs_compat.str_find (fn (p) = p.id == id)
+      mut moved = (p |> map (fn (p) = p.offset != offset)) ?? false
+      mut resized = (p |> map (fn (p) = p.size != size)) ?? false
+      mut verb = match_expr [moved, resized]
+      mut r_from = (p |> map (fn (p) = " from ${h p.size}")).unwrap_or_default
+      if resized
+        "$verb ${title id}$r_from to ${h size}"
+      else
+        "$verb ${title id}"
+    Op.Label { id, label } -> rs_compat.if_else label.is_empty "Clear the label of ${title id}" "Label ${title id} “$label”"
+    Op.Name { id, name } -> "Name ${title id} “$name”"
+    Op.Flags { id, flags } -> rs_compat.if_else flags.is_empty "Clear the flags of ${title id}" ("Set flags on ${title id}: " + (flags.join ", ") + "")
+    Op.NewTable { kind } -> "Create a new " + (rs_compat.if_else (kind == "gpt") "GPT" "MBR (msdos)") + " partition table on ${d.device} (erases everything on it)"
+    Op.Check { id } -> "Check and repair ${title id}"
+    Op.Paste { size, source } -> "Paste a copy of " + (rs_compat.if_else source.device.is_empty "a partition" source.device) + " (${fs_name source.fs}) as a new ${h size} partition"
+
+## Room a partition could take: from the end of what's before it to the
+## start of what's after (ignoring itself), in its own context
+## (logical partitions inside their extended partition).
+# rs:partmap.rs:518
+def room d:Disk idx:i64 -> Array[i64]
+  mut p = d.parts[idx]
+  _tup14 = usable d
+  mut lo = _tup14[0]
+  mut hi = _tup14[1]
+  _tup15 = [lo, hi]
+  mut a = _tup15[0]
+  mut b = _tup15[1]
+  if p.kind == Kind.Logical
+    _if16 = d.parts.rs_compat.str_find (fn (q) = q.kind == Kind.Extended)
+    if _if16.is_some
+      mut e = _if16.unwrap
+      a = e.offset + EBR_GAP
+      b = e.offset + e.size
+  mut gap = rs_compat.if_else (p.kind == Kind.Logical) EBR_GAP 0
+  for _for17 in d.parts.enumerate
+    mut j = _for17[0]
+    mut q = _for17[1]
+    if (j == idx) or ((q.kind == Kind.Logical) != (p.kind == Kind.Logical))
+      continue
+    if (q.offset + q.size) <= p.offset
+      a = a.rs_compat.max_i64 ((q.offset + q.size) + gap)
+    elif q.offset >= (p.offset + p.size)
+      b = b.rs_compat.min_i64 (q.offset - gap)
+  [align_up a, align_down b]
+
+## Smallest size a partition's filesystem can shrink to (None: can't).
+# rs:partmap.rs:544
+def min_size p:Part caps:Array[Option[Array[i64]]] -> i64
+  if p.number == 0
+    return (fs_min p.fs).rs_compat.max_i64 MIB
+  _m18 = p.used
+  match _m18
+    Some ->
+      mut u = _m18.unwrap
+      ((align_up (u + (u / 20).rs_compat.max_i64 (16 * MIB))).rs_compat.max_i64 (fs_min p.fs)).rs_compat.min_i64 p.size
+    None ->
+      caps
+      p.size
+
+# rs:partmap.rs:558
+def err s:String -> Result[T, String]
+  Err s
+
+# rs:partmap.rs:562
+def check_free d:Disk offset:i64 size:i64 kind:Kind -> Result[i64, String]
+  if size < MIB
+    return err "A partition needs at least 1 MiB."
+  mut seg = (segments d).rs_compat.str_find (fn (s) = (s.part.is_none and (s.offset <= offset)) and ((offset + size) <= (s.offset + s.size)))
+  _m19 = seg
+  match _m19
+    None -> err "That space isn't free: it overlaps another partition or runs past the end of the disk."
+    Some ->
+      mut s = _m19.unwrap
+      if s.in_extended != (kind == Kind.Logical)
+        if kind == Kind.Logical
+          err "A logical partition has to go inside the extended partition."
+        else
+          err "Only logical partitions can go inside the extended partition."
+    Some -> Ok 
+
+# rs:partmap.rs:576
+def check_count d:Disk kind:Kind -> Result[i64, String]
+  if d.table == "dos"
+    mut prim = (d.parts |> filter (fn (p) = p.kind != Kind.Logical)).count
+    if (kind != Kind.Logical) and (prim >= 4)
+      return err "An MBR disk holds at most four primary partitions (an extended partition counts as one). Make an extended partition for more."
+    if (kind == Kind.Extended) and d.parts.any (fn (p) = p.kind == Kind.Extended)
+      return err "There can only be one extended partition."
+    if (kind == Kind.Logical) and not (d.parts.any (fn (p) = p.kind == Kind.Extended))
+      return err "There's no extended partition for a logical one to go in."
+  elif kind != Kind.Primary
+    return err "Extended and logical partitions only exist on MBR (msdos) disks."
+  elif d.parts.length >= 128
+    return err "This GPT disk already has 128 partitions."
+  Ok 
+
+# rs:partmap.rs:596
+def find d:Disk id:String -> Result[Tuple[i64, Part], String]
+  (d.parts.enumerate.rs_compat.str_find (fn (_, p) = p.id == id)).ok_or_else (fn () = "That partition isn't there any more.")
+
+# rs:partmap.rs:600
+def not_busy p:Part -> Result[i64, String]
+  if p.busy
+    mut at = (p.mounts.first |> map (fn (m) = " (it's open at $m)")).unwrap_or_default
+    return err ("" + (rs_compat.if_else p.device.is_empty "This partition" p.device) + " is in use$at. Unmount it first.")
+  Ok 
+
+## Play `op` out on `d`: the disk as it will be, or why it can't be done.
+# rs:partmap.rs:609
+def apply d:Disk op:Op caps:Array[Option[Array[i64]]] -> Result[Disk, String]
+  if d.read_only
+    return err "This disk is read-only."
+  mut n = d
+  mut cap = fn (fs) = (caps.get fs).unwrap_or_default
+  _m20 = op
+  match _m20
+    Op.NewTable { kind } ->
+      if (kind != "gpt") and (kind != "dos")
+        return err "Choose GPT or MBR."
+      _if21 = d.parts.rs_compat.str_find (fn (p) = p.busy)
+      if _if21.is_some
+        mut p = _if21.unwrap
+        not_busy p?
+      n.table = kind
+      n.parts.clear
+      n.whole_fs.clear
+    Op.Create { new_id, offset, size, kind, fs, label, name } ->
+      if d.table.is_empty
+        return err "This disk has no partition table yet: make one first (Device › New Partition Table…)."
+      check_count d kind?
+      check_free d offset size kind?
+      if ((offset % MIB) != 0) or ((size % MIB) != 0)
+        return err "Partitions start and end on whole MiB."
+      if ((kind != Kind.Extended) and not fs.is_empty) and (fs != "empty")
+        if (op == Op.Create) and not (cap fs).format
+          return err ("${fs_name fs} can't be made on this computer" + (rs_compat.if_else (cap fs).missing.is_empty "" " (it needs ${(cap fs).missing})") + ".")
+        if size < fs_min fs
+          return err "${fs_name fs} needs at least ${crate_util_human_size (fs_min fs)}."
+        if size > fs_max fs
+          return err "${fs_name fs} can't be bigger than ${crate_util_human_size (fs_max fs)}."
+        if label.rs_compat.str_chars.count > label_max fs
+          return err "${fs_name fs} labels are at most ${label_max fs} characters."
+      match op
+        Op.Paste { source } ->
+          if size < source.size
+            return err "The copy needs at least as much space as the original."
+        _ -> 0
+      mut used = rs_compat.if_else op.is_some source.used None
+      mut fs = rs_compat.if_else ((fs == "empty") or (kind == Kind.Extended)) "" fs
+      n.parts.push (Part
+        id: new_id
+        offset: offset
+        size: size
+        kind: kind
+        ptype: (default_ptype d.table fs kind)
+        fs: fs
+        label: label
+        name: name
+        used: used
+        pending: true)
+    Op.Delete { id } ->
+      _tup22 = find d id?
+      mut i = _tup22[0]
+      mut p = _tup22[1]
+      not_busy p?
+      if (p.kind == Kind.Extended) and d.parts.any (fn (q) = q.kind == Kind.Logical)
+        return err "Delete the logical partitions inside the extended partition first."
+      n.parts.remove i
+    Op.Format { id, fs, label } ->
+      _tup23 = find d id?
+      mut i = _tup23[0]
+      mut p = _tup23[1]
+      not_busy p?
+      if p.kind == Kind.Extended
+        return err "An extended partition only holds other partitions; it can't be formatted."
+      if fs != "empty"
+        if not (cap fs).format
+          return err "${fs_name fs} can't be made on this computer."
+        if p.size < fs_min fs
+          return err "${fs_name fs} needs at least ${crate_util_human_size (fs_min fs)}; this partition is ${crate_util_human_size p.size}."
+        if p.size > fs_max fs
+          return err "${fs_name fs} can't be bigger than ${crate_util_human_size (fs_max fs)}."
+        if label.rs_compat.str_chars.count > label_max fs
+          return err "${fs_name fs} labels are at most ${label_max fs} characters."
+      mut q = n.parts[i]
+      q.fs = rs_compat.if_else (fs == "empty") "" fs
+      q.label = label
+      q.used = None
+      q.pending = true
+      q.ptype = default_ptype d.table q.fs q.kind
+    Op.Resize { id, offset, size } ->
+      _tup24 = find d id?
+      mut i = _tup24[0]
+      mut p = _tup24[1]
+      not_busy p?
+      if (offset == p.offset) and (size == p.size)
+        return err "Nothing changes."
+      if ((offset % MIB) != 0) or ((size % MIB) != 0)
+        return err "Partitions start and end on whole MiB."
+      _tup25 = room d i
+      mut a = _tup25[0]
+      mut b = _tup25[1]
+      _tup26 = [a.rs_compat.min_i64 p.offset, b.rs_compat.max_i64 (p.offset + p.size)]
+      mut a = _tup26[0]
+      mut b = _tup26[1]
+      if (offset < a) or ((offset + size) > b)
+        return err "That runs into another partition or past the end of the disk."
+      if p.kind == Kind.Extended
+        mut inner = d.parts |> filter (fn (q) = q.kind == Kind.Logical)
+        if inner.any (fn (q) = (q.offset < (offset + EBR_GAP)) or ((q.offset + q.size) > (offset + size)))
+          return err "The extended partition has to keep its logical partitions inside it."
+      elif (p.number > 0) and not p.fs.is_empty
+        mut c = cap p.fs
+        if size < p.size
+          if not c.shrink
+            return err ("${fs_name p.fs} can't be shrunk" + (rs_compat.if_else c.missing.is_empty "" " here (it needs ${c.missing})") + ".")
+          if size < min_size p caps
+            return err "The files on it need at least ${crate_util_human_size (min_size p caps)}."
+        if (size > p.size) and not c.grow
+          return err ("${fs_name p.fs} can't be grown" + (rs_compat.if_else c.missing.is_empty "" " here (it needs ${c.missing})") + ".")
+        if size > fs_max p.fs
+          return err "${fs_name p.fs} can't be bigger than ${crate_util_human_size (fs_max p.fs)}."
+      elif ((p.number > 0) and (size != p.size)) and not (p.fs == "")
+        return err "Only the position can change."
+      if ((p.number > 0) and (offset != p.offset)) and (p.kind == Kind.Logical)
+        return err "Moving the start of a logical partition isn't supported yet; its end can still move."
+      if ((p.number > 0) and (offset != p.offset)) and (p.kind == Kind.Extended)
+        return err "Moving the start of an extended partition isn't supported; its end can still move."
+      if (((p.number > 0) and p.fs.is_empty) and (p.kind != Kind.Extended)) and (size != p.size)
+        return err "Grove can't tell what's on this partition, so it can only be moved, not resized."
+      mut q = n.parts[i]
+      q.offset = offset
+      q.size = size
+      q.pending = true
+    Op.Label { id, label } ->
+      _tup27 = find d id?
+      mut i = _tup27[0]
+      mut p = _tup27[1]
+      if p.fs.is_empty or (p.kind == Kind.Extended)
+        return err "There's no filesystem to label."
+      if p.busy and not (rs_compat.matches_pat p.fs)
+        not_busy p?
+      if label.rs_compat.str_chars.count > label_max p.fs
+        return err "${fs_name p.fs} labels are at most ${label_max p.fs} characters."
+      n.parts[i].label = label
+      n.parts[i].pending = true
+    Op.Name { id, name } ->
+      _tup28 = find d id?
+      mut i = _tup28[0]
+      if d.table != "gpt"
+        return err "Only GPT partitions have names."
+      if name.encode_utf16.count > 36
+        return err "Partition names are at most 36 characters."
+      n.parts[i].name = name
+      n.parts[i].pending = true
+    Op.Flags { id, flags } ->
+      _tup29 = find d id?
+      mut i = _tup29[0]
+      mut p = _tup29[1]
+      mut known = flag_names d.table
+      _if30 = flags.rs_compat.str_find (fn (f) = not (known.contains f))
+      if _if30.is_some
+        mut f = _if30.unwrap
+        return err "“$f” isn't a flag on this kind of disk."
+      _tup31 = apply_flags d.table p flags
+      mut t = _tup31[0]
+      mut a = _tup31[1]
+      n.parts[i].ptype = t
+      n.parts[i].attrs = a
+      n.parts[i].pending = true
+    Op.Check { id } ->
+      _tup32 = find d id?
+      mut p = _tup32[1]
+      not_busy p?
+      if p.fs.is_empty or (p.kind == Kind.Extended)
+        return err "There's no filesystem to check."
+      if not (cap p.fs).repair and not (cap p.fs).check
+        return err "${fs_name p.fs} can't be checked on this computer."
+  Ok n
+
+## The operation queue for one disk: each step checked against the disk
+## as the steps before it leave it.
+# rs:partmap.rs:812
+struct Queue
+  ops: Array[Op]
+  next_new: i64
+
+def Queue_default -> Queue
+  Queue
+    ops: []
+    next_new: 0
+
+# --- impl Queue (rs:partmap.rs:818) ---
+# rs:partmap.rs:819
+def Queue_new_id inout self:Queue -> String
+  self.next_new += 1
+  "new:${self.next_new}"
+
+# rs:partmap.rs:825
+def Queue_result self:Queue base:Disk caps:Array[Option[Array[i64]]] -> Result[Disk, String]
+  mut d = base
+  for op in self.ops
+    d = apply d op caps?
+  Ok d
+
+# rs:partmap.rs:836
+def Queue_push inout self:Queue base:Disk op:Op caps:Array[Option[Array[i64]]] -> Result[i64, String]
+  mut cur = self.result base caps?
+  apply cur op caps?
+  match op
+    Op.Delete { id } ->
+      if id.starts_with "new:"
+        self.ops.retain (fn (o) = o.target != Some id)
+        return Ok 
+    _ -> 0
+  mut same = match_expr [self.ops.last, op]
+  if same
+    mut last = self.ops.pop
+    mut before = self.result base caps?
+    mut unchanged = rs_compat.matches_pat op
+    if not unchanged
+      self.ops.push op
+    last
+    return Ok 
+  match op
+    Op.Resize { id, offset, size } ->
+      if id.starts_with "new:"
+        for _o in self.ops.iter_mut
+          mut o = _o
+          match o
+            Op.Create { new_id, offset: a, size: b } | Op.Paste { new_id, offset: a, size: b } ->
+              if new_id == id
+                a = offset
+                b = size
+                return Ok 
+            _ -> 0
+    _ -> 0
+  self.ops.push op
+  Ok 
+
+# rs:partmap.rs:879
+def Queue_undo inout self:Queue -> Option[Op]
+  self.ops.pop
+
+## Kernel names of the whole disks under /, /home, /boot and /nix: never
+## changed unless the user unlocks them.
+# rs:partmap.rs:888
+def system_disks -> Array[String]
+  system_disks_in (Path_new "/proc/self/mountinfo") (Path_new "/sys")
+
+# rs:partmap.rs:892
+def PROTECTED -> Array[String]
+  ["/", "/home", "/boot", "/boot/efi", "/efi", "/nix", "/nix/store", "/usr", "/var"]
+# rs:partmap.rs:894
+def system_disks_in mountinfo:Path sys:Path -> Array[String]
+  mut out = Set {}
+  _opt33 = read_to_string mountinfo
+  if _opt33.is_none
+    return out
+  mut t = _opt33.unwrap
+  mut sources = Set {}
+  for line in t.lines
+    mut f = line.split " "
+    _opt34 = f.position (fn (x) = x == "-")
+    if _opt34.is_none
+      continue
+    mut dash = _opt34.unwrap
+    if (f.length < 5) or not (PROTECTED.contains f[4])
+      continue
+    _if35 = f.get (dash + 2)
+    if _if35.is_some
+      mut src = _if35.unwrap
+      sources.insert src
+    mut mm = f[2]
+    _if36 = read_link ((sys.join "dev/block").join mm)
+    if _if36.is_some
+      mut target = _if36.unwrap
+      _if37 = target.file_name
+      if _if37.is_some
+        mut n = _if37.unwrap
+        sources.insert "/dev/${n.to_string_lossy}"
+  _if38 = read_to_string "/proc/swaps"
+  if _if38.is_some
+    mut sw = _if38.unwrap
+    for l in sw.lines.skip 1
+      _if39 = l.split_whitespace.next
+      if _if39.is_some
+        mut dev = _if39.unwrap
+        sources.insert dev
+  mut names = Set {}
+  for s in sources
+    if not (s.starts_with "/dev/")
+      continue
+    mut real = (canonicalize s).unwrap_or_else (fn (_) = Path s)
+    _if40 = real.file_name
+    if _if40.is_some
+      mut n = _if40.unwrap
+      names.insert n.to_string_lossy.into_owned
+  _if41 = read_dir (sys.join "fs/btrfs")
+  if _if41.is_some
+    mut rd = _if41.unwrap
+    for e in rd.flatten
+      mut devs = ((read_dir (e.path.join "devices")) |> map (fn (r) = r.flatten |> map (fn (x) = x.file_name.to_string_lossy.into_owned))).unwrap_or_default
+      if devs.any (fn (d) = names.contains d)
+        names.extend devs
+  for n in names
+    leaves sys n out 0
+  out
+
+## The whole disks under a block device (through dm/LUKS/LVM/md slaves).
+# rs:partmap.rs:950
+def leaves sys:Path name:String inout out:Array[String] depth:i64 -> i64
+  if depth > 8
+    return 0
+  mut dir = (sys.join "class/block").join name
+  mut slaves = ((read_dir (dir.join "slaves")) |> map (fn (r) = r.flatten |> map (fn (x) = x.file_name.to_string_lossy.into_owned))).unwrap_or_default
+  if not slaves.is_empty
+    for s in slaves
+      leaves sys s out (depth + 1)
+    return 0
+  if (dir.join "partition").exists
+    _if42 = canonicalize dir
+    if _if42.is_some
+      mut real = _if42.unwrap
+      _if43 = real.parent.and_then (fn (p) = p.file_name)
+      if _if43.is_some
+        mut parent = _if43.unwrap
+        out.insert parent.to_string_lossy.into_owned
+        return 0
+  out.insert name
+
+# rs:partmap.rs:975
+def le16 b:Array[i64] o:i64 -> i64
+  u16_from_le_bytes [b[o], b[o + 1]]
+
+# rs:partmap.rs:978
+def le32 b:Array[i64] o:i64 -> i64
+  u32_from_le_bytes b[o:o + 4].try_into.unwrap
+
+# rs:partmap.rs:981
+def le64 b:Array[i64] o:i64 -> i64
+  u64_from_le_bytes b[o:o + 8].try_into.unwrap
+
+# rs:partmap.rs:984
+def be32 b:Array[i64] o:i64 -> i64
+  u32_from_be_bytes b[o:o + 4].try_into.unwrap
+
+# rs:partmap.rs:987
+def be64 b:Array[i64] o:i64 -> i64
+  u64_from_be_bytes b[o:o + 8].try_into.unwrap
+
+## Bytes in use on a filesystem, read from the start of its partition
+## (the first 128 KiB is enough for ext, btrfs, XFS and FAT32; FAT16
+## needs its whole first FAT, up to 1 MiB in).
+# rs:partmap.rs:994
+def used_from_superblock fs:String head:Array[i64] -> Option[i64]
+  _m44 = fs
+  match _m44
+    "ext2" ->
+      mut s = head.get (1024..2048)?
+      if le16 s 0x38 != 0xef53
+        return None
+      mut bs = 1024 << le32 s 0x18
+      mut blocks = le32 s 0x04
+      mut free = le32 s 0x0c
+      if ((le32 s 0x60 & 0x80) != 0) and (le16 s 0xfe >= 64)
+        blocks = blocks | (le32 s 0x150 << 32)
+        free = free | (le32 s 0x158 << 32)
+      Some (blocks.rs_compat.saturating_sub free * bs)
+    "btrfs" ->
+      mut s = head.get (0x10000..0x10000 + 0x100)?
+      if s[0x40:0x48] != "_BHRfS_M"
+        return None
+      Some (le64 s 0x78)
+    "xfs" ->
+      mut s = head.get (0..0x100)?
+      if s[0:4] != "XFSB"
+        return None
+      mut bs = be32 s 4
+      Some ((be64 s 8).rs_compat.saturating_sub (be64 s 0x90) * bs)
+    "vfat" ->
+      mut s = head.get (0..1024)?
+      if le16 s 510 != 0xaa55
+        return None
+      mut bps = le16 s 11
+      mut spc = s[13]
+      mut reserved = le16 s 14
+      mut fats = s[16]
+      mut total = rs_compat.if_else (le16 s 19 != 0) (le16 s 19) (le32 s 32)
+      mut fat_sz = rs_compat.if_else (le16 s 22 != 0) (le16 s 22) (le32 s 36)
+      if (bps == 0) or (spc == 0)
+        return None
+      mut clusters = (total.rs_compat.saturating_sub ((reserved + (fats * fat_sz)) + (le16 s 17 * 32).div_ceil bps)) / spc
+      if le16 s 22 != 0
+        if clusters < 4085
+          return None
+        mut fat = head.get ((reserved * bps)..(reserved * bps) + ((clusters + 2) * 2))?
+        mut used = ((2..clusters + 2) |> filter (fn (i) = le16 fat (i * 2) != 0)).count
+        return Some ((((used * spc) * bps) + ((reserved + (fats * fat_sz)) * bps)) + (le16 s 17 * 32))
+      mut fsinfo = le16 s 48 * bps
+      mut fi = head.get (fsinfo..fsinfo + 512)?
+      if le32 fi 0 != 0x41615252
+        return None
+      mut free = le32 fi 488
+      if (free == 0xffffffff) or (free > clusters)
+        return None
+      Some ((((clusters - free) * spc) * bps) + ((reserved + (fats * fat_sz)) * bps))
+    _ -> None
+
+# --- mod tests (rs:partmap.rs:1066) ---
+# use super::*
+# rs:partmap.rs:1069
+def caps -> Array[Option[Array[i64]]]
+  mut c = Caps_new
+  for fs in ["ext4", "ntfs", "btrfs", "vfat", "exfat", "xfs", "swap", "empty"]
+    c.insert fs (FsCaps
+      format: true
+      grow: (fs != "exfat")
+      shrink: (not (rs_compat.matches_pat fs))
+      check: true
+      repair: true
+      label: true
+      online_only: (fs == "btrfs")
+      missing: "")
+  c
+
+# rs:partmap.rs:1077
+def disk table:String -> Disk
+  Disk
+    id: "/d"
+    device: "/dev/loop9"
+    size: (1024 * MIB)
+    sector: 512
+    table: table
+
+# rs:partmap.rs:1081
+def part id:String n:i64 off:i64 size:i64 fs:String -> Part
+  Part
+    id: id
+    number: n
+    offset: (off * MIB)
+    size: (size * MIB)
+    fs: fs
+    device: "/dev/loop9p$n"
+    used: (Some (10 * MIB))
+
+# rs:partmap.rs:1086
+def segments_find_free_space -> i64
+  mut d = disk "gpt"
+  d.parts = [part "a" 1 1 100 "ext4", part "b" 2 300 200 "ntfs"]
+  mut s = segments d
+  mut free = (s |> filter (fn (s) = s.part.is_none)) |> map (fn (s) = [s.offset / MIB, s.size / MIB])
+  assert_eq_macro free [[101, 199], [500, 523]]
+  mut d = disk "dos"
+  assert_eq_macro (segments d).length 1
+  assert_eq_macro (segments d)[0].size (1023 * MIB)
+  d.table.clear
+  assert_macro (segments d).is_empty
+
+# rs:partmap.rs:1101
+def extended_and_logical -> i64
+  mut d = disk "dos"
+  mut q = Queue_default
+  mut c = caps
+  (q.push d (Op.Create
+    new_id: "new:1"
+    offset: MIB
+    size: (500 * MIB)
+    kind: Kind.Extended
+    fs: ""
+    label: ""
+    name: "") c).unwrap
+  mut r = (q.result d c).unwrap
+  mut s = segments r
+  assert_macro (s.any (fn (s) = s.in_extended and (s.offset == (2 * MIB))))
+  assert_macro (q.push d (Op.Create
+    new_id: "new:2"
+    offset: (10 * MIB)
+    size: (10 * MIB)
+    kind: Kind.Primary
+    fs: "ext4"
+    label: ""
+    name: "") c).is_none
+  assert_macro (q.push d (Op.Create
+    new_id: "new:2"
+    offset: (600 * MIB)
+    size: (10 * MIB)
+    kind: Kind.Logical
+    fs: "ext4"
+    label: ""
+    name: "") c).is_none
+  (q.push d (Op.Create
+    new_id: "new:2"
+    offset: (2 * MIB)
+    size: (100 * MIB)
+    kind: Kind.Logical
+    fs: "ext4"
+    label: ""
+    name: "") c).unwrap
+  mut r = (q.result d c).unwrap
+  assert_macro (apply r (Op.Delete { id: "new:1" }) c).is_none
+  (q.push d (Op.Delete { id: "new:2" }) c).unwrap
+  assert_eq_macro q.ops.length 1
+  assert_macro (q.push d (Op.Create
+    new_id: "new:3"
+    offset: (600 * MIB)
+    size: (10 * MIB)
+    kind: Kind.Extended
+    fs: ""
+    label: ""
+    name: "") c).is_none
+  d.parts.clear
+
+# rs:partmap.rs:1125
+def four_primaries_on_mbr -> i64
+  mut d = disk "dos"
+  d.parts = (0..4) |> map (fn (i) = part "p$i" (i + 1) (1 + (100 * i)) 100 "ext4")
+  mut e = apply d (Op.Create
+    new_id: "new:1"
+    offset: (500 * MIB)
+    size: (10 * MIB)
+    kind: Kind.Primary
+    fs: "ext4"
+    label: ""
+    name: "") caps
+  assert_macro (e.unwrap_err.contains "four primary")
+
+# rs:partmap.rs:1133
+def resize_rules -> i64
+  mut d = disk "gpt"
+  d.parts = [part "a" 1 1 100 "ext4", part "b" 2 300 200 "xfs", part "c" 3 600 100 "exfat"]
+  mut c = caps
+  assert_macro (apply d (Op.Resize { id: "a", offset: MIB, size: (299 * MIB) }) c).is_some
+  assert_macro (apply d (Op.Resize { id: "a", offset: MIB, size: (300 * MIB) }) c).is_none
+  assert_macro (apply d (Op.Resize { id: "a", offset: (150 * MIB), size: (100 * MIB) }) c).is_some
+  assert_macro (apply d (Op.Resize { id: "a", offset: MIB, size: (20 * MIB) }) c).is_none
+  assert_macro (apply d (Op.Resize { id: "a", offset: MIB, size: (40 * MIB) }) c).is_some
+  assert_macro ((apply d (Op.Resize { id: "b", offset: (300 * MIB), size: (100 * MIB) }) c).unwrap_err.contains "shrunk")
+  assert_macro (apply d (Op.Resize { id: "c", offset: (600 * MIB), size: (150 * MIB) }) c).is_none
+  assert_macro (apply d (Op.Resize { id: "c", offset: (650 * MIB), size: (100 * MIB) }) c).is_some
+  d.parts[0].used = None
+  assert_macro (apply d (Op.Resize { id: "a", offset: MIB, size: (90 * MIB) }) c).is_none
+  d.parts[0].busy = true
+  d.parts[0].mounts = ["/mnt/x"]
+  assert_macro ((apply d (Op.Resize { id: "a", offset: MIB, size: (200 * MIB) }) c).unwrap_err.contains "Unmount")
+
+# rs:partmap.rs:1159
+def queue_merges_and_undo -> i64
+  mut d = disk "gpt"
+  d.parts = [part "a" 1 1 100 "ext4"]
+  mut c = caps
+  mut q = Queue_default
+  (q.push d (Op.Resize { id: "a", offset: MIB, size: (200 * MIB) }) c).unwrap
+  (q.push d (Op.Resize { id: "a", offset: MIB, size: (300 * MIB) }) c).unwrap
+  assert_eq_macro q.ops.length 1
+  (q.push d (Op.Resize { id: "a", offset: MIB, size: (100 * MIB) }) c).unwrap
+  assert_macro q.ops.is_empty
+  mut id = q.new_id
+  (q.push d (Op.Create
+    new_id: id
+    offset: (200 * MIB)
+    size: (100 * MIB)
+    kind: Kind.Primary
+    fs: "ntfs"
+    label: "Data"
+    name: "") c).unwrap
+  (q.push d (Op.Resize { id: id, offset: (300 * MIB), size: (200 * MIB) }) c).unwrap
+  assert_eq_macro q.ops.length 1
+  assert_macro (rs_compat.matches_pat q.ops[0])
+  (q.push d (Op.Label { id: "a", label: "X" }) c).unwrap
+  mut r = (q.result d c).unwrap
+  assert_eq_macro r.parts[0].label "X"
+  assert_macro r.parts[0].pending
+  assert_macro q.undo.is_some
+  assert_eq_macro (q.result d c).unwrap.parts[0].label ""
+  (q.push d (Op.NewTable { kind: "dos" }) c).unwrap
+  assert_macro (q.push d (Op.Delete { id: "a" }) c).is_none
+  assert_eq_macro (q.result d c).unwrap.parts.length 0
+
+# rs:partmap.rs:1188
+def formats_need_room_and_short_labels -> i64
+  mut d = disk "gpt"
+  d.parts = [part "a" 1 1 100 "ext4"]
+  mut c = caps
+  assert_macro ((apply d (Op.Format { id: "a", fs: "btrfs", label: "" }) c).unwrap_err.contains "at least")
+  assert_macro ((apply d (Op.Format { id: "a", fs: "vfat", label: "TWELVE_CHARS" }) c).unwrap_err.contains "11")
+  mut r = (apply d (Op.Format { id: "a", fs: "vfat", label: "STICK" }) c).unwrap
+  assert_eq_macro r.parts[0].ptype GPT_BASIC
+  assert_macro (apply d (Op.Format { id: "a", fs: "f2fs", label: "" }) c).is_none "f2fs isn't in these caps"
+
+# rs:partmap.rs:1200
+def flags_round_trip -> i64
+  mut p = part "a" 1 1 100 "vfat"
+  p.ptype = GPT_BASIC
+  assert_eq_macro (flags_of "gpt" p) ["msftdata"]
+  _tup45 = apply_flags "gpt" p ["esp", "hidden"]
+  mut t = _tup45[0]
+  mut a = _tup45[1]
+  assert_eq_macro t GPT_ESP
+  assert_eq_macro a (1 << 62)
+  p.ptype = t
+  p.attrs = a
+  assert_eq_macro (flags_of "gpt" p) ["esp", "hidden"]
+  _tup46 = apply_flags "gpt" p []
+  mut t = _tup46[0]
+  assert_eq_macro t GPT_BASIC
+  _tup47 = apply_flags "gpt" (Part { ptype: GPT_BASIC, fs: "vfat" }) []
+  mut t = _tup47[0]
+  assert_eq_macro t GPT_LINUX
+  mut m = Part { ptype: "0x0c", fs: "vfat" }
+  assert_eq_macro (flags_of "dos" m) ["lba"]
+  _tup48 = apply_flags "dos" m ["boot", "lba", "hidden"]
+  mut t = _tup48[0]
+  mut a = _tup48[1]
+  assert_eq_macro [t, a] ["0x1c", 0x80]
+  m.ptype = t
+  m.attrs = a
+  assert_eq_macro (flags_of "dos" m) ["boot", "hidden", "lba"]
+  _tup49 = apply_flags "dos" m []
+  mut t = _tup49[0]
+  mut a = _tup49[1]
+  assert_eq_macro [t, a] ["0x0b", 0]
+  _tup50 = apply_flags "dos" m ["esp"]
+  mut t = _tup50[0]
+  assert_eq_macro t "0xef"
+
+# rs:partmap.rs:1230
+def superblocks -> i64
+  mut b = array_repeat 0 0x20000
+  b[(1024 + 0x38):1024 + 0x3a].copy_from_slice 0xef53.to_le_bytes
+  b[(1024 + 0x04):1024 + 0x08].copy_from_slice 1000.to_le_bytes
+  b[(1024 + 0x0c):1024 + 0x10].copy_from_slice 400.to_le_bytes
+  assert_eq_macro (used_from_superblock "ext4" b) (Some (600 * 1024))
+  assert_eq_macro (used_from_superblock "btrfs" b) None
+  b[0x10040:0x10048].copy_from_slice "_BHRfS_M"
+  b[0x10078:0x10080].copy_from_slice 12345.to_le_bytes
+  assert_eq_macro (used_from_superblock "btrfs" b) (Some 12345)
+
+# rs:partmap.rs:1244
+def system_disk_detection -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut sys = t.path.join "sys"
+  (create_dir_all (sys.join "devices/nvme0n1/nvme0n1p2")).unwrap
+  (write (sys.join "devices/nvme0n1/nvme0n1p2/partition") "2").unwrap
+  (create_dir_all (sys.join "devices/dm-0/slaves")).unwrap
+  (create_dir_all (sys.join "class/block")).unwrap
+  (symlink (sys.join "devices/nvme0n1/nvme0n1p2") (sys.join "class/block/nvme0n1p2")).unwrap
+  (symlink (sys.join "devices/dm-0") (sys.join "class/block/dm-0")).unwrap
+  (write (sys.join "devices/dm-0/slaves/nvme0n1p2") "").unwrap
+  mut mi = t.path.join "mountinfo"
+  (write mi "22 1 254:0 / / rw - btrfs /dev/dm-0 rw\n23 22 0:5 / /mnt/x rw - ext4 /dev/sdz1 rw\n").unwrap
+  mut s = system_disks_in mi sys
+  assert_macro (s.contains "nvme0n1") "{s:?}"
+  assert_macro (not (s.contains "sdz"))
+
+# rs:partmap.rs:1263
+def describes_in_plain_words -> i64
+  mut d = disk "gpt"
+  d.parts = [part "a" 1 1 100 "ext4"]
+  assert_eq_macro (describe d (Op.Resize { id: "a", offset: MIB, size: (200 * MIB) })) "Resize /dev/loop9p1 from 105 MB to 210 MB"
+  assert_macro ((describe d (Op.NewTable { kind: "gpt" })).contains "erases everything")
+

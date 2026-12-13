@@ -1,0 +1,623 @@
+## Auto-ported from Sidebar.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:Sidebar.qml:8 (Item)
+ui.Box
+  id = sb
+  mut win: Any = None
+  mut app: Any = win.app
+  mut places: Any = ({ }
+  mut currentPath: String = ""
+  mut collapsed: Any = app.settings.collapsed_sections or[]
+  hiddenPlaces: Any = app.settings.hidden_places or[]
+  mut showHiddenPlaces: bool = false
+  # qml:Sidebar.qml:19
+  def setHidden key:Any hide:Any -> Any
+    { const h = hiddenPlaces.filter(k => k != = key) if(hide) h.push(key) app.grove.setSetting("hidden_places", JSON.stringify(h)) if(hide) win.toast("info", "Hidden from the sidebar. Right-click a section heading › Show Hidden Entries brings it back.") }
+  # qml:Sidebar.qml:26
+  def reload -> Any
+    { Async.call(app.grove, k => app.grove.places(k), r => sb.places = r) }
+  Component.onCompleted = reload()
+  # qml:Sidebar.qml:28 (Connections)
+  ui.Connections
+    target = sb.app.grove
+    # qml:Sidebar.qml:30
+    def onPlacesRevisionChanged -> Any
+      { sb.reload() }
+  # qml:Sidebar.qml:32 (Timer)
+  ui.Timer
+    interval = 15000
+    running = true
+    repeat = true
+    onTriggered = sb.reload()
+  # qml:Sidebar.qml:34
+  def toggleSection name:Any -> Any
+    { let c = collapsed.slice() const i = c.indexOf(name) if(i >= 0) c.splice(i, 1); else c.push(name) app.grove.setSetting("collapsed_sections", JSON.stringify(c)) }
+  # qml:Sidebar.qml:41 (GlassPanel)
+  ui.GlassPanel
+    anchors.fill = parent
+    tint = Theme.sidebar
+  # qml:Sidebar.qml:43 (Kinetic)
+  ui.Kinetic
+    id = sbKinetic
+    target = flick
+    notch = 60
+  # qml:Sidebar.qml:44 (WheelHandler)
+  ui.WheelHandler
+    acceptedDevices = PointerDevice.AllDevices
+    acceptedModifiers = Qt.NoModifier
+    onWheel = (e) => sbKinetic.wheel(e)
+  # qml:Sidebar.qml:47 (MouseArea)
+  ui.MouseArea
+    anchors.left = parent.left
+    anchors.right = parent.right
+    anchors.top = parent.top
+    height = 10
+    z = - 1
+    onPressed = sb.win.startSystemMove()
+    onDoubleClicked = sb.win.visibility == = Window.Maximized ? sb.win.showNormal() : sb.win.showMaximized()
+  Section:
+    # qml:Sidebar.qml:56 (Column)
+    ui.Column
+      id = sec
+      mut name: String = ""
+      mut tip: String = ""
+      open: bool = sb.collapsed.indexOf(name) < 0
+      width = parent ? parent.width : 0
+      # qml:Sidebar.qml:62 (Item)
+      ui.Box
+        width = parent.width
+        height = Math.round(26 * Theme.pt)
+        # qml:Sidebar.qml:65 (GLabel)
+        ui.GLabel
+          x = 12
+          anchors.bottom = parent.bottom
+          anchors.bottomMargin = 4
+          text = sec.name
+          font.pixelSize = Theme.small
+          font.bold = true
+          color = Theme.fgTertiary
+        # qml:Sidebar.qml:74 (GLabel)
+        ui.GLabel
+          anchors.right = parent.right
+          anchors.rightMargin = 12
+          anchors.bottom = parent.bottom
+          anchors.bottomMargin = 4
+          text = sec.open ? "⌄" : "›"
+          color = Theme.fgTertiary
+          visible = hm.containsMouse
+        # qml:Sidebar.qml:81 (MouseArea)
+        ui.MouseArea
+          id = hm
+          anchors.fill = parent
+          hoverEnabled = true
+          acceptedButtons = Qt.LeftButton | Qt.RightButton
+          onClicked = (m) => { if(m.button == = Qt.RightButton) sectionMenu.popup(); else sb.toggleSection(sec.name) }
+        # qml:Sidebar.qml:88 (GTip)
+        ui.GTip
+          visible = hm.containsMouse and sec.tip != = ""
+          text = sec.tip +(sec.open ? " Click to hide." : " Click to show.") + " Right-click to show hidden entries."
+  Place:
+    # qml:Sidebar.qml:92 (Item)
+    ui.Box
+      id = pl
+      mut label: String = ""
+      mut icon: String = "folder"
+      mut path: String = ""
+      mut tip: String = ""
+      mut dot: String = "transparent"
+      mut ejectable: bool = false
+      mut total: i64 = 0
+      mut free: i64 = 0
+      mut dim: bool = false
+      mut dropTarget: bool = false
+      mut favIndex: i64 = - 1
+      mut device: String = ""
+      isDisk: bool = device.indexOf("/dev/") == = 0
+      mut fs: String = ""
+      mut key: String = path
+      mut shown: bool = true
+      isHidden: bool = key != = "" and sb.hiddenPlaces.indexOf(key) >= 0
+      visible = shown and(!isHidden or sb.showHiddenPlaces)
+      opacity = isHidden ? 0.5 : 1
+      # signal activated()
+      # signal ejected()
+      # signal menu()
+      onMenu = if(!customMenu) placeMenu.popup()
+      mut customMenu: bool = false
+      width = parent ? parent.width : 0
+      height = Theme.sidebarRow +(total > 0 ? 6 : 0)
+      current: bool = path != = "" and path == = sb.currentPath
+      # qml:Sidebar.qml:125 (Rectangle)
+      ui.Rect
+        anchors.fill = parent
+        anchors.leftMargin = 8
+        anchors.rightMargin = 8
+        radius = Math.round(7 * Theme.pt)
+        color = pl.current ? Theme.selectedInactive : drop.containsDrag ? Theme.dropTarget : ma.containsMouse ? Theme.hover : "transparent"
+      # qml:Sidebar.qml:131 (Rectangle)
+      ui.Rect
+        visible = pl.dot.a > 0
+        x = 20
+        anchors.verticalCenter = parent.verticalCenter
+        width = 11
+        height = 11
+        radius = 6
+        color = pl.dot
+      # qml:Sidebar.qml:137 (GIcon)
+      ui.GIcon
+        visible = pl.dot.a == = 0
+        x = 16
+        anchors.verticalCenter = parent.verticalCenter
+        anchors.verticalCenterOffset = pl.total > 0 ? - 3 : 0
+        size = 18
+        name = pl.icon ? pl.icon.split("|").map(n => n + "-symbolic").join("|") + "|" + pl.icon : ""
+        tint = Theme.accent
+        opacity = pl.dim ? 0.5 : 1
+      # qml:Sidebar.qml:148 (GLabel)
+      ui.GLabel
+        x = 42
+        width = parent.width - x -(pl.ejectable ? 34 : 14)
+        anchors.verticalCenter = parent.verticalCenter
+        anchors.verticalCenterOffset = pl.total > 0 ? - 3 : 0
+        text = pl.label
+        opacity = pl.dim ? 0.55 : 1
+      # qml:Sidebar.qml:157 (Rectangle)
+      ui.Rect
+        visible = pl.total > 0
+        x = 42
+        width = parent.width - x -(pl.ejectable ? 34 : 14)
+        y = parent.height - 7
+        height = 3
+        radius = 1.5
+        color = Theme.separator
+        # qml:Sidebar.qml:163 (Rectangle)
+        ui.Rect
+          width = parent.width * Math.min(1,(pl.total - pl.free) / Math.max(1, pl.total))
+          height = parent.height
+          radius = 1.5
+          color = (pl.free / Math.max(1, pl.total)) < 0.1 ? Theme.danger : Theme.fgSecondary
+      # qml:Sidebar.qml:169 (MouseArea)
+      ui.MouseArea
+        id = ma
+        anchors.fill = parent
+        hoverEnabled = true
+        acceptedButtons = Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        drag.target = pl.favIndex >= 0 ? dragProxy : null
+        onClicked = (m) => { if(m.button == = Qt.RightButton) { placeMenu.target = pl; pl.menu() } else if(m.button == = Qt.MiddleButton and pl.path) sb.win.newTab(pl.path,[]) else pl.activated() }
+        onReleased = { if(dragProxy.Drag.active) dragProxy.Drag.drop() dragProxy.x = 0; dragProxy.y = 0 }
+      # qml:Sidebar.qml:185 (Item)
+      ui.Box
+        id = dragProxy
+        width = pl.width
+        height = pl.height
+        Drag.active = ma.drag.active
+        Drag.keys = ["grove/favourite"] Drag.
+        hotSpot.y = height / 2
+        mut favIndex: i64 = pl.favIndex
+      # qml:Sidebar.qml:193 (GButton)
+      ui.GButton
+        visible = pl.ejectable
+        anchors.right = parent.right
+        anchors.rightMargin = 12
+        anchors.verticalCenter = parent.verticalCenter
+        width = 22
+        height = 22
+        iconName = "media-eject"
+        iconSize = 14
+        tip = "Eject “" + pl.label + "” (Ctrl+E) — safe to unplug afterwards" +(pl.isDisk ? ". Right-click for Format… and Disk Utility." : "")
+        onClicked = pl.ejected()
+        # qml:Sidebar.qml:203 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          acceptedButtons = Qt.RightButton
+          enabled = pl.isDisk
+          onClicked = { placeMenu.target = pl; ejectMenu.popup() }
+      # qml:Sidebar.qml:210 (DropArea)
+      ui.DropArea
+        id = drop
+        anchors.fill = parent
+        keys = pl.dropTarget ?["text/uri-list", "grove/favourite"] :["grove/favourite"]
+        onDropped = (d) => { if(d.keys.indexOf("grove/favourite") >= 0 and d.source and d.source.favIndex >= 0) { if(pl.favIndex >= 0) sb.app.grove.moveFavourite(d.source.favIndex, pl.favIndex) return } if(pl.path and d.hasUrls) sb.win.activePane.dropInto(pl.path, d) }
+      # qml:Sidebar.qml:222 (GTip)
+      ui.GTip
+        visible = ma.containsMouse and pl.tip != = ""
+        text = pl.tip
+  # qml:Sidebar.qml:225 (Flickable)
+  ui.Scroll
+    id = flick
+    anchors.fill = parent
+    anchors.topMargin = 10
+    anchors.bottomMargin = 8
+    contentHeight = col.height
+    clip = true
+    interactive = false
+    boundsBehavior = Flickable.StopAtBounds
+    ScrollBar.vertical:
+      # qml:Sidebar.qml:234 (GScrollBar)
+      ui.GScrollBar
+    # qml:Sidebar.qml:235 (Column)
+    ui.Column
+      id = col
+      width = flick.width
+      # qml:Sidebar.qml:239 (Section)
+      ui.Section
+        name = "Favourites"
+        tip = "Folders you use often. Drag a folder here to add it, drag to reorder, right-click to remove."
+      # qml:Sidebar.qml:240 (Column)
+      ui.Column
+        width = parent.width
+        visible = sb.collapsed.indexOf("Favourites") < 0
+        # qml:Sidebar.qml:243 (Place)
+        ui.Place
+          label = "Recents"
+          icon = "document-open-recent"
+          path = "recent:///"
+          tip = "Files you opened recently, in any app (Ctrl+Shift+F)"
+          onActivated = sb.win.go("recent:///")
+        # qml:Sidebar.qml:248 (Repeater)
+        ui.List
+          model = sb.places.favourites or[]
+          # qml:Sidebar.qml:250 (Place)
+          ui.Place
+            mut modelData: Any = None
+            mut index: i64 = None
+            label = modelData.name
+            icon = modelData.icon
+            path = modelData.path
+            dim = !modelData.exists
+            favIndex = index
+            dropTarget = true
+            tip = modelData.path
+            onActivated = sb.win.go(modelData.path)
+            customMenu = true
+            onMenu = favMenu.openFor(modelData.path)
+        # qml:Sidebar.qml:264 (Item)
+        ui.Box
+          width = parent.width
+          height = addDrop.containsDrag ? Theme.sidebarRow : 6
+          # qml:Sidebar.qml:267 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            anchors.leftMargin = 12
+            anchors.rightMargin = 12
+            visible = addDrop.containsDrag
+            radius = 6
+            color = Theme.dropTarget
+            # qml:Sidebar.qml:272 (GLabel)
+            ui.GLabel
+              anchors.centerIn = parent
+              text = "Add to Favourites"
+              font.pixelSize = Theme.small
+          # qml:Sidebar.qml:274 (DropArea)
+          ui.DropArea
+            id = addDrop
+            anchors.fill = parent
+            anchors.topMargin = - 6
+            keys = ["text/uri-list"]
+            onDropped = (d) => { for(const u of d.urls) { const s = u.toString() if(s.indexOf("file://") == = 0) sb.app.grove.addFavourite(decodeURIComponent(s.substring(7)), - 1) } }
+      # qml:Sidebar.qml:289 (Section)
+      ui.Section
+        name = "Locations"
+        tip = "Your computer and disks. Disks not opened yet are dimmed: click to open (mount) them."
+      # qml:Sidebar.qml:290 (Column)
+      ui.Column
+        width = parent.width
+        visible = sb.collapsed.indexOf("Locations") < 0
+        # qml:Sidebar.qml:293 (Place)
+        ui.Place
+          label = sb.app.grove.env("USER") or "Home"
+          icon = "user-home"
+          path = sb.places.home or ""
+          tip = "Your home folder (Ctrl+Shift+H)"
+          dropTarget = true
+          shown = !(sb.places.favourites or[]).some(f => f.path == = sb.places.home)
+          onActivated = sb.win.go(sb.places.home)
+        # qml:Sidebar.qml:300 (Repeater)
+        ui.List
+          model = sb.places.locations or[]
+          # qml:Sidebar.qml:302 (Place)
+          ui.Place
+            mut modelData: Any = None
+            label = modelData.name
+            icon = modelData.icon
+            path = modelData.path
+            total = modelData.total or 0
+            free = modelData.free or 0
+            ejectable = !!modelData.ejectable
+            device = modelData.device or ""
+            fs = modelData.fs or ""
+            dim = modelData.kind == = "unmounted" or modelData.kind == = "mtp"
+            dropTarget = modelData.kind != = "unmounted" and modelData.kind != = "mtp"
+            tip = modelData.kind == = "unmounted" ? "Click to open this disk" : modelData.kind == = "mtp" ? "“" + modelData.name +
+            ” is plugged in (USB). Click to open it. If it doesn't open, unlock it and allow file transfer on it, then click again. = modelData.total ? modelData.path + " — " + sb.app.size(modelData.free) + " free of " + sb.app.size(modelData.total) : modelData.path
+            onActivated = { if(modelData.kind == = "mtp") { sb.win.toast("info", "Opening “" + modelData.name + "”…") Async.call(sb.app.grove, k => sb.app.grove.connectServer(k, JSON.stringify({ name : modelData.name, kind : "mtp", device : modelData.device, remember : false })), r => { if(r.error) sb.win.toast("error", r.error); else { sb.reload(); sb.win.go(r.path) } }) } else if(modelData.kind == = "unmounted") { Async.call(sb.app.grove, k => sb.app.grove.mountDevice(k, modelData.device), r => { if(r.error) sb.win.toast("error", r.error); else { sb.reload(); sb.win.go(r.path) } }) } else sb.win.go(modelData.path) }
+            onEjected = sb.win.eject(modelData.path, modelData.name)
+        # qml:Sidebar.qml:329 (Place)
+        ui.Place
+          label = "Trash"
+          icon = sb.app.trashCount > 0 ? "user-trash-full" : "user-trash"
+          path = "trash:///"
+          tip = "Items you deleted. Drag items here to move them to the Trash; right-click to empty it."
+          dropTarget = true
+          onActivated = sb.win.go("trash:///")
+          customMenu = true
+          onMenu = trashMenu.popup()
+      # qml:Sidebar.qml:339 (Section)
+      ui.Section
+        name = "Network"
+        tip = "Servers and shares: SFTP, Windows (SMB), WebDAV, cloud drives (rclone) and phones."
+      # qml:Sidebar.qml:340 (Column)
+      ui.Column
+        width = parent.width
+        visible = sb.collapsed.indexOf("Network") < 0
+        # qml:Sidebar.qml:343 (Repeater)
+        ui.List
+          model = sb.places.network or[]
+          # qml:Sidebar.qml:345 (Place)
+          ui.Place
+            mut modelData: Any = None
+            label = modelData.name
+            icon = modelData.icon
+            path = modelData.path
+            ejectable = true
+            dropTarget = true
+            tip = "Connected: " + modelData.path + " (" + modelData.fs + ")" onActivated : sb.win.go(modelData.path) onEjected : sb.win.eject(modelData.path, modelData.name)
+        # qml:Sidebar.qml:354 (Repeater)
+        ui.List
+          model = (sb.places.servers or[]).filter(s => !s.mounted)
+          # qml:Sidebar.qml:356 (Place)
+          ui.Place
+            mut modelData: Any = None
+            label = modelData.name
+            icon = modelData.icon
+            dim = true
+            tip = modelData.account ? "Saved server (Settings › Accounts) — click to connect" : "Saved server — click to connect"
+            onActivated = sb.win.connectSaved(modelData)
+            key = "server:" + modelData.name
+            customMenu = true
+            onMenu = serverMenu.openFor(modelData.name, modelData.account or "")
+        # qml:Sidebar.qml:367 (Place)
+        ui.Place
+          key = "connect"
+          label = "Connect to Server…"
+          icon = "network-connect|network-workgroup"
+          tip = "Open an SFTP, Windows (SMB) or WebDAV share, a cloud drive or a phone (Ctrl+K)"
+          onActivated = sb.win.connectServer()
+      # qml:Sidebar.qml:375 (Section)
+      ui.Section
+        name = "Tags"
+        tip = "Show everything with a tag. Tags are shared with Dolphin (user.xdg.tags)."
+        visible = (sb.places.tags or[]).length > 0
+      # qml:Sidebar.qml:376 (Column)
+      ui.Column
+        width = parent.width
+        visible = sb.collapsed.indexOf("Tags") < 0
+        # qml:Sidebar.qml:379 (Repeater)
+        ui.List
+          model = sb.places.tags or[]
+          # qml:Sidebar.qml:381 (Place)
+          ui.Place
+            mut modelData: Any = None
+            label = modelData.name
+            dot = modelData.color != = "" ? modelData.color : "transparent"
+            icon = "tag"
+            key = "tag:" + modelData.name
+            tip = "Everything in your home folder tagged “" + modelData.name + "”"
+            onActivated = sb.win.activePane.showTag(modelData.name)
+      # qml:Sidebar.qml:393 (Section)
+      ui.Section
+        name = "Smart Folders"
+        tip = "Saved searches. Search, then click Save in the search bar."
+        visible = (sb.places.smart or[]).length > 0
+      # qml:Sidebar.qml:394 (Column)
+      ui.Column
+        width = parent.width
+        visible = sb.collapsed.indexOf("Smart Folders") < 0
+        # qml:Sidebar.qml:397 (Repeater)
+        ui.List
+          model = sb.places.smart or[]
+          # qml:Sidebar.qml:399 (Place)
+          ui.Place
+            mut modelData: Any = None
+            label = modelData.name
+            icon = "folder-saved-search|edit-find"
+            tip = "Saved search in " + modelData.root
+            onActivated = sb.win.activePane.runSmartFolder(modelData)
+            key = "smart:" + modelData.name
+            customMenu = true
+            onMenu = smartMenu.openFor(modelData.name)
+  # qml:Sidebar.qml:414 (GMenu)
+  ui.GMenu
+    id = favMenu
+    mut path: String = ""
+    # qml:Sidebar.qml:417
+    def openFor p:Any -> Any
+      { path = p; popup() }
+    # qml:Sidebar.qml:418 (GMenuItem)
+    ui.GMenuItem
+      text = "Open in New Tab"
+      iconName = "tab-new"
+      onTriggered = sb.win.newTab(favMenu.path,[])
+    # qml:Sidebar.qml:419 (GMenuItem)
+    ui.GMenuItem
+      text = "Get Info"
+      iconName = "documentinfo"
+      onTriggered = sb.win.showInfo([favMenu.path])
+    # qml:Sidebar.qml:420 (GMenuItem)
+    ui.GMenuItem
+      text = "Remove from Sidebar"
+      iconName = "list-remove"
+      onTriggered = sb.app.grove.removeFavourite(favMenu.path)
+    # qml:Sidebar.qml:421 (HideItem)
+    ui.HideItem
+  HideItem:
+    # qml:Sidebar.qml:424 (GMenuItem)
+    ui.GMenuItem
+      t: Any = placeMenu.target
+      text = t and t.isHidden ? "Show “" + t.label + "”" : "Hide " +(t ? "“" + t.label + "”" : "")
+      iconName = t and t.isHidden ? "view-visible|visibility" : "view-hidden|hint"
+      enabled = !!t and t.key != = ""
+      tip = "Hidden entries come back with Show Hidden Entries (right-click a section heading)"
+      onTriggered = sb.setHidden(t.key, !t.isHidden)
+  # qml:Sidebar.qml:432 (GMenu)
+  ui.GMenu
+    id = placeMenu
+    mut target: Any = null
+    # qml:Sidebar.qml:435 (GMenuItem)
+    ui.GMenuItem
+      text = "Open in New Tab"
+      iconName = "tab-new"
+      enabled = !!placeMenu.target and placeMenu.target.path != = ""
+      onTriggered = sb.win.newTab(placeMenu.target.path,[])
+    # qml:Sidebar.qml:436 (GMenuItem)
+    ui.GMenuItem
+      text = "Get Info"
+      iconName = "documentinfo"
+      enabled = !!placeMenu.target and placeMenu.target.path.indexOf("/") == = 0
+      onTriggered = sb.win.showInfo([placeMenu.target.path])
+    # qml:Sidebar.qml:437 (GMenuSeparator)
+    ui.GMenuSeparator
+      visible = !!placeMenu.target and placeMenu.target.isDisk
+      height = visible ? implicitHeight : 0
+    # qml:Sidebar.qml:438 (GMenuItem)
+    ui.GMenuItem
+      text = "Format…"
+      iconName = "drive-removable-media|media-flash"
+      visible = !!placeMenu.target and placeMenu.target.isDisk
+      height = visible ? implicitHeight : 0
+      tip = "Erase this drive and give it a new name and format (exFAT, FAT32, NTFS, ext4, Btrfs)"
+      onTriggered = sb.win.formatDrive(placeMenu.target.device)
+    # qml:Sidebar.qml:441 (GMenuItem)
+    ui.GMenuItem
+      text = "Open in Disk Utility"
+      iconName = "drive-harddisk|partitionmanager"
+      visible = !!placeMenu.target and placeMenu.target.isDisk
+      height = visible ? implicitHeight : 0
+      tip = "See and change this disk's partitions in Grove Disk Utility"
+      onTriggered = sb.app.openDiskUtility("")
+    # qml:Sidebar.qml:444 (GMenuItem)
+    ui.GMenuItem
+      text = "Show All Subvolumes…"
+      iconName = "drive-harddisk"
+      visible = !!placeMenu.target and placeMenu.target.fs == = "btrfs"
+      height = visible ? implicitHeight : 0
+      tip = "Open the top of this btrfs disk, where subvolumes like @, @home and the snapshots live (read-only)"
+      onTriggered = sb.win.showAllSubvolumes(placeMenu.target.path or("mount:" + placeMenu.target.device))
+    # qml:Sidebar.qml:447 (HideItem)
+    ui.HideItem
+    # qml:Sidebar.qml:448 (GMenuSeparator)
+    ui.GMenuSeparator
+    # qml:Sidebar.qml:449 (GMenuItem)
+    ui.GMenuItem
+      text = "Show Hidden Entries"
+      iconName = "view-visible|view-reveal"
+      checkable = true
+      checked = sb.showHiddenPlaces
+      enabled = sb.hiddenPlaces.length > 0
+      onTriggered = sb.showHiddenPlaces = !sb.showHiddenPlaces
+  # qml:Sidebar.qml:451 (GMenu)
+  ui.GMenu
+    id = ejectMenu
+    # qml:Sidebar.qml:453 (GMenuItem)
+    ui.GMenuItem
+      text = "Eject"
+      iconName = "media-eject"
+      shortcutText = "Ctrl+E"
+      tip = "Close the drive so it's safe to unplug"
+      onTriggered = placeMenu.target.ejected()
+    # qml:Sidebar.qml:454 (GMenuItem)
+    ui.GMenuItem
+      text = "Format…"
+      iconName = "drive-removable-media|media-flash"
+      tip = "Erase this drive and give it a new name and format (exFAT, FAT32, NTFS, ext4, Btrfs)"
+      onTriggered = sb.win.formatDrive(placeMenu.target.device)
+    # qml:Sidebar.qml:455 (GMenuItem)
+    ui.GMenuItem
+      text = "Open in Disk Utility"
+      iconName = "drive-harddisk|partitionmanager"
+      tip = "See and change this disk's partitions in Grove Disk Utility"
+      onTriggered = sb.app.openDiskUtility("")
+    # qml:Sidebar.qml:456 (GMenuItem)
+    ui.GMenuItem
+      text = "Show All Subvolumes…"
+      iconName = "drive-harddisk"
+      visible = !!placeMenu.target and placeMenu.target.fs == = "btrfs"
+      height = visible ? implicitHeight : 0
+      tip = "Open the top of this btrfs disk, where subvolumes like @, @home and the snapshots live (read-only)"
+      onTriggered = sb.win.showAllSubvolumes(placeMenu.target.path or("mount:" + placeMenu.target.device))
+  # qml:Sidebar.qml:460 (GMenu)
+  ui.GMenu
+    id = sectionMenu
+    # qml:Sidebar.qml:462 (GMenuItem)
+    ui.GMenuItem
+      text = "Show Hidden Entries"
+      iconName = "view-visible|view-reveal"
+      checkable = true
+      checked = sb.showHiddenPlaces
+      enabled = sb.hiddenPlaces.length > 0
+      tip = "Entries you hid show dimmed, so you can unhide them (right-click › Show)"
+      onTriggered = sb.showHiddenPlaces = !sb.showHiddenPlaces
+    # qml:Sidebar.qml:463 (GMenuItem)
+    ui.GMenuItem
+      text = "Unhide All"
+      iconName = "view-reveal|view-visible"
+      enabled = sb.hiddenPlaces.length > 0
+      tip = "Show every entry you hid"
+      onTriggered = sb.app.grove.setSetting("hidden_places", "[]")
+  # qml:Sidebar.qml:465 (GMenu)
+  ui.GMenu
+    id = trashMenu
+    # qml:Sidebar.qml:467 (GMenuItem)
+    ui.GMenuItem
+      text = "Open"
+      iconName = "document-open|folder-open"
+      onTriggered = sb.win.go("trash:///")
+    # qml:Sidebar.qml:468 (GMenuItem)
+    ui.GMenuItem
+      text = "Empty Trash…"
+      iconName = "trash-empty"
+      enabled = sb.app.trashCount > 0
+      onTriggered = sb.win.emptyTrash()
+    # qml:Sidebar.qml:469 (HideItem)
+    ui.HideItem
+  # qml:Sidebar.qml:471 (GMenu)
+  ui.GMenu
+    id = serverMenu
+    mut name: String = ""
+    mut account: String = ""
+    # qml:Sidebar.qml:476
+    def openFor n:Any a:Any -> Any
+      { name = n; account = a or ""; popup() }
+    # qml:Sidebar.qml:477 (GMenuItem)
+    ui.GMenuItem
+      text = "Edit in Settings › Accounts…"
+      iconName = "document-edit|preferences-system-users"
+      visible = serverMenu.account != = ""
+      height = visible ? implicitHeight : 0
+      tip = "Change its address, user or password in hearth's Settings, where your accounts are kept for all your apps"
+      onTriggered = sb.win.openAccounts(serverMenu.account,() => sb.win.toast("error", "hearth's Settings couldn't be opened."))
+    # qml:Sidebar.qml:480 (GMenuItem)
+    ui.GMenuItem
+      text = "Forget This Server"
+      iconName = "list-remove"
+      tip = serverMenu.account ? "Remove it from Settings › Accounts (for all your apps) and from the sidebar" : "Remove it from the sidebar and its password from the keyring"
+      onTriggered = Async.call(sb.app.grove, k => sb.app.grove.forgetServer(k, serverMenu.name), r => { if(r.error) sb.win.toast("error", r.error); sb.reload() }
+    # qml:Sidebar.qml:482 (HideItem)
+    ui.HideItem
+  # qml:Sidebar.qml:484 (GMenu)
+  ui.GMenu
+    id = smartMenu
+    mut name: String = ""
+    # qml:Sidebar.qml:487
+    def openFor n:Any -> Any
+      { name = n; popup() }
+    # qml:Sidebar.qml:488 (GMenuItem)
+    ui.GMenuItem
+      text = "Remove Smart Folder"
+      iconName = "list-remove"
+      onTriggered = sb.app.grove.removeSmartFolder(smartMenu.name)
+    # qml:Sidebar.qml:489 (HideItem)
+    ui.HideItem

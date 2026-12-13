@@ -1,0 +1,355 @@
+## Auto-ported from DiffView.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Grove
+# qml:DiffView.qml:11 (Item)
+ui.Box
+  id = dfv
+  mut path: String = ""
+  mut active: bool = false
+  mut split: bool = false
+  mut wrap: bool = true
+  mut zoom: i64 = 1
+  mut slim: bool = false
+  doc: Any = ddoc
+  # qml:DiffView.qml:21 (DiffDoc)
+  ui.DiffDoc
+    id = ddoc
+    split = dfv.split
+  # qml:DiffView.qml:22
+  def reload -> Any
+    { widest = 0; ddoc.load(active ? path : "", Theme.dark) }
+  onPathChanged = Qt.callLater(reload)
+  onActiveChanged = Qt.callLater(reload)
+  onWrapChanged = widest = 0
+  onSplitChanged = widest = 0
+  # qml:DiffView.qml:27 (Connections)
+  ui.Connections
+    target = Theme
+    # qml:DiffView.qml:27
+    def onDarkChanged -> Any
+      { if(dfv.active) dfv.reload() }
+  # qml:DiffView.qml:30
+  def testAction a:Any -> Any
+    { const rows =[] for(let i = 0; i < Math.min(list.count, 40); i + +) { const d = k => ddoc.data(ddoc.index(i, 0), 0x0100 +["kind", "oldNo", "newNo", "left", "right", "leftType", "rightType", "sub"].indexOf(k)) rows.push(d("kind") + " " + d("oldNo") + "/" + d("newNo") + " " + d("leftType") + "/" + d("rightType") + " " + ddoc.plain(i, "old") + " | " + ddoc.plain(i, "new") + " " + d("sub")) } console.warn("grove test diff", a, "split", dfv.split, "files", ddoc.files, "+" + ddoc.added, "-" + ddoc.removed, "rows", list.count, "error", ddoc.error, "\n" + rows.join("\n")) }
+  # qml:DiffView.qml:39 (FontMetrics)
+  ui.FontMetrics
+    id = fm
+    font.family = Theme.mono
+    font.pixelSize = Theme.body * 0.95 * dfv.zoom
+  lineH: i64 = Math.ceil(fm.height) + 2
+  numW: i64 = Math.max(2, String(ddoc.maxNumber).length) * fm.averageCharacterWidth + 14
+  delBg: String = Theme.dark ? "#3f0001" : "#ffebe9"
+  addBg: String = Theme.dark ? "#002800" : "#e6ffec"
+  delNum: String = Theme.dark ? "#5c1012" : "#ffd7d5"
+  addNum: String = Theme.dark ? "#0b4a12" : "#ccffd8"
+  numFg: String = Theme.fgSecondary
+  # qml:DiffView.qml:48
+  def bgOf t:Any -> Any
+    { return t == = 2 ? delBg : t == = 3 ? addBg : "transparent" }
+  # qml:DiffView.qml:49
+  def numBgOf t:Any -> Any
+    { return t == = 2 ? delNum : t == = 3 ? addNum : "transparent" }
+  # qml:DiffView.qml:50
+  def html s:Any -> Any
+    { return "<div style=\"white-space:" +(dfv.wrap ? "pre-wrap" : "pre") + "\">" + s + "</div>" }
+  mut widest: i64 = 0
+  # qml:DiffView.qml:54 (PanWheel)
+  ui.PanWheel
+    anchors.fill = parent
+    flickable = list
+    sideways = !dfv.wrap and !dfv.split
+  # qml:DiffView.qml:56 (ListView)
+  ui.List
+    id = list
+    anchors.fill = parent
+    clip = true
+    interactive = false
+    model = ddoc
+    flickableDirection = Flickable.HorizontalAndVerticalFlick
+    contentWidth = dfv.wrap or dfv.split ? width : Math.max(width, dfv.widest)
+    cacheBuffer = 800
+    header:
+      # qml:DiffView.qml:65 (Item)
+      ui.Box
+        height = 4
+        width = 1
+    footer:
+      # qml:DiffView.qml:66 (Item)
+      ui.Box
+        height = 16
+        width = 1
+    ScrollBar.vertical:
+      # qml:DiffView.qml:67 (GScrollBar)
+      ui.GScrollBar
+    ScrollBar.horizontal:
+      # qml:DiffView.qml:68 (GScrollBar)
+      ui.GScrollBar
+    delegate:
+      # qml:DiffView.qml:69 (Item)
+      ui.Box
+        id = row
+        mut index: i64 = None
+        mut kind: String = None
+        mut oldNo: i64 = None
+        mut newNo: i64 = None
+        mut model: Any = None
+        lhtml: String = model.left
+        rhtml: String = model.right
+        leftType: i64 = model.leftType
+        rightType: i64 = model.rightType
+        mut sub: String = None
+        width = list.contentWidth
+        height = kind == = "file" ? fileRow.height : kind == = "hunk" ? hunkRow.height : kind == = "text" ? textT.height + 12 : lineRow.height
+        # qml:DiffView.qml:87 (TapHandler)
+        ui.MouseArea
+          acceptedButtons = Qt.RightButton
+          onTapped = (pt) => { rowMenu.row = row.index; rowMenu.sideBySide = dfv.split and row.kind == = "line"; rowMenu.popup() }
+        # qml:DiffView.qml:93 (Text)
+        ui.Label
+          id = textT
+          visible = row.kind == = "text"
+          x = 12
+          y = 6
+          width = dfv.wrap ? list.width - 24 : implicitWidth
+          text = visible ? dfv.html(row.lhtml) : ""
+          textFormat = Text.RichText
+          wrapMode = dfv.wrap ? Text.Wrap : Text.NoWrap
+          font = fm.font
+          color = Theme.fgSecondary
+          renderType = Text.NativeRendering
+        # qml:DiffView.qml:107 (Item)
+        ui.Box
+          id = fileRow
+          visible = row.kind == = "file"
+          width = list.width
+          height = visible ? nameT.height + 22 +(row.index > 0 ? 10 : 0) : 0
+          # qml:DiffView.qml:112 (Rectangle)
+          ui.Rect
+            y = row.index > 0 ? 10 : 0
+            width = parent.width
+            height = parent.height - y
+            color = Theme.dark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)
+            # qml:DiffView.qml:117 (Rectangle)
+            ui.Rect
+              width = parent.width
+              height = 1
+              color = Theme.separator
+            # qml:DiffView.qml:118 (Rectangle)
+            ui.Rect
+              anchors.bottom = parent.bottom
+              width = parent.width
+              height = 1
+              color = Theme.separator
+            # qml:DiffView.qml:119 (GIcon)
+            ui.GIcon
+              id = fIcon
+              x = 12
+              anchors.verticalCenter = parent.verticalCenter
+              size = 16
+              name = "text-x-generic"
+            # qml:DiffView.qml:120 (Text)
+            ui.Label
+              id = nameT
+              anchors.left = fIcon.right
+              anchors.leftMargin = 8
+              anchors.verticalCenter = parent.verticalCenter
+              width = Math.min(implicitWidth, Math.max(120, parent.width * 0.62 - 40))
+              elide = Text.ElideMiddle
+              text = row.kind == = "file" ? row.lhtml : ""
+              font.family = Theme.mono
+              font.pixelSize = Theme.body * dfv.zoom
+              font.weight = Font.DemiBold
+              color = Theme.fg
+              renderType = Text.NativeRendering
+            # qml:DiffView.qml:133 (Text)
+            ui.Label
+              id = subT
+              anchors.left = nameT.right
+              anchors.leftMargin = 12
+              anchors.verticalCenter = parent.verticalCenter
+              width = Math.max(0, parent.width - x - 12)
+              elide = Text.ElideRight
+              textFormat = Text.StyledText
+              text = row.kind == = "file" ? row.sub.replace(/ & / g, "&amp;").replace(/ < / g, "&lt;").replace(/ \ +(\ d +) −(\ d +) $ /, "<font color=\"" +(Theme.dark ? "#3fb950" : "#1a7f37") + "\">+$1</font> <font color=\"" +(Theme.dark ? "#f85149" : "#cf222e") + "\">−$2</font>") : ""
+              font.pixelSize = Theme.small * dfv.zoom
+              color = Theme.fgSecondary
+              renderType = Text.NativeRendering
+        # qml:DiffView.qml:151 (Rectangle)
+        ui.Rect
+          id = hunkRow
+          visible = row.kind == = "hunk"
+          width = list.width
+          height = visible ? Math.max(dfv.lineH, hunkT.height) + 8 : 0
+          color = Theme.dark ? Qt.rgba(0.35, 0.55, 1, 0.10) : Qt.rgba(0.2, 0.45, 1, 0.07)
+          # qml:DiffView.qml:157 (Text)
+          ui.Label
+            id = hunkAt
+            x = 12
+            anchors.verticalCenter = parent.verticalCenter
+            text = row.kind == = "hunk" ? row.sub : ""
+            font.pixelSize = Theme.small * dfv.zoom
+            color = Theme.fgSecondary
+            renderType = Text.NativeRendering
+          # qml:DiffView.qml:166 (Text)
+          ui.Label
+            id = hunkT
+            anchors.left = hunkAt.right
+            anchors.leftMargin = 12
+            anchors.verticalCenter = parent.verticalCenter
+            width = parent.width - x - 12
+            text = row.kind == = "hunk" and row.lhtml != = "" ? dfv.html(row.lhtml) : ""
+            textFormat = Text.RichText
+            wrapMode = Text.NoWrap
+            clip = true
+            font = fm.font
+            color = Theme.fg
+            renderType = Text.NativeRendering
+        # qml:DiffView.qml:182 (Item)
+        ui.Box
+          id = lineRow
+          visible = row.kind == = "line"
+          width = parent.width
+          height = visible ? Math.max(dfv.lineH,(dfv.split ? Math.max(leftT.height, rightT.height) : leftT.height)) : 0
+          half: i64 = Math.floor((list.width - 1) / 2)
+          # qml:DiffView.qml:189 (Rectangle)
+          ui.Rect
+            id = leftBox
+            width = dfv.split ? lineRow.half : parent.width
+            height = parent.height
+            color = dfv.bgOf(row.leftType)
+            clip = dfv.split
+            # qml:DiffView.qml:195 (Rectangle)
+            ui.Rect
+              id = nums
+              width = dfv.split ? dfv.numW : dfv.numW * 2
+              height = parent.height
+              color = dfv.numBgOf(row.leftType)
+              # qml:DiffView.qml:200 (Text)
+              ui.Label
+                width = dfv.numW - 6
+                horizontalAlignment = Text.AlignRight
+                y = 1
+                text = row.oldNo > 0 ? row.oldNo : ""
+                font = fm.font
+                color = dfv.numFg
+                renderType = Text.NativeRendering
+              # qml:DiffView.qml:209 (Text)
+              ui.Label
+                visible = !dfv.split
+                x = dfv.numW
+                width = dfv.numW - 6
+                horizontalAlignment = Text.AlignRight
+                y = 1
+                text = row.newNo > 0 ? row.newNo : ""
+                font = fm.font
+                color = dfv.numFg
+                renderType = Text.NativeRendering
+            # qml:DiffView.qml:222 (Text)
+            ui.Label
+              x = nums.width + 4
+              y = 1
+              text = row.leftType == = 2 ? "−" : row.leftType == = 3 ? "+" : ""
+              font = fm.font
+              color = dfv.numFg
+              renderType = Text.NativeRendering
+            # qml:DiffView.qml:230 (Text)
+            ui.Label
+              id = leftT
+              x = nums.width + 4 + fm.averageCharacterWidth * 1.5
+              y = 1
+              width = dfv.wrap ? leftBox.width - x - 8 : implicitWidth
+              text = row.kind == = "line" ? dfv.html(row.lhtml) : ""
+              textFormat = Text.RichText
+              wrapMode = dfv.wrap ? Text.Wrap : Text.NoWrap
+              font = fm.font
+              color = Theme.fg
+              renderType = Text.NativeRendering
+              onImplicitWidthChanged = if(!dfv.wrap and !dfv.split and x + implicitWidth + 16 > dfv.widest) dfv.widest = x + implicitWidth + 16
+          # qml:DiffView.qml:244 (Rectangle)
+          ui.Rect
+            visible = dfv.split
+            x = lineRow.half
+            width = 1
+            height = parent.height
+            color = Theme.separator
+          # qml:DiffView.qml:246 (Rectangle)
+          ui.Rect
+            id = rightBox
+            visible = dfv.split
+            x = lineRow.half + 1
+            width = list.width - x
+            height = parent.height
+            color = dfv.bgOf(row.rightType)
+            clip = true
+            # qml:DiffView.qml:254 (Rectangle)
+            ui.Rect
+              id = rnums
+              width = dfv.numW
+              height = parent.height
+              color = dfv.numBgOf(row.rightType)
+              # qml:DiffView.qml:259 (Text)
+              ui.Label
+                width = dfv.numW - 6
+                horizontalAlignment = Text.AlignRight
+                y = 1
+                text = row.newNo > 0 ? row.newNo : ""
+                font = fm.font
+                color = dfv.numFg
+                renderType = Text.NativeRendering
+            # qml:DiffView.qml:269 (Text)
+            ui.Label
+              x = rnums.width + 4
+              y = 1
+              text = row.rightType == = 3 ? "+" : ""
+              font = fm.font
+              color = dfv.numFg
+              renderType = Text.NativeRendering
+            # qml:DiffView.qml:277 (Text)
+            ui.Label
+              id = rightT
+              x = rnums.width + 4 + fm.averageCharacterWidth * 1.5
+              y = 1
+              width = dfv.wrap ? rightBox.width - x - 8 : implicitWidth
+              text = row.kind == = "line" and dfv.split ? dfv.html(row.rhtml) : ""
+              textFormat = Text.RichText
+              wrapMode = dfv.wrap ? Text.Wrap : Text.NoWrap
+              font = fm.font
+              color = Theme.fg
+              renderType = Text.NativeRendering
+  # qml:DiffView.qml:294 (GMenu)
+  ui.GMenu
+    id = rowMenu
+    mut row: i64 = - 1
+    mut sideBySide: bool = false
+    # qml:DiffView.qml:298 (GMenuItem)
+    ui.GMenuItem
+      visible = !rowMenu.sideBySide
+      text = "Copy Line"
+      iconName = "edit-copy"
+      tip = "Copy this line's text, without its + or −"
+      onTriggered = ddoc.copy(rowMenu.row, "")
+    # qml:DiffView.qml:299 (GMenuItem)
+    ui.GMenuItem
+      visible = rowMenu.sideBySide
+      enabled = ddoc.plain(rowMenu.row, "old") != = ""
+      text = "Copy Old Line"
+      iconName = "edit-copy"
+      tip = "Copy the left side's text (before the change)"
+      onTriggered = ddoc.copy(rowMenu.row, "old")
+    # qml:DiffView.qml:300 (GMenuItem)
+    ui.GMenuItem
+      visible = rowMenu.sideBySide
+      enabled = ddoc.plain(rowMenu.row, "new") != = ""
+      text = "Copy New Line"
+      iconName = "edit-copy"
+      tip = "Copy the right side's text (after the change)"
+      onTriggered = ddoc.copy(rowMenu.row, "new")
+  # qml:DiffView.qml:303 (GLabel)
+  ui.GLabel
+    anchors.centerIn = parent
+    visible = list.count == = 0 and(ddoc.loading or ddoc.error != = "")
+    text = ddoc.error != = "" ? ddoc.error : "Reading…"
+    color = Theme.fgSecondary

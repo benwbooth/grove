@@ -1,0 +1,470 @@
+## Auto-ported from roothelper.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## Permission and owner changes done by grove itself (no chmod/chown
+## commands), recursively without following symlinks. When the files
+## aren't yours, `pkexec grove --root-helper ...` runs this same code as
+## root (polkit asks for the password); so does deleting a btrfs
+## subvolume when the disk doesn't let users do that, and file operations
+## the user was refused and then asked to redo as administrator (delete,
+## rename, new folder/file, copy/move/alias into a place that isn't
+## theirs), and holding a btrfs disk's top (subvolid=5) mounted for Show
+## All Subvolumes. Nothing else runs as root. `as_root` is how grove asks
+## polkit (pkexec) to run this helper once; Show All Subvolumes keeps its
+## helper running (subvoltop.rs, same `helper_argv`).
+# use std::os::unix::fs::PermissionsExt
+# use std::path::Path
+## Each path under `root` (itself first), symlinks not followed.
+# rs:roothelper.rs:17
+def walk root:Path recursive:bool inout f:Any -> Result[i64]
+  f root?
+  if not recursive
+    return Ok 
+  mut meta = symlink_metadata root?
+  if meta.is_dir
+    for e in read_dir root?
+      walk e?.path true f?
+  Ok 
+
+# rs:roothelper.rs:31
+def chmod path:Path mode:i64 recursive:bool -> Result[i64]
+  walk path recursive fn (p)
+    if (symlink_metadata p?).file_type.is_symlink
+      return Ok 
+    set_permissions p (from_mode mode)
+
+# rs:roothelper.rs:40
+def uid_of name:String -> Option[i64]
+  _if0 = name.parse
+  if _if0.is_some
+    mut n = _if0.unwrap
+    return Some n
+  mut c = (rs_compat.default_new name).ok?
+  mut pw = libc.getpwnam c.as_ptr
+  (not pw.is_null).then (fn () = (pw).pw_uid)
+
+# rs:roothelper.rs:49
+def gid_of name:String -> Option[i64]
+  _if1 = name.parse
+  if _if1.is_some
+    mut n = _if1.unwrap
+    return Some n
+  mut c = (rs_compat.default_new name).ok?
+  mut gr = libc.getgrnam c.as_ptr
+  (not gr.is_null).then (fn () = (gr).gr_gid)
+
+## Owner and/or group by name or number ("" leaves it as it is).
+# rs:roothelper.rs:59
+def chown path:Path owner:String group:String recursive:bool -> Result[i64]
+  mut bad = fn (what, n) = rs_compat.default_new NotFound "No $what named “$n”"
+  mut uid = rs_compat.if_else owner.is_empty None (Some ((uid_of owner).ok_or_else (fn () = bad "user" owner)?))
+  mut gid = rs_compat.if_else group.is_empty None (Some ((gid_of group).ok_or_else (fn () = bad "group" group)?))
+  walk path recursive (fn (p) = lchown p uid gid)
+
+## Grove Disk Utility: FAT resized by libparted (as GParted does). Checked
+## again here, as root: a whole disk, not the running system's unless the
+## user unlocked it, and the partition not mounted.
+# rs:roothelper.rs:69
+def fat_resize dev:String num:String start:String r_end:String unlocked:bool -> Result[i64]
+  mut bad = fn (m) = rs_compat.default_new InvalidInput m
+  _opt2 = [num.parse, start.parse, r_end.parse]
+  if (_opt2[0].is_none) or (_opt2[1].is_none) or (_opt2[2].is_none)
+    return Err (bad "bad numbers")
+  mut num = _opt2[0].unwrap
+  mut start = _opt2[1].unwrap
+  mut r_end = _opt2[2].unwrap
+  if not (metadata dev?).file_type.is_block_device
+    return Err (bad "not a disk")
+  mut name = ((canonicalize dev?).file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  if not unlocked and grove_core_partmap_system_disks.contains name
+    return Err (bad "This disk holds the running system.")
+  mut mounts = (read_to_string "/proc/self/mounts").unwrap_or_default
+  mut part = fn (p) = mounts.lines.any (fn (l) = ((l.split " ").next |> map (fn (d) = (canonicalize d).ok.and_then (fn (x) = x.file_name |> map (fn (n) = n.to_string_lossy.into_owned)) == Some p)) ?? false)
+  for p in ["$name$num", "${name}p$num"]
+    if part p
+      return Err (bad "The partition is mounted; unmount it first.")
+  (grove_core_diskops_fat_resize dev num start r_end).map_err (fn (e) = other e)
+
+## Show All Subvolumes: where the top of a btrfs disk may be mounted. Only
+## an empty folder of the user's own, directly in /run/user/UID/grove/.
+# rs:roothelper.rs:92
+def top_mount_point_ok mp:Path uid:i64 -> Result[Path, String]
+  mut real = (canonicalize mp).map_err (fn (e) = "${mp.display}: $e")?
+  mut base = Path "/run/user/$uid/grove"
+  if real.parent != Some base.as_path
+    return Err "${real.display} isn't in ${base.display}"
+  mut meta = (symlink_metadata real).map_err (fn (e) = e)?
+  if not meta.is_dir or (meta.uid != uid)
+    return Err "not a folder of yours"
+  if ((read_dir real).map_err (fn (e) = e)?).next.is_some
+    return Err "the folder isn't empty"
+  Ok real
+
+## Where Show All Subvolumes' mount is, for the signal handler.
+# rs:roothelper.rs:110
+def TOP_MP -> OnceLock[CString]
+  rs_compat.default_new
+# rs:roothelper.rs:112
+def top_on_signal _:c_int -> i64
+  _if3 = TOP_MP.get
+  if _if3.is_some
+    mut mp = _if3.unwrap
+    libc._exit 0
+  libc._exit 1
+
+## `btrfs-top DEVICE MOUNTPOINT ro|rw`: mounts the top of a btrfs disk
+## (subvolid=5, nosuid, nodev, read-only unless rw) on MOUNTPOINT and stays
+## running while grove does: "unmount" on stdin unmounts it (answering "ok"
+## or "busy"); grove quitting (stdin closed) or a signal detaches it. So
+## the password is asked once, and nothing is left mounted behind.
+# rs:roothelper.rs:128
+def btrfs_top dev:String mp:String mode:String -> Result[i64]
+  mut bad = fn (m) = rs_compat.default_new InvalidInput m
+  mut uid = ((var "PKEXEC_UID").ok.and_then (fn (u) = u.parse.ok)).unwrap_or_else (fn () = libc.getuid)
+  mut real = (top_mount_point_ok (Path_new mp) uid).map_err bad?
+  mut dev = canonicalize dev?
+  if not (metadata dev?).file_type.is_block_device
+    return Err (bad "${dev.display} isn't a disk")
+  mut c = fn (s) = (rs_compat.default_new s).map_err (fn (_) = bad "bad name")
+  mut cmp = c real.to_string_lossy?
+  mut fd = libc.open cmp.as_ptr (((libc.O_PATH | libc.O_DIRECTORY) | libc.O_NOFOLLOW) | libc.O_CLOEXEC)
+  if fd < 0
+    return Err last_os_error
+  mut fd_path = "/proc/self/fd/$fd"
+  if ((read_link fd_path).ok.as_deref != Some real.as_path) or ((top_mount_point_ok (Path_new fd_path) uid).map_err bad? != real)
+    return Err (bad "the folder changed")
+  _tup4 = [c dev.to_string_lossy?, c fd_path?, c "btrfs"?, c "subvolid=5"?]
+  mut cdev = _tup4[0]
+  mut target = _tup4[1]
+  mut fstype = _tup4[2]
+  mut data = _tup4[3]
+  mut flags = libc.MS_NOSUID | libc.MS_NODEV
+  if mode != "rw"
+    flags = flags | libc.MS_RDONLY
+  mut r = libc.mount cdev.as_ptr target.as_ptr fstype.as_ptr flags data.as_ptr
+  mut err = last_os_error
+  libc.close fd
+  if r != 0
+    return Err err
+  TOP_MP.set cmp
+  libc.signal libc.SIGINT top_on_signal
+  mut out = stdout
+  out += "mounted" + "\n"
+  out.flush
+  mut stdin = stdin
+  for line in stdin.lock.lines
+    _opt5 = line
+    if _opt5.is_none
+      break
+    mut line = _opt5.unwrap
+    if line.trim == "unmount"
+      if libc.umount2 cmp.as_ptr 0 == 0
+        remove_dir real
+        out += "ok" + "\n"
+        out.flush
+        return Ok 
+      out += "busy $last_os_error" + "\n"
+      out.flush
+  libc.umount2 cmp.as_ptr libc.MNT_DETACH
+  remove_dir real
+  Ok 
+
+## `grove --root-helper chmod MODE R PATH` / `chown OWNER GROUP R PATH`
+## (R is 1 for recursive). Returns the exit code.
+# rs:roothelper.rs:192
+def run args:Array[String] -> i64
+  mut r = match_expr args
+  _m6 = r
+  match _m6
+    Ok ->
+      _mb7 = _m6.unwrap
+      0
+    Err ->
+      mut e = _m6.unwrap
+      print "$e"
+      1
+
+## pkexec runs programs with a clean environment: `--env NAME=VALUE`
+## arguments put back what the window needs (Open as Root).
+# rs:roothelper.rs:228
+def apply_env_args inout args:Array[String] -> i64
+  mut i = 0
+  while i < args.length
+    if (args[i] == "--env") and ((i + 1) < args.length)
+      _if8 = args[i + 1].split_once "="
+      if _if8.is_some
+        _tu9 = _if8.unwrap
+        mut k = _tu9[0]
+        mut v = _tu9[1]
+        set_var k v
+      args.drain (i..i + 2)
+    else
+      i += 1
+
+## This program, for pkexec.
+# rs:roothelper.rs:243
+def exe -> String
+  (current_exe |> map (fn (p) = p.to_string_lossy.into_owned)).unwrap_or_else (fn (_) = "grove")
+
+## Places grove won't delete even as administrator: the root and the
+## system's own top folders (what's inside them is up to the user).
+# rs:roothelper.rs:251
+def protected p:Path -> bool
+  # rs:roothelper.rs:252
+  TOP = ["/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/nix", "/nix/store", "/nix/var", "/opt", "/proc", "/root", "/run", "/sbin", "/srv", "/sys", "/tmp", "/usr", "/var"]
+  mut s = p.to_string_lossy
+  mut s = s.trim_end_matches "/"
+  mut s = rs_compat.if_else s.is_empty "/" s
+  TOP.contains s or p.components.any (fn (c) = c == Component.ParentDir)
+
+# rs:roothelper.rs:259
+def absolute p:String -> Result[Path, String]
+  mut pb = Path p
+  if not pb.is_absolute
+    return Err "not an absolute path: $p"
+  Ok pb
+
+## Conflicts while copying as administrator: the item already there is
+## kept (the user already chose for the items that weren't refused).
+# rs:roothelper.rs:269
+struct SkipHost
+
+# --- impl SkipHost (rs:roothelper.rs:270) ---
+# rs:roothelper.rs:271
+def SkipHost_progress self:SkipHost _:Progress -> i64
+  0
+
+# rs:roothelper.rs:272
+def SkipHost_conflict self:SkipHost _:ConflictInfo -> Tuple[Resolution, bool]
+  [grove_core_ops_Resolution_Skip, true]
+
+## `files delete PATH...` | `files rename PATH NAME` | `files mkdir DIR NAME`
+## | `files newfile DIR NAME` | `files job KIND DEST SRC...`. Answers JSON
+## {"results": [...], "errors": [...]} (per item; exit code 0 when it ran).
+# rs:roothelper.rs:280
+def files args:Array[String] -> Result[Value, String]
+  _tup10 = [[], []]
+  mut results = _tup10[0]
+  mut errors = _tup10[1]
+  mut s = fn (p) = p.to_string_lossy.into_owned
+  _m11 = args
+  match _m11
+    ] -> rs_compat.range_full
+     -> ]
+    _ ->
+      mut if = _m11
+      (op == "delete") and not paths.is_empty
+     ->
+      for p in paths
+        mut p = absolute p?
+        if protected p
+          errors.push "Grove doesn't delete “${p.display}”: the system needs it."
+          continue
+        _m12 = ops_remove_tree p
+        match _m12
+          Ok ->
+            _mb13 = _m12.unwrap
+            results.push (s p)
+          Err ->
+            mut e = _m12.unwrap
+            errors.push (plain_error e p)
+    [op, path, name] ->
+      if op == "rename"
+        mut p = absolute path?
+        if protected p
+          return Err "Grove doesn't rename “${p.display}”: the system needs it."
+        _m14 = ops_rename p name
+        match _m14
+          Ok ->
+            _mb15 = _m14.unwrap
+            mut pairs = _mb15.pairs
+            results.push ((pairs.first |> map (fn (x) = s x[1])).unwrap_or_else (fn () = s p))
+          Ok -> results.push (s p)
+          Err ->
+            mut e = _m14.unwrap
+            errors.push e
+    [op, dir, name] ->
+      if (op == "mkdir") or (op == "newfile")
+        mut d = absolute dir?
+        if (name.contains "/" or (name == ".")) or (name == "..")
+          return Err "bad name"
+        mut r = rs_compat.if_else (op == "mkdir") (ops_new_folder d (rs_compat.if_else name.is_empty None (Some name))) (ops_new_file d (rs_compat.if_else name.is_empty "untitled.txt" name) None)
+        _m16 = r
+        match _m16
+          Ok ->
+            _mb17 = _m16.unwrap
+            mut p = _mb17[0]
+            results.push (s p)
+          Err ->
+            mut e = _m16.unwrap
+            errors.push e
+    ] -> rs_compat.range_full
+     -> ]
+    _ ->
+      mut if = _m11
+      (op == "job") and not sources.is_empty
+     ->
+      mut kind = ops_Kind_from_str kind
+      mut dest = absolute dest?
+      mut srcs = []
+      for p in sources
+        mut p = absolute p?
+        if p.symlink_metadata.is_none
+          continue
+        if (kind == ops_Kind_Move) and protected p
+          errors.push "Grove doesn't move “${p.display}”: the system needs it."
+          continue
+        srcs.push p
+      if not srcs.is_empty
+        mut out = ops_run (ops.Spec { kind: kind, sources: srcs, dest: dest }) ops_Control_default SkipHost
+        results.extend (out.results |> map (fn (p) = s p))
+        errors.extend out.errors
+    _ -> return Err "usage: files delete PATH... | rename PATH NAME | mkdir DIR NAME | newfile DIR NAME | job KIND DEST SRC..."
+  Ok (json_macro errors)
+
+## Why running the helper as root didn't happen or didn't work.
+# rs:roothelper.rs:351
+enum AdminError
+  Cancelled
+  Unavailable
+  Failed(String)
+
+# --- impl AdminError (rs:roothelper.rs:360) ---
+# rs:roothelper.rs:362
+def AdminError_words self:AdminError doing:String -> String
+  _m18 = self
+  match _m18
+    AdminError.Cancelled -> "Nothing was changed: the administrator password wasn't given."
+    AdminError.Unavailable -> "$doing needs administrator rights, and pkexec (polkit) isn't available."
+    AdminError.Failed(m) -> "$doing didn't work: $m"
+
+## The command line that runs grove's helper as root: `pkexec GROVE
+## --root-helper ARGS...`. GROVE_PKEXEC replaces pkexec (tests run the
+## helper through `unshare -r` instead; no password, no real root).
+# rs:roothelper.rs:374
+def helper_argv pkexec:Option[String] exe:String args:Array[String] -> Array[String]
+  mut v = [(pkexec |> filter (fn (p) = not p.is_empty)) ?? "pkexec", exe, "--root-helper"]
+  v.extend (args |> map (fn (a) = a))
+  v
+
+## What pkexec's exit says: 126 = the prompt was dismissed, 127 = not
+## authorized (wrong password, or polkit said no).
+# rs:roothelper.rs:382
+def read_exit code:Option[i64] stdout:Array[i64] stderr:Array[i64] -> Result[String, AdminError]
+  _m19 = code
+  match _m19
+    Some -> Ok (String_from_utf8_lossy stdout).into_owned
+    Some -> Err AdminError.Cancelled
+    Some ->
+      mut m = (String_from_utf8_lossy stderr).trim
+      if (m.is_empty or m.contains "Not authorized") or m.contains "dismissed"
+        Err AdminError.Cancelled
+      else
+        Err (AdminError.Failed ((m.lines.next ?? "").trim_start_matches "Error executing command as another user: "))
+    _ ->
+      mut m = (String_from_utf8_lossy stderr).trim
+      Err (AdminError.Failed (rs_compat.if_else m.is_empty "the helper stopped" m))
+
+## `pkexec grove --root-helper ARGS...` (GROVE_PKEXEC swaps pkexec in
+## tests). Without SHELL: pkexec refuses outright (exit 127, no password
+## asked) when SHELL isn't listed in /etc/shells, e.g. a per-user
+## /etc/profiles/per-user/NAME/bin/zsh on NixOS, 2026-11-26.
+# rs:roothelper.rs:407
+def command args:Array[String] -> Command
+  mut argv = helper_argv (var "GROVE_PKEXEC").ok.as_deref exe args
+  mut c = rs_compat.default_new argv[0]
+  (c.args argv[rs_compat.range_from 1]).env_remove "SHELL"
+  c
+
+## Runs `grove --root-helper ARGS...` as root through polkit (which asks
+## for the password) and waits: call it off the UI thread. Returns what
+## the helper printed.
+# rs:roothelper.rs:417
+def as_root args:Array[String] -> Result[String, AdminError]
+  mut o = ((command args).stdin null).output.map_err (fn (_) = AdminError.Unavailable)?
+  read_exit o.status.code o.stdout o.stderr
+
+# --- mod tests (rs:roothelper.rs:424) ---
+# use super::*
+# rs:roothelper.rs:428
+def argv_runs_this_helper_through_pkexec -> i64
+  assert_eq_macro (helper_argv None "/bin/grove" ["files", "delete", "/OpenRGB.json"]) ["pkexec", "/bin/grove", "--root-helper", "files", "delete", "/OpenRGB.json"]
+  assert_eq_macro (helper_argv (Some "") "g" [])[0] "pkexec"
+  assert_eq_macro (helper_argv (Some "/t/fake") "g" ["x"]) ["/t/fake", "g", "--root-helper", "x"]
+
+# rs:roothelper.rs:435
+def exit_codes -> i64
+  assert_eq_macro (read_exit (Some 0) "{}" "") (Ok "{}")
+  assert_eq_macro (read_exit (Some 126) "" "") (Err AdminError.Cancelled)
+  assert_eq_macro (read_exit (Some 127) "" "") (Err AdminError.Cancelled)
+  assert_eq_macro (read_exit (Some 127) "" "Error executing command as another user: Not authorized\n") (Err AdminError.Cancelled)
+  assert_eq_macro (read_exit (Some 127) "" "The value for the SHELL variable was not found the /etc/shells file\n\nThis incident has been reported.\n") (Err (AdminError.Failed "The value for the SHELL variable was not found the /etc/shells file"))
+  assert_macro ((command ["x"]).get_envs.any (fn (k, v) = (k == "SHELL") and v.is_none))
+  assert_eq_macro (read_exit (Some 1) "" "bad\n") (Err (AdminError.Failed "bad"))
+  assert_macro ((AdminError.Cancelled.words "Deleting").contains "Nothing was changed")
+
+# rs:roothelper.rs:448
+def system_folders_are_protected -> i64
+  for p in ["/", "/etc", "/etc/", "/nix/store", "/home", "/usr", "/a/../etc"]
+    assert_macro (protected (Path_new p)) "{p}"
+  for p in ["/OpenRGB.json", "/etc/foo.conf", "/home/x/y", "/opt/app"]
+    assert_macro (not (protected (Path_new p))) "{p}"
+
+# rs:roothelper.rs:457
+def scratch tag:String -> Path
+  mut d = temp_dir.join "grove-roothelper-$tag-$id"
+  remove_dir_all d
+  (create_dir_all d).unwrap
+  d
+
+# rs:roothelper.rs:463
+def a v:Array[String] -> Array[String]
+  v |> map (fn (s) = s)
+
+# rs:roothelper.rs:468
+def files_ops_in_a_scratch_dir -> i64
+  mut d = scratch "ops"
+  mut ds = d.to_string_lossy.into_owned
+  (write (d.join "f") "x").unwrap
+  mut r = (files (a ["rename", "$ds/f", "g"])).unwrap
+  assert_eq_macro r["results"][0] "$ds/g"
+  mut r = (files (a ["mkdir", ds, ""])).unwrap
+  assert_eq_macro r["results"][0] "$ds/untitled folder"
+  (create_dir (d.join "to")).unwrap
+  (write (d.join "to/g") "keep").unwrap
+  mut r = (files (a ["job", "copy", "$ds/to", "$ds/g", "$ds/gone"])).unwrap
+  assert_eq_macro r["errors"].as_array.unwrap.length 0
+  assert_eq_macro (read_to_string (d.join "to/g")).unwrap "keep"
+  mut r = (files (a ["delete", "$ds/g", "$ds/to", "/"])).unwrap
+  assert_eq_macro r["results"].as_array.unwrap.length 2
+  assert_eq_macro r["errors"].as_array.unwrap.length 1
+  assert_macro (files (a ["delete", "relative"])).is_none
+  assert_macro (files (a (["mkdir", ds, "../x"]))).is_none
+  (remove_dir_all d).unwrap
+
+# rs:roothelper.rs:491
+def top_mount_point_only_in_runtime_grove -> i64
+  mut uid = libc.getuid
+  assert_macro (top_mount_point_ok (Path_new "/tmp") uid).is_none
+  assert_macro (top_mount_point_ok (Path_new "/") uid).is_none
+  mut base = Path "/run/user/$uid/grove"
+  if not base.is_dir
+    return 0
+  mut d = base.join "grove-test-top-$id"
+  (create_dir d).unwrap
+  assert_eq_macro (top_mount_point_ok d uid).unwrap d
+  assert_macro (top_mount_point_ok d (uid + 1)).is_none
+  (create_dir (d.join "x")).unwrap
+  assert_macro (top_mount_point_ok d uid).is_none
+  assert_macro (top_mount_point_ok (d.join "x") uid).is_none
+  mut l = base.join "grove-test-link-$id"
+  (symlink "/tmp" l).unwrap
+  assert_macro (top_mount_point_ok l uid).is_none
+  (remove_file l).unwrap
+  (remove_dir_all d).unwrap
+

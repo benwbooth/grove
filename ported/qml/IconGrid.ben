@@ -1,0 +1,372 @@
+## Auto-ported from IconGrid.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:IconGrid.qml:10 (Item)
+ui.Box
+  id = root
+  mut pane: Any = None
+  mut fm: Any = pane.model
+  icon: i64 = pane.iconSize
+  labelRight: bool = pane.labelPos == = "right"
+  labelLines: i64 = labelRight ? 2 : 2
+  textPx: i64 = pane.textSize > 0 ? Math.round(pane.textSize * Theme.pt * Theme.fontScale * 10) / 10 : Theme.body
+  itemInfo: bool = pane.itemInfo
+  spacingExtra: i64 = ((pane.gridSpacing > 0 ? pane.gridSpacing : 4) - 4) * Math.round(6 * Theme.pt)
+  lineH: i64 = Math.ceil(textPx * 1.3)
+  cellW: i64 = labelRight ? Math.max(icon + 120, icon + 14 + 12 + Math.round(textPx * 12)) +
+  spacingExtra = Math.max(icon + 24, Math.max(icon + 36, Math.round(icon * 1.45) + 20) + spacingExtra)
+  cellH: i64 = labelRight ? Math.max(icon + 18, lineH * labelLines +(itemInfo ? lineH : 0) + 10) + Math.max(- 6, spacingExtra / 3) : icon + 14 + lineH * labelLines + 12 +(itemInfo ? lineH : 0) + Math.max(- 6, spacingExtra / 2)
+  cols: i64 = Math.max(1, Math.floor((root.width - 16) / cellW))
+  leftMargin: i64 = Math.max(8, Math.floor((root.width - root.cols * root.cellW) / 2))
+  thumbs: bool = pane.previewsOn
+  stacks: bool = pane.stacks != = ""
+  grouped: bool = pane.groupBy != = "" or stacks
+  headerH: i64 = Math.round(30 * Theme.pt)
+  flick: Any = grouped ? glist : grid
+  colorBg: bool = pane.background.indexOf("color:") == = 0
+  mut bgColor: String = colorBg ? pane.background.substring(6) : "transparent"
+  bgDark: bool = colorBg ?(0.299 * bgColor.r + 0.587 * bgColor.g + 0.114 * bgColor.b) < 0.55 : Theme.dark
+  textColor: String = colorBg ?(bgDark ? "#f5f5f7" : "#1d1d1f") : Theme.fg
+  textSecondary: String = colorBg ?(bgDark ? Qt.rgba(1, 1, 1, 0.6) : Qt.rgba(0, 0, 0, 0.55)) : Theme.fgSecondary
+  mut rev: i64 = 0
+  mut vrows: Any = []
+  mut expanded: Any = ({ }
+  mut vrOf: Any = []
+  mut flat: Any = []
+  # qml:IconGrid.qml:48
+  def bump -> Any
+    { rev + + }
+  # qml:IconGrid.qml:49
+  def relayout -> Any
+    { if(!grouped) { vrows =[]; return } const ranges = JSON.parse(fm.groupRanges()) const out =[] const c = cols const pushItems =(start, count, inStack) => { for(let s = start; s < start + count; s += c) out.push({ t : "i", start : s, n : Math.min(c, start + count - s), stack : inStack or "" }) } if(!stacks) { for(const r of ranges) { out.push({ t : "h", label : r.label or "Other", count : r.count }) pushItems(r.start, r.count, "") } } else { const cells =[] for(const r of ranges) { if(r.label == = "" or r.count < 2) { for(let i = r.start; i < r.start + r.count; i + +) cells.push({ k : "item", row : i }) } else cells.push({ k : "stack", label : r.label, start : r.start, count : r.count }) } for(let i = 0; i < cells.length; i += c) { const rowCells = cells.slice(i, i + c) out.push({ t : "c", cells : rowCells }) for(const x of rowCells) if(x.k == = "stack" and expanded[x.label]) { out.push({ t : "s", label : x.label, count : x.count }) pushItems(x.start, x.count, x.label) } } } const vo = new Array(fm.count).fill(- 1) const fl =[] for(let v = 0; v < out.length; v + +) { const r = out[v] if(r.t == = "i") for(let k = 0; k < r.n; k + +) { vo[r.start + k] = v; fl.push(r.start + k) } else if(r.t == = "c") for(const x of r.cells) { if(x.k == = "item") { vo[x.row] = v; fl.push(x.row) } else { for(let k = 0; k < x.count; k + +) if(vo[x.start + k] < 0) vo[x.start + k] = v; fl.push(x.start) } } } vrOf = vo flat = fl vrows = out }
+  # qml:IconGrid.qml:94
+  def rowsOf v:Any -> Any
+    { const r = vrows[v] if(!r) return[] if(r.t == = "i") { const a =[]; for(let k = 0; k < r.n; k + +) a.push(r.start + k); return a } if(r.t == = "c") return r.cells.map(x => x.k == = "item" ? x.row : x.start) return[] }
+  # qml:IconGrid.qml:101
+  def toggleStack label:Any -> Any
+    { const e = Object.assign({ }, expanded) if(e[label]) delete e[label]; else e[label] = true expanded = e relayout() }
+  onGroupedChanged = Qt.callLater(relayout)
+  onStacksChanged = { expanded = { }; Qt.callLater(relayout) }
+  onColsChanged = Qt.callLater(relayout)
+  # qml:IconGrid.qml:110 (Connections)
+  ui.Connections
+    target = root.fm
+    enabled = root.grouped
+    # qml:IconGrid.qml:113
+    def onDataChanged -> Any
+      { Qt.callLater(root.bump) }
+    # qml:IconGrid.qml:114
+    def onRowsInserted -> Any
+      { Qt.callLater(root.relayout) }
+    # qml:IconGrid.qml:115
+    def onRowsRemoved -> Any
+      { Qt.callLater(root.relayout) }
+    # qml:IconGrid.qml:116
+    def onModelReset -> Any
+      { Qt.callLater(root.relayout) }
+    # qml:IconGrid.qml:117
+    def onLayoutChanged -> Any
+      { Qt.callLater(root.relayout); Qt.callLater(root.bump) }
+  # qml:IconGrid.qml:119 (Connections)
+  ui.Connections
+    target = root.pane
+    # qml:IconGrid.qml:121
+    def onGroupByChanged -> Any
+      { Qt.callLater(root.relayout) }
+    # qml:IconGrid.qml:122
+    def onPathChanged -> Any
+      { root.expanded = { } }
+  Component.onCompleted = relayout()
+  # qml:IconGrid.qml:126
+  def positionAt row:Any -> Any
+    { if(row < 0) return if(!grouped) { grid.forceLayout(); grid.positionViewAtIndex(row, GridView.Contain); return } const v = vrOf[row] if(v != = undefined and v >= 0) glist.positionViewAtIndex(v, ListView.Contain) }
+  # qml:IconGrid.qml:132
+  def handleKey e:Any -> Any
+    { const shift =(e.modifiers & Qt.ShiftModifier) != = 0 if(grouped) return groupedKey(e, shift) if(e.key == = Qt.Key_Right) { pane.step(1, shift); return true } if(e.key == = Qt.Key_Left) { pane.step(- 1, shift); return true } if(e.key == = Qt.Key_Down and !(e.modifiers & Qt.ControlModifier)) { pane.step(cols, shift); return true } if(e.key == = Qt.Key_Up and !(e.modifiers & Qt.ControlModifier)) { pane.step(- cols, shift); return true } if(e.key == = Qt.Key_Home) { pane.step(- fm.count, shift); return true } if(e.key == = Qt.Key_End) { pane.step(fm.count, shift); return true } if(e.key == = Qt.Key_PageDown) { pane.step(cols * Math.floor(grid.height / cellH), shift); return true } if(e.key == = Qt.Key_PageUp) { pane.step(- cols * Math.floor(grid.height / cellH), shift); return true } return false }
+  # qml:IconGrid.qml:145
+  def groupedKey e:Any shift:Any -> Any
+    { if(!flat.length) return false const cur = fm.currentRow const go =(r) => { if(pane.selectionMode and !shift) fm.currentRow = r; else fm.select(r, shift ? "range" : "set"); positionAt(r); pane.win.quickLookFollow(pane); return true } let fi = flat.indexOf(cur) if(e.key == = Qt.Key_Right) return go(flat[fi < 0 ? 0 : Math.min(flat.length - 1, fi + 1)]) if(e.key == = Qt.Key_Left) return go(flat[fi < 0 ? flat.length - 1 : Math.max(0, fi - 1)]) if(e.key == = Qt.Key_Home) return go(flat[0]) if(e.key == = Qt.Key_End) return go(flat[flat.length - 1]) const vertical = {[Qt.Key_Down] : 1,[Qt.Key_Up] : - 1,[Qt.Key_PageDown] : 8,[Qt.Key_PageUp] : - 8 } const d = vertical[e.key] if(!d or(e.modifiers & Qt.ControlModifier)) return false if(cur < 0 or vrOf[cur] < 0) return go(flat[d > 0 ? 0 : flat.length - 1]) const here = rowsOf(vrOf[cur]) const col = Math.max(0, here.indexOf(cur) >= 0 ? here.indexOf(cur) : here.findIndex(r => r <= cur)) let v = vrOf[cur], steps = Math.abs(d), last = - 1 while(steps > 0) { v += d > 0 ? 1 : - 1 if(v < 0 or v >= vrows.length) break if(rowsOf(v).length) { last = v; steps - - } } if(last < 0) return true const there = rowsOf(last) return go(there[Math.min(col, there.length - 1)]) }
+  # qml:IconGrid.qml:172 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    visible = root.colorBg
+    color = root.bgColor
+  # qml:IconGrid.qml:177 (Image)
+  ui.Image
+    anchors.fill = parent
+    visible = pane.background.indexOf("picture:") == = 0
+    source = visible ? "file://" + encodeURI(pane.background.substring(8)) : ""
+    fillMode = Image.PreserveAspectCrop
+    asynchronous = true
+    sourceSize.width = Math.ceil(root.width * Screen.devicePixelRatio)
+    opacity = 0.999
+  # qml:IconGrid.qml:188 (MouseArea)
+  ui.MouseArea
+    id = band
+    anchors.fill = parent
+    acceptedButtons = Qt.LeftButton | Qt.RightButton
+    mut start: point = None
+    mut active: bool = false
+    mut additive: bool = false
+    onPressed = (m) => { pane.activated() pane.forceActiveFocus() if(m.button == = Qt.RightButton) { pane.showBackgroundMenu(); return } start = Qt.point(m.x, m.y + root.flick.contentY - root.flick.originY) additive =(m.modifiers &(Qt.ControlModifier | Qt.ShiftModifier)) != = 0 or pane.selectionMode if(!additive) fm.clearSelection() pane.renamingRow = - 1 active = true }
+    onPositionChanged = (m) => { if(!active) return const f = root.flick const cur = Qt.point(m.x, m.y + f.contentY - f.originY) bandRect.x = Math.min(start.x, cur.x) bandRect.y = Math.min(start.y, cur.y) - f.contentY + f.originY bandRect.width = Math.abs(cur.x - start.x) bandRect.height = Math.abs(cur.y - start.y) bandRect.visible = bandRect.width > 3 or bandRect.height > 3 const x1 = Math.min(start.x, cur.x) - root.leftMargin, x2 = Math.max(start.x, cur.x) - root.leftMargin const c1 = Math.max(0, Math.floor(x1 / cellW)), c2 = Math.min(cols - 1, Math.floor(x2 / cellW)) const rows =[] if(!root.grouped) { const y1 = Math.min(start.y, cur.y) - grid.anchors.topMargin, y2 = Math.max(start.y, cur.y) - grid.anchors.topMargin const r1 = Math.max(0, Math.floor(y1 / cellH)), r2 = Math.floor(y2 / cellH) for(let r = r1; r <= r2; r + +) for(let c = c1; c <= c2; c + +) { const i = r * cols + c if(i < fm.count) rows.push(i) } } else { const ya = Math.min(start.y, cur.y) + f.originY, yb = Math.max(start.y, cur.y) + f.originY for(let v = 0; v < root.vrows.length; v + +) { const it = glist.itemAtIndex(v) if(!it or it.y + it.height < ya or it.y > yb) continue const r = root.vrows[v] if(r.t == = "i") { for(let k = c1; k <= Math.min(c2, r.n - 1); k + +) rows.push(r.start + k) } else if(r.t == = "c") for(let k = c1; k <= Math.min(c2, r.cells.length - 1); k + +) { const x = r.cells[k] if(x.k == = "item") rows.push(x.row) else for(let j = 0; j < x.count; j + +) rows.push(x.start + j) } } } fm.selectRows(JSON.stringify(rows), additive) autoScroll.dy = m.y < 20 ? - 12 : m.y > height - 20 ? 12 : 0 }
+    onReleased = { active = false; bandRect.visible = false; autoScroll.dy = 0 }
+    onDoubleClicked = (m) => { if(m.button == = Qt.LeftButton and pane.app.settings.double_click_up) pane.goUp() }
+  # qml:IconGrid.qml:248 (Timer)
+  ui.Timer
+    id = autoScroll
+    mut dy: i64 = 0
+    running = dy != = 0
+    interval = 16
+    repeat = true
+    onTriggered = { const f = root.flick; f.contentY = Math.max(f.originY, Math.min(f.contentY + dy, f.originY + Math.max(0, f.contentHeight - f.height))) }
+  # qml:IconGrid.qml:258 (GridView)
+  ui.GridView
+    id = grid
+    visible = !root.grouped
+    anchors.fill = parent
+    anchors.leftMargin = root.leftMargin
+    anchors.topMargin = 8
+    model = root.grouped ? null : root.fm
+    cellWidth = root.cellW
+    cellHeight = root.cellH
+    interactive = false
+    clip = true
+    reuseItems = true
+    cacheBuffer = Math.round(root.cellH * 2)
+    boundsBehavior = Flickable.StopAtBounds
+    ScrollBar.vertical:
+      # qml:IconGrid.qml:272 (GScrollBar)
+      ui.GScrollBar
+    delegate:
+      # qml:IconGrid.qml:274 (Item)
+      ui.Box
+        id = gd
+        mut index: i64 = None
+        mut name: String = None
+        mut path: String = None
+        mut isDir: bool = None
+        mut isLink: bool = None
+        mut selected: bool = None
+        mut iconName: String = None
+        mut thumb: bool = None
+        mut mtime: i64 = None
+        mut tags: String = None
+        mut tagColors: String = None
+        mut git: String = None
+        mut cloud: String = None
+        mut cut: bool = None
+        mut hidden: bool = None
+        mut sizeText: String = None
+        mut dims: String = None
+        mut badge: String = None
+        width = grid.cellWidth
+        height = grid.cellHeight
+        # qml:IconGrid.qml:296 (IconCell)
+        ui.IconCell
+          anchors.fill = parent
+          grid = root
+          index = gd.index
+          name = gd.name
+          path = gd.path
+          isDir = gd.isDir
+          isLink = gd.isLink
+          selected = gd.selected
+          iconName = gd.iconName
+          thumb = gd.thumb
+          mtime = gd.mtime
+          tags = gd.tags
+          tagColors = gd.tagColors
+          git = gd.git
+          cloud = gd.cloud
+          cut = gd.cut
+          hidden = gd.hidden
+          info = root.pane.usageOn ? root.pane.usageLabel(gd.path) : gd.isDir ? "" :(gd.dims != = "" ? gd.dims : gd.sizeText)
+          badge = gd.badge
+        # qml:IconGrid.qml:307 (UsageBar)
+        ui.UsageBar
+          pane = root.pane
+          path = gd.path
+          x = 10
+          width = parent.width - 20
+          height = 4
+          anchors.bottom = parent.bottom
+          anchors.bottomMargin = 2
+        # qml:IconGrid.qml:313 (UsageSpinner)
+        ui.UsageSpinner
+          running = root.pane.usageOn and root.pane.usagePending(gd.path)
+          anchors.horizontalCenter = parent.horizontalCenter
+          anchors.bottom = parent.bottom
+          anchors.bottomMargin = 2
+          width = 10
+          height = 10
+  # qml:IconGrid.qml:323 (ListView)
+  ui.List
+    id = glist
+    visible = root.grouped
+    anchors.fill = parent
+    anchors.topMargin = 4
+    model = root.grouped ? root.vrows :[]
+    interactive = false
+    clip = true
+    cacheBuffer = Math.round(root.cellH * 3)
+    boundsBehavior = Flickable.StopAtBounds
+    ScrollBar.vertical:
+      # qml:IconGrid.qml:333 (GScrollBar)
+      ui.GScrollBar
+    delegate:
+      # qml:IconGrid.qml:334 (Item)
+      ui.Box
+        id = vr
+        mut modelData: Any = None
+        mut index: i64 = None
+        r: Any = modelData
+        width = glist.width
+        height = r.t == = "h" ? root.headerH : r.t == = "s" ? Math.round(root.headerH * 0.85) : root.cellH
+        # qml:IconGrid.qml:342 (Item)
+        ui.Box
+          visible = vr.r.t == = "h"
+          anchors.fill = parent
+          # qml:IconGrid.qml:345 (GLabel)
+          ui.GLabel
+            x = root.leftMargin + 6
+            anchors.bottom = parent.bottom
+            anchors.bottomMargin = 6
+            text = vr.r.label or ""
+            font.bold = true
+            font.pixelSize = Theme.body
+            color = root.textColor
+          # qml:IconGrid.qml:353 (GLabel)
+          ui.GLabel
+            anchors.right = parent.right
+            anchors.rightMargin = root.leftMargin + 6
+            anchors.bottom = parent.bottom
+            anchors.bottomMargin = 6
+            text = vr.r.count == = 1 ? "1 item" :(vr.r.count or 0) + " items"
+            font.pixelSize = Theme.small
+            color = root.textSecondary
+          # qml:IconGrid.qml:360 (Rectangle)
+          ui.Rect
+            x = root.leftMargin
+            width = parent.width - 2 * root.leftMargin
+            height = 1
+            anchors.bottom = parent.bottom
+            color = Theme.separator
+        # qml:IconGrid.qml:363 (Rectangle)
+        ui.Rect
+          visible = vr.r.t == = "s" or(vr.r.t == = "i" and vr.r.stack != = "")
+          x = 6
+          width = parent.width - 12
+          height = parent.height
+          color = Theme.dark ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.035)
+        # qml:IconGrid.qml:368 (Item)
+        ui.Box
+          visible = vr.r.t == = "s"
+          anchors.fill = parent
+          # qml:IconGrid.qml:371 (GLabel)
+          ui.GLabel
+            x = root.leftMargin + 6
+            anchors.verticalCenter = parent.verticalCenter
+            text = (vr.r.label or "") + "  ·  " +(vr.r.count or 0) + " items"
+            font.pixelSize = Theme.small
+            font.bold = true
+            color = root.textSecondary
+          # qml:IconGrid.qml:379 (GButton)
+          ui.GButton
+            tint = root.textColor
+            anchors.right = parent.right
+            anchors.rightMargin = root.leftMargin
+            anchors.verticalCenter = parent.verticalCenter
+            text = "Close Stack"
+            tip = "Fold this stack back into one icon (or click the stack)"
+            onClicked = root.toggleStack(vr.r.label)
+        # qml:IconGrid.qml:389 (Repeater)
+        ui.List
+          model = vr.r.t == = "i" ? vr.r.n : vr.r.t == = "c" ? vr.r.cells.length : 0
+          # qml:IconGrid.qml:391 (Item)
+          ui.Box
+            id = slot
+            mut index: i64 = None
+            c: Any = vr.r.t == = "c" ? vr.r.cells[index] : null
+            isStack: bool = c != = null and c.k == = "stack"
+            row: i64 = vr.r.t == = "i" ? vr.r.start + index :(c and c.k == = "item" ? c.row : - 1)
+            d: Any = { root.rev; return row >= 0 ? JSON.parse(root.fm.get(row)) : { } }
+            x = root.leftMargin + index * root.cellW
+            width = root.cellW
+            height = root.cellH
+            # qml:IconGrid.qml:401 (IconCell)
+            ui.IconCell
+              visible = !slot.isStack and slot.row >= 0
+              anchors.fill = parent
+              grid = root
+              index = slot.row
+              name = slot.d.name or ""
+              path = slot.d.path or ""
+              isDir = !!slot.d.isDir
+              isLink = !!slot.d.isLink
+              selected = !!slot.d.selected
+              iconName = slot.d.icon or ""
+              thumb = !!slot.d.thumb
+              mtime = slot.d.mtime or 0
+              tags = slot.d.tagText or ""
+              tagColors = slot.d.tagColors or ""
+              git = slot.d.git or ""
+              cloud = slot.d.cloud or ""
+              cut = !!slot.d.cut
+              hidden = !!slot.d.hidden
+              info = slot.d.isDir ? "" :(slot.d.dims or slot.d.sizeText or "")
+            # qml:IconGrid.qml:411 (Loader)
+            ui.Loader
+              active = slot.isStack
+              anchors.fill = parent
+              sourceComponent:
+                # qml:IconGrid.qml:414 (StackCell)
+                ui.StackCell
+                  grid = root
+                  stack = slot.c
+                  rev = root.rev
+                  open = !!root.expanded[slot.c.label]
+  # qml:IconGrid.qml:426 (Rectangle)
+  ui.Rect
+    id = bandRect
+    visible = false
+    color = Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.15)
+    border.color = Theme.accent
+    border.width = 1
+  # qml:IconGrid.qml:435
+  def testWheel n:Any -> Any
+    { kinetic.wheel({ pixelDelta : Qt.point(0, 0), angleDelta : Qt.point(0, - 120 * n) }) }
+  # qml:IconGrid.qml:438
+  def testPixelWheel n:Any -> Any
+    { kinetic.wheel({ device : { type : PointerDevice.Mouse, name : "test" }, pixelDelta : Qt.point(0, - 15 * n), angleDelta : Qt.point(0, 0) }) }
+  # qml:IconGrid.qml:439
+  def testSwipe n:Any -> Any
+    { for(let i = 0; i < n; i + +) kinetic.wheel({ device : { type : PointerDevice.TouchPad, name : "test" }, isEndEvent : true, pixelDelta : Qt.point(0, - 40), angleDelta : Qt.point(0, - 320) }) }
+  # qml:IconGrid.qml:440 (Kinetic)
+  ui.Kinetic
+    id = kinetic
+    target = root.flick
+    notch = root.cellH * 0.6
+    onTargetChanged = stop()
+  # qml:IconGrid.qml:441 (WheelHandler)
+  ui.WheelHandler
+    acceptedDevices = PointerDevice.AllDevices
+    acceptedModifiers = Qt.NoModifier
+    onWheel = (e) => kinetic.wheel(e)
+  # qml:IconGrid.qml:445 (PointHandler)
+  ui.PointHandler
+    acceptedButtons = Qt.AllButtons
+    onActiveChanged = if(active) kinetic.stop()
+  # qml:IconGrid.qml:446 (WheelHandler)
+  ui.WheelHandler
+    acceptedDevices = PointerDevice.AllDevices
+    acceptedModifiers = Qt.ControlModifier
+    onWheel = (e) => root.pane.zoom(e.angleDelta.y > 0 ? 1 : - 1)
+  # qml:IconGrid.qml:452
+  def scrollState -> Any
+    { return { y : Math.round(grid.contentY) } }
+  # qml:IconGrid.qml:453
+  def restoreScroll s:Any -> Any
+    { grid.contentY = Math.max(0, Math.min(s.y or 0, grid.contentHeight - grid.height)) }

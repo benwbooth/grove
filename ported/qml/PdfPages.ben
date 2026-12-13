@@ -1,0 +1,193 @@
+## Auto-ported from PdfPages.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:PdfPages.qml:7 (Item)
+ui.Box
+  id = pp
+  mut src: String = ""
+  mut mtime: i64 = 0
+  mut pages: i64 = 0
+  mut sizes: Any = []
+  mut pendingView: Any = null
+  # qml:PdfPages.qml:15
+  def viewState -> Any
+    { return { y : Math.round(list.contentY) } }
+  # qml:PdfPages.qml:16
+  def restoreView s:Any -> Any
+    { pendingView = s; Qt.callLater(tryRestore) }
+  # qml:PdfPages.qml:17
+  def tryRestore -> Any
+    { const s = pendingView if(!s) return const maxY = Math.max(0, list.contentHeight - list.height) if(s.y > maxY and maxY <= 0) return list.contentY = Math.min(s.y or 0, maxY) pendingView = null }
+  # qml:PdfPages.qml:25 (Connections)
+  ui.Connections
+    target = list
+    # qml:PdfPages.qml:25
+    def onContentHeightChanged -> Any
+      { if(pp.pendingView) pp.tryRestore() }
+  current: i64 = Math.max(1, Math.min(pages, list.indexAt(list.width / 2, list.contentY + list.height / 3) + 1))
+  mut zoom: i64 = 1
+  pageW: i64 = Math.max(120, Math.min(list.width - 48, 1400) * zoom)
+  # qml:PdfPages.qml:32
+  def zoomBy f:Any -> Any
+    { const cx =(list.contentX + list.width / 2) / Math.max(1, list.contentWidth); zoom = Math.max(0.25, Math.min(6, zoom * f)); Qt.callLater(() => list.contentX = Math.max(0, cx * list.contentWidth - list.width / 2)) }
+  drawWidth: i64 = Math.ceil(Math.min(pageW, 4000) * Screen.devicePixelRatio / 160) * 160
+  # qml:PdfPages.qml:35
+  def pageSize i:Any -> Any
+    { const s = sizes.length ? sizes[Math.min(i, sizes.length - 1)] :[612, 792] return s }
+  # qml:PdfPages.qml:39
+  def go n:Any -> Any
+    { list.positionViewAtIndex(Math.max(0, Math.min(pages - 1, n - 1)), ListView.Beginning) }
+  # qml:PdfPages.qml:40
+  def next -> Any
+    { go(current + 1) }
+  # qml:PdfPages.qml:41
+  def prev -> Any
+    { go(current - 1) }
+  # qml:PdfPages.qml:43 (PanWheel)
+  ui.PanWheel
+    flickable = list
+  # qml:PdfPages.qml:45 (WheelHandler)
+  ui.WheelHandler
+    acceptedModifiers = Qt.ControlModifier
+    acceptedDevices = PointerDevice.AllDevices
+    onWheel = (e) => pp.zoomBy(e.angleDelta.y > 0 or e.pixelDelta.y > 0 ? 1.15 : 1 / 1.15)
+  # qml:PdfPages.qml:50 (Shortcut)
+  ui.Shortcut
+    sequences = [StandardKey.ZoomIn, "Ctrl+="]
+    enabled = pp.visible
+    onActivated = pp.zoomBy(1.25)
+  # qml:PdfPages.qml:51 (Shortcut)
+  ui.Shortcut
+    sequence = StandardKey.ZoomOut
+    enabled = pp.visible
+    onActivated = pp.zoomBy(0.8)
+  # qml:PdfPages.qml:52 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+0"
+    enabled = pp.visible
+    onActivated = pp.zoom = 1
+  # qml:PdfPages.qml:53 (ListView)
+  ui.List
+    id = list
+    anchors.fill = parent
+    anchors.bottomMargin = bar.height + 6
+    clip = true
+    model = pp.pages
+    interactive = false
+    spacing = 14
+    cacheBuffer = height
+    topMargin = 12
+    bottomMargin = 12
+    boundsBehavior = Flickable.StopAtBounds
+    flickableDirection = Flickable.HorizontalAndVerticalFlick
+    contentWidth = Math.max(width, pp.pageW + 48)
+    ScrollBar.vertical:
+      # qml:PdfPages.qml:68 (GScrollBar)
+      ui.GScrollBar
+    ScrollBar.horizontal:
+      # qml:PdfPages.qml:69 (GScrollBar)
+      ui.GScrollBar
+    delegate:
+      # qml:PdfPages.qml:70 (Item)
+      ui.Box
+        id = pg
+        mut index: i64 = None
+        size: Any = pp.pageSize(index)
+        width = list.contentWidth
+        height = Math.round(pp.pageW * size[1] / Math.max(1, size[0]))
+        # qml:PdfPages.qml:76 (Rectangle)
+        ui.Rect
+          id = paper
+          anchors.horizontalCenter = parent.horizontalCenter
+          width = pp.pageW
+          height = parent.height
+          color = "white"
+          border.width = 1
+          border.color = Theme.glassEdge
+          # qml:PdfPages.qml:84 (Image)
+          ui.Image
+            id = img
+            anchors.fill = parent
+            asynchronous = true
+            fillMode = Image.PreserveAspectFit
+            sourceSize.width = pp.drawWidth
+            source = pp.src ? "image://pdfpage/" + encodeURIComponent(pp.src) + "?p=" +(pg.index + 1) + "&m=" + pp.mtime : ""
+            smooth = true
+            mipmap = true
+          # qml:PdfPages.qml:94 (PreviewSpinner)
+          ui.PreviewSpinner
+            image = img
+            size = 20
+            anchors.centerIn = parent
+            backdrop = false
+            color = "#888888"
+  # qml:PdfPages.qml:100 (Rectangle)
+  ui.Rect
+    id = bar
+    anchors.bottom = parent.bottom
+    anchors.horizontalCenter = parent.horizontalCenter
+    width = row.implicitWidth + 16
+    height = Math.round(30 * Theme.pt)
+    radius = height / 2
+    color = Theme.glass
+    border.width = 1
+    border.color = Theme.glassEdge
+    # qml:PdfPages.qml:110 (Row)
+    ui.Row
+      id = row
+      anchors.centerIn = parent
+      spacing = 6
+      # qml:PdfPages.qml:114 (GButton)
+      ui.GButton
+        iconName = Theme.glyph("go-up")
+        iconSize = 14
+        enabled = pp.current > 1
+        tip = "Previous page (Page Up)"
+        onClicked = pp.prev()
+        anchors.verticalCenter = parent.verticalCenter
+      # qml:PdfPages.qml:115 (GLabel)
+      ui.GLabel
+        anchors.verticalCenter = parent.verticalCenter
+        text = "Page " + pp.current + " of " + pp.pages
+        color = Theme.fgSecondary
+        font.pixelSize = Theme.small
+      # qml:PdfPages.qml:121 (GButton)
+      ui.GButton
+        iconName = Theme.glyph("go-down")
+        iconSize = 14
+        enabled = pp.current < pp.pages
+        tip = "Next page (Page Down)"
+        onClicked = pp.next()
+        anchors.verticalCenter = parent.verticalCenter
+      # qml:PdfPages.qml:122 (Rectangle)
+      ui.Rect
+        width = 1
+        height = 16
+        color = Theme.separator
+        anchors.verticalCenter = parent.verticalCenter
+      # qml:PdfPages.qml:123 (GButton)
+      ui.GButton
+        iconName = "zoom-out"
+        iconSize = 14
+        tip = "Zoom out (Ctrl+−, Ctrl+wheel)"
+        onClicked = pp.zoomBy(0.8)
+        anchors.verticalCenter = parent.verticalCenter
+      # qml:PdfPages.qml:124 (GLabel)
+      ui.GLabel
+        anchors.verticalCenter = parent.verticalCenter
+        text = Math.round(pp.zoom * 100) + "%"
+        color = Theme.fgSecondary
+        font.pixelSize = Theme.small
+        # qml:PdfPages.qml:125 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          onClicked = pp.zoom = 1
+      # qml:PdfPages.qml:126 (GButton)
+      ui.GButton
+        iconName = "zoom-in"
+        iconSize = 14
+        tip = "Zoom in (Ctrl+=, Ctrl+wheel); click the percentage to fit the width"
+        onClicked = pp.zoomBy(1.25)
+        anchors.verticalCenter = parent.verticalCenter

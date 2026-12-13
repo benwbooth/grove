@@ -1,0 +1,389 @@
+## Auto-ported from vcs.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Version control badges for a folder's items, read in-process (no git,
+## hg, svn or fossil commands): which folders are repositories (git,
+## Mercurial, Subversion, Jujutsu, Fossil, Bazaar), and every item's state
+## in the repository holding the folder: C clean, M modified, A added,
+## D deleted, R renamed, U conflict, ? untracked, I ignored.
+## 
+## Values are "CODE/KIND" ("M/git", "C/hg"); a repository's own folder is
+## "@/KIND". A folder shows the strongest state inside it.
+# use serde_json::{json,Value}
+# use std::collections::HashMap
+# use std::path::{Path,PathBuf}
+## Which kind of repository `dir` itself is (its own marker inside).
+# rs:vcs.rs:15
+def repo_kind dir:Path -> Option[String]
+  if (dir.join ".jj").is_dir
+    return Some "jj"
+  if (dir.join ".git").exists
+    return Some "git"
+  if (dir.join ".hg").is_dir
+    return Some "hg"
+  if (dir.join ".svn").is_dir
+    return Some "svn"
+  if (dir.join ".fslckout").is_file or (dir.join "_FOSSIL_").is_file
+    return Some "fossil"
+  if (dir.join ".bzr").is_dir
+    return Some "bzr"
+  None
+
+## The branch a git repository's folder is on, from its HEAD file (cheap:
+## no libgit2): "main", or the short commit when detached. Worktrees and
+## submodules (a `.git` file pointing elsewhere) are followed.
+# rs:vcs.rs:40
+def git_branch dir:Path -> Option[String]
+  mut dotgit = dir.join ".git"
+  mut gitdir = rs_compat.if_else dotgit.is_file (rs_compat.if_else (Path (((read_to_string dotgit).ok?).trim.rs_compat.str_strip_prefix "gitdir:"?).trim).is_absolute (Path (((read_to_string dotgit).ok?).trim.rs_compat.str_strip_prefix "gitdir:"?).trim) (dir.join (Path (((read_to_string dotgit).ok?).trim.rs_compat.str_strip_prefix "gitdir:"?).trim))) dotgit
+  mut head = (read_to_string (gitdir.join "HEAD")).ok?
+  mut head = head.trim
+  _m0 = head.rs_compat.str_strip_prefix "ref:"
+  match _m0
+    Some ->
+      mut r = _m0.unwrap
+      Some (r.trim.trim_start_matches "refs/heads/")
+    None -> Some (head.rs_compat.str_chars.take 7)
+
+## Each git repository among `dir`'s items: {path: {c, a}}, `c` its
+## uncommitted changes (staged, changed and untracked files; untracked
+## folders count once), `a` its commits not pushed yet (on HEAD but on no
+## remote branch; absent when it has no remote). Several repositories are
+## read at a time.
+# rs:vcs.rs:62
+def repo_changes dir:String -> Value
+  mut orig = Path_new dir
+  mut repos = ((read_dir orig) |> map (fn (rd) = (rd.flatten |> map (fn (e) = e.path)) |> filter (fn (p) = p.is_dir and rs_compat.matches_pat (repo_kind p)))).unwrap_or_default
+  mut next = rs_compat.atomic_new 0
+  mut out = rs_compat.default_new serde_json_Map_new
+  mut workers = (((available_parallelism |> map (fn (n) = n.get)) ?? 4).rs_compat.clamp_i64 1 8).rs_compat.min_i64 (repos.length.rs_compat.max_i64 1)
+  scope fn (sc)
+    for _ in 0..workers
+      sc.spawn (fn () = loop)
+      if true
+        mut i = next.fetch_add 1 0
+        _opt1 = repos.get i
+        if _opt1.is_none
+          break
+        mut p = _opt1.unwrap
+        _opt2 = git2_Repository_open p
+        if _opt2.is_none
+          continue
+        mut repo = _opt2.unwrap
+        if repo.is_bare
+          continue
+        mut o = git2_StatusOptions_new
+        (((o.include_untracked true).recurse_untracked_dirs false).include_ignored false).exclude_submodules true
+        mut n = (repo.statuses (Some o)) |> map (fn (st) = st.length)
+        _if3 = n
+        if _if3.is_some
+          mut n = _if3.unwrap
+          mut v = json_macro n
+          _if4 = unpushed repo
+          if _if4.is_some
+            mut a = _if4.unwrap
+            v["a"] = json_macro a
+          out.lock.unwrap.insert p.to_string_lossy.into_owned v
+      )
+  Value.Object out.into_inner.unwrap
+
+## Commits on HEAD that no remote branch has (capped at 1000); None when
+## the repository has no remotes or no commits.
+# rs:vcs.rs:97
+def unpushed repo:Repository -> Option[i64]
+  mut remotes = repo.remotes.ok?
+  if remotes.is_empty
+    return None
+  mut head = repo.head.ok?.target?
+  mut walk = repo.revwalk.ok?
+  (walk.push head).ok?
+  _if5 = repo.references_glob "refs/remotes/*"
+  if _if5.is_some
+    mut refs = _if5.unwrap
+    for r in refs.flatten
+      _if6 = r.target
+      if _if6.is_some
+        mut t = _if6.unwrap
+        walk.hide t
+  Some (walk.take 1000).count
+
+## The repository holding `dir` (it or a parent): (top, kind).
+# rs:vcs.rs:116
+def find_repo dir:Path -> Option[Tuple[Path, String]]
+  mut d = Some dir
+  while true
+    _wl7 = d
+    if _wl7.is_none
+      break
+    mut p = _wl7.unwrap
+    _if8 = repo_kind p
+    if _if8.is_some
+      mut k = _if8.unwrap
+      return Some [p.to_path_buf, k]
+    d = p.parent
+  None
+
+# rs:vcs.rs:127
+def rank c:String -> i64
+  _m9 = c
+  match _m9
+    "U" -> 8
+    "M" -> 7
+    "D" -> 6
+    "R" -> 5
+    "A" -> 4
+    "?" -> 3
+    "C" -> 2
+    "I" -> 1
+    _ -> 0
+
+## Fold `rel`'s state (relative to the repository's top) into the item
+## directly inside `dir` it belongs to.
+# rs:vcs.rs:143
+def fold inout map:Map[String, String] top:Path dir:Path rel:String code:String -> i64
+  mut abs = top.join (rel.trim_end_matches "/")
+  _opt10 = abs.rs_compat.str_strip_prefix dir
+  if _opt10.is_none
+    return 0
+  mut inside = _opt10.unwrap
+  _opt11 = inside.components.next
+  if _opt11.is_none
+    return 0
+  mut first = _opt11.unwrap
+  mut k = (dir.join first.as_os_str).to_string_lossy.into_owned
+  mut code = rs_compat.if_else ((code == "I") and (inside.components.count > 1)) "C" code
+  mut cur = ((map.get k) |> map String_as_str) ?? ""
+  if rank code > rank cur
+    map.insert k code
+
+# rs:vcs.rs:158
+def git_code s:Status -> String
+  if s.contains S.CONFLICTED
+    "U"
+  elif s.intersects (((S.WT_MODIFIED | S.INDEX_MODIFIED) | S.WT_TYPECHANGE) | S.INDEX_TYPECHANGE)
+    "M"
+  elif s.contains S.INDEX_NEW
+    "A"
+  elif s.intersects (S.INDEX_DELETED | S.WT_DELETED)
+    "D"
+  elif s.intersects (S.INDEX_RENAMED | S.WT_RENAMED)
+    "R"
+  elif s.contains S.WT_NEW
+    "?"
+  elif s.contains S.IGNORED
+    "I"
+  else
+    "C"
+
+# rs:vcs.rs:179
+def git dir:Path inout map:Map[String, String] -> Option[i64]
+  mut repo = (git2_Repository_discover dir).ok?
+  mut top = repo.workdir?.canonicalize.ok?
+  mut rel_dir = (dir.rs_compat.str_strip_prefix top).ok?.to_string_lossy.into_owned
+  mut spec = rs_compat.if_else rel_dir.is_empty "" "$rel_dir/"
+  _if12 = repo.index
+  if _if12.is_some
+    mut idx = _if12.unwrap
+    for e in idx
+      mut p = String_from_utf8_lossy e.path
+      if p.starts_with spec
+        fold map top dir p "C"
+  mut o = git2_StatusOptions_new
+  ((((o.include_untracked true).recurse_untracked_dirs false).include_ignored true).recurse_ignored_dirs false).renames_head_to_index true
+  if not rel_dir.is_empty
+    o.pathspec rel_dir
+  for e in (repo.statuses (Some o)).ok?
+    _if13 = e.path
+    if _if13.is_some
+      mut p = _if13.unwrap
+      fold map top dir p (git_code e.status)
+  Some 
+
+## `.hg/dirstate` (version 1): the tracked files with their recorded size
+## and time; a size or time that differs from the file's means modified.
+# rs:vcs.rs:211
+def hg top:Path dir:Path inout map:Map[String, String] -> Option[i64]
+  mut ds = top.join ".hg/dirstate"
+  mut b = (read ds).ok?
+  mut ds_time = (metadata ds).ok.and_then (fn (m) = m.modified.ok)
+  if b.starts_with "dirstate-v2" or (b.length < 40)
+    return None
+  mut be = fn (i) = i32_from_be_bytes [b[i], b[i + 1], b[i + 2], b[i + 3]]
+  mut i = 40
+  mut tracked = Set {}
+  while (i + 17) <= b.length
+    mut state = b[i]
+    _tup14 = [be (i + 5), be (i + 9), (be (i + 13)).rs_compat.max_i64 0]
+    mut size = _tup14[0]
+    mut mtime = _tup14[1]
+    mut len = _tup14[2]
+    i += 17
+    if (i + len) > b.length
+      break
+    mut name = b[i:i + len]
+    i += len
+    mut name = (String_from_utf8_lossy ((name.split (fn (c) = c == 0)).next ?? name)).into_owned
+    mut code = match_expr state
+    fold map top dir name code
+    tracked.insert (top.join name)
+  untracked dir tracked map
+  Some 
+
+## Items right inside `dir` that the repository doesn't know: untracked.
+# rs:vcs.rs:263
+def untracked dir:Path tracked:Array[Path] inout map:Map[String, String] -> i64
+  _opt15 = read_dir dir
+  if _opt15.is_none
+    return 0
+  mut rd = _opt15.unwrap
+  for e in rd.flatten
+    mut p = e.path
+    mut name = e.file_name
+    if rs_compat.matches_pat name.to_str
+      continue
+    mut k = p.to_string_lossy.into_owned
+    if map.contains_key k
+      continue
+    mut known = tracked.contains p or (p.is_dir and tracked.any (fn (t) = t.starts_with p))
+    if not known
+      map.insert k "?"
+
+## `.svn/wc.db` (SQLite): each node's newest layer; added/copied above the
+## base, deleted, or changed on disk since its recorded size and time.
+# rs:vcs.rs:286
+def svn top:Path dir:Path inout map:Map[String, String] -> Option[i64]
+  mut db = (rusqlite_Connection_open_with_flags (top.join ".svn/wc.db") rusqlite_OpenFlags_SQLITE_OPEN_READ_ONLY).ok?
+  mut st = (db.prepare "SELECT local_relpath, kind, presence, op_depth, translated_size, last_mod_time FROM nodes n \\n             WHERE op_depth = (SELECT MAX(op_depth) FROM nodes m WHERE m.wc_id = n.wc_id AND m.local_relpath = n.local_relpath)").ok?
+  mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?, r.get 4?, r.get 5?])).ok?
+  mut tracked = Set {}
+  for _for16 in rows.flatten
+    mut rel = _for16[0]
+    mut kind = _for16[1]
+    mut presence = _for16[2]
+    mut depth = _for16[3]
+    mut size = _for16[4]
+    mut mtime = _for16[5]
+    if rel.is_empty
+      continue
+    mut p = top.join rel
+    mut code = rs_compat.if_else ((presence == "base-deleted") or (presence == "not-present")) "D" (rs_compat.if_else (depth > 0) "A" (rs_compat.if_else (kind == "file") (match_expr (symlink_metadata p)) "C"))
+    fold map top dir rel code
+    tracked.insert p
+  untracked dir tracked map
+  Some 
+
+## The checkout database (`.fslckout`, SQLite): vfile's changed, deleted
+## and added (no rid yet) flags, plus files touched since checkout.
+# rs:vcs.rs:330
+def fossil top:Path dir:Path inout map:Map[String, String] -> Option[i64]
+  mut f = ([".fslckout", "_FOSSIL_"] |> map (fn (n) = top.join n)).rs_compat.str_find (fn (p) = p.is_file)?
+  mut db = (rusqlite_Connection_open_with_flags f rusqlite_OpenFlags_SQLITE_OPEN_READ_ONLY).ok?
+  mut st = (db.prepare "SELECT pathname, chnged, deleted, rid, mtime FROM vfile").ok?
+  mut rows = (st.query_map [] (fn (r) = Ok [r.get 0?, r.get 1?, r.get 2?, r.get 3?, r.get 4?])).ok?
+  mut tracked = Set {}
+  for _for17 in rows.flatten
+    mut rel = _for17[0]
+    mut chnged = _for17[1]
+    mut deleted = _for17[2]
+    mut rid = _for17[3]
+    mut mtime = _for17[4]
+    mut p = top.join rel
+    mut code = rs_compat.if_else (deleted != 0) "D" (rs_compat.if_else (rid == 0) "A" (rs_compat.if_else (chnged != 0) "M" (match_expr (symlink_metadata p))))
+    fold map top dir rel code
+    tracked.insert p
+  untracked dir tracked map
+  Some 
+
+## Every item's badge in `dir` (see the module comment).
+# rs:vcs.rs:360
+def status dir:String -> Value
+  mut orig = Path_new dir
+  mut d = orig.canonicalize ?? orig.to_path_buf
+  mut map: Map[String, String] = Dict {}
+  mut found = find_repo d
+  mut kind = ""
+  _if18 = found
+  if _if18.is_some
+    _tu19 = _if18.unwrap
+    mut top = _tu19[0]
+    mut k = _tu19[1]
+    kind = k
+    mut ok = match_expr k
+    if ok.is_none and (k == "jj")
+      map.clear
+  mut out: Map[String, String] = map |> map (fn (k, v) = [(orig.join (((Path_new k).rs_compat.str_strip_prefix d) ?? Path_new k)).to_string_lossy.into_owned, "$v/$kind"])
+  _if20 = read_dir d
+  if _if20.is_some
+    mut rd = _if20.unwrap
+    for e in rd.flatten
+      mut p = e.path
+      if p.is_dir
+        _if21 = repo_kind p
+        if _if21.is_some
+          mut k = _if21.unwrap
+          mut branch = rs_compat.if_else ((k == "git") or (k == "jj")) (git_branch p) None
+          mut v = match_expr branch
+          out.insert (orig.join e.file_name).to_string_lossy.into_owned v
+  mut v = json_macro out
+  if found.is_some
+    v["__repo"] = json_macro "1"
+    v["__vcs"] = json_macro kind
+  v
+
+# --- mod tests (rs:vcs.rs:407) ---
+# use super::*
+# rs:vcs.rs:410
+def counts_repo_changes -> i64
+  mut d = temp_dir.join "grove-vcs-dirty-$id"
+  remove_dir_all d
+  (git2_Repository_init (d.join "clean")).unwrap
+  (git2_Repository_init (d.join "dirty")).unwrap
+  (write (d.join "dirty/a.txt") "a").unwrap
+  (write (d.join "dirty/b.txt") "b").unwrap
+  (create_dir_all (d.join "plain")).unwrap
+  mut r = (git2_Repository_open (d.join "clean")).unwrap
+  mut sig = (git2_Signature_now "t" "t@t").unwrap
+  mut tree = (r.find_tree r.index.unwrap.write_tree.unwrap).unwrap
+  mut c1 = (r.commit (Some "HEAD") sig sig "one" tree []).unwrap
+  (r.remote "origin" "https://example.invalid/x.git").unwrap
+  (r.reference "refs/remotes/origin/main" c1 true "test").unwrap
+  mut p1 = (r.find_commit c1).unwrap
+  (r.commit (Some "HEAD") sig sig "two" tree [p1]).unwrap
+  mut v = repo_changes d.to_str.unwrap
+  assert_eq_macro v[(d.join "dirty").to_str.unwrap]["c"] 2
+  assert_macro (v[(d.join "dirty").to_str.unwrap].get "a").is_none
+  assert_eq_macro v[(d.join "clean").to_str.unwrap]["c"] 0
+  assert_eq_macro v[(d.join "clean").to_str.unwrap]["a"] 1
+  assert_macro (v.get (d.join "plain").to_str.unwrap).is_none
+  remove_dir_all d
+
+# rs:vcs.rs:437
+def reads_branches -> i64
+  mut d = temp_dir.join "grove-vcs-branch-$id"
+  remove_dir_all d
+  (create_dir_all (d.join "a/.git")).unwrap
+  (write (d.join "a/.git/HEAD") "ref: refs/heads/feature/x\n").unwrap
+  (create_dir_all (d.join "wt")).unwrap
+  (write (d.join "wt/.git") "gitdir: ../a/.git\n").unwrap
+  assert_eq_macro (git_branch (d.join "a")).as_deref (Some "feature/x")
+  assert_eq_macro (git_branch (d.join "wt")).as_deref (Some "feature/x")
+  (write (d.join "a/.git/HEAD") "0123456789abcdef\n").unwrap
+  assert_eq_macro (git_branch (d.join "a")).as_deref (Some "0123456")
+  remove_dir_all d
+
+# rs:vcs.rs:452
+def folds_strongest -> i64
+  mut m = Dict {}
+  for _for22 in [["src/a.rs", "C"], ["src/b.rs", "M"], ["x.txt", "C"], ["build/", "I"], ["docs/a/b.md", "I"]]
+    mut rel = _for22[0]
+    mut c = _for22[1]
+    fold m (Path_new "/r") (Path_new "/r") rel c
+  assert_eq_macro m["/r/src"] "M"
+  assert_eq_macro m["/r/x.txt"] "C"
+  assert_eq_macro m["/r/build"] "I"
+  assert_eq_macro m["/r/docs"] "C"
+

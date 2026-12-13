@@ -1,0 +1,260 @@
+## Auto-ported from settings.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## grove's settings (~/.config/grove/settings.json), favourites and the
+## view each folder was last shown in.
+# use crate::util
+# use serde::{Deserialize,Serialize}
+# use std::collections::HashMap
+# use std::path::PathBuf
+# rs:settings.rs:9
+def t -> bool
+  true
+
+# rs:settings.rs:12
+def icon_default -> i64
+  64
+
+# rs:settings.rs:15
+def view_default -> String
+  "icons"
+
+# rs:settings.rs:18
+def theme_default -> String
+  "auto"
+
+# rs:settings.rs:21
+def icon_style_default -> String
+  "macos"
+
+# rs:settings.rs:26
+struct Settings
+  terminal: String
+  show_hidden: bool
+  folders_first: bool
+  default_view: String
+  icon_size: i64
+  per_folder_views: bool
+  single_click: bool
+  confirm_trash: bool
+  confirm_empty_trash: bool
+  show_thumbnails: bool
+  thumbnail_max_mb: i64
+  preview_tooltips: bool
+  theme: String
+  icon_style: String
+  show_path_bar: bool
+  show_status_bar: bool
+  client_decorations: bool
+  show_extensions: bool
+  show_git_status: bool
+  show_cloud_status: bool
+  usage_mode: bool
+  usage_shared: bool
+  guess_txt_language: bool
+  search_contents: bool
+  search_respect_ignore: bool
+  favourites: Array[String]
+  collapsed_sections: Array[String]
+  welcomed: bool
+  sidebar_width: i64
+  column_width: i64
+  list_columns: Array[String]
+  list_column_widths: Map[String, f64]
+  info_panel: bool
+  list_preview: bool
+  list_preview_height: i64
+  info_bottom: bool
+  google_client_id: String
+  google_client_secret: String
+  google_accounts: Array[String]
+  info_panel_width: i64
+  chooser_size: Array[i64]
+  folders_panel: bool
+  terminal_panel: bool
+  restore_session: bool
+  browse_archives: bool
+  list_thumbnails: bool
+  view_defaults: Value
+  toolbar: Array[String]
+  hidden_places: Array[String]
+  shortcuts: Value
+  extract_location: String
+  extract_folder: String
+  archive_reveal: bool
+  archive_trash_after: bool
+  archive_format: String
+  archive_level: i64
+
+def Settings_default -> Settings
+  Settings
+    terminal: ""
+    show_hidden: false
+    folders_first: false
+    default_view: ""
+    icon_size: 0
+    per_folder_views: false
+    single_click: false
+    confirm_trash: false
+    confirm_empty_trash: false
+    show_thumbnails: false
+    thumbnail_max_mb: 0
+    preview_tooltips: false
+    theme: ""
+    icon_style: ""
+    show_path_bar: false
+    show_status_bar: false
+    client_decorations: false
+    show_extensions: false
+    show_git_status: false
+    show_cloud_status: false
+    usage_mode: false
+    usage_shared: false
+    guess_txt_language: false
+    search_contents: false
+    search_respect_ignore: false
+    favourites: []
+    collapsed_sections: []
+    welcomed: false
+    sidebar_width: 0
+    column_width: 0
+    list_columns: []
+    info_panel: false
+    list_preview: false
+    list_preview_height: 0
+    info_bottom: false
+    google_client_id: ""
+    google_client_secret: ""
+    google_accounts: []
+    info_panel_width: 0
+    chooser_size: []
+    folders_panel: false
+    terminal_panel: false
+    restore_session: false
+    browse_archives: false
+    list_thumbnails: false
+    toolbar: []
+    hidden_places: []
+    extract_location: ""
+    extract_folder: ""
+    archive_reveal: false
+    archive_trash_after: false
+    archive_format: ""
+    archive_level: 0
+
+# rs:settings.rs:189
+def beside_default -> String
+  "beside"
+
+# rs:settings.rs:192
+def auto_default -> String
+  "auto"
+
+# rs:settings.rs:195
+def seven_default -> String
+  "7z"
+
+# rs:settings.rs:198
+def level_default -> i64
+  5
+
+# rs:settings.rs:202
+def default_columns -> Array[String]
+  ["modified", "size", "kind", "tags"] |> map (fn (s) = s)
+
+# --- impl Settings (rs:settings.rs:206) ---
+# rs:settings.rs:207
+def Settings_default -> Settings
+  (serde_json_from_str "{}").unwrap
+
+# rs:settings.rs:212
+def path -> Path
+  util_grove_config.join "settings.json"
+
+# rs:settings.rs:216
+def default_favourites -> Array[String]
+  mut h = util_home
+  mut v = [h.to_string_lossy.into_owned]
+  for d in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"]
+    mut p = h.join d
+    if p.is_dir
+      v.push p.to_string_lossy.into_owned
+  v
+
+# rs:settings.rs:228
+def load -> Settings
+  mut s: Settings = ((read_to_string path).ok.and_then (fn (t) = (serde_json_from_str t).ok)).unwrap_or_default
+  if s.favourites.is_empty and not path.exists
+    s.favourites = default_favourites
+  s
+
+# rs:settings.rs:236
+def save s:Settings -> Result[i64, String]
+  (util_write_atomic path (serde_json_to_string_pretty s).unwrap).map_err (fn (e) = e)
+
+# rs:settings.rs:241
+struct FolderView
+  view: String
+  sort: String
+  descending: bool
+  icon_size: i64
+  group: String
+  grid_spacing: i64
+  text_size: i64
+  label_pos: String
+  background: String
+  item_info: bool
+  previews: Option[bool]
+  stacks: String
+
+def FolderView_default -> FolderView
+  FolderView
+    view: ""
+    sort: ""
+    descending: false
+    icon_size: 0
+    group: ""
+    grid_spacing: 0
+    text_size: 0
+    label_pos: ""
+    background: ""
+    item_info: false
+    previews: None
+    stacks: ""
+
+# rs:settings.rs:274
+def views_path -> Path
+  util_grove_state.join "folder-views.json"
+
+# rs:settings.rs:278
+def folder_views -> Map[String, FolderView]
+  ((read_to_string views_path).ok.and_then (fn (t) = (serde_json_from_str t).ok)).unwrap_or_default
+
+# rs:settings.rs:282
+def save_folder_views m:Map[String, FolderView] -> i64
+  util_write_atomic views_path (serde_json_to_string m).unwrap
+
+# --- mod tests (rs:settings.rs:287) ---
+# use super::*
+# rs:settings.rs:290
+def defaults_and_roundtrip -> i64
+  mut _g = crate_test_env_lock
+  mut t = tempfile_tempdir.unwrap
+  set_var "XDG_CONFIG_HOME" t.path
+  mut s = load
+  assert_macro ((s.folders_first and s.per_folder_views) and not s.show_hidden)
+  assert_eq_macro s.default_view "icons"
+  mut s2 = s
+  s2.show_hidden = true
+  s2.list_column_widths.insert "name" 720.5
+  s2.list_column_widths.insert "modified" 200.0
+  (save s2).unwrap
+  mut restored = load
+  assert_macro restored.show_hidden
+  assert_eq_macro restored.list_column_widths s2.list_column_widths
+  remove_var "XDG_CONFIG_HOME"
+

@@ -1,0 +1,220 @@
+## Auto-ported from actions.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## Right-click actions: built-in quick actions and Dolphin service menus
+## (~/.local/share/kio/servicemenus/*.desktop and the system's), so
+## existing ones keep working.
+# use crate::bridge::ffi::{self,QString}
+# use cxx_qt::CxxQtThread
+# use grove_core::{apps,util}
+# use serde_json::{json,Value}
+# use std::path::{Path,PathBuf}
+# rs:actions.rs:11
+def quick qt:CxxQtThread[Grove] action:String paths:Array[Path] arg:String -> Value
+  mut errors = []
+  mut results = []
+  _m0 = action
+  match _m0
+    "rotate-left" ->
+      mut deg = match_expr action
+      for p in paths
+        mut e = ffi_grove_image_rotate (QString_from p.to_string_lossy.as_ref) deg
+        if not e.is_empty
+          errors.push e
+    "convert" ->
+      for p in paths
+        mut r = ffi_grove_image_convert (QString_from p.to_string_lossy.as_ref) (QString_from arg)
+        _if1 = r.rs_compat.str_strip_prefix "!"
+        if _if1.is_some
+          mut e = _if1.unwrap
+          errors.push e
+        else
+          results.push r
+      if not results.is_empty
+        push_exists qt "Convert Image" results
+    "open-as-root" ->
+      mut argv = ["env", "-u", "SHELL", "pkexec", crate_roothelper_exe]
+      for v in ["WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY", "QT_QPA_PLATFORM"]
+        _if2 = var v
+        if _if2.is_some
+          mut x = _if2.unwrap
+          argv.push "--env"
+          argv.push "$v=$x"
+      argv.push "--env"
+      argv.push "GROVE_NO_DBUS=1"
+      argv.push "--new-window"
+      argv.extend (paths |> map (fn (p) = p.to_string_lossy.into_owned))
+      match apps_spawn_detached argv None
+        Err e ->
+          errors.push e
+        _ -> 0
+    _ -> errors.push "Unknown action “$action”."
+  json_macro results
+
+# rs:actions.rs:65
+def push_exists _qt:CxxQtThread[Grove] label:String paths:Array[String] -> i64
+  crate_controller_push_history_any label (grove_core_ops_Action_Exists { paths: (paths |> map Path) })
+
+# rs:actions.rs:70
+struct ServiceAction
+  name: String
+  icon: String
+  exec: String
+  submenu: String
+
+def ServiceAction_default -> ServiceAction
+  ServiceAction
+    name: ""
+    icon: ""
+    exec: ""
+    submenu: ""
+
+# rs:actions.rs:77
+def servicemenu_dirs -> Array[Path]
+  mut v = [util_data_home.join "kio/servicemenus", util_data_home.join "kservices5/ServiceMenus"]
+  for d in util_data_dirs
+    v.push (d.join "kio/servicemenus")
+    v.push (d.join "kservices5/ServiceMenus")
+  v.push (Path "/run/current-system/sw/share/kio/servicemenus")
+  v.dedup
+  v
+
+# rs:actions.rs:88
+def mime_matches patterns:Array[String] mimes:Array[Array[String]] all_dirs:bool all_files:bool -> bool
+  if patterns.is_empty
+    return false
+  mimes.all fn (item)
+    patterns.any fn (p)
+      mut p = p
+      (((p == "all/all") or ((p == "all/allfiles") and all_files)) or (((p == "inode/directory") and all_dirs) and item.any (fn (m) = m == "inode/directory"))) or item.any (fn (m) = (m == p) or (p.ends_with "/*" and m.starts_with p[0:(p.length - 1)]))
+
+# rs:actions.rs:103
+def parse_servicemenu text:String -> Tuple[Array[String], Array[ServiceAction], String, i64, i64]
+  mut group = ""
+  mut mimes = []
+  mut submenu = ""
+  mut order: Array[String] = []
+  mut min_files = 0
+  mut max_files = 0
+  mut acts: Map[String, ServiceAction] = rs_compat.default_val
+  mut desktop_type_ok = true
+  for line in text.lines
+    mut l = line.trim
+    if l.starts_with "["
+      group = l.trim_matches (fn (c) = (c == "[") or (c == "]"))
+      continue
+    _opt3 = l.split_once "="
+    if _opt3.is_none
+      continue
+    _tu4 = _opt3.unwrap
+    mut k = _tu4[0]
+    mut v = _tu4[1]
+    _tup5 = [k.trim, v.trim]
+    mut k = _tup5[0]
+    mut v = _tup5[1]
+    if group == "Desktop Entry"
+      _m6 = k
+      match _m6
+        "MimeType" -> mimes = ((v.split ";") |> filter (fn (s) = not s.is_empty)) |> map String_from
+        "Actions" -> order = ((v.split ";") |> filter (fn (s) = not s.is_empty)) |> map String_from
+        "X-KDE-Submenu" -> submenu = v
+        "X-KDE-MinNumberOfUrls" -> min_files = v.parse ?? 0
+        "X-KDE-MaxNumberOfUrls" -> max_files = v.parse ?? 0
+        "Type" -> desktop_type_ok = v == "Service"
+        _ ->
+          0
+    else
+      _if7 = group.rs_compat.str_strip_prefix "Desktop Action "
+      if _if7.is_some
+        mut a = _if7.unwrap
+        mut e = (acts.entry a).or_insert (ServiceAction
+          name: ""
+          icon: ""
+          exec: ""
+          submenu: "")
+        _m8 = k
+        match _m8
+          "Name" -> e.name = v
+          "Icon" -> e.icon = v
+          "Exec" -> e.exec = v
+          _ ->
+            0
+  desktop_type_ok
+  mut list = ((order |> filter_map (fn (a) = acts.remove a)) |> filter (fn (a) = not a.exec.is_empty and not a.name.is_empty)) |> map fn (a_in)
+    mut a = a_in
+    a.submenu = submenu
+    a
+  [mimes, list, submenu, min_files, max_files]
+
+# rs:actions.rs:148
+def service_menus paths:Array[Path] -> Value
+  if paths.is_empty
+    return json_macro []
+  mut mimes = paths |> map fn (p)
+    if p.is_dir
+      ["inode/directory"]
+    else
+      crate_mime_with_parents (crate_mime_deep p.to_string_lossy).name
+  mut all_dirs = paths.all (fn (p) = p.is_dir)
+  mut all_files = paths.all (fn (p) = not p.is_dir)
+  mut out = []
+  mut seen = Set {}
+  for d in servicemenu_dirs
+    _opt9 = read_dir d
+    if _opt9.is_none
+      continue
+    mut rd = _opt9.unwrap
+    mut files: Array[Path] = (rd.flatten |> map (fn (e) = e.path)) |> filter (fn (p) = (p.extension |> map (fn (x) = x == "desktop")) ?? false)
+    files.sort
+    for f in files
+      if not (seen.insert f.file_name.unwrap)
+        continue
+      _opt10 = read_to_string f
+      if _opt10.is_none
+        continue
+      mut t = _opt10.unwrap
+      _tup11 = parse_servicemenu t
+      mut pats = _tup11[0]
+      mut acts = _tup11[1]
+      mut _sub = _tup11[2]
+      mut min = _tup11[3]
+      mut max = _tup11[4]
+      if ((min > 0) and ((paths.length) < min)) or ((max > 0) and ((paths.length) > max))
+        continue
+      if not (mime_matches pats mimes all_dirs all_files)
+        continue
+      for a in acts
+        out.push (json_macro a.submenu)
+  json_macro out
+
+# rs:actions.rs:190
+def run_service_menu exec:String paths:Array[Path] -> Result[i64, String]
+  mut app = apps.App { name: "service menu", exec: exec }
+  mut dir = ((paths.first.and_then (fn (p) = p.parent)) |> map (fn (p) = p.to_string_lossy.into_owned)).unwrap_or_default
+  mut exec = (exec.replace ["%d", dir]).replace ["%D", dir]
+  mut cwd = (paths.first.and_then (fn (p) = p.parent)) |> map Path_to_path_buf
+  for argv in apps_expand_app_exec app exec paths
+    apps_spawn_detached argv cwd.as_deref?
+  Ok 
+
+# --- mod tests (rs:actions.rs:203) ---
+# use super::*
+# rs:actions.rs:206
+def parses_dolphin_servicemenu -> i64
+  mut t = "[Desktop Entry]\nType=Service\nMimeType=image/*;\nActions=a;b;\nX-KDE-Submenu=Images\n\n[Desktop Action a]\nName=Shrink\nExec=convert %f -resize 50% %f\n\n[Desktop Action b]\nName=Tag\nIcon=tag\nExec=tagit %F\n"
+  _tup12 = parse_servicemenu t
+  mut m = _tup12[0]
+  mut acts = _tup12[1]
+  mut sub = _tup12[2]
+  assert_eq_macro m ["image/*"]
+  assert_eq_macro acts.length 2
+  assert_eq_macro sub "Images"
+  assert_macro (mime_matches m [["image/png"]] false true)
+  assert_macro (not (mime_matches m [["text/plain"]] false true))
+  assert_macro (mime_matches ["all/allfiles"] [["text/plain"]] false true)
+

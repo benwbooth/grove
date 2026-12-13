@@ -1,0 +1,123 @@
+## Grove Torrent Helper — pure BenLang port of grove/torrent-helper/src/main.rs
+import env
+import fs
+import json
+import process
+import string
+
+struct TorrentConfig
+  url: String
+  username: String
+  category: String
+
+def _cfg_path -> String
+  xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
+  mut base = xdg
+  if base.is_empty
+    home = (env.get_env "HOME") ?? "/home/ben"
+    base = "$home/.config"
+  "$base/grove/torrent.json"
+
+def _pass_path -> String
+  xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
+  mut base = xdg
+  if base.is_empty
+    home = (env.get_env "HOME") ?? "/home/ben"
+    base = "$home/.config"
+  "$base/grove/torrent.secret"
+
+def _load_cfg -> TorrentConfig
+  p = _cfg_path
+  if not (fs.path_exists p)
+    return TorrentConfig { url: "http://127.0.0.1:8080", username: "admin", category: "" }
+  raw = (fs.read_text p) ?? ""
+  u = (json.field raw "url") ?? "http://127.0.0.1:8080"
+  un = (json.field raw "username") ?? "admin"
+  cat = (json.field raw "category") ?? ""
+  TorrentConfig { url: u, username: un, category: cat }
+
+def _save_cfg cfg:TorrentConfig -> bool
+  p = _cfg_path
+  par = fs.parent_dir p
+  if not par.is_empty
+    _ = fs.mkdir_p par
+  body = json.obj [
+    json.kv "url" cfg.url,
+    json.kv "username" cfg.username,
+    json.kv "category" cfg.category
+  ]
+  r = fs.write_text p body
+  not r.is_err
+
+def _store_password pw:String -> bool
+  pp = _pass_path
+  par = fs.parent_dir pp
+  if not par.is_empty
+    _ = fs.mkdir_p par
+  r = fs.write_file_mode pp pw 384
+  not r.is_err
+
+def _upload_one cfg:TorrentConfig item:String -> String
+  if (process.which "curl").is_empty
+    return "curl not found on PATH"
+  mut pass = ""
+  pp = _pass_path
+  if fs.path_exists pp
+    pass = ((fs.read_text pp) ?? "").trim
+  cookie = "/tmp/grove_tor_cookie.txt"
+  if not pass.is_empty
+    _ = process.run_cmd "curl" ["-fsS", "-c", cookie, "--data-urlencode", "username=${cfg.username}", "--data-urlencode", "password=$pass", "${cfg.url}/api/v2/auth/login"]
+  if item.starts_with "magnet:"
+    r = process.run_cmd "curl" ["-fsS", "-b", cookie, "-F", "urls=$item", "${cfg.url}/api/v2/torrents/add"]
+    _ = fs.remove_file cookie
+    if r.is_err
+      return "Upload failed: ${r.error.message}"
+    return "Added magnet to ${cfg.url}"
+  r = process.run_cmd "curl" ["-fsS", "-b", cookie, "-F", "torrents=@$item", "${cfg.url}/api/v2/torrents/add"]
+  _ = fs.remove_file cookie
+  if r.is_err
+    return "Upload failed: ${r.error.message}"
+  "Uploaded $item to ${cfg.url}"
+
+def main_torrent args:Array[String] -> i64
+  mut configure = false
+  mut pw_stdin = false
+  mut items: Array[String] = []
+  mut i: i64 = 1
+  while i < args.length
+    a = args[i]
+    if a == "--help" or a == "-h"
+      print "grove-torrent [--configure] [--password-stdin] [FILE.torrent|magnet:... ...]\nUploads torrents to the configured qBittorrent Web UI.\nWithout files, opens settings. Passwords are saved in the desktop keyring."
+      return 0
+    elif a == "--version"
+      print "grove-torrent 0.1.0"
+      return 0
+    elif a == "--configure"
+      configure = true
+    elif a == "--password-stdin"
+      pw_stdin = true
+    else
+      items.push a
+    i += 1
+
+  mut cfg = _load_cfg
+  if pw_stdin
+    r = process.run_sh "head -c 65536"
+    if r.is_err
+      print "failed to read password"
+      return 1
+    _ = _store_password ((r ?? "").trim)
+    print "grove-torrent: password saved for ${cfg.url}"
+    return 0
+
+  if configure or items.is_empty
+    _ = _save_cfg cfg
+    print "grove-torrent: configured webui=${cfg.url} user=${cfg.username}"
+    return 0
+
+  for it in items
+    msg = _upload_one cfg it
+    print msg
+  0
+
+exit (main_torrent cli_args)

@@ -1,0 +1,1963 @@
+## Auto-ported from PlayerWindow.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml_import GlobalMenu
+# qml_import GroveMpv
+# qml_import Grove
+# qml:PlayerWindow.qml:23 (Window)
+ui.Window
+  id = pw
+  mut app: Any = None
+  mut path: String = ""
+  mut mode: String = ""
+  isUrl: bool = path.indexOf("://") > 0 and path.indexOf("file://") != = 0
+  fileName: String = { if(mp.title and(isUrl or disc != = "")) return mp.title const p = path.replace(/ \ / + $ /, "") return p ? decodeURIComponent(p.substring(p.lastIndexOf("/") + 1)) :(mode == = "record" ? "Audio Recording" : "Grove Player") }
+  loaded: bool = mp.duration > 0 or mp.hasVideo or mp.albumArt
+  music: bool = loaded and trackList.length > 0 and !trackList.some(t => t.type == = "video" and !t.albumart and !t.image)
+  info: Any = { try { return JSON.parse(mp.info or "{}") } catch(e) { return { } } }
+  meta: Any = info.metadata or { }
+  # qml:PlayerWindow.qml:41
+  def metaValue k:Any -> Any
+    { for(const key in meta) if(key.toLowerCase() == = k) return meta[key] return "" }
+  trackList: Any = { try { return JSON.parse(mp.tracks or "[]") or[] } catch(e) { return[] } }
+  subTracks: Any = trackList.filter(t => t.type == = "sub")
+  audioTracks: Any = trackList.filter(t => t.type == = "audio")
+  outputs: Any = { try { return JSON.parse(mp.audioDevices or "[]") or[] } catch(e) { return[] } }
+  fullScreen: bool = visibility == = Window.FullScreen
+  color = "black"
+  title = fileName
+  flags = Qt.Window | Qt.FramelessWindowHint |(onTop ? Qt.WindowStaysOnTopHint : 0)
+  minimumWidth = trimming or clipEditing ? 520 : music ? 300 : 320
+  minimumHeight = music ? 300 : 180
+  mut groveAppId: String = "grove-player"
+  width = 960
+  height = 540
+  # qml:PlayerWindow.qml:61 (MpvPlayer)
+  ui.MpvPlayer
+    id = mp
+    onMpvEvent = (name, data) => pw.onMpv(name, data)
+    onLogMessage = (level, text) => { if(level == = "error" or level == = "fatal") pw.lastLog = text }
+    onPositionChanged = pw.watchPosition()
+    onVideoWidthChanged = Qt.callLater(pw.fitToVideo)
+    onVideoHeightChanged = Qt.callLater(pw.fitToVideo)
+    onAlbumArtChanged = Qt.callLater(pw.fitToVideo)
+    onTracksChanged = Qt.callLater(pw.fitToVideo)
+  mut lastLog: String = ""
+  mut errorText: String = ""
+  mut disc: String = ""
+  mut discDevice: String = ""
+  mut tryNext: Any = []
+  mut waiting: String = ""
+  # qml:PlayerWindow.qml:81
+  def open p:Any -> Any
+    { if(!p) return if(!video.ready) { waiting = p; return } if(path and path != = p and loaded) mp.command(JSON.stringify(["write-watch-later-config"])) path = p errorText = "" sized = false resetEdits() if(isUrl) { load(p); return } app.grove.playerAddRecent(p) Async.call(app.grove, k => app.grove.playerProbe(k, p), r => { if(r.kind == = "dvd" or r.kind == = "bluray") playDisc(r.kind, r.device) else load(p) }) }
+  # qml:PlayerWindow.qml:96
+  def playDisc kind:Any device:Any -> Any
+    { disc = kind discDevice = device mp.setProp(kind == = "dvd" ? "dvd-device" : "bluray-device", device) tryNext =[kind == = "dvd" ? "bluray" : "dvd"] load(kind == = "dvd" ? "dvd://" : "bd://") }
+  # qml:PlayerWindow.qml:104
+  def load url:Any start:Any -> Any
+    { const opts = start != = undefined and start > 0 ? "start=" + start.toFixed(3) : "" mp.command(JSON.stringify(opts ?["loadfile", url, "replace", "-1", opts] :["loadfile", url, "replace"])) mp.setProp("pause", "no") }
+  # qml:PlayerWindow.qml:109
+  def onMpv name:Any data:Any -> Any
+    { if(name == = "file-loaded") { errorText = ""; fitToVideo(); if(startPaused) { mp.setProp("pause", "yes"); startPaused = false } } else if(name == = "video-reconfig") fitToVideo() else if(name == = "end-file") { let d = { } try { d = JSON.parse(data) } catch(e) { } if(d.reason != = "error") return if(disc != = "" and tryNext.length) { const k = tryNext.shift(); disc = k; mp.setProp(k == = "dvd" ? "dvd-device" : "bluray-device", discDevice); load(k == = "dvd" ? "dvd://" : "bd://"); return } errorText = "“" + fileName + "” couldn't be opened." +(lastLog ? "\n" + lastLog : d.error ? "\n" + d.error : "") } }
+  mut startPaused: bool = false
+  mut sized: bool = false
+  videoW: i64 = (rotation % 180 ? mp.videoHeight : mp.videoWidth)
+  videoH: i64 = (rotation % 180 ? mp.videoWidth : mp.videoHeight)
+  debug: bool = app ? app.grove.env("GROVE_PLAYER_DEBUG") != = "" : false
+  # qml:PlayerWindow.qml:128
+  def dbg ...:Any a:Any -> Any
+    { if(debug) console.warn("grove-player:", ... a) }
+  # qml:PlayerWindow.qml:129
+  def fitToVideo force:Any -> Any
+    { dbg("fit", sized, force, music, videoW, videoH, width, height, Screen.devicePixelRatio, Screen.desktopAvailableWidth) if((sized and !force) or fullScreen or pip) return if(music) { setGeometry(x, y, 380, 380 + 90); sized = true; return } if(!videoW or !videoH) return const dpr = Screen.devicePixelRatio or 1 const maxW = Screen.desktopAvailableWidth * 0.8, maxH = Screen.desktopAvailableHeight * 0.8 const w = videoW / dpr, h = videoH / dpr const s = Math.min(1, maxW / w, maxH / h) setGeometry(x, y, Math.max(minimumWidth, Math.round(w * s)), Math.max(minimumHeight, Math.round(h * s))) sized = true }
+  aspect: i64 = mp.hasVideo and videoW > 0 and videoH > 0 ? videoW / videoH : 0
+  # qml:PlayerWindow.qml:149
+  def beginSystemResize edges:Any -> Any
+    { sized = true startSystemResize(edges) }
+  # qml:PlayerWindow.qml:154
+  def actualSize -> Any
+    { if(!videoW) return if(fullScreen) showNormal() const dpr = Screen.devicePixelRatio or 1 setGeometry(x, y, Math.round(videoW / dpr), Math.round(videoH / dpr)) fill = false }
+  playing: bool = !mp.paused and loaded
+  # qml:PlayerWindow.qml:164
+  def toggle -> Any
+    { if(!loaded) return if(mp.eof or(trimming and mp.position >= trimB - 0.05)) seekTo(trimming ? trimA : 0) mp.setProp("pause", mp.paused ? "no" : "yes") poke() }
+  # qml:PlayerWindow.qml:170
+  def seekTo t:Any -> Any
+    { mp.command(JSON.stringify(["seek", Math.max(0, t).toFixed(3), "absolute+exact"])); poke() }
+  # qml:PlayerWindow.qml:171
+  def seekBy s:Any -> Any
+    { mp.command(JSON.stringify(["seek", String(s), "relative+exact"])); poke() }
+  # qml:PlayerWindow.qml:172
+  def frameStep forward:Any -> Any
+    { mp.command(JSON.stringify([forward ? "frame-step" : "frame-back-step"])); poke() }
+  # qml:PlayerWindow.qml:173
+  def setVolume v:Any -> Any
+    { mp.setProp("volume", String(Math.max(0, Math.min(100, Math.round(v))))); if(mp.muted) mp.setProp("mute", "no"); poke() }
+  # qml:PlayerWindow.qml:174
+  def fmt s:Any -> Any
+    { s = Math.max(0, Math.floor(s or 0)) const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60 return(h ? h + ":" +("0" + m).slice(- 2) : m) + ":" +("0" +(s % 60)).slice(- 2) }
+  # qml:PlayerWindow.qml:179
+  def watchPosition -> Any
+    { if(trimming and !mp.paused and mp.position >= trimB) mp.setProp("pause", "yes") }
+  mut controls: bool = true
+  # qml:PlayerWindow.qml:186
+  def poke -> Any
+    { controls = true; hideTimer.restart() }
+  # qml:PlayerWindow.qml:187 (Timer)
+  ui.Timer
+    id = hideTimer
+    interval = 2600
+    onTriggered = if(pw.playing and !barHover.hovered and !topHover.hovered and !pw.trimming and !pw.clipEditing and !pw.menuOpen) pw.controls = false
+  showControls: bool = controls or !playing or music or trimming or clipEditing or !loaded
+  subPos: i64 = { if(!showControls or !loaded or music or height <= 0) return 100 const lift =(trimming or clipEditing ? 96 + 18 :(pip ? 42 + 8 : 72 + 22)) + 8 return Math.max(50, Math.round(100 *(1 - lift / height))) }
+  onSubPosChanged = subPosTimer.restart()
+  # qml:PlayerWindow.qml:200 (Timer)
+  ui.Timer
+    id = subPosTimer
+    interval = 120
+    onTriggered = mp.setProp("sub-pos", String(pw.subPos))
+  mut fill: bool = false
+  panFill: bool = fill or(!fullScreen and aspect > 0 and height > 0 and Math.abs(width / height / aspect - 1) < 0.02)
+  onPanFillChanged = mp.setProp("panscan", panFill ? "1.0" : "0.0")
+  mut onTop: bool = false
+  mut subsShown: bool = true
+  onSubsShownChanged = mp.setProp("sub-visibility", subsShown ? "yes" : "no")
+  # qml:PlayerWindow.qml:209
+  def toggleFullScreen -> Any
+    { if(pip) leavePip(); fullScreen ? showNormal() : showFullScreen(); poke() }
+  mut pip: bool = false
+  mut pipSaved: rect = None
+  mut pipWasOnTop: bool = false
+  # qml:PlayerWindow.qml:215
+  def enterPip -> Any
+    { if(pip or music) return if(fullScreen) showNormal() pipSaved = Qt.rect(x, y, width, height) pipWasOnTop = onTop pip = true onTop = true const w = 400, h = videoW ? Math.round(w * videoH / videoW) : 225 width = w; height = h x = Screen.virtualX + Screen.desktopAvailableWidth - w - 24 y = Screen.virtualY + Screen.desktopAvailableHeight - h - 24 }
+  # qml:PlayerWindow.qml:227
+  def leavePip -> Any
+    { if(!pip) return pip = false onTop = pipWasOnTop x = pipSaved.x; y = pipSaved.y; width = pipSaved.width; height = pipSaved.height }
+  mut clips: Any = []
+  mut rotation: i64 = 0
+  mut flipH: bool = false
+  mut flipV: bool = false
+  mut undoStack: Any = []
+  mut redoStack: Any = []
+  mut sourceDuration: i64 = 0
+  canEdit: bool = loaded and !isUrl and disc == = "" and path != = "" and mode == = ""
+  total: i64 = clips.reduce((a, c) => a +(c.end - c.start), 0)
+  cut: bool = clips.length > 1 or(clips.length == = 1 and(clips[0].start > 0.01 or clips[0].end < sourceDuration - 0.01))
+  edited: bool = cut or rotation != = 0 or flipH or flipV
+  onRotationChanged = mp.setProp("video-rotate", String(rotation))
+  # qml:PlayerWindow.qml:250 (Connections)
+  ui.Connections
+    target = mp
+    # qml:PlayerWindow.qml:252
+    def onDurationChanged -> Any
+      { if(!pw.cut and mp.duration > 0 and pw.clips.length <= 1) { pw.sourceDuration = mp.duration; pw.clips =[{ start : 0, end : mp.duration }] } }
+  # qml:PlayerWindow.qml:257
+  def resetEdits -> Any
+    { clips =[]; rotation = 0; flipH = false; flipV = false; undoStack =[]; redoStack =[]; sourceDuration = 0; trimming = false; clipEditing = false; filmstrip = "" }
+  # qml:PlayerWindow.qml:258
+  def editState -> Any
+    { return JSON.stringify({ clips : clips, rotation : rotation, flipH : flipH, flipV : flipV }) }
+  # qml:PlayerWindow.qml:259
+  def pushUndo label:Any -> Any
+    { undoStack = undoStack.concat([{ label : label, state : editState() }]); redoStack =[] }
+  # qml:PlayerWindow.qml:260
+  def restore s:Any keep:Any -> Any
+    { const st = JSON.parse(s) const wasCut = cut rotation = st.rotation; flipH = st.flipH; flipV = st.flipV if(JSON.stringify(st.clips) != = JSON.stringify(clips)) { clips = st.clips; reloadEdits(0) } }
+  # qml:PlayerWindow.qml:266
+  def undo -> Any
+    { if(!undoStack.length) return; const u = undoStack[undoStack.length - 1]; redoStack = redoStack.concat([{ label : u.label, state : editState() }]); undoStack = undoStack.slice(0, - 1); restore(u.state) }
+  # qml:PlayerWindow.qml:267
+  def redo -> Any
+    { if(!redoStack.length) return; const r = redoStack[redoStack.length - 1]; undoStack = undoStack.concat([{ label : r.label, state : editState() }]); redoStack = redoStack.slice(0, - 1); restore(r.state) }
+  # qml:PlayerWindow.qml:268
+  def utf8Len s:Any -> Any
+    { return unescape(encodeURIComponent(s)).length }
+  # qml:PlayerWindow.qml:270
+  def edlFor list:Any -> Any
+    { return "edl://" + list.map(c => "%" + utf8Len(path) + "%" + path + ",start=" + c.start.toFixed(6) + ",length=" +(c.end - c.start).toFixed(6)).join(";") }
+  # qml:PlayerWindow.qml:273
+  def sourceUrl -> Any
+    { return cut ? edlFor(clips) : path }
+  # qml:PlayerWindow.qml:274
+  def reloadEdits at:Any -> Any
+    { load(sourceUrl(), at); if(at == = undefined) mp.setProp("pause", "yes") }
+  # qml:PlayerWindow.qml:276
+  def locate t:Any -> Any
+    { let o = 0 for(let i = 0; i < clips.length; i + +) { const len = clips[i].end - clips[i].start if(t < o + len or i == = clips.length - 1) return[i, Math.max(0, Math.min(len, t - o)), o] o += len } return[0, 0, 0] }
+  # qml:PlayerWindow.qml:286
+  def slice a:Any b:Any -> Any
+    { const out =[] let o = 0 for(const c of clips) { const len = c.end - c.start const s = Math.max(a, o), e = Math.min(b, o + len) if(e - s > 0.01) out.push({ start : c.start +(s - o), end : c.start +(e - o) }) o += len } return out }
+  # qml:PlayerWindow.qml:297
+  def rotate deg:Any -> Any
+    { if(!canEdit) return; pushUndo(deg < 0 ? "Rotate Left" : "Rotate Right"); rotation =(rotation + deg + 360) % 360; Qt.callLater(() => fitToVideo(true)) }
+  # qml:PlayerWindow.qml:298
+  def flip h:Any -> Any
+    { if(!canEdit) return; pushUndo(h ? "Flip Horizontal" : "Flip Vertical"); if(h) flipH = !flipH; else flipV = !flipV }
+  # qml:PlayerWindow.qml:299
+  def splitClip -> Any
+    { if(!canEdit) return const t = mp.position const[i, off] = locate(t) const c = clips[i] dbg("split", t, i, off, JSON.stringify(clips)) if(off < 0.1 or c.end - c.start - off < 0.1) return pushUndo("Split Clip") const l = clips.slice() l.splice(i, 1, { start : c.start, end : c.start + off }, { start : c.start + off, end : c.end }) clips = l reloadEdits(t) clipEditing = true selectedClip = i + 1 needFilmstrip() }
+  # qml:PlayerWindow.qml:315
+  def deleteClip i:Any -> Any
+    { if(clips.length < 2 or i < 0 or i >= clips.length) return pushUndo("Delete Clip") const l = clips.slice(); l.splice(i, 1); clips = l selectedClip = Math.min(i, clips.length - 1) reloadEdits(locate(0)[2]) }
+  mut trimming: bool = false
+  mut trimA: i64 = 0
+  mut trimB: i64 = 0
+  # qml:PlayerWindow.qml:326
+  def startTrim -> Any
+    { if(!canEdit) return clipEditing = false trimA = 0; trimB = total trimming = true mp.setProp("pause", "yes") needFilmstrip() }
+  # qml:PlayerWindow.qml:334
+  def applyTrim -> Any
+    { if(trimB - trimA < 0.1) return if(trimA > 0.01 or trimB < total - 0.01) { pushUndo("Trim") clips = slice(trimA, trimB) reloadEdits(0) } trimming = false }
+  # qml:PlayerWindow.qml:343
+  def cancelTrim -> Any
+    { trimming = false }
+  mut clipEditing: bool = false
+  mut selectedClip: i64 = - 1
+  mut filmstrip: String = ""
+  mut filmFrames: i64 = 24
+  # qml:PlayerWindow.qml:350
+  def needFilmstrip -> Any
+    { if(filmstrip != = "" or !canEdit) return Async.call(app.grove, k => app.grove.playerFilmstrip(k, path, filmFrames, 72), r => { if(r and r.path) pw.filmstrip = "file://" + r.path }) }
+  mut exports: Any = []
+  # qml:PlayerWindow.qml:358 (Component)
+  ui.Component
+    id = jobComp
+    # qml:PlayerWindow.qml:358 (MpvJob)
+    ui.MpvJob
+  shortSide: i64 = Math.min(mp.videoWidth, mp.videoHeight)
+  # qml:PlayerWindow.qml:360
+  def presetOk p:Any -> Any
+    { if(p == = "audio") return audioTracks.length > 0 if(!mp.hasVideo) return false return shortSide >=({ "2160" : 1500, "1080" : 700, "720" : 500, "480" : 1 })[p] }
+  # qml:PlayerWindow.qml:365
+  def presetName p:Any -> Any
+    { return p == = "audio" ? "Audio Only" : p == = "2160" ? "4K" : p + "p" }
+  # qml:PlayerWindow.qml:366
+  def exportAs p:Any -> Any
+    { if(!canEdit or !presetOk(p)) return const dir = path.substring(0, path.lastIndexOf("/")) const base = fileName.replace(/ \.[^.] * $ /, "") const ext = p == = "audio" ? "m4a" : "mp4" chooseFiles("Export As " + presetName(p), { mode : "save", currentFolder : dir, currentName : base +(p == = "audio" ? "" : " " + presetName(p)) + "." + ext }, paths => { if(paths and paths.length) startExport(p, paths[0]) }) }
+  # qml:PlayerWindow.qml:375
+  def exportSpec p:Any out:Any -> Any
+    { const o = { "oac" : "aac", "oacopts" : "b=192k", "ofopts" : "movflags=+faststart" } if(p == = "audio") { o["vid"] = "no"; o["of"] = "ipod" } else { const portrait = videoH > videoW const box = { "2160" :[3840, 2160], "1080" :[1920, 1080], "720" :[1280, 720], "480" :[854, 480] }[p] const bw = portrait ? box[1] : box[0], bh = portrait ? box[0] : box[1] const vf =[] if(flipH) vf.push("hflip") if(flipV) vf.push("vflip") vf.push("scale=w=" + bw + ":h=" + bh + ":force_original_aspect_ratio=decrease:force_divisible_by=2") vf.push("format=yuv420p") o["vf"] = vf.join(",") o["video-rotate"] = String(rotation) o["ovc"] = "libx264" o["ovcopts"] = "crf=" +(p == = "2160" ? 20 : 21) + ",preset=medium" o["of"] = "mp4" o["sid"] = "no" } return { input : sourceUrl(), output : out, length : total, options : o } }
+  # qml:PlayerWindow.qml:397
+  def startExport p:Any out:Any -> Any
+    { const job = jobComp.createObject(pw) const entry = { job : job, name : out.substring(out.lastIndexOf("/") + 1), preset : presetName(p), out : out } exports = exports.concat([entry]) job.finished.connect((ok, err, output) => { toastText = ok ? "Exported “" + entry.name + "”" : err ? "Export failed: " + err : "Export cancelled" toastTimer.restart() if(testExport) console.warn("grove-player-test export", ok ? "ok" : "failed", output, err) exports = exports.filter(e => e != = entry) job.destroy() if(testExport and ok) Qt.quit() }) job.start(JSON.stringify(exportSpec(p, out))) }
+  mut toastText: String = ""
+  # qml:PlayerWindow.qml:412 (Timer)
+  ui.Timer
+    id = toastTimer
+    interval = 4000
+    onTriggered = pw.toastText = ""
+  mut recorder: Any = null
+  mut recordFile: String = ""
+  # qml:PlayerWindow.qml:417
+  def recordToggle -> Any
+    { if(recorder and recorder.running) { recorder.stop(true); return } const d = new Date() const two = n =>("0" + n).slice(- 2) const name = "Audio Recording " + d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " at " + two(d.getHours()) + "." + two(d.getMinutes()) + "." + two(d.getSeconds()) + ".m4a" recordFile = app.grove.home() + "/Music/" + name recorder = jobComp.createObject(pw) recorder.finished.connect((ok, err, output) => { const r = recorder recorder = null r.destroy() if(ok) { mode = ""; open(output) } else { toastText = err ? "Recording failed: " + err : "Recording stopped"; toastTimer.restart() } }) recorder.start(JSON.stringify({ input : "av://pulse:default", output : recordFile, length : 0, options : { "oac" : "aac", "oacopts" : "b=192k", "of" : "ipod", "vid" : "no" } })) }
+  # qml:PlayerWindow.qml:435 (Component)
+  ui.Component
+    id = chooserComp
+    # qml:PlayerWindow.qml:435 (FileChooser)
+    ui.FileChooser
+  # qml:PlayerWindow.qml:436
+  def chooseFiles t:Any opts:Any fn:Any -> Any
+    { const req = Object.assign({ title : t, mode : "open" }, opts or { }) const c = chooserComp.createObject(null, { app : app, request : req, onChosen : fn }) c.show(); c.raise(); c.requestActivate() return c }
+  # qml:PlayerWindow.qml:442
+  def openDialog -> Any
+    { chooseFiles("Open in Grove Player", { mode : "open", multiple : true, currentFolder : path and !isUrl ? path.substring(0, path.lastIndexOf("/")) : app.grove.home() + "/Videos", filters :[{ name : "Movies and music", patterns :[{ mime : true, pattern : "video/*" }, { mime : true, pattern : "audio/*" }, { mime : false, pattern : "*.iso" }, { mime : false, pattern : "VIDEO_TS.IFO" }, { mime : false, pattern : "index.bdmv" }] }, { name : "All files", patterns :[{ mime : false, pattern : "*" }] }] }, paths => openPaths(paths)) }
+  # qml:PlayerWindow.qml:450
+  def openPaths paths:Any -> Any
+    { for(let i = 0; i < paths.length; i + +) { if(i == = 0 and !path and mode == = "") open(paths[0]) else if(app.newPlayer) app.newPlayer(paths[i]) } }
+  mut recents: Any = []
+  # qml:PlayerWindow.qml:457
+  def refreshRecents -> Any
+    { Async.call(app.grove, k => app.grove.playerRecents(k), r => { if(Array.isArray(r)) pw.recents = r }) }
+  # qml:PlayerWindow.qml:460
+  def k act:Any -> Any
+    { return Help.seqs(act)[0] or "" }
+  menuModel: Any = [{ title : "Grove Player", icon : "video-x-generic", items :[{ id : "about", icon : "help-about", text : "About Grove Player" }, { separator : true }, { id : "close", icon : "application-exit", text : "Close Window" }] }
+  ,:
+    title = "File", icon : "folder", items :[{ id : "newmovie", icon : "camera-video", text : "New Screen Recording", shortcut : k("pl.screenrec") }
+    id = "newaudio", icon : "audio-input-microphone", text : "New Audio Recording", shortcut : k("pl.audiorec")
+  ,:
+    separator = true
+  ,:
+    id = "open", icon : "document-open", text : "Open File…", shortcut : k("pl.open")
+  ,:
+    id = "location", icon : "internet-services", text : "Open Location…", shortcut : k("pl.location")
+  ,:
+    id = "recent", icon : "document-open-recent", text : "Open Recent", items : recents.length ? recents.map((r, i) =>({ id : "recent." + i, icon : "video-x-generic", text : r.substring(r.lastIndexOf("/") + 1) }
+    separator = true
+  ,:
+    id = "recentclear", icon : "edit-clear-history", text : "Refresh List"
+  ) = [{ id : "recentnone", icon : "document-open-recent", text : "No Recent Movies", enabled : false }
+# qml:PlayerWindow.qml:475 (,)
+ui.,
+  separator = true
+# qml:PlayerWindow.qml:476 (,)
+ui.,
+  id = "close2", icon : "window-close", text : "Close", shortcut : k("pl.close")
+# qml:PlayerWindow.qml:477 (,)
+ui.,
+  separator = true
+# qml:PlayerWindow.qml:478 (,)
+ui.,
+  id = "export", icon : "document-export", text : "Export As", enabled : canEdit, items :["2160", "1080", "720", "480", "audio"].map(p =>({ id : "export." + p, icon : p == = "audio" ? "audio-x-generic" : "video-x-generic", text : presetName(p) + "…", enabled : presetOk(p) }
+# qml:PlayerWindow.qml:479 (,)
+ui.,
+  id = "reveal", icon : "folder-open", text : "Show in Grove", enabled : path != = "" and !isUrl
+# qml:PlayerWindow.qml:481 (])
+ui.]
+# qml:PlayerWindow.qml:481 (})
+ui.}
+# qml:PlayerWindow.qml:481 (,)
+ui.,
+  title = "Edit", icon : "document-edit", items :[{ id : "undo", icon : "edit-undo", text : undoStack.length ? "Undo " + undoStack[undoStack.length - 1].label : "Undo", shortcut : k("pl.undo"), enabled : undoStack.length > 0 }
+  ,:
+    id = "redo", icon : "edit-redo", text : redoStack.length ? "Redo " + redoStack[redoStack.length - 1].label : "Redo", shortcut : k("pl.redo"), enabled : redoStack.length > 0
+  ,:
+    separator = true
+  ,:
+    id = "trim", icon : "transform-crop", text : "Trim…", shortcut : k("pl.trim"), enabled : canEdit and !trimming
+  ,:
+    id = "split", icon : "edit-cut", text : "Split Clip", shortcut : k("pl.split"), enabled : canEdit and mp.hasVideo
+  ,:
+    id = "deleteclip", icon : "edit-delete", text : "Delete Clip", shortcut : "Delete", enabled : clipEditing and clips.length > 1 and selectedClip >= 0
+  ,:
+    id = "clips", icon : "view-list-icons", text : clipEditing ? "Hide Clips" : "Show Clips", enabled : canEdit and clips.length > 1
+  ,:
+    separator = true
+  ,:
+    id = "rotleft", icon : "object-rotate-left", text : "Rotate Left", shortcut : k("pl.rotleft"), enabled : canEdit and mp.hasVideo
+  ,:
+    id = "rotright", icon : "object-rotate-right", text : "Rotate Right", shortcut : k("pl.rotright"), enabled : canEdit and mp.hasVideo
+  ,:
+    id = "fliph", icon : "object-flip-horizontal", text : "Flip Horizontal", shortcut : k("pl.fliph"), enabled : canEdit and mp.hasVideo
+  ,:
+    id = "flipv", icon : "object-flip-vertical", text : "Flip Vertical", shortcut : k("pl.flipv"), enabled : canEdit and mp.hasVideo
+# qml:PlayerWindow.qml:495 (,)
+ui.,
+  title = "View", icon : "view-visible", items :[{ id : "actual", icon : "zoom-original", text : "Actual Size", shortcut : k("pl.actual"), enabled : mp.hasVideo }
+  ,:
+    id = "fit", icon : "zoom-fit-best", text : "Fit to Screen", checkable : true, checked : !fill, shortcut : k("pl.fit"), enabled : mp.hasVideo
+  ,:
+    id = "fill", icon : "zoom-fit-page", text : "Fill Screen", checkable : true, checked : fill, shortcut : k("pl.fill"), enabled : mp.hasVideo
+  ,:
+    separator = true
+  ,:
+    id = "ontop", icon : "window-pin", text : "Float on Top", checkable : true, checked : onTop, shortcut : k("pl.ontop")
+  ,:
+    id = "pip", icon : "view-restore", text : pip ? "Exit Picture in Picture" : "Enter Picture in Picture", shortcut : k("pl.pip"), enabled : mp.hasVideo
+  ,:
+    id = "fullscreen", icon : "view-fullscreen", text : fullScreen ? "Exit Full Screen" : "Enter Full Screen", shortcut : k("pl.fullscreen")
+  ,:
+    separator = true
+  ,:
+    id = "subs", icon : "media-view-subtitles-symbolic", text : "Subtitles", items :[{ id : "subs.show", icon : "view-visible", text : "Show Subtitles", checkable : true, checked : subsShown and mp.sid > 0, shortcut : k("pl.subs"), enabled : subTracks.length > 0 }
+    separator = true
+  ,:
+    id = "sid.0", icon : "dialog-cancel", text : "Off", checkable : true, checked : mp.sid <= 0
+  (:
+    id = "sid." + t.id, icon : "media-view-subtitles-symbolic", text : trackName(t), checkable : true, checked : mp.sid == = t.id
+  [:
+    separator = true
+  ,:
+    id = "addsub", icon : "list-add", text : "Add Subtitle File…", enabled : loaded
+# qml:PlayerWindow.qml:510 (,)
+ui.,
+  id = "langs", icon : "audio-x-generic", text : "Languages", enabled : audioTracks.length > 1, items : audioTracks.map(t =>({ id : "aid." + t.id, icon : "audio-x-generic", text : trackName(t), checkable : true, checked : mp.aid == = t.id }
+# qml:PlayerWindow.qml:511 (,)
+ui.,
+  id = "speed", icon : "media-seek-forward", text : "Playback Speed", items :[0.5, 0.75, 1, 1.25, 1.5, 2].map(s =>({ id : "speed." + s, icon : "media-playback-start", text : s == = 1 ? "Normal" : s + "×", checkable : true, checked : Math.abs(mp.speed - s) < 0.01 }
+# qml:PlayerWindow.qml:512 (,)
+ui.,
+  id = "loop", icon : "media-repeat-all", text : "Loop", checkable : true, checked : loopOn, shortcut : k("pl.loop")
+# qml:PlayerWindow.qml:513 (,)
+ui.,
+  id = "output", icon : "audio-speakers", text : "Sound Output", enabled : outputs.length > 0, items : outputs.map((o, i) =>({ id : "out." + i, icon : o.name == = "auto" ? "audio-card" : "audio-speakers", text : o.name == = "auto" ? "System Default" : o.description, checkable : true, checked : mp.audioDevice == = o.name }
+# qml:PlayerWindow.qml:515 (])
+ui.]
+# qml:PlayerWindow.qml:515 (})
+ui.}
+# qml:PlayerWindow.qml:515 (,)
+ui.,
+  title = "Window", icon : "window", items :[{ id : "minimize", icon : "window-minimize", text : "Minimize", shortcut : k("pl.minimize") }
+  ,:
+    separator = true
+  ,:
+    id = "inspector", icon : "documentinfo", text : inspector.visible ? "Hide Movie Inspector" : "Show Movie Inspector", shortcut : k("pl.inspector"), enabled : loaded
+  ,:
+    id = "exports", icon : "document-export", text : "Show Export Progress", enabled : exports.length > 0
+# qml:PlayerWindow.qml:521 (,)
+ui.,
+  title = "Help", icon : "help-contents", items :[{ id : "help", icon : "help-contents", text : "Grove Player Help", shortcut : k("help") }
+  ,:
+    id = "shortcuts", icon : "preferences-desktop-keyboard", text : "Keyboard Shortcuts"
+# qml:PlayerWindow.qml:526 (])
+ui.]
+# qml:PlayerWindow.qml:527 (property)
+ui.property
+# qml:PlayerWindow.qml:527 (bool)
+ui.bool
+# qml:PlayerWindow.qml:527 (loopOn)
+ui.loopOn
+# qml:PlayerWindow.qml:527 (:)
+ui.:
+# qml:PlayerWindow.qml:527 (false)
+ui.false
+# qml:PlayerWindow.qml:528 (onLoopOnChanged)
+ui.onLoopOnChanged
+# qml:PlayerWindow.qml:528 (:)
+ui.:
+# qml:PlayerWindow.qml:528 (mp.setProp)
+ui.mp.setProp
+# qml:PlayerWindow.qml:528 (()
+ui.(
+# qml:PlayerWindow.qml:528 (loop-file)
+ui.loop-file
+# qml:PlayerWindow.qml:528 (,)
+ui.,
+# qml:PlayerWindow.qml:528 (loopOn)
+ui.loopOn
+# qml:PlayerWindow.qml:528 (?)
+ui.?
+# qml:PlayerWindow.qml:528 (inf)
+ui.inf
+# qml:PlayerWindow.qml:528 (:)
+ui.:
+# qml:PlayerWindow.qml:528 (no)
+ui.no
+# qml:PlayerWindow.qml:528 ())
+ui.)
+# qml:PlayerWindow.qml:529 (function)
+ui.function
+# qml:PlayerWindow.qml:529 (trackName)
+ui.trackName
+# qml:PlayerWindow.qml:529 (()
+ui.(
+# qml:PlayerWindow.qml:529 (t)
+ui.t
+# qml:PlayerWindow.qml:529 ())
+ui.)
+  mut ?: ] = None
+   = "")
+# qml:PlayerWindow.qml:537 (function)
+ui.function
+# qml:PlayerWindow.qml:537 (menuAction)
+ui.menuAction
+# qml:PlayerWindow.qml:537 (()
+ui.(
+# qml:PlayerWindow.qml:537 (id)
+ui.id
+# qml:PlayerWindow.qml:537 ())
+ui.)
+  ):
+# qml:PlayerWindow.qml:539 (if)
+ui.if
+# qml:PlayerWindow.qml:539 (()
+ui.(
+# qml:PlayerWindow.qml:539 (id.indexOf)
+ui.id.indexOf
+# qml:PlayerWindow.qml:539 (()
+ui.(
+# qml:PlayerWindow.qml:539 (export.)
+ui.export.
+# qml:PlayerWindow.qml:539 ())
+ui.)
+# qml:PlayerWindow.qml:539 (==)
+ui.==
+# qml:PlayerWindow.qml:539 (=)
+ui.=
+# qml:PlayerWindow.qml:539 (0)
+ui.0
+# qml:PlayerWindow.qml:539 ())
+ui.)
+# qml:PlayerWindow.qml:540 (if)
+ui.if
+# qml:PlayerWindow.qml:540 (()
+ui.(
+# qml:PlayerWindow.qml:540 (id.indexOf)
+ui.id.indexOf
+# qml:PlayerWindow.qml:540 (()
+ui.(
+# qml:PlayerWindow.qml:540 (sid.)
+ui.sid.
+# qml:PlayerWindow.qml:540 ())
+ui.)
+# qml:PlayerWindow.qml:540 (==)
+ui.==
+# qml:PlayerWindow.qml:540 (=)
+ui.=
+# qml:PlayerWindow.qml:540 (0)
+ui.0
+# qml:PlayerWindow.qml:540 ())
+ui.)
+  ) = "no"); if(n > 0) subsShown = true; return
+# qml:PlayerWindow.qml:541 (if)
+ui.if
+# qml:PlayerWindow.qml:541 (()
+ui.(
+# qml:PlayerWindow.qml:541 (id.indexOf)
+ui.id.indexOf
+# qml:PlayerWindow.qml:541 (()
+ui.(
+# qml:PlayerWindow.qml:541 (aid.)
+ui.aid.
+# qml:PlayerWindow.qml:541 ())
+ui.)
+# qml:PlayerWindow.qml:541 (==)
+ui.==
+# qml:PlayerWindow.qml:541 (=)
+ui.=
+# qml:PlayerWindow.qml:541 (0)
+ui.0
+# qml:PlayerWindow.qml:541 ())
+ui.)
+# qml:PlayerWindow.qml:542 (if)
+ui.if
+# qml:PlayerWindow.qml:542 (()
+ui.(
+# qml:PlayerWindow.qml:542 (id.indexOf)
+ui.id.indexOf
+# qml:PlayerWindow.qml:542 (()
+ui.(
+# qml:PlayerWindow.qml:542 (speed.)
+ui.speed.
+# qml:PlayerWindow.qml:542 ())
+ui.)
+# qml:PlayerWindow.qml:542 (==)
+ui.==
+# qml:PlayerWindow.qml:542 (=)
+ui.=
+# qml:PlayerWindow.qml:542 (0)
+ui.0
+# qml:PlayerWindow.qml:542 ())
+ui.)
+# qml:PlayerWindow.qml:543 (if)
+ui.if
+# qml:PlayerWindow.qml:543 (()
+ui.(
+# qml:PlayerWindow.qml:543 (id.indexOf)
+ui.id.indexOf
+# qml:PlayerWindow.qml:543 (()
+ui.(
+# qml:PlayerWindow.qml:543 (out.)
+ui.out.
+# qml:PlayerWindow.qml:543 ())
+ui.)
+# qml:PlayerWindow.qml:543 (==)
+ui.==
+# qml:PlayerWindow.qml:543 (=)
+ui.=
+# qml:PlayerWindow.qml:543 (0)
+ui.0
+# qml:PlayerWindow.qml:543 ())
+ui.)
+# qml:PlayerWindow.qml:544 (switch)
+ui.switch
+# qml:PlayerWindow.qml:544 (()
+ui.(
+# qml:PlayerWindow.qml:544 (id)
+ui.id
+# qml:PlayerWindow.qml:544 ())
+ui.)
+  about = aboutSheet.open()
+  close = case "close2" : pw.close()
+  newmovie = app.grove.playerScreenRecording()
+  newaudio = app.newPlayer("", "record")
+  open = openDialog()
+  location = locationSheet.open()
+  recentclear = refreshRecents()
+  reveal = Qt.openUrlExternally("file://" + path.substring(0, path.lastIndexOf("/")))
+  undo = undo()
+  redo = redo()
+  trim = startTrim()
+  split = splitClip()
+  deleteclip = deleteClip(selectedClip)
+  clips = clipEditing = !clipEditing
+  rotleft = rotate(- 90)
+  rotright = rotate(90)
+  fliph = flip(true)
+  flipv = flip(false)
+  actual = actualSize()
+  fit = fill = false
+  fill = fill = true
+  ontop = onTop = !onTop
+  pip = pip ? leavePip() : enterPip()
+  fullscreen = toggleFullScreen()
+  subs.show = subsShown = !subsShown
+  addsub = chooseFiles("Add Subtitle File", { mode : "open", currentFolder : path and !isUrl ? path.substring(0, path.lastIndexOf("/")) : app.grove.home(), filters :[{ name : "Subtitles", patterns :["*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub", "*.sup", "*.idx"].map(x =>({ mime : false, pattern : x })) }] }
+  =>:
+# qml:PlayerWindow.qml:572 ())
+ui.)
+# qml:PlayerWindow.qml:572 (;)
+ui.;
+# qml:PlayerWindow.qml:572 (break)
+ui.break
+# qml:PlayerWindow.qml:573 (case)
+ui.case
+# qml:PlayerWindow.qml:573 (loop)
+ui.loop
+# qml:PlayerWindow.qml:573 (:)
+ui.:
+# qml:PlayerWindow.qml:573 (loopOn)
+ui.loopOn
+# qml:PlayerWindow.qml:573 (=)
+ui.=
+# qml:PlayerWindow.qml:573 (!)
+ui.!
+# qml:PlayerWindow.qml:573 (loopOn)
+ui.loopOn
+# qml:PlayerWindow.qml:573 (;)
+ui.;
+# qml:PlayerWindow.qml:573 (break)
+ui.break
+# qml:PlayerWindow.qml:574 (case)
+ui.case
+# qml:PlayerWindow.qml:574 (minimize)
+ui.minimize
+# qml:PlayerWindow.qml:574 (:)
+ui.:
+# qml:PlayerWindow.qml:574 (pw.showMinimized)
+ui.pw.showMinimized
+# qml:PlayerWindow.qml:574 (()
+ui.(
+# qml:PlayerWindow.qml:574 ())
+ui.)
+# qml:PlayerWindow.qml:574 (;)
+ui.;
+# qml:PlayerWindow.qml:574 (break)
+ui.break
+# qml:PlayerWindow.qml:575 (case)
+ui.case
+# qml:PlayerWindow.qml:575 (inspector)
+ui.inspector
+# qml:PlayerWindow.qml:575 (:)
+ui.:
+# qml:PlayerWindow.qml:575 (inspector.visible)
+ui.inspector.visible
+# qml:PlayerWindow.qml:575 (?)
+ui.?
+# qml:PlayerWindow.qml:575 (inspector.close)
+ui.inspector.close
+# qml:PlayerWindow.qml:575 (()
+ui.(
+# qml:PlayerWindow.qml:575 ())
+ui.)
+# qml:PlayerWindow.qml:575 (:)
+ui.:
+# qml:PlayerWindow.qml:575 (inspector.show)
+ui.inspector.show
+# qml:PlayerWindow.qml:575 (()
+ui.(
+# qml:PlayerWindow.qml:575 ())
+ui.)
+# qml:PlayerWindow.qml:575 (;)
+ui.;
+# qml:PlayerWindow.qml:575 (break)
+ui.break
+# qml:PlayerWindow.qml:576 (case)
+ui.case
+# qml:PlayerWindow.qml:576 (exports)
+ui.exports
+# qml:PlayerWindow.qml:576 (:)
+ui.:
+# qml:PlayerWindow.qml:576 (controls)
+ui.controls
+# qml:PlayerWindow.qml:576 (=)
+ui.=
+# qml:PlayerWindow.qml:576 (true)
+ui.true
+# qml:PlayerWindow.qml:576 (;)
+ui.;
+# qml:PlayerWindow.qml:576 (break)
+ui.break
+# qml:PlayerWindow.qml:577 (case)
+ui.case
+# qml:PlayerWindow.qml:577 (help)
+ui.help
+# qml:PlayerWindow.qml:577 (:)
+ui.:
+# qml:PlayerWindow.qml:577 (helpWin.query)
+ui.helpWin.query
+# qml:PlayerWindow.qml:577 (=)
+ui.=
+# qml:PlayerWindow.qml:577 (Grove Player)
+ui.Grove Player
+# qml:PlayerWindow.qml:577 (;)
+ui.;
+# qml:PlayerWindow.qml:577 (helpWin.show)
+ui.helpWin.show
+# qml:PlayerWindow.qml:577 (()
+ui.(
+# qml:PlayerWindow.qml:577 ())
+ui.)
+# qml:PlayerWindow.qml:577 (;)
+ui.;
+# qml:PlayerWindow.qml:577 (helpWin.raise)
+ui.helpWin.raise
+# qml:PlayerWindow.qml:577 (()
+ui.(
+# qml:PlayerWindow.qml:577 ())
+ui.)
+# qml:PlayerWindow.qml:577 (;)
+ui.;
+# qml:PlayerWindow.qml:577 (helpWin.requestActivate)
+ui.helpWin.requestActivate
+# qml:PlayerWindow.qml:577 (()
+ui.(
+# qml:PlayerWindow.qml:577 ())
+ui.)
+# qml:PlayerWindow.qml:577 (;)
+ui.;
+# qml:PlayerWindow.qml:577 (break)
+ui.break
+# qml:PlayerWindow.qml:578 (case)
+ui.case
+# qml:PlayerWindow.qml:578 (shortcuts)
+ui.shortcuts
+# qml:PlayerWindow.qml:578 (:)
+ui.:
+# qml:PlayerWindow.qml:578 (helpWin.query)
+ui.helpWin.query
+# qml:PlayerWindow.qml:578 (=)
+ui.=
+# qml:PlayerWindow.qml:578 (Grove Player)
+ui.Grove Player
+# qml:PlayerWindow.qml:578 (;)
+ui.;
+# qml:PlayerWindow.qml:578 (helpWin.show)
+ui.helpWin.show
+# qml:PlayerWindow.qml:578 (()
+ui.(
+# qml:PlayerWindow.qml:578 ())
+ui.)
+# qml:PlayerWindow.qml:578 (;)
+ui.;
+# qml:PlayerWindow.qml:578 (helpWin.raise)
+ui.helpWin.raise
+# qml:PlayerWindow.qml:578 (()
+ui.(
+# qml:PlayerWindow.qml:578 ())
+ui.)
+# qml:PlayerWindow.qml:578 (;)
+ui.;
+# qml:PlayerWindow.qml:578 (break)
+ui.break
+# qml:PlayerWindow.qml:579 (})
+ui.}
+# qml:PlayerWindow.qml:580 (})
+ui.}
+# qml:PlayerWindow.qml:581 (GlobalMenuBar)
+ui.GlobalMenuBar
+  id = globalMenu
+  window = pw
+  model = pw.menuModel
+  onTriggered = id => pw.menuAction(id)
+# qml:PlayerWindow.qml:582 (onVisibleChanged)
+ui.onVisibleChanged
+# qml:PlayerWindow.qml:582 (:)
+ui.:
+# qml:PlayerWindow.qml:582 (if)
+ui.if
+# qml:PlayerWindow.qml:582 (()
+ui.(
+# qml:PlayerWindow.qml:582 (visible)
+ui.visible
+# qml:PlayerWindow.qml:582 ())
+ui.)
+# qml:PlayerWindow.qml:582 (Qt.callLater)
+ui.Qt.callLater
+# qml:PlayerWindow.qml:582 (()
+ui.(
+# qml:PlayerWindow.qml:582 (globalMenu.attach)
+ui.globalMenu.attach
+# qml:PlayerWindow.qml:582 ())
+ui.)
+# qml:PlayerWindow.qml:583 (property)
+ui.property
+# qml:PlayerWindow.qml:583 (bool)
+ui.bool
+# qml:PlayerWindow.qml:583 (menuOpen)
+ui.menuOpen
+# qml:PlayerWindow.qml:583 (:)
+ui.:
+# qml:PlayerWindow.qml:583 (appMenu.visible)
+ui.appMenu.visible
+# qml:PlayerWindow.qml:584 (AppMenu)
+ui.AppMenu
+  iconUrl = (n, px) => Theme.iconUrl(n) + "&exact=1"
+  id = appMenu
+  model = pw.menuModel
+  onTriggered = id => pw.menuAction(id)
+  onAboutToShow = pw.refreshRecents()
+  mut closedAt: i64 = 0
+  onClosed = closedAt = Date.now()
+# qml:PlayerWindow.qml:593 (HelpWindow)
+ui.HelpWindow
+  id = helpWin
+  app = pw.app
+# qml:PlayerWindow.qml:596 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:596 (property)
+ui.property
+# qml:PlayerWindow.qml:596 (bool)
+ui.bool
+# qml:PlayerWindow.qml:596 (modalOpen)
+ui.modalOpen
+# qml:PlayerWindow.qml:596 (:)
+ui.:
+# qml:PlayerWindow.qml:596 (locationSheet.visible)
+ui.locationSheet.visible
+# qml:PlayerWindow.qml:596 (||)
+ui.||
+# qml:PlayerWindow.qml:596 (aboutSheet.visible)
+ui.aboutSheet.visible
+# qml:PlayerWindow.qml:597 (component)
+ui.component
+# qml:PlayerWindow.qml:597 (Key)
+ui.Key
+# qml:PlayerWindow.qml:597 (:)
+ui.:
+# qml:PlayerWindow.qml:597 (Shortcut)
+ui.Shortcut
+  mut act: String = ""
+  sequences = Help.seqs(act)
+  context = Qt.WindowShortcut
+  enabled = !pw.modalOpen and sequences.length > 0
+# qml:PlayerWindow.qml:598 (Key)
+ui.Key
+  act = "pl.open"
+  onActivated = pw.openDialog()
+# qml:PlayerWindow.qml:599 (Key)
+ui.Key
+  act = "pl.location"
+  onActivated = pw.menuAction("location")
+# qml:PlayerWindow.qml:600 (Key)
+ui.Key
+  act = "pl.close"
+  onActivated = pw.close()
+# qml:PlayerWindow.qml:601 (Key)
+ui.Key
+  act = "pl.audiorec"
+  onActivated = pw.menuAction("newaudio")
+# qml:PlayerWindow.qml:602 (Key)
+ui.Key
+  act = "pl.screenrec"
+  onActivated = pw.menuAction("newmovie")
+# qml:PlayerWindow.qml:603 (Key)
+ui.Key
+  act = "pl.undo"
+  onActivated = pw.undo()
+# qml:PlayerWindow.qml:604 (Key)
+ui.Key
+  act = "pl.redo"
+  onActivated = pw.redo()
+# qml:PlayerWindow.qml:605 (Key)
+ui.Key
+  act = "pl.trim"
+  onActivated = pw.startTrim()
+# qml:PlayerWindow.qml:606 (Key)
+ui.Key
+  act = "pl.split"
+  onActivated = pw.splitClip()
+# qml:PlayerWindow.qml:607 (Key)
+ui.Key
+  act = "pl.rotleft"
+  onActivated = pw.rotate(- 90)
+# qml:PlayerWindow.qml:608 (Key)
+ui.Key
+  act = "pl.rotright"
+  onActivated = pw.rotate(90)
+# qml:PlayerWindow.qml:609 (Key)
+ui.Key
+  act = "pl.fliph"
+  onActivated = pw.flip(true)
+# qml:PlayerWindow.qml:610 (Key)
+ui.Key
+  act = "pl.flipv"
+  onActivated = pw.flip(false)
+# qml:PlayerWindow.qml:611 (Key)
+ui.Key
+  act = "pl.actual"
+  onActivated = pw.actualSize()
+# qml:PlayerWindow.qml:612 (Key)
+ui.Key
+  act = "pl.fit"
+  onActivated = pw.fill = false
+# qml:PlayerWindow.qml:613 (Key)
+ui.Key
+  act = "pl.fill"
+  onActivated = pw.fill = true
+# qml:PlayerWindow.qml:614 (Key)
+ui.Key
+  act = "pl.ontop"
+  onActivated = pw.onTop = !pw.onTop
+# qml:PlayerWindow.qml:615 (Key)
+ui.Key
+  act = "pl.pip"
+  onActivated = pw.menuAction("pip")
+# qml:PlayerWindow.qml:616 (Key)
+ui.Key
+  act = "pl.fullscreen"
+  onActivated = pw.toggleFullScreen()
+# qml:PlayerWindow.qml:617 (Key)
+ui.Key
+  act = "pl.subs"
+  onActivated = pw.subsShown = !pw.subsShown
+# qml:PlayerWindow.qml:618 (Key)
+ui.Key
+  act = "pl.inspector"
+  onActivated = pw.menuAction("inspector")
+# qml:PlayerWindow.qml:619 (Key)
+ui.Key
+  act = "pl.loop"
+  onActivated = pw.loopOn = !pw.loopOn
+# qml:PlayerWindow.qml:620 (Key)
+ui.Key
+  act = "pl.minimize"
+  onActivated = pw.showMinimized()
+# qml:PlayerWindow.qml:621 (Key)
+ui.Key
+  act = "help"
+  onActivated = pw.menuAction("help")
+# qml:PlayerWindow.qml:624 (Item)
+ui.Box
+  id = root
+  anchors.fill = parent
+  focus = true
+  transform:
+    # qml:PlayerWindow.qml:628 (Translate)
+    ui.Translate
+      x = 0.001
+      y = 0.001
+  Keys.onPressed = (e) => { const shift = e.modifiers & Qt.ShiftModifier, alt = e.modifiers & Qt.AltModifier if(e.modifiers & Qt.ControlModifier) return if(pw.trimming and(e.key == = Qt.Key_Return or e.key == = Qt.Key_Enter)) pw.applyTrim() else if(e.key == = Qt.Key_Space or e.key == = Qt.Key_K) pw.toggle() else if(e.key == = Qt.Key_Right or e.key == = Qt.Key_Left) { const fwd = e.key == = Qt.Key_Right if(alt) pw.seekTo(fwd ? pw.mp_end() : 0) else if(mp.paused and !shift) pw.frameStep(fwd) else pw.seekBy((fwd ? 1 : - 1) *(shift ? 15 : 5)) } else if(e.key == = Qt.Key_L) pw.seekBy(10) else if(e.key == = Qt.Key_J) pw.seekBy(- 10) else if(e.key == = Qt.Key_Up) pw.setVolume(mp.volume + 5) else if(e.key == = Qt.Key_Down) pw.setVolume(mp.volume - 5) else if(e.key == = Qt.Key_M) { mp.setProp("mute", mp.muted ? "no" : "yes"); pw.poke() } else if(e.key == = Qt.Key_F) pw.toggleFullScreen() else if(e.key == = Qt.Key_Home) pw.seekTo(0) else if(e.key == = Qt.Key_End) pw.seekTo(pw.mp_end()) else if((e.key == = Qt.Key_Delete or e.key == = Qt.Key_Backspace) and pw.clipEditing) pw.deleteClip(pw.selectedClip) else if(e.key == = Qt.Key_Escape) { if(pw.trimming) pw.cancelTrim() else if(pw.clipEditing) pw.clipEditing = false else if(pw.pip) pw.leavePip() else if(pw.fullScreen) pw.showNormal() } else return e.accepted = true }
+  # qml:PlayerWindow.qml:659 (MpvGlView)
+  ui.MpvGlView
+    id = video
+    handle = mp.handle
+    onReadyChanged = if(ready and pw.waiting) { const p = pw.waiting; pw.waiting = ""; pw.open(p) }
+    x = pw.music ?(parent.width - width) / 2 : 0
+    y = pw.music ? 0 : 0
+    width = pw.music ? Math.min(parent.width, parent.height - 90) : parent.width
+    height = pw.music ? width : parent.height
+    transform:
+      # qml:PlayerWindow.qml:671 (Scale)
+      ui.Scale
+        origin.x = video.width / 2
+        origin.y = video.height / 2
+        xScale = pw.flipH ? - 1 : 1
+        yScale = pw.flipV ? - 1 : 1
+  # qml:PlayerWindow.qml:675 (Column)
+  ui.Column
+    anchors.horizontalCenter = parent.horizontalCenter
+    y = pw.music ? Math.max(20,(Math.min(parent.width, parent.height - 90) - height) / 2) :(parent.height - height) / 2
+    spacing = 14
+    visible = (pw.music and !mp.albumArt) or(!pw.loaded and pw.errorText == = "" and pw.mode == = "")
+    # qml:PlayerWindow.qml:680 (GIcon)
+    ui.GIcon
+      anchors.horizontalCenter = parent.horizontalCenter
+      name = pw.music ? "audio-x-generic" : "grove-player|video-x-generic"
+      size = pw.music ? 128 : 96
+      opacity = pw.music ? 1 : 0.7
+    # qml:PlayerWindow.qml:686 (GLabel)
+    ui.GLabel
+      anchors.horizontalCenter = parent.horizontalCenter
+      visible = !pw.loaded and pw.path == = "" and pw.waiting == = ""
+      color = Qt.rgba(1, 1, 1, 0.7)
+      text = "Open a movie, a song, a disc or a web address"
+    # qml:PlayerWindow.qml:692 (Row)
+    ui.Row
+      anchors.horizontalCenter = parent.horizontalCenter
+      spacing = 10
+      visible = !pw.loaded and pw.path == = "" and pw.waiting == = ""
+      # qml:PlayerWindow.qml:696 (PushButton)
+      ui.PushButton
+        text = "Open File…"
+        onClicked = pw.openDialog()
+        tip = "Pick movies or music to play (" + pw.k("pl.open") + ")"
+      # qml:PlayerWindow.qml:697 (PushButton)
+      ui.PushButton
+        text = "Open Location…"
+        onClicked = pw.menuAction("location")
+        tip = "Play from a web address: YouTube and other sites, or a stream (" + pw.k("pl.location") + ")"
+    # qml:PlayerWindow.qml:699 (BusyDots)
+    ui.BusyDots
+      anchors.horizontalCenter = parent.horizontalCenter
+      visible = (pw.path != = "" or pw.waiting != = "") and !pw.loaded and pw.errorText == = ""
+      running = visible
+  # qml:PlayerWindow.qml:702 (Column)
+  ui.Column
+    visible = pw.music
+    x = 16
+    width = parent.width - 32
+    y = Math.min(parent.width, parent.height - 90) - height - 10
+    spacing = 2
+    # qml:PlayerWindow.qml:707 (GLabel)
+    ui.GLabel
+      width = parent.width
+      horizontalAlignment = Text.AlignHCenter
+      color = "white"
+      font.bold = true
+      style = Text.Outline
+      styleColor = Qt.rgba(0, 0, 0, 0.35)
+      text = pw.metaValue("title") or pw.fileName
+      elide = Text.ElideRight
+    # qml:PlayerWindow.qml:709 (GLabel)
+    ui.GLabel
+      width = parent.width
+      horizontalAlignment = Text.AlignHCenter
+      color = Qt.rgba(1, 1, 1, 0.8)
+      style = Text.Outline
+      styleColor = Qt.rgba(0, 0, 0, 0.35)
+      text = [pw.metaValue("artist") or pw.metaValue("album_artist"), pw.metaValue("album")].filter(x => !!x).join(" — ")
+      visible = text != = ""
+      elide = Text.ElideRight
+  # qml:PlayerWindow.qml:713 (GLabel)
+  ui.GLabel
+    anchors.centerIn = parent
+    width = Math.min(implicitWidth, parent.width - 40)
+    visible = pw.errorText != = ""
+    text = pw.errorText
+    color = "white"
+    wrapMode = Text.Wrap
+    horizontalAlignment = Text.AlignHCenter
+  # qml:PlayerWindow.qml:724 (Column)
+  ui.Column
+    visible = pw.mode == = "record"
+    anchors.centerIn = parent
+    spacing = 16
+    # qml:PlayerWindow.qml:728 (GLabel)
+    ui.GLabel
+      anchors.horizontalCenter = parent.horizontalCenter
+      color = "white"
+      font.pixelSize = Theme.large
+      font.family = Theme.mono
+      text = pw.recorder and pw.recorder.running ? pw.fmt(pw.recorder.position) : "0:00"
+    # qml:PlayerWindow.qml:730 (Rectangle)
+    ui.Rect
+      id = recBtn
+      anchors.horizontalCenter = parent.horizontalCenter
+      width = 64
+      height = 64
+      radius = 32
+      color = "transparent"
+      border.color = "white"
+      border.width = 3
+      on: bool = !!pw.recorder and pw.recorder.running
+      # qml:PlayerWindow.qml:736 (Rectangle)
+      ui.Rect
+        anchors.centerIn = parent
+        width = recBtn.on ? 24 : 50
+        height = width
+        radius = recBtn.on ? 5 : 25
+        color = "#ff3b30" Behavior on
+        width:
+          duration = 140
+      radius:
+        duration = 140
+  # qml:PlayerWindow.qml:743 (MouseArea)
+  ui.MouseArea
+    id = recMouse
+    anchors.fill = parent
+    hoverEnabled = true
+    onClicked = pw.recordToggle()
+  # qml:PlayerWindow.qml:744 (GTip)
+  ui.GTip
+    visible = recMouse.containsMouse
+    text = recBtn.on ? "Stop and play the recording" : "Record from the microphone (the system's default input)"
+# qml:PlayerWindow.qml:746 (GLabel)
+ui.GLabel
+  anchors.horizontalCenter = parent.horizontalCenter
+  color = Qt.rgba(1, 1, 1, 0.6)
+  font.pixelSize = Theme.small
+  text = pw.recorder and pw.recorder.running ? "Recording to Music › " + pw.recordFile.substring(pw.recordFile.lastIndexOf("/") + 1) : "Saved in your Music folder"
+# qml:PlayerWindow.qml:748 (})
+ui.}
+# qml:PlayerWindow.qml:750 (MouseArea)
+ui.MouseArea
+  anchors.fill = parent
+  hoverEnabled = true
+  acceptedButtons = Qt.LeftButton | Qt.RightButton
+  cursorShape = pw.showControls ? Qt.ArrowCursor : Qt.BlankCursor
+  onPositionChanged = pw.poke()
+  onPressed = (m) => { root.forceActiveFocus(); if(m.button == = Qt.RightButton) appMenu.openAt(this, m.x, m.y) }
+  onClicked = (m) => { if(m.button == = Qt.LeftButton and pw.loaded and !pw.music) pw.toggle() }
+  onDoubleClicked = (m) => { if(m.button == = Qt.LeftButton and !pw.music) pw.toggleFullScreen() }
+  mut pressAt: point = None
+  onPressAndHold = pw.startSystemMove()
+# qml:PlayerWindow.qml:763 (DropArea)
+ui.DropArea
+  anchors.fill = parent
+  onDropped = (d) => { if(d.hasUrls) pw.openPaths(d.urls.map(u => decodeURIComponent(String(u).replace(/ ^ file : \ / \ }
+  # qml:PlayerWindow.qml:769 (Item)
+  ui.Box
+    id = top
+    width = parent.width
+    height = 40
+    opacity = pw.showControls and !pw.pip ? 1 : 0
+    visible = opacity > 0 Behavior on
+    opacity:
+      duration = 260
+  # qml:PlayerWindow.qml:776 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    gradient:
+      # qml:PlayerWindow.qml:778 (Gradient)
+      ui.Gradient
+        # qml:PlayerWindow.qml:779 (GradientStop)
+        ui.GradientStop
+          position = 0
+          color = Qt.rgba(0, 0, 0, 0.6)
+        # qml:PlayerWindow.qml:780 (GradientStop)
+        ui.GradientStop
+          position = 1
+          color = "transparent"
+  # qml:PlayerWindow.qml:783 (HoverHandler)
+  ui.HoverHandler
+    id = topHover
+  # qml:PlayerWindow.qml:784 (MouseArea)
+  ui.MouseArea
+    anchors.fill = parent
+    onPressed = pw.startSystemMove()
+    onDoubleClicked = pw.toggleFullScreen()
+  # qml:PlayerWindow.qml:785 (GLabel)
+  ui.GLabel
+    anchors.centerIn = parent
+    width = Math.min(implicitWidth, parent.width - 220)
+    text = pw.fileName +(pw.edited ? " — Edited" : "")
+    color = "white"
+    font.bold = true
+    elide = Text.ElideMiddle
+  # qml:PlayerWindow.qml:793 (MacMenuButton)
+  ui.MacMenuButton
+    id = menuBtn
+    x = 10
+    anchors.verticalCenter = parent.verticalCenter
+    dark = true
+    menu = appMenu
+    tip = "Menus: File, Edit, View, Window, Help (also in the menu bar at the top of the screen, and on a right-click)"
+    onAboutToOpen = pw.refreshRecents()
+  # qml:PlayerWindow.qml:801 (WindowControls)
+  ui.WindowControls
+    window = pw
+    anchors.right = parent.right
+    anchors.verticalCenter = parent.verticalCenter
+    tint = "white"
+# qml:PlayerWindow.qml:805 (GlassPanel)
+ui.GlassPanel
+  id = bar
+  visible = opacity > 0 and pw.mode == = "" and !pw.trimming and !pw.clipEditing
+  opacity = pw.showControls and pw.loaded ? 1 : 0 Behavior on
+  opacity:
+    duration = 260
+# qml:PlayerWindow.qml:810 (tint)
+ui.tint
+# qml:PlayerWindow.qml:810 (:)
+ui.:
+# qml:PlayerWindow.qml:810 (Qt.rgba)
+ui.Qt.rgba
+# qml:PlayerWindow.qml:810 (()
+ui.(
+# qml:PlayerWindow.qml:810 (0.11)
+ui.0.11
+# qml:PlayerWindow.qml:810 (,)
+ui.,
+# qml:PlayerWindow.qml:810 (0.11)
+ui.0.11
+# qml:PlayerWindow.qml:810 (,)
+ui.,
+# qml:PlayerWindow.qml:810 (0.12)
+ui.0.12
+# qml:PlayerWindow.qml:810 (,)
+ui.,
+# qml:PlayerWindow.qml:810 (0.72)
+ui.0.72
+# qml:PlayerWindow.qml:810 ())
+ui.)
+# qml:PlayerWindow.qml:811 (radius)
+ui.radius
+# qml:PlayerWindow.qml:811 (:)
+ui.:
+# qml:PlayerWindow.qml:811 (14)
+ui.14
+# qml:PlayerWindow.qml:812 (anchors.horizontalCenter)
+ui.anchors.horizontalCenter
+# qml:PlayerWindow.qml:812 (:)
+ui.:
+# qml:PlayerWindow.qml:812 (parent.horizontalCenter)
+ui.parent.horizontalCenter
+# qml:PlayerWindow.qml:813 (anchors.bottom)
+ui.anchors.bottom
+# qml:PlayerWindow.qml:813 (:)
+ui.:
+# qml:PlayerWindow.qml:813 (parent.bottom)
+ui.parent.bottom
+# qml:PlayerWindow.qml:814 (anchors.bottomMargin)
+ui.anchors.bottomMargin
+# qml:PlayerWindow.qml:814 (:)
+ui.:
+# qml:PlayerWindow.qml:814 (pw.music)
+ui.pw.music
+# qml:PlayerWindow.qml:814 (?)
+ui.?
+# qml:PlayerWindow.qml:814 (10)
+ui.10
+# qml:PlayerWindow.qml:814 (:)
+ui.:
+# qml:PlayerWindow.qml:814 (pw.pip)
+ui.pw.pip
+# qml:PlayerWindow.qml:814 (?)
+ui.?
+# qml:PlayerWindow.qml:814 (8)
+ui.8
+# qml:PlayerWindow.qml:814 (:)
+ui.:
+# qml:PlayerWindow.qml:814 (22)
+ui.22
+# qml:PlayerWindow.qml:815 (width)
+ui.width
+# qml:PlayerWindow.qml:815 (:)
+ui.:
+# qml:PlayerWindow.qml:815 (Math.min)
+ui.Math.min
+# qml:PlayerWindow.qml:815 (()
+ui.(
+# qml:PlayerWindow.qml:815 (parent.width)
+ui.parent.width
+# qml:PlayerWindow.qml:815 (-)
+ui.-
+# qml:PlayerWindow.qml:815 (()
+ui.(
+# qml:PlayerWindow.qml:815 (pw.pip)
+ui.pw.pip
+# qml:PlayerWindow.qml:815 (?)
+ui.?
+# qml:PlayerWindow.qml:815 (16)
+ui.16
+# qml:PlayerWindow.qml:815 (:)
+ui.:
+# qml:PlayerWindow.qml:815 (32)
+ui.32
+# qml:PlayerWindow.qml:815 ())
+ui.)
+# qml:PlayerWindow.qml:815 (,)
+ui.,
+# qml:PlayerWindow.qml:815 (560)
+ui.560
+# qml:PlayerWindow.qml:815 ())
+ui.)
+# qml:PlayerWindow.qml:816 (height)
+ui.height
+# qml:PlayerWindow.qml:816 (:)
+ui.:
+# qml:PlayerWindow.qml:816 (pw.pip)
+ui.pw.pip
+# qml:PlayerWindow.qml:816 (?)
+ui.?
+# qml:PlayerWindow.qml:816 (42)
+ui.42
+# qml:PlayerWindow.qml:816 (:)
+ui.:
+# qml:PlayerWindow.qml:816 (72)
+ui.72
+# qml:PlayerWindow.qml:817 (HoverHandler)
+ui.HoverHandler
+  id = barHover
+  onHoveredChanged = if(hovered) pw.poke()
+# qml:PlayerWindow.qml:821 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:821 (property)
+ui.property
+# qml:PlayerWindow.qml:821 (bool)
+ui.bool
+# qml:PlayerWindow.qml:821 (roomSlider)
+ui.roomSlider
+# qml:PlayerWindow.qml:821 (:)
+ui.:
+# qml:PlayerWindow.qml:821 (width)
+ui.width
+# qml:PlayerWindow.qml:821 (>=)
+ui.>=
+# qml:PlayerWindow.qml:821 (470)
+ui.470
+# qml:PlayerWindow.qml:822 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:822 (property)
+ui.property
+# qml:PlayerWindow.qml:822 (bool)
+ui.bool
+# qml:PlayerWindow.qml:822 (roomOutput)
+ui.roomOutput
+# qml:PlayerWindow.qml:822 (:)
+ui.:
+# qml:PlayerWindow.qml:822 (width)
+ui.width
+# qml:PlayerWindow.qml:822 (>=)
+ui.>=
+# qml:PlayerWindow.qml:822 (430)
+ui.430
+# qml:PlayerWindow.qml:823 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:823 (property)
+ui.property
+# qml:PlayerWindow.qml:823 (bool)
+ui.bool
+# qml:PlayerWindow.qml:823 (roomPip)
+ui.roomPip
+# qml:PlayerWindow.qml:823 (:)
+ui.:
+# qml:PlayerWindow.qml:823 (width)
+ui.width
+# qml:PlayerWindow.qml:823 (>=)
+ui.>=
+# qml:PlayerWindow.qml:823 (395)
+ui.395
+# qml:PlayerWindow.qml:824 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:824 (property)
+ui.property
+# qml:PlayerWindow.qml:824 (bool)
+ui.bool
+# qml:PlayerWindow.qml:824 (roomSubs)
+ui.roomSubs
+# qml:PlayerWindow.qml:824 (:)
+ui.:
+# qml:PlayerWindow.qml:824 (width)
+ui.width
+# qml:PlayerWindow.qml:824 (>=)
+ui.>=
+# qml:PlayerWindow.qml:824 (350)
+ui.350
+# qml:PlayerWindow.qml:825 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:825 (property)
+ui.property
+# qml:PlayerWindow.qml:825 (bool)
+ui.bool
+# qml:PlayerWindow.qml:825 (roomSkip)
+ui.roomSkip
+# qml:PlayerWindow.qml:825 (:)
+ui.:
+# qml:PlayerWindow.qml:825 (width)
+ui.width
+# qml:PlayerWindow.qml:825 (>=)
+ui.>=
+# qml:PlayerWindow.qml:825 (300)
+ui.300
+# qml:PlayerWindow.qml:828 (Row)
+ui.Row
+  x = 12
+  y = 8
+  visible = !pw.pip
+  spacing = 2
+  # qml:PlayerWindow.qml:832 (GButton)
+  ui.GButton
+    iconName = mp.muted or mp.volume == = 0 ? "audio-volume-muted" : mp.volume < 40 ? "audio-volume-low" : mp.volume < 75 ? "audio-volume-medium" : "audio-volume-high"
+    tint = "white"
+    iconSize = 16
+    tip = mp.muted ? "Unmute (M)" : "Mute (M)"
+    onClicked = mp.setProp("mute", mp.muted ? "no" : "yes")
+    anchors.verticalCenter = parent.verticalCenter
+  # qml:PlayerWindow.qml:834 (PlayerSlider)
+  ui.PlayerSlider
+    width = 78
+    anchors.verticalCenter = parent.verticalCenter
+    visible = bar.roomSlider
+    value = mp.muted ? 0 : mp.volume / 100
+    onMoved = v => pw.setVolume(v * 100)
+    tip = "Volume " + Math.round(mp.volume) + "% (↑/↓)"
+# qml:PlayerWindow.qml:843 (Row)
+ui.Row
+  anchors.horizontalCenter = parent.horizontalCenter
+  y = pw.pip ? 3 : 4
+  spacing = 16
+  # qml:PlayerWindow.qml:847 (GButton)
+  ui.GButton
+    iconName = "media-seek-backward"
+    tint = "white"
+    iconSize = 20
+    tip = "Back 15 seconds (Shift+←)"
+    onClicked = pw.seekBy(- 15)
+    anchors.verticalCenter = parent.verticalCenter
+    visible = bar.roomSkip
+  # qml:PlayerWindow.qml:848 (GButton)
+  ui.GButton
+    iconName = pw.playing ? "media-playback-pause" : "media-playback-start"
+    tint = "white"
+    iconSize = 28
+    tip = (pw.playing ? "Pause" : "Play") + " (Space)"
+    onClicked = pw.toggle()
+    anchors.verticalCenter = parent.verticalCenter
+  # qml:PlayerWindow.qml:850 (GButton)
+  ui.GButton
+    iconName = "media-seek-forward"
+    tint = "white"
+    iconSize = 20
+    tip = "Forward 15 seconds (Shift+→)"
+    onClicked = pw.seekBy(15)
+    anchors.verticalCenter = parent.verticalCenter
+    visible = bar.roomSkip
+# qml:PlayerWindow.qml:853 (Row)
+ui.Row
+  anchors.right = parent.right
+  anchors.rightMargin = 10
+  y = pw.pip ? 5 : 8
+  spacing = 2
+  # qml:PlayerWindow.qml:857 (GButton)
+  ui.GButton
+    id = outBtn
+    iconName = "audio-headphones"
+    tint = "white"
+    iconSize = 16
+    visible = !pw.pip and pw.outputs.length > 1 and bar.roomOutput
+    tip = "Play sound through… (like AirPlay: speakers, headphones, HDMI)"
+    onClicked = outMenu.popup(outBtn, 0, - outMenu.implicitHeight - 4)
+    anchors.verticalCenter = parent.verticalCenter
+  # qml:PlayerWindow.qml:859 (GButton)
+  ui.GButton
+    id = subBtn
+    iconName = "media-view-subtitles-symbolic"
+    tint = "white"
+    iconSize = 16
+    visible = !pw.pip and pw.loaded and(pw.subTracks.length > 0 or pw.audioTracks.length > 1 or mp.hasVideo) and bar.roomSubs
+    tip = "Subtitles and audio languages"
+    onClicked = subMenu.popup(subBtn, 0, - subMenu.implicitHeight - 4)
+    anchors.verticalCenter = parent.verticalCenter
+  # qml:PlayerWindow.qml:861 (GButton)
+  ui.GButton
+    iconName = pw.pip ? "view-fullscreen" : "view-restore"
+    tint = "white"
+    iconSize = 16
+    visible = mp.hasVideo and(pw.pip or bar.roomPip)
+    tip = pw.pip ? "Back to the full window (Esc)" : "Picture in picture: a small window that stays on top (" + pw.k("pl.pip") + ")"; onClicked : pw.menuAction("pip"); anchors.verticalCenter : parent.verticalCenter
+  # qml:PlayerWindow.qml:863 (GButton)
+  ui.GButton
+    iconName = pw.fullScreen ? "view-restore" : "view-fullscreen"
+    tint = "white"
+    iconSize = 16
+    visible = !pw.pip and !pw.music
+    tip = (pw.fullScreen ? "Exit full screen" : "Full screen") + " (F, double-click)"
+    onClicked = pw.toggleFullScreen()
+    anchors.verticalCenter = parent.verticalCenter
+# qml:PlayerWindow.qml:867 (Item)
+ui.Box
+  visible = !pw.pip
+  x = 14
+  y = 44
+  width = parent.width - 28
+  height = 20
+  # qml:PlayerWindow.qml:872 (GLabel)
+  ui.GLabel
+    id = tNow
+    text = pw.fmt(mp.position)
+    color = Qt.rgba(1, 1, 1, 0.85)
+    font.pixelSize = Theme.small
+    font.family = Theme.mono
+    anchors.verticalCenter = parent.verticalCenter
+  # qml:PlayerWindow.qml:873 (PlayerSlider)
+  ui.PlayerSlider
+    x = tNow.width + 10
+    width = parent.width - tNow.width - tLeft.width - 20
+    anchors.verticalCenter = parent.verticalCenter
+    value = mp.duration > 0 ? mp.position / mp.duration : 0
+    extra = mp.duration > 0 and pw.info.demuxer_cache_duration ? Math.min(1,(mp.position + pw.info.demuxer_cache_duration) / mp.duration) : 0
+    onMoved = v => pw.seekTo(v * mp.duration)
+    hoverText = f => pw.fmt(f * mp.duration)
+    chapters = { try { return(JSON.parse(mp.chapters or "[]") or[]).map(c => mp.duration > 0 ? c.time / mp.duration : 0) } catch(e) { return[] } }
+  # qml:PlayerWindow.qml:884 (GLabel)
+  ui.GLabel
+    id = tLeft
+    anchors.right = parent.right
+    text = "−" + pw.fmt(mp.duration - mp.position)
+    color = Qt.rgba(1, 1, 1, 0.85)
+    font.pixelSize = Theme.small
+    font.family = Theme.mono
+    anchors.verticalCenter = parent.verticalCenter
+# qml:PlayerWindow.qml:886 (GMenu)
+ui.GMenu
+  id = outMenu
+  # qml:PlayerWindow.qml:888 (Repeater)
+  ui.List
+    model = pw.outputs
+    # qml:PlayerWindow.qml:890 (GMenuItem)
+    ui.GMenuItem
+      mut modelData: Any = None
+      text = modelData.name == = "auto" ? "System Default" : modelData.description
+      checkable = true
+      checked = mp.audioDevice == = modelData.name
+      onTriggered = mp.setProp("audio-device", modelData.name)
+# qml:PlayerWindow.qml:894 (GMenu)
+ui.GMenu
+  id = subMenu
+  # qml:PlayerWindow.qml:896 (GMenuItem)
+  ui.GMenuItem
+    text = "Subtitles Off"
+    checkable = true
+    checked = mp.sid <= 0
+    onTriggered = mp.setProp("sid", "no")
+  # qml:PlayerWindow.qml:897 (Repeater)
+  ui.List
+    model = pw.subTracks
+    # qml:PlayerWindow.qml:899 (GMenuItem)
+    ui.GMenuItem
+      mut modelData: Any = None
+      text = pw.trackName(modelData)
+      checkable = true
+      checked = mp.sid == = modelData.id
+      onTriggered = { mp.setProp("sid", String(modelData.id)); pw.subsShown = true }
+  # qml:PlayerWindow.qml:902 (GMenuItem)
+  ui.GMenuItem
+    text = "Add Subtitle File…"
+    onTriggered = pw.menuAction("addsub")
+  # qml:PlayerWindow.qml:903 (GMenuSeparator)
+  ui.GMenuSeparator
+    visible = pw.audioTracks.length > 1
+  # qml:PlayerWindow.qml:904 (Repeater)
+  ui.List
+    model = pw.audioTracks.length > 1 ? pw.audioTracks :[]
+    # qml:PlayerWindow.qml:906 (GMenuItem)
+    ui.GMenuItem
+      mut modelData: Any = None
+      text = "Audio: " + pw.trackName(modelData)
+      checkable = true
+      checked = mp.aid == = modelData.id
+      onTriggered = mp.setProp("aid", String(modelData.id))
+# qml:PlayerWindow.qml:910 (})
+ui.}
+# qml:PlayerWindow.qml:913 (GlassPanel)
+ui.GlassPanel
+  id = trimBar
+  visible = pw.trimming or pw.clipEditing
+  tint = Qt.rgba(0.11, 0.11, 0.12, 0.82)
+  radius = 12
+  anchors.horizontalCenter = parent.horizontalCenter
+  anchors.bottom = parent.bottom
+  anchors.bottomMargin = 18
+  width = parent.width - 32
+  height = 96
+  # qml:PlayerWindow.qml:923 (GButton)
+  ui.GButton
+    id = trimPlay
+    x = 10
+    anchors.verticalCenter = strip.verticalCenter
+    iconName = pw.playing ? "media-playback-pause" : "media-playback-start"
+    tint = "white"
+    iconSize = 22
+    tip = pw.trimming ? "Play the yellow part (Space)" : "Play (Space)"
+    onClicked = { if(pw.trimming and !pw.playing and(mp.position < pw.trimA or mp.position >= pw.trimB - 0.05)) pw.seekTo(pw.trimA); pw.toggle() }
+  # qml:PlayerWindow.qml:931 (Item)
+  ui.Box
+    id = strip
+    x = trimPlay.x + trimPlay.width + 10
+    y = 12
+    width = buttons.x - x - 12
+    height = 52
+    total: i64 = Math.max(0.001, pw.total)
+    # qml:PlayerWindow.qml:938
+    def xOf t:Any -> Any
+      { return t / total * width }
+    # qml:PlayerWindow.qml:939
+    def tOf x:Any -> Any
+      { return Math.max(0, Math.min(total, x / width * total)) }
+    # qml:PlayerWindow.qml:940 (Row)
+    ui.Row
+      anchors.fill = parent
+      spacing = 0
+      # qml:PlayerWindow.qml:943 (Repeater)
+      ui.List
+        model = pw.clips
+        # qml:PlayerWindow.qml:945 (Item)
+        ui.Box
+          mut modelData: Any = None
+          mut index: i64 = None
+          width = (modelData.end - modelData.start) / strip.total * strip.width
+          height = strip.height
+          clip = true
+          # qml:PlayerWindow.qml:951 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            color = "#2a2a2c"
+          # qml:PlayerWindow.qml:952 (Image)
+          ui.Image
+            visible = pw.filmstrip != = ""
+            source = pw.filmstrip
+            height = parent.height
+            width = pw.sourceDuration > 0 ? pw.sourceDuration /(modelData.end - modelData.start) * parent.width : parent.width
+            x = pw.sourceDuration > 0 ? - modelData.start / pw.sourceDuration * width : 0
+            fillMode = Image.Stretch
+            smooth = true
+            asynchronous = true
+          # qml:PlayerWindow.qml:964 (Rectangle)
+          ui.Rect
+            visible = pw.clipEditing
+            anchors.fill = parent
+            color = "transparent"
+            border.width = pw.selectedClip == = index ? 3 : 1
+            border.color = pw.selectedClip == = index ? "#ffcc00" : Qt.rgba(0, 0, 0, 0.8)
+            radius = 3
+          # qml:PlayerWindow.qml:966 (MouseArea)
+          ui.MouseArea
+            anchors.fill = parent
+            enabled = pw.clipEditing
+            onClicked = (m) => { pw.selectedClip = index; let o = 0; for(let i = 0; i < index; i + +) o += pw.clips[i].end - pw.clips[i].start; pw.seekTo(o + m.x / width *(modelData.end - modelData.start)); root.forceActiveFocus() }
+    # qml:PlayerWindow.qml:975 (Rectangle)
+    ui.Rect
+      visible = pw.trimming
+      x = 0
+      width = strip.xOf(pw.trimA)
+      height = parent.height
+      color = Qt.rgba(0, 0, 0, 0.6)
+    # qml:PlayerWindow.qml:976 (Rectangle)
+    ui.Rect
+      visible = pw.trimming
+      x = strip.xOf(pw.trimB)
+      width = parent.width - x
+      height = parent.height
+      color = Qt.rgba(0, 0, 0, 0.6)
+    # qml:PlayerWindow.qml:978 (Rectangle)
+    ui.Rect
+      visible = pw.trimming
+      x = strip.xOf(pw.trimA) - 10
+      y = - 3
+      width = strip.xOf(pw.trimB) - strip.xOf(pw.trimA) + 20
+      height = parent.height + 6
+      color = "transparent"
+      radius = 5
+      border.color = "#ffcc00"
+      border.width = 3
+    TrimHandle:
+      # qml:PlayerWindow.qml:985 (Rectangle)
+      ui.Rect
+        id = th
+        mut isStart: bool = true
+        y = - 3
+        width = 12
+        height = strip.height + 6
+        radius = 4
+        color = thMouse.pressed ? "#ffd633" : "#ffcc00"
+        visible = pw.trimming
+        # qml:PlayerWindow.qml:993 (Rectangle)
+        ui.Rect
+          anchors.centerIn = parent
+          width = 2
+          height = 16
+          radius = 1
+          color = Qt.rgba(0, 0, 0, 0.55)
+        # qml:PlayerWindow.qml:994 (MouseArea)
+        ui.MouseArea
+          id = thMouse
+          anchors.fill = parent
+          anchors.margins = - 6
+          hoverEnabled = true
+          cursorShape = Qt.SizeHorCursor
+          onPositionChanged = (m) => { if(!pressed) return const t = strip.tOf(mapToItem(strip, m.x, 0).x) if(th.isStart) pw.trimA = Math.min(t, pw.trimB - 0.2) else pw.trimB = Math.max(t, pw.trimA + 0.2) pw.seekTo(th.isStart ? pw.trimA : pw.trimB) }
+          onPressed = { if(pw.playing) mp.setProp("pause", "yes") }
+        # qml:PlayerWindow.qml:1009 (GTip)
+        ui.GTip
+          visible = thMouse.containsMouse or thMouse.pressed
+          text = (th.isStart ? "Start " : "End ") + pw.fmt(th.isStart ? pw.trimA : pw.trimB) + " — drag to trim"
+    # qml:PlayerWindow.qml:1011 (TrimHandle)
+    ui.TrimHandle
+      isStart = true
+      x = strip.xOf(pw.trimA) - width + 2
+    # qml:PlayerWindow.qml:1012 (TrimHandle)
+    ui.TrimHandle
+      isStart = false
+      x = strip.xOf(pw.trimB) - 2
+    # qml:PlayerWindow.qml:1014 (Rectangle)
+    ui.Rect
+      x = strip.xOf(mp.position) - 1
+      y = - 6
+      width = 2
+      height = parent.height + 12
+      radius = 1
+      color = "white"
+      visible = mp.duration > 0
+    # qml:PlayerWindow.qml:1015 (MouseArea)
+    ui.MouseArea
+      anchors.fill = parent
+      z = - 1
+      onPressed = (m) => pw.seekTo(strip.tOf(m.x))
+      onPositionChanged = (m) => { if(pressed) pw.seekTo(strip.tOf(m.x)) }
+  # qml:PlayerWindow.qml:1022 (GLabel)
+  ui.GLabel
+    x = strip.x
+    y = strip.y + strip.height + 8
+    color = Qt.rgba(1, 1, 1, 0.75)
+    font.pixelSize = Theme.small
+    text = pw.trimming ? pw.fmt(pw.trimA) + " – " + pw.fmt(pw.trimB) + "  (" + pw.fmt(pw.trimB - pw.trimA) + ")" : pw.clips.length + " clips · click one to choose it, Delete removes it, Edit › Split Clip (" + pw.k("pl.split") + ") at the playhead"
+  # qml:PlayerWindow.qml:1028 (Row)
+  ui.Row
+    id = buttons
+    anchors.right = parent.right
+    anchors.rightMargin = 12
+    anchors.verticalCenter = strip.verticalCenter
+    spacing = 8
+    # qml:PlayerWindow.qml:1033 (PushButton)
+    ui.PushButton
+      text = "Cancel"
+      visible = pw.trimming
+      onClicked = pw.cancelTrim()
+      tip = "Leave the movie as it was (Esc)"
+    # qml:PlayerWindow.qml:1034 (PushButton)
+    ui.PushButton
+      text = pw.trimming ? "Trim" : "Done"
+      primary = true
+      onClicked = pw.trimming ? pw.applyTrim() :(pw.clipEditing = false)
+      tip = pw.trimming ? "Keep only the yellow part (Return). Undo brings it back" : "Close the clips"
+# qml:PlayerWindow.qml:1040 (Repeater)
+ui.List
+  model = pw.visibility != = Window.Maximized and !pw.fullScreen ?[{ e : Qt.LeftEdge, x : 0, y : 8, w : 6, h : - 16, c : Qt.SizeHorCursor }
+  ,:
+    e = Qt.RightEdge, x : - 6, y : 8, w : 6, h : - 16, c : Qt.SizeHorCursor
+  ,:
+    e = Qt.TopEdge, x : 8, y : 0, w : - 16, h : 5, c : Qt.SizeVerCursor
+  ,:
+    e = Qt.BottomEdge, x : 8, y : - 6, w : - 16, h : 6, c : Qt.SizeVerCursor
+  ,:
+    e = Qt.TopEdge | Qt.LeftEdge, x : 0, y : 0, w : 10, h : 10, c : Qt.SizeFDiagCursor
+  ,:
+    e = Qt.TopEdge | Qt.RightEdge, x : - 10, y : 0, w : 10, h : 10, c : Qt.SizeBDiagCursor
+  ,:
+    e = Qt.BottomEdge | Qt.LeftEdge, x : 0, y : - 10, w : 10, h : 10, c : Qt.SizeBDiagCursor
+  ,:
+    e = Qt.BottomEdge | Qt.RightEdge, x : - 10, y : - 10, w : 10, h : 10, c : Qt.SizeFDiagCursor
+  ] = []
+  # qml:PlayerWindow.qml:1046 (MouseArea)
+  ui.MouseArea
+    mut modelData: Any = None
+    z = 100
+    x = modelData.x < 0 ? root.width + modelData.x : modelData.x
+    y = modelData.y < 0 ? root.height + modelData.y : modelData.y
+    width = modelData.w <= 0 ? root.width + modelData.w : modelData.w
+    height = modelData.h <= 0 ? root.height + modelData.h : modelData.h
+    hoverEnabled = true
+    cursorShape = modelData.c
+    onPressed = pw.beginSystemResize(modelData.e)
+# qml:PlayerWindow.qml:1060 (Column)
+ui.Column
+  anchors.right = parent.right
+  anchors.rightMargin = 14
+  y = top.height + 6
+  spacing = 6
+  # qml:PlayerWindow.qml:1064 (Repeater)
+  ui.List
+    model = pw.exports
+    # qml:PlayerWindow.qml:1066 (GlassPanel)
+    ui.GlassPanel
+      mut modelData: Any = None
+      width = 260
+      height = 54
+      tint = Qt.rgba(0.11, 0.11, 0.12, 0.85)
+      radius = 10
+      # qml:PlayerWindow.qml:1070 (GLabel)
+      ui.GLabel
+        x = 12
+        y = 8
+        width = parent.width - 50
+        color = "white"
+        font.pixelSize = Theme.small
+        elide = Text.ElideMiddle
+        text = "Exporting " + modelData.preset + ": " + modelData.name
+      # qml:PlayerWindow.qml:1072 (Rectangle)
+      ui.Rect
+        x = 12
+        y = 34
+        width = parent.width - 50
+        height = 5
+        radius = 2.5
+        color = Qt.rgba(1, 1, 1, 0.2)
+        # qml:PlayerWindow.qml:1073 (Rectangle)
+        ui.Rect
+          width = parent.width * modelData.job.progress
+          height = parent.height
+          radius = 2.5
+          color = "white"
+      # qml:PlayerWindow.qml:1074 (GButton)
+      ui.GButton
+        anchors.right = parent.right
+        anchors.rightMargin = 8
+        anchors.verticalCenter = parent.verticalCenter
+        iconName = "dialog-cancel"
+        tint = "white"
+        iconSize = 16
+        tip = "Stop exporting (the part made is deleted)"
+        onClicked = modelData.job.stop(false)
+# qml:PlayerWindow.qml:1079 (Rectangle)
+ui.Rect
+  visible = pw.toastText != = ""
+  anchors.horizontalCenter = parent.horizontalCenter
+  y = top.height + 8
+  width = toastLabel.implicitWidth + 28
+  height = toastLabel.implicitHeight + 14
+  radius = height / 2
+  color = Qt.rgba(0.11, 0.11, 0.12, 0.85)
+  # qml:PlayerWindow.qml:1085 (GLabel)
+  ui.GLabel
+    id = toastLabel
+    anchors.centerIn = parent
+    color = "white"
+    text = pw.toastText
+# qml:PlayerWindow.qml:1087 (})
+ui.}
+# qml:PlayerWindow.qml:1090 (Window)
+ui.Window
+  id = inspector
+  title = "Movie Inspector"
+  width = 340
+  height = col.implicitHeight + 32
+  flags = Qt.Tool | Qt.WindowStaysOnTopHint
+  color = "#1c1c1e"
+  transientParent = pw
+  rows: Any = { const i = pw.info, vp = i.video_params or { }, ap = i.audio_params or { } const r =[] const mb = b => b > 0 ?(b >= 1e9 ?(b / 1e9).toFixed(2) + " GB" :(b / 1e6).toFixed(1) + " MB") : "" const rate = b => b > 0 ?(b >= 1e6 ?(b / 1e6).toFixed(2) + " Mbit/s" : Math.round(b / 1000) + " kbit/s") : "" r.push(["Source", pw.isUrl or pw.disc ? pw.path : pw.path.substring(0, pw.path.lastIndexOf("/"))]) r.push(["Container", i.file_format or ""]) r.push(["Video",[i.video_codec or i.video_format, vp.pixelformat].filter(x => !!x).join(", ")]) r.push(["Resolution", vp.w ? vp.w + " × " + vp.h +(pw.rotation ? " (turned " + pw.rotation + "°)" : "") : ""]) r.push(["Current Size", pw.videoW ? Math.round(video.width * Screen.devicePixelRatio) + " × " + Math.round(video.height * Screen.devicePixelRatio) : ""]) r.push(["Frame Rate", i.container_fps ? Number(i.container_fps).toFixed(3).replace(/ \.? 0 + $ /, "") + " fps" : ""]) r.push(["Colour",[vp.colormatrix, vp.primaries, vp.gamma].filter(x => !!x).join(" / ")]) r.push(["Video Data Rate", rate(i.video_bitrate)]) r.push(["Audio",[i.audio_codec_name or i.audio_codec, ap.samplerate ?(ap.samplerate / 1000) + " kHz" : "", ap["hr-channels"] or ap.channels].filter(x => !!x).join(", ")]) r.push(["Audio Data Rate", rate(i.audio_bitrate)]) r.push(["Data Size", mb(i.file_size)]) r.push(["Duration", mp.duration > 0 ? pw.fmt(mp.duration) : ""]) r.push(["Hardware Decoding", i.hwdec_current and i.hwdec_current != = "no" ? i.hwdec_current : "off (software)"]) return r.filter(x => x[1] != = "") }
+  # qml:PlayerWindow.qml:1117 (Column)
+  ui.Column
+    id = col
+    x = 16
+    y = 16.001
+    width = parent.width - 32
+    spacing = 6
+    # qml:PlayerWindow.qml:1122 (GLabel)
+    ui.GLabel
+      text = pw.fileName
+      color = "white"
+      font.bold = true
+      width = parent.width
+      elide = Text.ElideMiddle
+    # qml:PlayerWindow.qml:1123 (Repeater)
+    ui.List
+      model = inspector.rows
+      # qml:PlayerWindow.qml:1125 (Row)
+      ui.Row
+        mut modelData: Any = None
+        spacing = 10
+        # qml:PlayerWindow.qml:1128 (GLabel)
+        ui.GLabel
+          width = 118
+          horizontalAlignment = Text.AlignRight
+          text = modelData[0]
+          color = Qt.rgba(1, 1, 1, 0.55)
+          font.pixelSize = Theme.small
+        # qml:PlayerWindow.qml:1129 (GLabel)
+        ui.GLabel
+          width = col.width - 128
+          text = modelData[1]
+          color = "white"
+          font.pixelSize = Theme.small
+          wrapMode = Text.Wrap
+          elide = Text.ElideNone
+# qml:PlayerWindow.qml:1136 (Sheet)
+ui.Sheet
+  id = locationSheet
+  title = "Open Location"
+  message = "A web address: YouTube and the other sites yt-dlp knows, a stream (http, rtsp, …), or a disc (dvd://, bd://)."
+  # qml:PlayerWindow.qml:1140 (GField)
+  ui.GField
+    id = urlField
+    width = parent.width
+    placeholderText = "https://"
+    onAccepted = okLoc.clicked()
+  buttons = [PushButton { text : "Cancel"; onClicked : locationSheet.close() }
+  # qml:PlayerWindow.qml:1143 (PushButton)
+  ui.PushButton
+    id = okLoc
+    text = "Open"
+    primary = true
+    enabled = urlField.text.trim() != = ""
+    onClicked = { const u = urlField.text.trim(); locationSheet.close(); if(pw.path and pw.loaded) app.newPlayer(u); else pw.open(u) }
+# qml:PlayerWindow.qml:1147 (Sheet)
+ui.Sheet
+  id = aboutSheet
+  title = "Grove Player"
+  message = "QuickTime Player for grove. Plays through libmpv: every container and codec FFmpeg knows, subtitles, several audio tracks, web addresses (yt-dlp), DVDs and Blu-rays, with hardware decoding."
+  buttons = [PushButton { text : "OK"; primary : true; onClicked : aboutSheet.close() }
+# qml:PlayerWindow.qml:1154 (function)
+ui.function
+# qml:PlayerWindow.qml:1154 (mp_end)
+ui.mp_end
+# qml:PlayerWindow.qml:1154 (()
+ui.(
+# qml:PlayerWindow.qml:1154 ())
+ui.)
+# qml:PlayerWindow.qml:1156 (onClosing)
+ui.onClosing
+# qml:PlayerWindow.qml:1156 (:)
+ui.:
+# qml:PlayerWindow.qml:1164 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:1164 (property)
+ui.property
+# qml:PlayerWindow.qml:1164 (string)
+ui.string
+# qml:PlayerWindow.qml:1164 (testSpec)
+ui.testSpec
+# qml:PlayerWindow.qml:1164 (:)
+ui.:
+# qml:PlayerWindow.qml:1164 (app)
+ui.app
+# qml:PlayerWindow.qml:1164 (?)
+ui.?
+# qml:PlayerWindow.qml:1164 (app.grove.env)
+ui.app.grove.env
+# qml:PlayerWindow.qml:1164 (()
+ui.(
+# qml:PlayerWindow.qml:1164 (GROVE_PLAYER_TEST)
+ui.GROVE_PLAYER_TEST
+# qml:PlayerWindow.qml:1164 ())
+ui.)
+# qml:PlayerWindow.qml:1164 (:)
+ui.:
+# qml:PlayerWindow.qml:1164 ()
+ui.
+# qml:PlayerWindow.qml:1165 (readonly)
+ui.readonly
+# qml:PlayerWindow.qml:1165 (property)
+ui.property
+# qml:PlayerWindow.qml:1165 (bool)
+ui.bool
+# qml:PlayerWindow.qml:1165 (testExport)
+ui.testExport
+# qml:PlayerWindow.qml:1165 (:)
+ui.:
+# qml:PlayerWindow.qml:1165 (testSpec.indexOf)
+ui.testSpec.indexOf
+# qml:PlayerWindow.qml:1165 (()
+ui.(
+# qml:PlayerWindow.qml:1165 (export:)
+ui.export:
+# qml:PlayerWindow.qml:1165 ())
+ui.)
+# qml:PlayerWindow.qml:1165 (==)
+ui.==
+# qml:PlayerWindow.qml:1165 (=)
+ui.=
+# qml:PlayerWindow.qml:1165 (0)
+ui.0
+# qml:PlayerWindow.qml:1166 (Timer)
+ui.Timer
+  id = testTimer
+  mut ran: bool = false
+  interval = 1500
+  onTriggered = { const t = pw.testSpec if(t == = "controls") { pw.controls = true; mp.setProp("pause", "yes"); pw.seekTo(mp.duration * 0.3) } else if(t == = "trim") { pw.startTrim(); pw.trimA = pw.total * 0.2; pw.trimB = pw.total * 0.7; pw.seekTo(pw.total * 0.35) } else if(t == = "clips") { pw.seekTo(pw.total * 0.4); Qt.callLater(() => { splitTimer.start() }) } else if(t == = "inspector") { mp.setProp("pause", "yes"); inspector.show() } else if(t == = "pip") pw.enterPip() else if(t == = "menu") { mp.setProp("pause", "yes"); pw.controls = true; appMenu.openAt(menuBtn, 0, menuBtn.height + 4) } else if(t.indexOf("width:") == = 0) { pw.sized = true; pw.width = Number(t.substring(6)); pw.controls = true; mp.setProp("pause", "yes") } else if(pw.testExport) { const[, preset, out] = t.split(":") pw.startTrim(); pw.trimA = pw.total * 0.2; pw.trimB = pw.total * 0.6; pw.applyTrim() Qt.callLater(() => pw.startExport(preset, out)) } }
+# qml:PlayerWindow.qml:1186 (Timer)
+ui.Timer
+  id = splitTimer
+  interval = 600
+  onTriggered = { pw.splitClip(); mp.setProp("pause", "yes") }
+# qml:PlayerWindow.qml:1187 (Connections)
+ui.Connections
+  target = mp
+  enabled = pw.testSpec != = ""
+  # qml:PlayerWindow.qml:1190
+  def onDurationChanged -> Any
+    { if(mp.duration > 0 and !testTimer.ran) { testTimer.ran = true; testTimer.start() } }
+# qml:PlayerWindow.qml:1192 (Component.onCompleted)
+ui.Component.onCompleted
+# qml:PlayerWindow.qml:1192 (:)
+ui.:
+  ):
+# qml:PlayerWindow.qml:1201 (})
+ui.}

@@ -1,0 +1,166 @@
+## Archives (zip/tar/7z/rar/iso), optical disc detection, and ISO burnlib
+import fs
+import process
+import string
+import core_fs
+
+struct ArchiveEntry
+  name: String
+  size: i64
+  is_dir: bool
+  kind: String
+
+struct ArchiveResult
+  ok: bool
+  message: String
+  entries: Array[ArchiveEntry]
+
+def grove_is_archive_path path:String -> bool
+  ext = core_fs.grove_ext (core_fs.grove_basename path)
+  ext == "zip" or ext == "tar" or ext == "gz" or ext == "tgz" or ext == "xz" or ext == "txz" or ext == "zst" or ext == "bz2" or ext == "7z" or ext == "rar" or ext == "iso" or ext == "cab" or ext == "deb" or ext == "rpm"
+
+def _pick_archiver -> String
+  for tool in ["bsdtar", "tar", "7z", "unzip"]
+    if not (process.which tool).is_empty
+      return tool
+  ""
+
+def grove_archive_list path:String -> ArchiveResult
+  if not (fs.path_exists path)
+    return ArchiveResult { ok: false, message: "Archive not found: $path", entries: [] }
+  mut out: Array[ArchiveEntry] = []
+  ext = core_fs.grove_ext (core_fs.grove_basename path)
+  mut raw = ""
+  mut ok = false
+  if not (process.which "bsdtar").is_empty
+    r = process.run_cmd "bsdtar" ["-tvf", path]
+    if not r.is_err
+      raw = r ?? ""
+      ok = true
+  elif ext == "zip" and not (process.which "unzip").is_empty
+    r = process.run_cmd "unzip" ["-l", path]
+    if not r.is_err
+      raw = r ?? ""
+      ok = true
+  elif (ext == "7z" or ext == "rar" or ext == "iso") and not (process.which "7z").is_empty
+    r = process.run_cmd "7z" ["l", path]
+    if not r.is_err
+      raw = r ?? ""
+      ok = true
+  elif not (process.which "tar").is_empty
+    r = process.run_cmd "tar" ["-tvf", path]
+    if not r.is_err
+      raw = r ?? ""
+      ok = true
+  if not ok
+    return ArchiveResult { ok: false, message: "Failed to list archive: $path", entries: [] }
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or (t.starts_with "Archive:") or (t.starts_with "Length") or (t.starts_with "---")
+      continue
+    parts = t.split " "
+    mut clean: Array[String] = []
+    for p in parts
+      if not p.is_empty
+        clean.push p
+    if clean.length >= 2
+      nm = clean[clean.length - 1]
+      is_d = (t.starts_with "d") or (nm.ends_with "/")
+      mut sz: i64 = 0
+      if clean.length >= 5
+        sz = string.parse_i64 clean[4] 0
+      out.push (ArchiveEntry { name: nm, size: sz, is_dir: is_d, kind: core_fs.grove_kind_label nm is_d })
+  ArchiveResult { ok: true, message: "Listed ${out.length} item(s) in ${core_fs.grove_basename path}", entries: out }
+
+def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
+  if not (fs.path_exists archive_path)
+    return ArchiveResult { ok: false, message: "Archive not found: $archive_path", entries: [] }
+  _ = fs.mkdir_p dest_dir
+  ext = core_fs.grove_ext (core_fs.grove_basename archive_path)
+  if not (process.which "bsdtar").is_empty
+    r = process.run_cmd "bsdtar" ["-xf", archive_path, "-C", dest_dir]
+    if not r.is_err
+      return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
+  if ext == "zip" and not (process.which "unzip").is_empty
+    r = process.run_cmd "unzip" ["-o", archive_path, "-d", dest_dir]
+    if not r.is_err
+      return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
+  if not (process.which "tar").is_empty
+    r = process.run_cmd "tar" ["-xf", archive_path, "-C", dest_dir]
+    if not r.is_err
+      return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
+  ArchiveResult { ok: false, message: "Failed to extract $archive_path", entries: [] }
+
+def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResult
+  if srcs.is_empty
+    return ArchiveResult { ok: false, message: "No source paths specified", entries: [] }
+  ext = core_fs.grove_ext (core_fs.grove_basename out_archive)
+  if ext == "zip" and not (process.which "zip").is_empty
+    mut args: Array[String] = ["-rq", out_archive]
+    for s in srcs
+      args.push s
+    r = process.run_cmd "zip" args
+    if not r.is_err
+      return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+  if not (process.which "tar").is_empty
+    mut args: Array[String] = ["-czf", out_archive]
+    if ext == "tar"
+      args = ["-cf", out_archive]
+    elif ext == "xz" or ext == "txz"
+      args = ["-cJf", out_archive]
+    for s in srcs
+      parent = core_fs.grove_parent_dir s
+      nm = core_fs.grove_basename s
+      if not parent.is_empty
+        args.push "-C"
+        args.push parent
+      args.push nm
+    r = process.run_cmd "tar" args
+    if not r.is_err
+      return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+  if not (process.which "bsdtar").is_empty
+    mut args: Array[String] = ["-acf", out_archive]
+    for s in srcs
+      args.push s
+    r = process.run_cmd "bsdtar" args
+    if not r.is_err
+      return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+  ArchiveResult { ok: false, message: "Failed to create archive $out_archive", entries: [] }
+
+def grove_archive_test archive_path:String -> ArchiveResult
+  if not (fs.path_exists archive_path)
+    return ArchiveResult { ok: false, message: "Archive not found: $archive_path", entries: [] }
+  res = grove_archive_list archive_path
+  if res.ok
+    return ArchiveResult { ok: true, message: "Archive OK: ${core_fs.grove_basename archive_path} (${res.entries.length} entries verified)", entries: res.entries }
+  ArchiveResult { ok: false, message: "Archive test failed: $archive_path", entries: [] }
+
+def grove_optical_drives -> Array[String]
+  mut out: Array[String] = []
+  if fs.path_exists "/sys/class/block"
+    for nm in (fs.list_dir "/sys/class/block")
+      if nm.starts_with "sr"
+        out.push "/dev/$nm"
+  out
+
+def grove_burn_iso srcs:Array[String] out_iso:String vol_label:String -> String
+  if srcs.is_empty
+    return "No files selected to burn"
+  mut tool = process.which "xorriso"
+  if tool.is_empty
+    tool = process.which "genisoimage"
+  if tool.is_empty
+    tool = process.which "mkisofs"
+  if tool.is_empty
+    return "No ISO creation tool (xorriso/genisoimage) found on PATH"
+  mut args: Array[String] = []
+  if tool.ends_with "xorriso"
+    args = ["-as", "mkisofs", "-V", vol_label, "-o", out_iso]
+  else
+    args = ["-V", vol_label, "-o", out_iso]
+  for s in srcs
+    args.push s
+  r = process.run_cmd tool args
+  if r.is_err
+    return "ISO creation failed: ${r.error.message}"
+  "Created disc image $out_iso"

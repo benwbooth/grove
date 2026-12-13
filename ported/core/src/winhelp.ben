@@ -1,0 +1,93 @@
+## Auto-ported from winhelp.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## WinHelp (.hlp, Windows 3.x/95 help) read in Rust (libhlp: its file
+## system, LZ77 and phrase compression): every topic as a page, with
+## headings, bold/italic/underline, tables. And ".hlp" files that are
+## plain text (S-Lang's, many DOS programs').
+# use std::fmt::Writeas_
+# use std::path::Path
+## A real WinHelp file (by its magic number, 0x00035F3F).
+# rs:winhelp.rs:10
+def is_winhelp path:Path -> bool
+  mut b = array_repeat 0 4
+  ((open path).and_then (fn (f) = read_exact f b)).is_some and (b == [0x3F, 0x5F, 0x03, 0x00])
+
+# rs:winhelp.rs:15
+def esc s:String -> String
+  ((s.replace ["&", "&amp;"]).replace ["<", "&lt;"]).replace [">", "&gt;"]
+
+# rs:winhelp.rs:19
+def paragraph_html p:Paragraph -> String
+  mut out = ""
+  for run in p.runs
+    _m0 = run
+    match _m0
+      libhlp.Run.Text { text, format, link } ->
+        mut open = ""
+        mut close = ""
+        for _for1 in [[format.bold, "<b>", "</b>"], [format.italic, "<i>", "</i>"], [format.underline or link.is_some, "<u>", "</u>"], [format.strikeout, "<s>", "</s>"]]
+          mut on = _for1[0]
+          mut o = _for1[1]
+          mut c = _for1[2]
+          if on
+            open += o
+            close.insert_str 0 c
+        if link.is_some
+          open.insert_str 0 "<span style=\"color:#2e8b57\">"
+          close += "</span>"
+        out += "$open${esc text}$close"
+      libhlp.Run.Tab -> out += "&emsp;"
+      libhlp.Run.LineBreak -> out += "<br/>"
+      libhlp.Run.Image(_) ->
+        0
+  out
+
+## The whole help file as HTML: its title, then each topic (a heading and
+## its paragraphs and tables), one top-level element per line.
+# rs:winhelp.rs:49
+def html path:Path -> Option[String]
+  mut hlp = (libhlp_HlpFile_open path).ok?
+  mut out = ""
+  _if2 = hlp.title |> filter (fn (t) = not t.trim.is_empty)
+  if _if2.is_some
+    mut t = _if2.unwrap
+    out += "<h1>${esc t}</h1>" + "\n"
+  for topic in hlp.topics.ok?
+    if not topic.title.trim.is_empty
+      out += "<h2>${esc topic.title}</h2>" + "\n"
+    for block in topic.blocks
+      _m3 = block
+      match _m3
+        libhlp.Block.Paragraph(p) ->
+          mut h = paragraph_html p
+          if not h.trim.is_empty
+            out += "<p>$h</p>" + "\n"
+        libhlp.Block.Table(t) ->
+          out += "<table>"
+          for row in t.rows
+            out += "<tr>"
+            for cell in row.cells
+              mut inner = cell.paragraphs |> map paragraph_html
+              out += ("<td>" + (inner.join "<br/>") + "</td>")
+            out += "</tr>"
+          out += "</table>\n"
+    out += "<hr/>\n"
+  Some out
+
+## The help file's plain text (for "has text" and search).
+# rs:winhelp.rs:87
+def text path:Path -> Option[String]
+  mut hlp = (libhlp_HlpFile_open path).ok?
+  mut out = ""
+  for topic in hlp.topics.ok?
+    out += topic.title
+    out.push "\n"
+    out += topic.text
+    out += "\n\n"
+  (not out.trim.is_empty).then_some out
+

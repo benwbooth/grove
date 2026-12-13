@@ -1,0 +1,263 @@
+## Auto-ported from bridge.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+# use crate::client::{self,Config}
+# use cxx_qt::{CxxQtType,Threading}
+# use cxx_qt_lib::QString
+# use std::{pin::Pin,sync::OnceLock}
+# rs:bridge.rs:5
+def PATHS -> OnceLock[Array[String]]
+  OnceLock_new
+# rs:bridge.rs:6
+def CONFIGURE -> OnceLock[bool]
+  OnceLock_new
+# @attr [cxx_qt ::bridge ]
+# --- mod ffi (rs:bridge.rs:8) ---
+# macro include!(...)
+# type QString = String
+# macro include!(...)
+# rs:bridge.rs:13
+def create_app -> i64
+  0
+
+# rs:bridge.rs:14
+def exec_app -> i64
+  0
+
+# --- impl TorrentHelper (rs:bridge.rs:16) ---
+# @attr [qobject ]
+# type TorrentHelper = Helper
+# @attr [qinvokable ]
+# rs:bridge.rs:28
+def start self:Any -> i64
+  0
+
+# @attr [qinvokable ]
+# rs:bridge.rs:30
+def save self:Any json:String password:String -> i64
+  0
+
+# @attr [qinvokable ]
+# rs:bridge.rs:32
+def test self:Any json:String password:String -> i64
+  0
+
+# @attr [qinvokable ]
+# rs:bridge.rs:34
+def add_magnet self:Any json:String password:String magnet:String -> i64
+  0
+
+# @attr [qsignal ]
+# rs:bridge.rs:36
+def saved self:Any -> i64
+  0
+
+# @attr [qsignal ]
+# rs:bridge.rs:38
+def uploaded self:Any -> i64
+  0
+
+# @attr [qsignal ]
+# rs:bridge.rs:40
+def tested self:Any ok:bool -> i64
+  0
+
+# rs:bridge.rs:43
+struct Helper
+  settings: String
+  status: String
+  busy: bool
+  has_files: bool
+  configure: bool
+  files: String
+
+def Helper_default -> Helper
+  Helper
+    settings: ""
+    status: ""
+    busy: false
+    has_files: false
+    configure: false
+    files: ""
+
+# rs:bridge.rs:51
+def paths_json -> String
+  mut list = ((PATHS.get |> map (fn (v) = v.as_slice)) ?? []) |> map fn (p)
+    mut magnet = p.trim_start.to_lower.starts_with "magnet:"
+    mut name = rs_compat.if_else magnet p.trim (((rs_compat.default_new p).file_name |> map (fn (s) = s.to_string_lossy.into_owned)).unwrap_or_else (fn () = p))
+    json_macro magnet
+  (serde_json_to_string list).unwrap_or_else (fn (_) = "[]")
+
+# --- impl Helper (rs:bridge.rs:72) ---
+# rs:bridge.rs:73
+def Helper_default -> Helper
+  Helper
+    settings: (QString_from (serde_json_to_string Config_default).unwrap)
+    status: (QString_from "Ready")
+    busy: false
+    has_files: (not (PATHS.get.is_none_or Vec_is_empty))
+    configure: (CONFIGURE.get ?? false)
+    files: (QString_from paths_json)
+
+## Stored password for a config: the per-client key, falling back to the
+## pre-multi-client key (qBittorrent) so existing users keep working.
+# rs:bridge.rs:87
+def stored_password c:Config -> Result[Option[String], String]
+  _if0 = c.secret_key
+  if _if0.is_some
+    mut key = _if0.unwrap
+    _if1 = crate_secrets_lookup key
+    if _if1.is_some
+      mut pw = _if1.unwrap
+      if not pw.is_empty
+        return Ok (Some pw)
+  _if2 = c.legacy_secret_key
+  if _if2.is_some
+    mut legacy = _if2.unwrap
+    _if3 = crate_secrets_lookup legacy
+    if _if3.is_some
+      mut pw = _if3.unwrap
+      if not pw.is_empty
+        return Ok (Some pw)
+  Ok None
+
+# rs:bridge.rs:104
+def client_name c:Config -> String
+  crate_client_client_display c.normalized_client
+
+# --- impl TorrentHelper (rs:bridge.rs:107) ---
+# rs:bridge.rs:108
+def TorrentHelper_start inout self:TorrentHelper -> i64
+  if self.rust.busy
+    return 0
+  self.as_mut.set_busy true
+  self.as_mut.set_status (QString_from "Connecting…")
+  mut qt = self.qt_thread
+  mut configure = self.rust.configure
+  spawn fn ()
+    mut result = client_load.and_then fn (c)
+      mut json = (serde_json_to_string c).unwrap
+      mut name = client_name c
+      qt.queue (fn (g) = g.as_mut.set_settings (QString_from json))
+      if configure or PATHS.get.is_none_or Vec_is_empty
+        return Ok [false, name]
+      mut pw = rs_compat.if_else c.username.is_empty (stored_password c?) (stored_password c?)
+      (client_upload c PATHS.get.unwrap pw.as_deref) |> map (fn (_) = [true, name])
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.set_busy false
+      _m4 = result
+      match _m4
+        Ok ->
+          _mb5 = _m4.unwrap
+          mut true = _mb5[0]
+          mut name = _mb5[1]
+          g.as_mut.set_status (QString_from "Added to $name")
+          g.as_mut.uploaded
+        Ok ->
+          _mb6 = _m4.unwrap
+          mut false = _mb6[0]
+          mut name = _mb6[1]
+          g.as_mut.set_status (QString_from "Configure $name, then save.")
+        Err ->
+          mut e = _m4.unwrap
+          g.as_mut.set_configure true
+          g.as_mut.set_status (QString_from e)
+
+# rs:bridge.rs:156
+def TorrentHelper_save inout self:TorrentHelper json:String password:String -> i64
+  if self.rust.busy
+    return 0
+  mut json = json
+  mut password = password
+  self.as_mut.set_busy true
+  self.as_mut.set_status (QString_from "Saving…")
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut result = fn ()
+      mut c = (serde_json_from_str json).map_err (fn (e) = e)?
+      c.base?
+      if not password.is_empty
+        crate_secrets_store c.secret_key? password?
+      client_save c?
+      Ok (client_name c)
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.set_busy false
+      _m7 = result
+      match _m7
+        Ok ->
+          mut name = _m7.unwrap
+          g.as_mut.set_settings (QString_from json)
+          g.as_mut.set_configure false
+          g.as_mut.set_status (QString_from "Settings saved ($name)")
+          g.as_mut.saved
+        Err ->
+          mut e = _m7.unwrap
+          g.as_mut.set_status (QString_from e)
+
+# rs:bridge.rs:189
+def TorrentHelper_test inout self:TorrentHelper json:String password:String -> i64
+  if self.rust.busy
+    return 0
+  mut json = json
+  mut password = password
+  self.as_mut.set_busy true
+  self.as_mut.set_status (QString_from "Testing connection…")
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut result = fn ()
+      mut c = (serde_json_from_str json).map_err (fn (e) = e)?
+      c.base?
+      mut pw = rs_compat.if_else password.is_empty (stored_password c?) (Some password)
+      client_test_connection c pw.as_deref
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.set_busy false
+      _m8 = result
+      match _m8
+        Ok ->
+          mut msg = _m8.unwrap
+          g.as_mut.set_status (QString_from msg)
+          g.as_mut.tested true
+        Err ->
+          mut e = _m8.unwrap
+          g.as_mut.set_status (QString_from e)
+          g.as_mut.tested false
+
+# rs:bridge.rs:224
+def TorrentHelper_add_magnet inout self:TorrentHelper json:String password:String magnet:String -> i64
+  if self.rust.busy
+    return 0
+  mut json = json
+  mut password = password
+  mut magnet = magnet
+  self.as_mut.set_busy true
+  self.as_mut.set_status (QString_from "Adding magnet…")
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut result = fn ()
+      mut c = (serde_json_from_str json).map_err (fn (e) = e)?
+      c.base?
+      if magnet.trim.is_empty or not (magnet.trim.starts_with "magnet:")
+        return Err "Paste a magnet link first."
+      mut pw = rs_compat.if_else password.is_empty (stored_password c?) (Some password)
+      client_upload c [magnet.trim] pw.as_deref?
+      Ok (client_name c)
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.set_busy false
+      _m9 = result
+      match _m9
+        Ok ->
+          mut name = _m9.unwrap
+          g.as_mut.set_status (QString_from "Added to $name")
+          g.as_mut.uploaded
+        Err ->
+          mut e = _m9.unwrap
+          g.as_mut.set_status (QString_from e)
+

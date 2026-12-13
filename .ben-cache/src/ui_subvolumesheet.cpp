@@ -1,0 +1,67 @@
+#include "ben_common.hpp"
+
+int64_t ui_subvolumesheet__grove_subvolume_sheet(UiTree& t, const GroveController& ctl, const GroveTheme& th) {
+  BEN_TRACE_FN("ui_subvolumesheet__grove_subvolume_sheet", "src/ui_subvolumesheet.ben", 6);
+  BEN_TRACE_LINE(7);
+  auto bd = ui__ui_sheet_backdrop(t);
+  BEN_TRACE_LINE(8);
+  auto card = ui__ui_card(t, static_cast<int64_t>(20LL), static_cast<int64_t>(10LL), static_cast<int64_t>(0LL), static_cast<int64_t>(0LL), static_cast<int64_t>(14LL));
+  BEN_TRACE_LINE(9);
+  auto cn = t.nodes[card];
+  BEN_TRACE_LINE(10);
+  cn.fixed_w = static_cast<int64_t>(520LL);
+  BEN_TRACE_LINE(11);
+  t.nodes.set(card, cn);
+  BEN_TRACE_LINE(12);
+  ui__ui_set_bg(t, card, th.glass_bg);
+  BEN_TRACE_LINE(13);
+  ui__ui_set_border(t, card, th.glass_border);
+  BEN_TRACE_LINE(15);
+  auto hdr = ui__ui_row(t, static_cast<int64_t>(8LL), static_cast<int64_t>(0LL), static_cast<int64_t>(28LL), static_cast<int64_t>(0LL));
+  BEN_TRACE_LINE(16);
+  auto ttl = ui__ui_label(t, ben::String("Btrfs Subvolumes"), static_cast<int64_t>(0LL), static_cast<int64_t>(24LL), static_cast<int64_t>(1LL));
+  BEN_TRACE_LINE(17);
+  ui__ui_set_font(t, ttl, static_cast<int64_t>(16LL), true);
+  BEN_TRACE_LINE(18);
+  ui__ui_set_fg(t, ttl, th.fg);
+  BEN_TRACE_LINE(19);
+  auto xb = ui_theme__grove_close_btn(t, ben::String("sheet:close"));
+  BEN_TRACE_LINE(20);
+  ui__ui_append(t, hdr, ttl);
+  BEN_TRACE_LINE(21);
+  ui__ui_append(t, hdr, xb);
+  BEN_TRACE_LINE(22);
+  ui__ui_append(t, card, hdr);
+  BEN_TRACE_LINE(23);
+  ui__ui_append(t, card, ui__ui_divider(t, false));
+  BEN_TRACE_LINE(25);
+  if (ctl.subvols.empty()) {
+    ui__ui_append(t, card, ui__ui_label(t, ben::String("Filesystem info unavailable."), static_cast<int64_t>(0LL), static_cast<int64_t>(22LL), static_cast<int64_t>(0LL)));
+  } else {
+    int64_t i = static_cast<int64_t>(0LL);
+    { auto __ben_iter = ctl.subvols;
+    for (const auto& sv : __ben_iter) {
+      if ((i >= static_cast<int64_t>(12LL))) {
+        break;
+      }
+      auto ll = ui__ui_label(t, sv, static_cast<int64_t>(0LL), static_cast<int64_t>(20LL), static_cast<int64_t>(0LL));
+      ui__ui_set_font(t, ll, static_cast<int64_t>(12LL), false);
+      ui__ui_set_fg(t, ll, th.fg_muted);
+      ui__ui_append(t, card, ll);
+      i += static_cast<int64_t>(1LL);
+    } }
+  }
+  BEN_TRACE_LINE(38);
+  auto ftr = ui__ui_row(t, static_cast<int64_t>(8LL), static_cast<int64_t>(0LL), static_cast<int64_t>(30LL), static_cast<int64_t>(0LL));
+  BEN_TRACE_LINE(39);
+  ui__ui_append(t, ftr, ui__ui_spacer(t, static_cast<int64_t>(1LL)));
+  BEN_TRACE_LINE(40);
+  ui__ui_append(t, ftr, ui__ui_pill_button(t, ben::String("Close"), static_cast<int64_t>(80LL), static_cast<int64_t>(28LL), true, true, ben::String("sheet:close")));
+  BEN_TRACE_LINE(41);
+  ui__ui_append(t, card, ftr);
+  BEN_TRACE_LINE(42);
+  ui__ui_append(t, bd, card);
+  BEN_TRACE_LINE(43);
+  return bd;
+}
+

@@ -1,0 +1,46 @@
+## Auto-ported from OpenButtons.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml:OpenButtons.qml:5 (Row)
+ui.Row
+  id = ob
+  mut pane: Any = None
+  mut item: Any = null
+  spacing = 6
+  visible = !!item and !item.isDir
+  mut apps: Any = []
+  # qml:OpenButtons.qml:12 (PushButton)
+  ui.PushButton
+    text = "Open"
+    tip = "Open it with its default app (Return or double-click)"
+    onClicked = ob.pane.grove.openPaths(JSON.stringify([ob.item.path]))
+  # qml:OpenButtons.qml:17 (PushButton)
+  ui.PushButton
+    id = withBtn
+    text = "Open With…"
+    tip = "Choose the app to open it with"
+    onClicked = { const path = ob.item.path Async.call(ob.pane.grove, k => ob.pane.grove.appsFor(k, path), r => { ob.apps = r.apps or[] menu.popup(withBtn, 0, withBtn.height + 4) }) }
+  # qml:OpenButtons.qml:29 (GMenu)
+  ui.GMenu
+    id = menu
+    # qml:OpenButtons.qml:31 (Instantiator)
+    ui.Instantiator
+      model = ob.apps
+      delegate:
+        # qml:OpenButtons.qml:33 (GMenuItem)
+        ui.GMenuItem
+          mut modelData: Any = None
+          text = modelData.name +(modelData.isDefault ? "  (default)" : "")
+          iconName = modelData.icon
+          onTriggered = ob.pane.grove.openWith(JSON.stringify([ob.item.path]), modelData.id)
+      onObjectAdded = (i, o) => menu.insertItem(i, o)
+      onObjectRemoved = (i, o) => menu.removeItem(o)
+    # qml:OpenButtons.qml:42 (GMenuSeparator)
+    ui.GMenuSeparator
+    # qml:OpenButtons.qml:43 (GMenuItem)
+    ui.GMenuItem
+      text = "Other Application…"
+      iconName = "system-run|application-x-executable"
+      tip = "Choose any installed app, and optionally make it the default"
+      onTriggered = ob.pane.win.openWithDialog(ob.item.path)

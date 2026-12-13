@@ -1,0 +1,614 @@
+## Auto-ported from btrfs.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+import text
+
+## btrfs subvolumes and snapshots, through the kernel's own ioctls (no
+## `btrfs` command): which folders are subvolumes, making one, taking a
+## snapshot, deleting one.
+## 
+## What a user may do without root: make subvolumes in folders they can
+## write to, snapshot subvolumes they own, and delete an empty, writable
+## subvolume with rmdir. Deleting a subvolume that still holds files (or a
+## read-only snapshot) needs the disk mounted with `user_subvol_rm_allowed`,
+## or root: grove's root helper does it then (`subvol-delete`).
+# use serde::Serialize
+# use std::ffi::CString
+# use std::os::fd::{AsRawFd,OwnedFd}
+# use std::os::unix::ffi::OsStrExt
+# use std::os::unix::fs::MetadataExt
+# use std::path::{Path,PathBuf}
+# rs:btrfs.rs:18
+def BTRFS_SUPER_MAGIC -> i64
+  0x9123683E
+## The inode number every subvolume's top folder has.
+# rs:btrfs.rs:20
+def FIRST_FREE_OBJECTID -> i64
+  256
+# rs:btrfs.rs:21
+def SUBVOL_RDONLY -> i64
+  1 << 1
+## GET_SUBVOL_INFO hands back the root item's flags, where read-only is
+## bit 0 (BTRFS_ROOT_SUBVOL_RDONLY), not the ioctl flag above.
+# rs:btrfs.rs:24
+def ROOT_SUBVOL_RDONLY -> i64
+  1 << 0
+# rs:btrfs.rs:25
+def VOL_NAME_MAX -> i64
+  255
+# rs:btrfs.rs:26
+def PATH_NAME_MAX -> i64
+  4087
+# rs:btrfs.rs:27
+def SUBVOL_NAME_MAX -> i64
+  4039
+# rs:btrfs.rs:30
+struct VolArgs
+  fd: i64
+  name: Array[i64]
+
+def VolArgs_default -> VolArgs
+  VolArgs
+    fd: 0
+    name: []
+
+# rs:btrfs.rs:36
+struct VolArgsV2
+  fd: i64
+  transid: i64
+  flags: i64
+  unused: Array[i64]
+  name: Array[i64]
+
+def VolArgsV2_default -> VolArgsV2
+  VolArgsV2
+    fd: 0
+    transid: 0
+    flags: 0
+    unused: []
+    name: []
+
+# rs:btrfs.rs:46
+struct Timespec
+  sec: i64
+  nsec: i64
+
+def Timespec_default -> Timespec
+  Timespec
+    sec: 0
+    nsec: 0
+
+# rs:btrfs.rs:52
+struct GetSubvolInfo
+  treeid: i64
+  name: Array[i64]
+  parent_id: i64
+  dirid: i64
+  generation: i64
+  flags: i64
+  uuid: Array[i64]
+  parent_uuid: Array[i64]
+  received_uuid: Array[i64]
+  ctransid: i64
+  otransid: i64
+  stransid: i64
+  rtransid: i64
+  ctime: Timespec
+  otime: Timespec
+  stime: Timespec
+  rtime: Timespec
+  reserved: Array[i64]
+
+def GetSubvolInfo_default -> GetSubvolInfo
+  GetSubvolInfo
+    treeid: 0
+    name: []
+    parent_id: 0
+    dirid: 0
+    generation: 0
+    flags: 0
+    uuid: []
+    parent_uuid: []
+    received_uuid: []
+    ctransid: 0
+    otransid: 0
+    stransid: 0
+    rtransid: 0
+    reserved: []
+
+# rs:btrfs.rs:74
+def ioc dir:i64 nr:i64 size:i64 -> i64
+  (((dir << 30) | ((size) << 16)) | (0x94 << 8)) | nr
+
+# rs:btrfs.rs:77
+def W -> i64
+  1
+# rs:btrfs.rs:78
+def R -> i64
+  2
+# rs:btrfs.rs:79
+def IOC_SUBVOL_CREATE -> i64
+  ioc W 14 size_of
+# rs:btrfs.rs:80
+def IOC_SNAP_DESTROY -> i64
+  ioc W 15 size_of
+# rs:btrfs.rs:81
+def IOC_SNAP_CREATE_V2 -> i64
+  ioc W 23 size_of
+# rs:btrfs.rs:82
+def IOC_SUBVOL_GETFLAGS -> i64
+  ioc R 25 8
+# rs:btrfs.rs:83
+def IOC_GET_SUBVOL_INFO -> i64
+  ioc R 60 size_of
+# rs:btrfs.rs:84
+def IOC_SNAP_DESTROY_V2 -> i64
+  ioc W 63 size_of
+# rs:btrfs.rs:86
+def open_dir p:Path -> Result[OwnedFd]
+  mut f = ((rs_compat.open_options_new.read true).custom_flags ((libc.O_DIRECTORY | libc.O_NOFOLLOW) | libc.O_CLOEXEC)).open p?
+  Ok f
+
+# rs:btrfs.rs:92
+def ioctl fd:OwnedFd req:i64 arg:T -> Result[i64]
+  if libc.ioctl fd.as_raw_fd req arg < 0
+    Err last_os_error
+  else
+    Ok 
+
+## The folder is on a btrfs disk.
+# rs:btrfs.rs:101
+def is_btrfs path:Path -> bool
+  _opt0 = CString_new path.as_os_str
+  if _opt0.is_none
+    return false
+  mut c = _opt0.unwrap
+  mut s: statfs = rs_compat.zeroed
+  (libc.statfs c.as_ptr s == 0) and (s.f_type == BTRFS_SUPER_MAGIC)
+
+## The folder is the top of a btrfs subvolume (or snapshot). Symlinks
+## aren't followed.
+# rs:btrfs.rs:109
+def is_subvolume path:Path -> bool
+  _m1 = symlink_metadata path
+  match _m1
+    Ok ->
+      mut m = _m1.unwrap
+      (m.is_dir and (m.ino == FIRST_FREE_OBJECTID)) and is_btrfs path
+    Err -> false
+
+## Snapper's snapshot folders: `…/.snapshots/N/snapshot`. Those belong to
+## snapper (it numbers them, cleans them up, keeps info.xml beside them).
+# rs:btrfs.rs:118
+def is_snapper path:Path -> bool
+  mut s = path.to_string_lossy
+  _opt2 = s.rs_compat.str_strip_suffix "/snapshot"
+  if _opt2.is_none
+    return false
+  mut rest = _opt2.unwrap
+  _opt3 = rest.rsplit_once "/"
+  if _opt3.is_none
+    return false
+  _tu4 = _opt3.unwrap
+  mut parent = _tu4[0]
+  mut num = _tu4[1]
+  (parent.ends_with "/.snapshots" and not num.is_empty) and num.bytes.all (fn (b) = b.is_ascii_digit)
+
+# rs:btrfs.rs:126
+struct Info
+  id: i64
+  parent_id: i64
+  read_only: bool
+  snapshot: bool
+  snapper: bool
+  uuid: String
+  parent_uuid: String
+  created: i64
+  generation: i64
+
+def Info_default -> Info
+  Info
+    id: 0
+    parent_id: 0
+    read_only: false
+    snapshot: false
+    snapper: false
+    uuid: ""
+    parent_uuid: ""
+    created: 0
+    generation: 0
+
+# rs:btrfs.rs:142
+def uuid_text u:Array[i64] -> String
+  if u.all (fn (b) = b == 0)
+    return ""
+  mut h = u |> map (fn (b) = "$b")
+  "${h[0:8]}-${h[8:12]}-${h[12:16]}-${h[16:20]}-${h[rs_compat.range_from 20]}"
+
+## Facts about a subvolume (None when `path` isn't one). Works without
+## root (GET_SUBVOL_INFO); on old kernels only read-only is known.
+# rs:btrfs.rs:152
+def info path:Path -> Option[Info]
+  if not (is_subvolume path)
+    return None
+  mut fd = (open_dir path).ok?
+  mut snapper = is_snapper path
+  mut a: GetSubvolInfo = rs_compat.zeroed
+  if (ioctl fd IOC_GET_SUBVOL_INFO a).is_some
+    mut parent_uuid = uuid_text a.parent_uuid
+    return Some (Info
+      id: a.treeid
+      parent_id: a.parent_id
+      read_only: ((a.flags & ROOT_SUBVOL_RDONLY) != 0)
+      snapshot: (not parent_uuid.is_empty)
+      snapper: snapper
+      uuid: (uuid_text a.uuid)
+      parent_uuid: parent_uuid
+      created: a.otime.sec
+      generation: a.generation)
+  mut flags: i64 = 0
+  ioctl fd IOC_SUBVOL_GETFLAGS flags
+  Some (Info { read_only: ((flags & SUBVOL_RDONLY) != 0), snapshot: snapper, snapper: snapper })
+
+## What the Kind column says for a subvolume ("" when it isn't one).
+# rs:btrfs.rs:179
+def kind path:Path -> String
+  _m5 = info path
+  match _m5
+    None -> ""
+    Some ->
+      mut i = _m5.unwrap
+      if i.snapper
+        "Snapper Snapshot"
+    Some ->
+      mut i = _m5.unwrap
+      if i.snapshot and i.read_only
+        "Read-only Snapshot"
+    Some ->
+      mut i = _m5.unwrap
+      if i.snapshot
+        "Snapshot"
+    Some ->
+      mut i = _m5.unwrap
+      if i.read_only
+        "Read-only Subvolume"
+    Some -> "Subvolume"
+
+# rs:btrfs.rs:190
+def check_name name:String max:i64 -> Result[i64, String]
+  if (((name.is_empty or (name == ".")) or (name == "..")) or name.contains "/") or name.contains "\0"
+    return Err "“$name” can't be used as a name."
+  if name.length > max.rs_compat.min_i64 VOL_NAME_MAX
+    return Err "The name “$name” is too long."
+  Ok 
+
+# rs:btrfs.rs:200
+def plain e:Error p:Path what:String -> String
+  _m6 = e.raw_os_error
+  match _m6
+    Some ->
+      if not (is_btrfs (p.parent ?? p))
+        "$what only works on btrfs disks, and this folder isn't on one."
+    Some -> "$what: a snapshot has to be on the same btrfs disk as the subvolume."
+    Some -> "$what: you don't have permission here."
+    _ -> crate_util_plain_error e p
+
+## A new, empty subvolume named `name` in `dir`.
+# rs:btrfs.rs:212
+def create dir:Path name:String -> Result[Path, String]
+  check_name name PATH_NAME_MAX?
+  mut target = dir.join name
+  if (symlink_metadata target).is_some
+    return Err "An item named “$name” already exists here."
+  mut fd = (open_dir dir).map_err (fn (e) = crate_util_plain_error e dir)?
+  mut a: VolArgs = rs_compat.zeroed
+  a.name[0:name.length].copy_from_slice name
+  (ioctl fd IOC_SUBVOL_CREATE a).map_err (fn (e) = plain e target "Couldn't make the subvolume")?
+  Ok target
+
+## A snapshot of the subvolume `src` named `name` in `dest_dir` (same
+## btrfs disk). Read-only snapshots can't change by accident and are what
+## backups (btrfs send) need.
+# rs:btrfs.rs:228
+def snapshot src:Path dest_dir:Path name:String read_only:bool -> Result[Path, String]
+  check_name name SUBVOL_NAME_MAX?
+  if not (is_subvolume src)
+    return Err "“${display_name src}” isn't a btrfs subvolume, so it can't be snapshotted."
+  mut target = dest_dir.join name
+  if (symlink_metadata target).is_some
+    return Err "An item named “$name” already exists there."
+  mut sfd = (open_dir src).map_err (fn (e) = crate_util_plain_error e src)?
+  mut dfd = (open_dir dest_dir).map_err (fn (e) = crate_util_plain_error e dest_dir)?
+  mut a: VolArgsV2 = rs_compat.zeroed
+  a.fd = sfd.as_raw_fd
+  a.flags = rs_compat.if_else read_only SUBVOL_RDONLY 0
+  a.name[0:name.length].copy_from_slice name
+  (ioctl dfd IOC_SNAP_CREATE_V2 a).map_err (fn (e) = match_expr e.raw_os_error)?
+  Ok target
+
+# rs:btrfs.rs:250
+def display_name p:Path -> String
+  (p.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_else (fn () = p.display)
+
+## "Name 2026-11-24 09.15": a snapshot's default name.
+# rs:btrfs.rs:255
+def snapshot_name src:Path now:i64 -> String
+  mut tm: tm = rs_compat.zeroed
+  mut t = now
+  libc.localtime_r t tm
+  mut base = match_expr src.file_name
+  "$base ${tm.tm_year + 1900}-${tm.tm_mon + 1}-${tm.tm_mday} ${tm.tm_hour}.${tm.tm_min}"
+
+## The mount point holding `path` and its options (filesystem ones
+## included, as /proc/self/mounts lists them).
+# rs:btrfs.rs:268
+def mount_of path:Path -> Option[Tuple[Path, String]]
+  mut text = (read_to_string "/proc/self/mounts").ok?
+  mut p = (canonicalize path).unwrap_or_else (fn (_) = path.to_path_buf)
+  mut best: Option[Tuple[Path, String]] = None
+  for line in text.lines
+    mut f = line.split " "
+    if f.length < 4
+      continue
+    mut mp = Path (((f[1].replace ["\\040", " "]).replace ["\\011", "\t"]).replace ["\\134", "\\"])
+    if p.starts_with mp and best.as_ref.map_or true (fn (b) = mp.as_os_str.length >= b[0].as_os_str.length)
+      best = Some [mp, f[3]]
+  best
+
+## Where a new snapshot of `src` goes by default: beside it when its
+## folder is on the same disk and writable, otherwise inside it.
+# rs:btrfs.rs:287
+def snapshot_place src:Path -> Path
+  mut at_mount_top = (mount_of src).map_or false (fn (mp, _) = (canonicalize src).map_or false (fn (c) = c == mp))
+  _if7 = src.parent
+  if _if7.is_some
+    mut parent = _if7.unwrap
+    if not at_mount_top and writable parent
+      return parent.to_path_buf
+  src.to_path_buf
+
+# rs:btrfs.rs:297
+def writable p:Path -> bool
+  _opt8 = CString_new p.as_os_str
+  if _opt8.is_none
+    return false
+  mut c = _opt8.unwrap
+  libc.access c.as_ptr libc.W_OK == 0
+
+# rs:btrfs.rs:302
+def empty_dir p:Path -> bool
+  (read_dir p).map_or false (fn (r) = r.next.is_none)
+
+## Deleting `path` needs an administrator: grove can't do it as you (the
+## disk isn't mounted with user_subvol_rm_allowed and it isn't an empty,
+## writable subvolume, which rmdir can remove).
+# rs:btrfs.rs:309
+def delete_needs_root path:Path -> bool
+  if libc.geteuid == 0
+    return false
+  mut allowed = (mount_of path).map_or false (fn (_, o) = (o.split ",").any (fn (x) = x == "user_subvol_rm_allowed"))
+  if allowed
+    return false
+  mut ro = (info path).map_or false (fn (i) = i.read_only)
+  not (empty_dir path and not ro)
+
+## The subvolume a snapshot was taken of, when it's where grove puts
+## snapshots: beside the snapshot, or the folder the snapshot is in.
+## (Finding it anywhere else needs root: a search of the disk's tree.)
+# rs:btrfs.rs:324
+def source_of snap:Path -> Option[Path]
+  mut i = info snap?
+  if i.parent_uuid.is_empty
+    return None
+  mut dir = snap.parent?
+  mut is_it = fn (p) = (p != snap) and (info p).map_or false (fn (x) = x.uuid == i.parent_uuid)
+  if is_it dir
+    return Some dir.to_path_buf
+  mut siblings = (read_dir dir).ok?.flatten |> map (fn (e) = e.path)
+  mut restored_from_here = fn (p) = ((p != snap) and (base_name (display_name p) == display_name p)) and (info p).map_or false (fn (x) = (x.parent_uuid == i.uuid) and not x.read_only)
+  mut found = (siblings.rs_compat.str_find (fn (p) = is_it p)).or_else (fn () = siblings.rs_compat.str_find (fn (p) = restored_from_here p))?
+  mut base = base_name (display_name found)
+  mut live = dir.join base
+  Some (rs_compat.if_else (((live != found) and (live != snap)) and is_subvolume live) live found)
+
+## "Data (before restore 2026-11-24 10.02) (before restore …)" → "Data".
+# rs:btrfs.rs:349
+def base_name name:String -> String
+  mut n = name
+  while true
+    _wl9 = n.rs_compat.str_rfind " (before restore "
+    if _wl9.is_none
+      break
+    mut i = _wl9.unwrap
+    if not (n.ends_with ")")
+      break
+    n = n[0:i]
+  n
+
+## The name the current contents get when a subvolume is restored:
+## "Data (before restore 2026-11-24 10.02)".
+# rs:btrfs.rs:362
+def aside_name target:Path now:i64 -> String
+  mut stamp = snapshot_name (Path_new "x") now
+  "${display_name target} (before restore${stamp[rs_compat.range_from 1]})"
+
+## Puts the subvolume `target` back the way it was in `snap`: what's in
+## `target` now is renamed aside (nothing is lost; it's handed back), and
+## a writable snapshot of `snap` takes its name. Works as the owner, no
+## root. Not for a subvolume that is the top of a mounted disk (that needs
+## a rollback and a remount).
+## `aside`: the name the current contents get ("" = aside_name now).
+# rs:btrfs.rs:373
+def restore snap:Path target:Path aside:String -> Result[Path, String]
+  if not (is_subvolume snap) or not (is_subvolume target)
+    return Err "Both have to be btrfs subvolumes."
+  mut tc = (canonicalize target).map_err (fn (e) = crate_util_plain_error e target)?
+  if (mount_of target).map_or false (fn (mp, _) = mp == tc)
+    return Err "“${display_name target}” is the top of a mounted disk, so it can't be swapped while it's in use. Restore single files with Browse Previous Versions instead."
+  mut dir = target.parent.ok_or "Can't restore the top of a disk."?
+  mut name = display_name target
+  mut now = (now.duration_since UNIX_EPOCH).map_or 0 (fn (d) = d.as_secs)
+  mut aside = rs_compat.if_else aside.is_empty (aside_name target now) aside
+  check_name aside PATH_NAME_MAX?
+  mut base = dir.join aside
+  mut aside = rs_compat.if_else base.symlink_metadata.is_some (crate_ops_unique_name base) base
+  (rename target aside).map_err (fn (e) = "Couldn't set the current “$name” aside: ${crate_util_plain_error e target}")?
+  _m10 = snapshot snap dir name false
+  match _m10
+    Ok -> Ok aside
+    Err ->
+      mut e = _m10.unwrap
+      rename aside target
+      Err e
+
+# rs:btrfs.rs:403
+enum DeleteError
+  NeedsRoot
+  Other(String)
+
+## Deletes the subvolume or snapshot `path` and everything in it. It
+## refuses anything that isn't a subvolume. The kernel refuses a
+## subvolume that holds other subvolumes (delete those first).
+# rs:btrfs.rs:412
+def delete path:Path -> Result[i64, DeleteError]
+  if not (is_subvolume path)
+    return Err (DeleteError.Other "“${display_name path}” isn't a btrfs subvolume.")
+  mut name = path.file_name.ok_or_else (fn () = DeleteError.Other "Can't delete the top of a disk.")?
+  mut parent = path.parent.ok_or_else (fn () = DeleteError.Other "Can't delete the top of a disk.")?
+  mut nb = name
+  if nb.length > SUBVOL_NAME_MAX
+    return Err (DeleteError.Other "The name is too long.")
+  mut pfd = (open_dir parent).map_err (fn (e) = DeleteError.Other (crate_util_plain_error e parent))?
+  mut a: VolArgsV2 = rs_compat.zeroed
+  a.name[0:nb.length].copy_from_slice nb
+  mut r = ioctl pfd IOC_SNAP_DESTROY_V2 a
+  if rs_compat.matches_pat r
+    mut a1: VolArgs = rs_compat.zeroed
+    a1.name[0:nb.length].copy_from_slice nb
+    r = ioctl pfd IOC_SNAP_DESTROY a1
+  _m11 = r
+  match _m11
+    Ok ->
+      _mb12 = _m11.unwrap
+      Ok 
+    Err ->
+      mut e = _m11.unwrap
+      if rs_compat.matches_pat e.raw_os_error
+        if empty_dir path and (remove_dir path).is_some
+          return Ok 
+        Err DeleteError.NeedsRoot
+    Err ->
+      mut e = _m11.unwrap
+      if e.raw_os_error == Some libc.ENOTEMPTY
+        Err (DeleteError.Other "“${display_name path}” holds other subvolumes inside it. Delete those first.")
+    Err ->
+      mut e = _m11.unwrap
+      if e.raw_os_error == Some libc.EBUSY
+        Err (DeleteError.Other "“${display_name path}” is in use (mounted somewhere, or the disk's default subvolume).")
+    Err ->
+      mut e = _m11.unwrap
+      Err (DeleteError.Other (crate_util_plain_error e path))
+
+# --- mod tests (rs:btrfs.rs:455) ---
+# use super::*
+# rs:btrfs.rs:459
+def layouts_match_the_kernel -> i64
+  assert_eq_macro size_of 4096
+  assert_eq_macro size_of 4096
+  assert_eq_macro size_of 504
+  assert_eq_macro IOC_SUBVOL_CREATE 0x5000940e
+  assert_eq_macro IOC_SNAP_CREATE_V2 0x50009417
+  assert_eq_macro IOC_SNAP_DESTROY_V2 0x5000943f
+  assert_eq_macro IOC_GET_SUBVOL_INFO 0x81f8943c
+
+# rs:btrfs.rs:471
+def snapper_paths -> i64
+  assert_macro (is_snapper (Path_new "/home/.snapshots/12/snapshot"))
+  assert_macro (not (is_snapper (Path_new "/home/.snapshots/12")))
+  assert_macro (not (is_snapper (Path_new "/home/x/snapshot")))
+  assert_macro (not (is_snapper (Path_new "/home/.snapshots/a/snapshot")))
+
+# rs:btrfs.rs:479
+def names -> i64
+  assert_macro (check_name "a/b" 100).is_none
+  assert_macro (check_name ".." 100).is_none
+  assert_macro (check_name "Data" 100).is_some
+  mut n = snapshot_name (Path_new "/x/Data") 0
+  assert_macro (n.starts_with "Data 19") "{n}"
+
+## Runs only with GROVE_BTRFS_TEST_DIR set to a writable folder on a
+## throwaway btrfs disk (a loop-mounted image): never real subvolumes.
+# rs:btrfs.rs:490
+def on_a_test_disk -> i64
+  _opt13 = var "GROVE_BTRFS_TEST_DIR"
+  if _opt13.is_none
+    print "skipped: GROVE_BTRFS_TEST_DIR not set"
+    return 0
+  mut dir = _opt13.unwrap
+  mut dir = Path dir
+  assert_macro (is_btrfs dir) "GROVE_BTRFS_TEST_DIR must be on btrfs"
+  mut t = dir.join "grove-test-$id"
+  (create_dir t).unwrap
+  assert_macro (not (is_subvolume t))
+  mut sv = (create t "Data").unwrap
+  assert_macro (is_subvolume sv)
+  assert_eq_macro (kind sv) "Subvolume"
+  assert_macro (create t "Data").is_none
+  (write (sv.join "f.txt") "hi").unwrap
+  mut i = (info sv).unwrap
+  assert_macro ((((i.id >= 256) and not i.read_only) and not i.snapshot) and not i.uuid.is_empty)
+  assert_eq_macro (snapshot_place sv) t
+  mut snap = (snapshot sv t "Data snap" true).unwrap
+  assert_eq_macro (read_to_string (snap.join "f.txt")).unwrap "hi"
+  mut si = (info snap).unwrap
+  assert_macro ((si.read_only and si.snapshot) and (si.parent_uuid == i.uuid)) "{si:?} {i:?}"
+  assert_eq_macro (kind snap) "Read-only Snapshot"
+  assert_macro (write (snap.join "g.txt") "x").is_none
+  mut rw = (snapshot sv t "Data rw" false).unwrap
+  assert_eq_macro (kind rw) "Snapshot"
+  assert_macro (snapshot t t "nope" true).is_none
+  assert_eq_macro (source_of snap).as_deref (Some sv.as_path)
+  assert_eq_macro (source_of sv) None
+  (write (sv.join "f.txt") "changed").unwrap
+  mut aside = (restore snap sv (aside_name sv 0)).unwrap
+  assert_eq_macro (read_to_string (sv.join "f.txt")).unwrap "hi"
+  assert_eq_macro (read_to_string (aside.join "f.txt")).unwrap "changed"
+  assert_macro (aside.file_name.unwrap.to_string_lossy.starts_with "Data (before restore 19")
+  assert_eq_macro (kind sv) "Snapshot"
+  (write (sv.join "g.txt") "writable again").unwrap
+  assert_macro (restore snap t "").is_none
+  assert_eq_macro (source_of snap).as_deref (Some sv.as_path)
+  mut aside2 = (restore snap sv (aside_name sv 60)).unwrap
+  assert_eq_macro (read_to_string (aside2.join "g.txt")).unwrap "writable again"
+  assert_eq_macro (read_to_string (sv.join "f.txt")).unwrap "hi"
+  assert_eq_macro (base_name "Data (before restore 1) (before restore 2)") "Data"
+  for a in [aside, aside2]
+    for f in ["f.txt", "g.txt"]
+      remove_file (a.join f)
+    (delete a).unwrap
+  assert_eq_macro (source_of snap).as_deref (Some sv.as_path)
+  assert_macro (rs_compat.matches_pat (delete t))
+  mut empty = (create t "Empty").unwrap
+  assert_macro (not (delete_needs_root empty) or (libc.geteuid == 0))
+  (delete empty).unwrap
+  assert_macro (not empty.exists)
+  for p in [snap, rw, sv]
+    _m14 = delete p
+    match _m14
+      Ok ->
+        _mb15 = _m14.unwrap
+        assert_macro (not p.exists)
+      Err -> assert_macro (delete_needs_root p)
+      Err ->
+        mut e = _m14.unwrap
+        panic_macro "{e:?}"
+  for p in [rw, sv]
+    if p.exists
+      remove_file (p.join "f.txt")
+      delete p
+  remove_dir t
+

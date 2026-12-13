@@ -1,0 +1,63 @@
+## PlayerWindow — Grove Player QuickTime-style media player window (--play)
+import ui
+import controller
+import core_fs
+import core_previews
+import media
+import ui_theme
+
+def grove_player_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  wrap = ui.ui_column t 12 16 0 1
+  ui.ui_set_bg t wrap (Color { r: 14, g: 15, b: 18, a: 255 })
+
+  hdr = ui.ui_row t 8 8 38 0
+  ui.ui_set_bg t hdr th.glass_bg
+  ui.ui_set_radius t hdr 10
+  mut title = "Grove Player"
+  if not ctl.companion_path.is_empty
+    title = "Grove Player — ${core_fs.grove_basename ctl.companion_path}"
+  ttl = ui.ui_label t title 0 22 1
+  ui.ui_set_font t ttl 14 true
+  ui.ui_set_fg t ttl th.fg
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr (ui.ui_pill_button t "Inspector" 0 26 false true "sheet:info")
+  ui.ui_append t hdr (ui.ui_pill_button t "Back to Files" 0 26 true true "companion:close")
+  ui.ui_append t wrap hdr
+
+  stage = ui.ui_card t 24 12 0 1 14
+  ui.ui_set_bg t stage (Color { r: 22, g: 23, b: 27, a: 255 })
+  ui.ui_set_border t stage th.glass_border
+  ui.ui_append t stage (ui.ui_spacer t 1)
+  center_t = ui.ui_label t (core_fs.grove_basename ctl.companion_path) 0 28 0
+  ui.ui_set_font t center_t 20 true
+  ui.ui_set_align t center_t 1
+  ui.ui_set_fg t center_t th.fg
+  ui.ui_append t stage center_t
+  mut media_txt = "Ready to play via libmpv / FFmpeg"
+  if not ctl.companion_path.is_empty
+    media_txt = core_previews.grove_media_summary ctl.companion_path
+  mpv_info = media.mpv_probe
+  if mpv_info.available
+    media_txt = "${media_txt}  •  libmpv C-API ready"
+  sub = ui.ui_label t media_txt 0 22 0
+  ui.ui_set_align t sub 1
+  ui.ui_set_fg t sub th.fg_muted
+  ui.ui_append t stage sub
+  ui.ui_append t stage (ui.ui_spacer t 1)
+  ui.ui_append t wrap stage
+
+  bar = ui.ui_row t 10 10 48 0
+  ui.ui_set_bg t bar th.glass_bg
+  ui.ui_set_border t bar th.glass_border
+  ui.ui_set_radius t bar 16
+  ui.ui_append t bar (ui.ui_pill_button t "−15s" 0 28 false true "player:back15")
+  ui.ui_append t bar (ui.ui_pill_button t "Play / Pause" 0 28 true true "player:toggle")
+  ui.ui_append t bar (ui.ui_pill_button t "+15s" 0 28 false true "player:fwd15")
+  prog = ui.ui_progress t 35 6
+  mut pn = t.nodes[prog]
+  pn.flex = 1
+  t.nodes.set prog pn
+  ui.ui_append t bar prog
+  ui.ui_append t bar (ui.ui_pill_button t "Trim" 0 28 false true "player:trim")
+  ui.ui_append t wrap bar
+  wrap

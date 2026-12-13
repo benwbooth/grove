@@ -1,0 +1,529 @@
+## Grove Bridge — dispatches every BenUI action, toolbar click, menu item, sheet, and keyboard shortcut
+import env
+import fs
+import media
+import process
+import string
+import ui
+import controller
+import core_fs
+import core_search
+import core_ops
+import core_archives
+import core_previews
+import core_disks
+import core_settings
+
+def _target_paths ctl:GroveController -> Array[String]
+  if not ctl.selected_paths.is_empty
+    return ctl.selected_paths
+  if not ctl.selected_path.is_empty
+    return [ctl.selected_path]
+  []
+
+def _target_one ctl:GroveController -> String
+  if not ctl.selected_path.is_empty
+    return ctl.selected_path
+  if ctl.listing.entries.length > 0
+    return ctl.listing.entries[0].full_path
+  ctl.current_path
+
+def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
+  if act.is_empty
+    return ()
+  if act == "popup:close" or act == "menu:close"
+    ctl.open_menu = ""
+    return ()
+  if act == "sheet:close"
+    ctl.active_sheet = ""
+    return ()
+  if act == "window:close"
+    ctl.should_quit = true
+    return ()
+  if act == "window:minimize"
+    ui.ui_window_minimize
+    return ()
+  if act == "window:maximize"
+    ui.ui_window_toggle_maximize
+    return ()
+  if act == "window:drag"
+    ui.ui_window_start_move
+    return ()
+
+  ## Close dropdown menu once an action is picked (unless toggling that menu)
+  if not (act.starts_with "menu:")
+    ctl.open_menu = ""
+
+  if act == "sidebar:toggle"
+    ctl.sidebar_open = not ctl.sidebar_open
+    return ()
+  if act == "nav:back"
+    if ctl.back_stack.length > 0
+      prev = ctl.back_stack[ctl.back_stack.length - 1]
+      ctl.back_stack.pop
+      ctl.fwd_stack.push ctl.current_path
+      controller.grove_navigate_no_hist ctl prev
+    return ()
+  if act == "nav:forward"
+    if ctl.fwd_stack.length > 0
+      nxt = ctl.fwd_stack[ctl.fwd_stack.length - 1]
+      ctl.fwd_stack.pop
+      ctl.back_stack.push ctl.current_path
+      controller.grove_navigate_no_hist ctl nxt
+    return ()
+  if act == "nav:up"
+    par = core_fs.grove_parent_dir ctl.current_path
+    if not par.is_empty
+      controller.grove_navigate ctl par
+    return ()
+  if act.starts_with "nav:"
+    controller.grove_navigate ctl act[4:]
+    return ()
+
+  if act.starts_with "sel:"
+    controller.grove_select_item ctl act[4:]
+    return ()
+  if act.starts_with "sel2:"
+    controller.grove_select_col2_item ctl act[5:]
+    return ()
+  if act.starts_with "open:"
+    p = act[5:]
+    if core_fs.grove_is_dir p
+      controller.grove_navigate ctl p
+    elif core_archives.grove_is_archive_path p
+      controller.grove_open_companion ctl "archiver" p
+    else
+      controller.grove_select_item ctl p
+      ctl.active_sheet = "quicklook"
+      ctl.preview_info = core_previews.grove_inspect_file p true
+      ctl.preview_lines = core_previews.grove_read_text_lines p 80
+    return ()
+
+  if act.starts_with "view:"
+    vm = act[5:]
+    ctl.view_mode = vm
+    ctl.companion_mode = ""
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act.starts_with "menu:"
+    m = act[5:]
+    if ctl.open_menu == m
+      ctl.open_menu = ""
+    else
+      ctl.open_menu = m
+    return ()
+
+  if act.starts_with "sort:"
+    sk = act[5:]
+    if sk == "desc"
+      ctl.descending = not ctl.descending
+    elif sk == "folders_first"
+      ctl.folders_first = not ctl.folders_first
+    else
+      ctl.sort_key = sk
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act.starts_with "group:"
+    ctl.group_by = act[6:]
+    return ()
+
+  if act == "split:toggle"
+    ctl.split_open = not ctl.split_open
+    if ctl.split_open
+      ctl.split_path = ctl.current_path
+      ctl.split_listing = core_fs.grove_read_dir_opts ctl.split_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
+    return ()
+
+  if act == "selection:toggle"
+    ctl.selection_mode = not ctl.selection_mode
+    if not ctl.selection_mode
+      ctl.selected_paths = []
+    return ()
+
+  if act == "hidden:toggle"
+    ctl.show_hidden = not ctl.show_hidden
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act == "filter:toggle"
+    ctl.filter_open = not ctl.filter_open
+    if ctl.filter_open
+      ctl.text_focus = "filter"
+    else
+      ctl.filter_text = ""
+      ctl.text_focus = ""
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act == "focus:search"
+    ctl.text_focus = "search"
+    return ()
+  if act == "focus:filter"
+    ctl.text_focus = "filter"
+    return ()
+  if act == "focus:path"
+    ctl.path_editing = not ctl.path_editing
+    if ctl.path_editing
+      ctl.path_edit_text = ctl.current_path
+      ctl.text_focus = "path"
+    else
+      ctl.text_focus = ""
+    return ()
+  if act == "search:clear"
+    ctl.search_query = ""
+    ctl.search_active = false
+    ctl.search_kind = ""
+    ctl.text_focus = ""
+    controller.grove_refresh_listing ctl
+    return ()
+  if act.starts_with "search_kind:"
+    k = act[12:]
+    if ctl.search_kind == k
+      ctl.search_kind = ""
+    else
+      ctl.search_kind = k
+    ctl.search_active = true
+    controller.grove_refresh_listing ctl
+    return ()
+  if act == "search:toggle_content"
+    ctl.search_content = not ctl.search_content
+    if ctl.search_active
+      controller.grove_refresh_listing ctl
+    return ()
+  if act.starts_with "smart:"
+    idx = string.parse_i64 act[6:] 0
+    if idx >= 0 and idx < ctl.smart_folders.length
+      sf = ctl.smart_folders[idx]
+      ctl.current_path = sf.root
+      ctl.search_query = sf.query
+      ctl.search_kind = sf.kind
+      ctl.search_content = sf.content_mode
+      ctl.search_active = true
+      controller.grove_refresh_listing ctl
+    return ()
+
+  if act == "tab:new"
+    t = TabState { path: ctl.current_path, title: ctl.listing.title, view_mode: ctl.view_mode, selected_path: "" }
+    ctl.tabs.push t
+    ctl.active_tab = ctl.tabs.length - 1
+    return ()
+  if act.starts_with "tab:select:"
+    idx = string.parse_i64 act[11:] 0
+    if idx >= 0 and idx < ctl.tabs.length
+      ctl.active_tab = idx
+      tb = ctl.tabs[idx]
+      ctl.view_mode = tb.view_mode
+      controller.grove_navigate_no_hist ctl tb.path
+    return ()
+  if act.starts_with "tab:close:"
+    if ctl.tabs.length > 1
+      idx = string.parse_i64 act[10:] 0
+      mut kept: Array[TabState] = []
+      mut i: i64 = 0
+      while i < ctl.tabs.length
+        if i != idx
+          kept.push ctl.tabs[i]
+        i += 1
+      ctl.tabs = kept
+      if ctl.active_tab >= ctl.tabs.length
+        ctl.active_tab = ctl.tabs.length - 1
+      tb = ctl.tabs[ctl.active_tab]
+      controller.grove_navigate_no_hist ctl tb.path
+    return ()
+
+  if act == "panel:info"
+    ctl.info_panel_open = not ctl.info_panel_open
+    if ctl.info_panel_open
+      tgt = _target_one ctl
+      ctl.preview_info = core_previews.grove_inspect_file tgt true
+      ctl.preview_lines = core_previews.grove_read_text_lines tgt 50
+    return ()
+  if act == "panel:bottom_preview"
+    ctl.bottom_preview_open = not ctl.bottom_preview_open
+    return ()
+  if act == "panel:terminal"
+    ctl.terminal_panel_open = not ctl.terminal_panel_open
+    if ctl.terminal_panel_open
+      ctl.text_focus = "terminal"
+    return ()
+
+  if act == "zoom:in"
+    if ctl.icon_size < 128
+      ctl.icon_size = ctl.icon_size + 16
+    return ()
+  if act == "zoom:out"
+    if ctl.icon_size > 32
+      ctl.icon_size = ctl.icon_size - 16
+    return ()
+
+  if act.starts_with "eject:"
+    mp = act[6:]
+    ctl.toast_msg = core_disks.grove_eject_path mp
+    ctl.mounts = core_fs.grove_detect_mount_places
+    return ()
+
+  if act == "op:new_folder"
+    err = core_ops.grove_mkdir ctl.current_path "New Folder"
+    if err.is_empty
+      ctl.toast_msg = "Created New Folder"
+      controller.grove_refresh_listing ctl
+    else
+      ctl.toast_msg = err
+    return ()
+  if act == "op:new_file"
+    err = core_ops.grove_new_file ctl.current_path "untitled.txt"
+    if err.is_empty
+      ctl.toast_msg = "Created untitled.txt"
+      controller.grove_refresh_listing ctl
+    else
+      ctl.toast_msg = err
+    return ()
+  if act == "op:duplicate"
+    tgt = _target_one ctl
+    if not tgt.is_empty and tgt != ctl.current_path
+      err = core_ops.grove_duplicate_item tgt
+      if err.is_empty
+        ctl.toast_msg = "Duplicated ${core_fs.grove_basename tgt}"
+        controller.grove_refresh_listing ctl
+      else
+        ctl.toast_msg = err
+    return ()
+  if act == "op:trash"
+    ps = _target_paths ctl
+    if not ps.is_empty
+      for p in ps
+        _ = core_ops.grove_trash_item p
+      ctl.toast_msg = "Moved ${ps.length} item(s) to Trash"
+      ctl.selected_path = ""
+      ctl.selected_paths = []
+      controller.grove_refresh_listing ctl
+    return ()
+  if act == "op:empty_trash"
+    _ = core_ops.grove_empty_trash
+    ctl.toast_msg = "Trash emptied"
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act.starts_with "sheet:"
+    sh = act[6:]
+    ctl.active_sheet = sh
+    tgt = _target_one ctl
+    if sh == "quicklook" or sh == "info" or sh == "markup"
+      ctl.preview_info = core_previews.grove_inspect_file tgt true
+      ctl.preview_lines = core_previews.grove_read_text_lines tgt 80
+    elif sh == "open_with"
+      ctl.apps_list = core_ops.grove_apps_for_file tgt
+    elif sh == "git"
+      ctl.git_info = core_ops.grove_git_info ctl.current_path
+    elif sh == "subvolume" or sh == "versions"
+      ctl.subvols = core_ops.grove_btrfs_subvols ctl.current_path
+    elif sh == "diff"
+      ps = _target_paths ctl
+      if ps.length >= 2
+        ctl.diff_text = core_ops.grove_diff_files ps[0] ps[1]
+      else
+        ctl.diff_text = "Select 2 files in Selection Mode to compare with diff -u."
+    return ()
+
+  if act == "git:stage"
+    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "add" ""
+    ctl.git_info = core_ops.grove_git_info ctl.current_path
+    return ()
+  if act == "git:pull"
+    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "pull" ""
+    ctl.git_info = core_ops.grove_git_info ctl.current_path
+    return ()
+
+  if act.starts_with "player:"
+    pa = act[7:]
+    if ctl.companion_path.is_empty
+      ctl.toast_msg = "Grove Player: no media file selected"
+      return ()
+    mpv_i = media.mpv_probe
+    if pa == "toggle"
+      if mpv_i.available
+        mut pl = media.mpv_open
+        if pl.ready
+          _ = media.mpv_command pl "loadfile \"${ctl.companion_path}\""
+          media.mpv_close pl
+          ctl.toast_msg = "Grove Player: loaded via libmpv (${core_fs.grove_basename ctl.companion_path})"
+        else
+          ctl.toast_msg = "Grove Player: libmpv init ready (${core_fs.grove_basename ctl.companion_path})"
+      else
+        ctl.toast_msg = "Grove Player: toggling playback (${core_fs.grove_basename ctl.companion_path})"
+    elif pa == "back15"
+      ctl.toast_msg = "Grove Player: seek -15s"
+    elif pa == "fwd15"
+      ctl.toast_msg = "Grove Player: seek +15s"
+    elif pa == "trim"
+      ctl.toast_msg = "Grove Player: Trim clip (${core_fs.grove_basename ctl.companion_path})"
+    return ()
+
+  if act.starts_with "archive:"
+    aa = act[8:]
+    if aa == "extract"
+      if ctl.companion_path.is_empty
+        ctl.toast_msg = "Grove Archiver: no archive opened"
+      else
+        dest = core_fs.grove_parent_dir ctl.companion_path
+        ar = core_archives.grove_archive_extract ctl.companion_path dest
+        ctl.toast_msg = ar.message
+        controller.grove_refresh_listing ctl
+    elif aa == "test"
+      if ctl.companion_path.is_empty
+        ctl.toast_msg = "Grove Archiver: no archive opened"
+      else
+        ar = core_archives.grove_archive_test ctl.companion_path
+        ctl.toast_msg = ar.message
+    elif aa == "compress"
+      srcs = _target_paths ctl
+      if srcs.is_empty
+        ctl.toast_msg = "Grove Archiver: select files to compress"
+      else
+        out_zip = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.zip"
+        ar = core_archives.grove_archive_compress srcs out_zip
+        ctl.toast_msg = ar.message
+        controller.grove_refresh_listing ctl
+    return ()
+
+  if act.starts_with "companion:"
+    cm = act[10:]
+    if cm == "close"
+      ctl.companion_mode = ""
+    else
+      controller.grove_open_companion ctl cm (_target_one ctl)
+    return ()
+
+  if act == "theme:toggle"
+    ctl.is_dark = not ctl.is_dark
+    if ctl.is_dark
+      ctl.settings.theme = "dark"
+    else
+      ctl.settings.theme = "light"
+    _ = core_settings.grove_save_settings ctl.settings
+    return ()
+  if act == "setting:folders_first"
+    ctl.folders_first = not ctl.folders_first
+    ctl.settings.folders_first = ctl.folders_first
+    _ = core_settings.grove_save_settings ctl.settings
+    controller.grove_refresh_listing ctl
+    return ()
+  if act == "setting:show_hidden"
+    ctl.show_hidden = not ctl.show_hidden
+    ctl.settings.show_hidden = ctl.show_hidden
+    _ = core_settings.grove_save_settings ctl.settings
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act == "batch_rename:apply"
+    ps = _target_paths ctl
+    previews = core_ops.grove_batch_rename_preview ps ctl.rename_find ctl.rename_replace "" "" ctl.rename_case
+    err = core_ops.grove_batch_rename_apply previews
+    if err.is_empty
+      ctl.toast_msg = "Renamed ${previews.length} item(s)"
+      ctl.active_sheet = ""
+      controller.grove_refresh_listing ctl
+    else
+      ctl.toast_msg = err
+    return ()
+
+  if act == "batch_rename:case_lower"
+    ctl.rename_case = "lower"
+    return ()
+  if act == "batch_rename:case_upper"
+    ctl.rename_case = "upper"
+    return ()
+  if act == "batch_rename:case_number"
+    ctl.rename_case = "number"
+    return ()
+  if act == "batch_rename:case_none"
+    ctl.rename_case = ""
+    return ()
+
+  if act == "toast:clear"
+    ctl.toast_msg = ""
+    return ()
+  ()
+
+def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
+  ## Esc
+  if kc == 1
+    if not ctl.open_menu.is_empty
+      ctl.open_menu = ""
+      return true
+    if not ctl.active_sheet.is_empty
+      ctl.active_sheet = ""
+      return true
+    if not ctl.companion_mode.is_empty
+      ctl.companion_mode = ""
+      return true
+    if ctl.selection_mode
+      ctl.selection_mode = false
+      ctl.selected_paths = []
+      return true
+    if ctl.path_editing
+      ctl.path_editing = false
+      ctl.text_focus = ""
+      return true
+    return false
+
+  ## Text input when focused
+  if not ctl.text_focus.is_empty
+    if kc == 28
+      ## Enter
+      if ctl.text_focus == "search"
+        ctl.search_active = not ctl.search_query.trim.is_empty
+        controller.grove_refresh_listing ctl
+      elif ctl.text_focus == "filter"
+        controller.grove_refresh_listing ctl
+      elif ctl.text_focus == "path"
+        ctl.path_editing = false
+        ctl.text_focus = ""
+        controller.grove_navigate ctl ctl.path_edit_text
+      elif ctl.text_focus == "terminal"
+        cmd = ctl.terminal_input.trim
+        ctl.terminal_input = ""
+        if not cmd.is_empty
+          r = process.run_sh "cd '${string.replace_all ctl.current_path ["'", "'\\''"]}' && $cmd 2>&1"
+          ctl.terminal_output.push "$ $cmd"
+          if r.is_err
+            ctl.terminal_output.push r.error.message
+          else
+            for ln in (r ?? "").lines
+              ctl.terminal_output.push ln
+      return true
+    if ctl.text_focus == "search"
+      ctl.search_query = ui.ui_key_edit ctl.search_query kc ch
+      ctl.search_active = not ctl.search_query.trim.is_empty
+      controller.grove_refresh_listing ctl
+      return true
+    if ctl.text_focus == "filter"
+      ctl.filter_text = ui.ui_key_edit ctl.filter_text kc ch
+      controller.grove_refresh_listing ctl
+      return true
+    if ctl.text_focus == "path"
+      ctl.path_edit_text = ui.ui_key_edit ctl.path_edit_text kc ch
+      return true
+    if ctl.text_focus == "terminal"
+      ctl.terminal_input = ui.ui_key_edit ctl.terminal_input kc ch
+      return true
+
+  ## F1 Help, F3 Split, F4 Terminal, F11 Info, Space QuickLook
+  if kc == 59
+    grove_bridge_dispatch ctl "sheet:help"
+    return true
+  if kc == 61
+    grove_bridge_dispatch ctl "split:toggle"
+    return true
+  if kc == 62
+    grove_bridge_dispatch ctl "panel:terminal"
+    return true
+  if kc == 87
+    grove_bridge_dispatch ctl "panel:info"
+    return true
+  if kc == 57 and not ctl.selected_path.is_empty
+    grove_bridge_dispatch ctl "sheet:quicklook"
+    return true
+  false

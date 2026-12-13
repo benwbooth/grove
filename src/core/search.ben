@@ -1,0 +1,322 @@
+## Wildcard namefilter (*, ?, [abc]), name & content search, tags, and Smart Folders
+import env
+import fs
+import process
+import string
+import core_fs
+import core_settings
+
+struct SmartFolder
+  name: String
+  root: String
+  query: String
+  kind: String
+  content_mode: bool
+
+struct TagDef
+  name: String
+  r: i64
+  g: i64
+  b: i64
+
+def grove_default_tags -> Array[TagDef]
+  [
+    TagDef { name: "Red", r: 255, g: 69, b: 58 },
+    TagDef { name: "Orange", r: 255, g: 159, b: 10 },
+    TagDef { name: "Yellow", r: 255, g: 214, b: 10 },
+    TagDef { name: "Green", r: 48, g: 209, b: 88 },
+    TagDef { name: "Blue", r: 10, g: 132, b: 255 },
+    TagDef { name: "Purple", r: 191, g: 90, b: 242 },
+    TagDef { name: "Gray", r: 142, g: 142, b: 147 }
+  ]
+
+def _glob_match_at pat:String pi:i64 txt:String ti:i64 -> bool
+  pn = pat.length
+  tn = txt.length
+  if pi == pn and ti == tn
+    return true
+  if pi == pn
+    return false
+  pc = pat[pi:(pi + 1)]
+  if pc == "*"
+    mut k = ti
+    while k <= tn
+      if _glob_match_at pat (pi + 1) txt k
+        return true
+      k += 1
+    return false
+  if ti == tn
+    return false
+  tc = txt[ti:(ti + 1)]
+  if pc == "?"
+    return _glob_match_at pat (pi + 1) txt (ti + 1)
+  if pc == "["
+    mut end_idx = pi + 1
+    mut negate = false
+    if end_idx < pn and ((pat[end_idx:(end_idx + 1)] == "!") or (pat[end_idx:(end_idx + 1)] == "^"))
+      negate = true
+      end_idx += 1
+    mut matched = false
+    mut found_close = false
+    mut j = end_idx
+    while j < pn
+      c = pat[j:(j + 1)]
+      if c == "]" and j > end_idx
+        found_close = true
+        end_idx = j
+        break
+      if j + 2 < pn and pat[(j + 1):(j + 2)] == "-" and pat[(j + 2):(j + 3)] != "]"
+        lo = pat[j:(j + 1)]
+        hi = pat[(j + 2):(j + 3)]
+        if tc >= lo and tc <= hi
+          matched = true
+        j += 3
+      else
+        if tc == c
+          matched = true
+        j += 1
+    if found_close
+      if negate
+        matched = not matched
+      if matched
+        return _glob_match_at pat (end_idx + 1) txt (ti + 1)
+      return false
+  if pc == tc
+    return _glob_match_at pat (pi + 1) txt (ti + 1)
+  false
+
+def grove_glob_match pattern:String name:String -> bool
+  p = pattern.to_ascii_lower
+  t = name.to_ascii_lower
+  _glob_match_at p 0 t 0
+
+def grove_has_glob query:String -> bool
+  (query.contains "*") or (query.contains "?") or (query.contains "[")
+
+def grove_name_matches query:String name:String -> bool
+  q = query.trim
+  if q.is_empty
+    return true
+  if grove_has_glob q
+    return grove_glob_match q name
+  low = name.to_ascii_lower
+  for word in q.to_ascii_lower.split " "
+    w = word.trim
+    if not w.is_empty and not (low.contains w)
+      return false
+  true
+
+def grove_kind_matches kind:String e:DirEntry -> bool
+  if kind.is_empty or kind == "all"
+    return true
+  if kind == "folder"
+    return e.is_dir
+  if e.is_dir
+    return false
+  ext = e.ext
+  if kind == "image"
+    return ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "svg" or ext == "heic" or ext == "avif" or ext == "bmp" or ext == "tiff"
+  if kind == "video"
+    return ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v"
+  if kind == "audio"
+    return ext == "mp3" or ext == "flac" or ext == "ogg" or ext == "wav" or ext == "m4a" or ext == "opus"
+  if kind == "pdf"
+    return ext == "pdf"
+  if kind == "document"
+    return ext == "pdf" or ext == "txt" or ext == "md" or ext == "doc" or ext == "docx" or ext == "odt" or ext == "rtf"
+  if kind == "archive"
+    return ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "zst" or ext == "7z" or ext == "rar" or ext == "iso"
+  if kind == "code"
+    return ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "ts" or ext == "c" or ext == "cpp" or ext == "h" or ext == "qml" or ext == "sh" or ext == "json" or ext == "toml"
+  true
+
+def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[DirEntry] -> ()
+  if out.length >= max_res or depth > max_depth
+    return ()
+  mut empty: Array[String] = []
+  names = (fs_list_dir dir) ?? empty
+  for nm in names
+    if out.length >= max_res
+      break
+    if nm.is_empty or nm == "." or nm == ".." or (nm.starts_with ".")
+      continue
+    mut fp = "$dir/$nm"
+    if dir == "/"
+      fp = "/$nm"
+    is_d = core_fs.grove_is_dir fp
+    e = DirEntry {
+      name: nm,
+      full_path: fp,
+      is_dir: is_d,
+      is_hidden: false,
+      size: 0,
+      mtime: 0,
+      kind: core_fs.grove_kind_label nm is_d,
+      ext: core_fs.grove_ext nm,
+      tag: "",
+      is_subvol: false,
+      git_badge: ""
+    }
+    if (grove_name_matches query nm) and (grove_kind_matches kind_filter e)
+      out.push e
+    if is_d and depth < max_depth
+      _walk_search fp query kind_filter (depth + 1) max_depth max_res out
+  ()
+
+def grove_search_run root:String query:String kind_filter:String content_mode:bool max_res:i64 -> DirListing
+  mut out: Array[DirEntry] = []
+  if content_mode and not query.trim.is_empty
+    rg = process.which "rg"
+    mut r_ok = false
+    mut raw = ""
+    if not rg.is_empty
+      r = process.run_cmd rg ["-l", "--max-count=1", "--hidden", "--glob", "!.git", query.trim, root]
+      if not r.is_err
+        raw = r ?? ""
+        r_ok = true
+    if not r_ok
+      r2 = process.run_cmd "grep" ["-rlI", query.trim, root]
+      if not r2.is_err
+        raw = r2 ?? ""
+    for ln in raw.lines
+      fp = ln.trim
+      if fp.is_empty
+        continue
+      nm = core_fs.grove_basename fp
+      e = DirEntry {
+        name: nm,
+        full_path: fp,
+        is_dir: false,
+        is_hidden: nm.starts_with ".",
+        size: 0,
+        mtime: 0,
+        kind: core_fs.grove_kind_label nm false,
+        ext: core_fs.grove_ext nm,
+        tag: "",
+        is_subvol: false,
+        git_badge: ""
+      }
+      if grove_kind_matches kind_filter e
+        out.push e
+        if out.length >= max_res
+          break
+  else
+    _walk_search root query kind_filter 0 4 max_res out
+
+  mut dirs: i64 = 0
+  mut files: i64 = 0
+  for e in out
+    if e.is_dir
+      dirs += 1
+    else
+      files += 1
+  DirListing {
+    path: "search:$query",
+    title: "Search: $query",
+    entries: out,
+    folder_count: dirs,
+    file_count: files,
+    free_bytes: 0,
+    total_bytes: 0,
+    free_text: ""
+  }
+
+def _tags_file -> String
+  "${core_settings.grove_config_dir}/tags.tsv"
+
+def grove_set_item_tag path:String tag:String -> bool
+  dir = core_settings.grove_config_dir
+  _ = fs.mkdir_p dir
+  p = _tags_file
+  mut lines: Array[String] = []
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    for ln in raw.lines
+      t = ln.trim
+      if t.is_empty
+        continue
+      cols = t.split "\t"
+      if cols.length >= 2 and cols[0] != path
+        lines.push t
+  if not tag.is_empty
+    lines.push "${path}\t${tag}"
+  r = fs.write_text p ((lines.join "\n") <> "\n")
+  not r.is_err
+
+def grove_items_with_tag tag:String -> DirListing
+  p = _tags_file
+  mut out: Array[DirEntry] = []
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    for ln in raw.lines
+      cols = ln.trim.split "\t"
+      if cols.length >= 2 and cols[1] == tag
+        fp = cols[0]
+        if fs.path_exists fp
+          nm = core_fs.grove_basename fp
+          is_d = core_fs.grove_is_dir fp
+          out.push (DirEntry {
+            name: nm,
+            full_path: fp,
+            is_dir: is_d,
+            is_hidden: nm.starts_with ".",
+            size: 0,
+            mtime: 0,
+            kind: core_fs.grove_kind_label nm is_d,
+            ext: core_fs.grove_ext nm,
+            tag: tag,
+            is_subvol: false,
+            git_badge: ""
+          })
+  mut dirs: i64 = 0
+  mut files: i64 = 0
+  for e in out
+    if e.is_dir
+      dirs += 1
+    else
+      files += 1
+  DirListing {
+    path: "tag:$tag",
+    title: "Tag: $tag",
+    entries: out,
+    folder_count: dirs,
+    file_count: files,
+    free_bytes: 0,
+    total_bytes: 0,
+    free_text: ""
+  }
+
+def grove_load_smart_folders -> Array[SmartFolder]
+  mut out: Array[SmartFolder] = []
+  p = "${core_settings.grove_config_dir}/smart_folders.tsv"
+  if not (fs.path_exists p)
+    home = (env.get_env "HOME") ?? "/home/ben"
+    return [
+      SmartFolder { name: "Recent Documents", root: home, query: "*", kind: "document", content_mode: false },
+      SmartFolder { name: "Images", root: home, query: "*", kind: "image", content_mode: false }
+    ]
+  raw = (fs.read_text p) ?? ""
+  for ln in raw.lines
+    cols = ln.trim.split "\t"
+    if cols.length >= 4
+      cm = cols.length >= 5 and cols[4] == "1"
+      out.push (SmartFolder { name: cols[0], root: cols[1], query: cols[2], kind: cols[3], content_mode: cm })
+  out
+
+def grove_save_smart_folder sf:SmartFolder -> bool
+  dir = core_settings.grove_config_dir
+  _ = fs.mkdir_p dir
+  p = "$dir/smart_folders.tsv"
+  mut lines: Array[String] = []
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    for ln in raw.lines
+      t = ln.trim
+      if not t.is_empty and not (t.starts_with "${sf.name}\t")
+        lines.push t
+  mut cm = "0"
+  if sf.content_mode
+    cm = "1"
+  lines.push "${sf.name}\t${sf.root}\t${sf.query}\t${sf.kind}\t${cm}"
+  r = fs.write_text p ((lines.join "\n") <> "\n")
+  not r.is_err

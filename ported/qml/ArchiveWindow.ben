@@ -1,0 +1,1199 @@
+## Auto-ported from ArchiveWindow.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml:ArchiveWindow.qml:11 (Window)
+ui.Window
+  id = aw
+  mut app: Any = None
+  mut archiver: Any = None
+  mut path: String = ""
+  mut password: String = ""
+  mut listing: Any = null
+  mut error: String = ""
+  mut errorCode: String = ""
+  mut loading: bool = false
+  mut cwd: String = ""
+  mut rows: Any = []
+  mut sel: Any = ({ }
+  mut anchorRow: i64 = - 1
+  mut currentRow: i64 = - 1
+  mut sortKey: String = "name"
+  mut sortDesc: bool = false
+  mut filter: String = ""
+  mut showInfo: bool = false
+  mut busyText: String = ""
+  grove: Any = app.grove
+  writable: bool = !!listing and listing.writable
+  selCount: i64 = Object.keys(sel).length
+  mut groveAppId: String = "grove-archiver"
+  width = Math.round(1120 * Theme.pt)
+  height = Math.round(width * 9 / 16)
+  minimumWidth = 560
+  minimumHeight = 320
+  color = Theme.window
+  title = path ? name(path) +(cwd ? " — " + cwd : "") : "Grove Archiver"
+  # qml:ArchiveWindow.qml:44
+  def name p:Any -> Any
+    { return p.substring(p.lastIndexOf("/") + 1) }
+  # qml:ArchiveWindow.qml:45
+  def dirOf p:Any -> Any
+    { return p.substring(0, p.lastIndexOf("/")) or "/" }
+  Component.onCompleted = if(path) load()
+  # qml:ArchiveWindow.qml:48
+  def load -> Any
+    { loading = true; error = ""; errorCode = "" const p = path Async.call(grove, k => grove.arcList(k, p, aw.password), r => { if(p != = aw.path) return aw.loading = false if(r.error) { aw.error = r.error; aw.errorCode = r.code or ""; aw.listing = null; aw.rows =[]; if(r.code == = "needPassword" or r.code == = "badPassword") pwField.forceActiveFocus(); return } aw.listing = r if(aw.cwd and !r.items.some(i => i.path == = aw.cwd or i.path.indexOf(aw.cwd + "/") == = 0)) aw.cwd = "" aw.rebuild() }) }
+  # qml:ArchiveWindow.qml:60
+  def openArchive p:Any -> Any
+    { path = p; password = ""; cwd = ""; sel =({ }); expanded =({ }); load() }
+  mut expanded: Any = ({ }
+  # qml:ArchiveWindow.qml:68
+  def children pre:Any -> Any
+    { const byName = { } for(const it of listing.items) { if(pre and it.path.indexOf(pre) != = 0) continue const rest = it.path.substring(pre.length) if(!rest) continue const slash = rest.indexOf("/") const nm = slash < 0 ? rest : rest.substring(0, slash) let r = byName[nm] if(!r) { r = byName[nm] = { name : nm, path : pre + nm, isDir : slash >= 0, size : 0, packed : 0, mtime : 0, method : "", crc : "", encrypted : false, mode : 0, files : 0, link : "", depth : 0 } } if(slash < 0 and !it.isDir) { Object.assign(r, { isDir : false, size : it.size, packed : it.packed, mtime : it.mtime, method : it.method, crc : it.crc, encrypted : it.encrypted, mode : it.mode, link : it.link }) } else { r.isDir = true if(slash < 0) { r.mtime = it.mtime; r.mode = it.mode } else if(!it.isDir) { r.size += it.size; r.packed +=(it.packed or 0); r.files + +; r.encrypted = r.encrypted or it.encrypted; r.mtime = Math.max(r.mtime, it.mtime) } } } return sorted(Object.values(byName)) }
+  # qml:ArchiveWindow.qml:90
+  def sorted out:Any -> Any
+    { const k = sortKey, d = sortDesc ? - 1 : 1 return out.sort((a, b) => { if(a.isDir != = b.isDir) return a.isDir ? - 1 : 1 let x = a[k], y = b[k] if(k == = "name" or k == = "method" or k == = "crc") return d * String(x).localeCompare(String(y), undefined, { numeric : true, sensitivity : "base" }) if(k == = "encrypted") { x = x ? 1 : 0; y = y ? 1 : 0 } return d *((x or 0) -(y or 0)) or a.name.localeCompare(b.name) }) }
+  # qml:ArchiveWindow.qml:103
+  def rebuild -> Any
+    { if(!listing) { rows =[]; return } const pre = cwd ? cwd + "/" : "" const f = filter.toLowerCase() let out =[] if(f) { const seen = { } const walk =(p, depth) => { for(const r of children(p)) { r.depth = 0; r.where = p.substring(pre.length); out.push(r) if(r.isDir and depth < 64) walk(r.path + "/", depth + 1) } } walk(pre, 0) const matches = JSON.parse(aw.app.grove.filterNames(filter, JSON.stringify(out.map(r => r.name)))) out = out.filter((r, i) => matches[i]) } else { const walk =(p, depth) => { for(const r of children(p)) { r.depth = depth r.open = r.isDir and !!expanded[r.path] out.push(r) if(r.open) walk(r.path + "/", depth + 1) } } walk(pre, 0) } rows = out const keep = { } for(const r of out) if(sel[r.path]) keep[r.path] = true sel = keep currentRow = Math.min(currentRow, rows.length - 1) }
+  # qml:ArchiveWindow.qml:138
+  def toggle path:Any open:Any all:Any -> Any
+    { const e = Object.assign({ }, expanded) const want = open == = undefined ? !e[path] : open const set = p => { if(want) e[p] = true; else delete e[p] } set(path) if(all) for(const it of listing.items) { const parts = it.path.split("/") for(let i = 1; i < parts.length +(it.isDir ? 1 : 0); i + +) { const d = parts.slice(0, i).join("/") if(d.indexOf(path + "/") == = 0) set(d) } } expanded = e rebuild() }
+  # qml:ArchiveWindow.qml:153
+  def expandAll open:Any -> Any
+    { const e = { } if(open and listing) for(const it of listing.items) { const parts = it.path.split("/") for(let i = 1; i < parts.length +(it.isDir ? 1 : 0); i + +) e[parts.slice(0, i).join("/")] = true } expanded = e rebuild() }
+  onFilterChanged = rebuild()
+  # qml:ArchiveWindow.qml:163
+  def sortBy k:Any -> Any
+    { if(sortKey == = k) sortDesc = !sortDesc; else { sortKey = k; sortDesc = k == = "size" or k == = "packed" or k == = "mtime" } rebuild() }
+  # qml:ArchiveWindow.qml:165
+  def enter p:Any -> Any
+    { cwd = p; sel =({ }); currentRow = - 1; anchorRow = - 1; filterField.text = ""; rebuild() }
+  # qml:ArchiveWindow.qml:166
+  def up -> Any
+    { if(!cwd) return; const prev = cwd; enter(cwd.indexOf("/") < 0 ? "" : cwd.substring(0, cwd.lastIndexOf("/"))); for(let i = 0; i < rows.length; i + +) if(rows[i].path == = prev) { select(i, "set"); break } }
+  # qml:ArchiveWindow.qml:168
+  def select i:Any how:Any -> Any
+    { if(i < 0 or i >= rows.length) return let s = how == = "set" ? { } : Object.assign({ }, sel) if(how == = "toggle") { if(s[rows[i].path]) delete s[rows[i].path]; else s[rows[i].path] = true; anchorRow = i } else if(how == = "range" and anchorRow >= 0) { s = { }; for(let j = Math.min(anchorRow, i); j <= Math.max(anchorRow, i); j + +) s[rows[j].path] = true } else { s[rows[i].path] = true; anchorRow = i } sel = s currentRow = i list.positionViewAtIndex(i, ListView.Contain) }
+  # qml:ArchiveWindow.qml:178
+  def keyDisclose open:Any all:Any -> Any
+    { const r = rows[currentRow] if(!r) return if(r.isDir and(open ? !r.open or all : r.open)) { toggle(r.path, open, all); return } if(!open and r.depth > 0) { const parent = r.path.substring(0, r.path.lastIndexOf("/")) for(let i = 0; i < rows.length; i + +) if(rows[i].path == = parent) { select(i, "set"); return } } if(!open and r.depth == = 0) up() }
+  # qml:ArchiveWindow.qml:188
+  def selectAll -> Any
+    { const s = { }; for(const r of rows) s[r.path] = true; sel = s }
+  # qml:ArchiveWindow.qml:189
+  def selected -> Any
+    { return rows.filter(r => sel[r.path]).map(r => r.path) }
+  # qml:ArchiveWindow.qml:190
+  def selectedRows -> Any
+    { return rows.filter(r => sel[r.path]) }
+  # qml:ArchiveWindow.qml:192
+  def activate i:Any -> Any
+    { const r = rows[i] if(!r) return if(r.isDir) { enter(r.path); return } aw.busyText = "Opening “" + r.name + "”…" Async.call(grove, k => grove.arcMember(k, aw.path, r.path, aw.password), x => { aw.busyText = "" if(x.error) { toast(x.error); return } grove.openPaths(JSON.stringify([x.path])) }) }
+  # qml:ArchiveWindow.qml:205
+  def extractAll -> Any
+    { if(path) archiver.extractDialog(path, { password : password }) }
+  # qml:ArchiveWindow.qml:206
+  def extractSelected -> Any
+    { if(!path) return const s = selected() if(!s.length) return extractAll() archiver.extractDialog(path, { only : s, strip : cwd ? cwd + "/" : "", password : password }) }
+  # qml:ArchiveWindow.qml:213
+  def copyTo -> Any
+    { const s = selected() if(!path or !s.length) return archiver.choose("Copy To", { directory : true, currentFolder : dirOf(path), acceptLabel : "Copy Here" }, ps => { if(!ps or !ps.length) return archiver.extract({ archive : aw.path, dest : ps[0], folder : "never", only : s, strip : aw.cwd ? aw.cwd + "/" : "", password : aw.password, overwrite : "ask" }, true, { reveal : true, trash : false, force : true }) }) }
+  # qml:ArchiveWindow.qml:221
+  def test -> Any
+    { if(path) archiver.run("test", { archive : path, password : password }) }
+  # qml:ArchiveWindow.qml:222
+  def change args:Any -> Any
+    { args.archive = path; args.password = password archiver.run("update", args, r => aw.load()) }
+  # qml:ArchiveWindow.qml:226
+  def addFiles paths:Any -> Any
+    { if(!paths or !paths.length) return if(!path) { if(paths.length == = 1) openArchive(paths[0]); return } if(!writable) { toast(listing ? listing.format + " archives can only be read. Use Add to Archive for a new 7z or zip." : ""); return } change({ add : paths, addInto : cwd }) }
+  # qml:ArchiveWindow.qml:232
+  def chooseAdd -> Any
+    { if(!writable) return archiver.choose("Add to “" + name(path) + "”", { multiple : true, currentFolder : dirOf(path), acceptLabel : "Add" }, ps => addFiles(ps)) }
+  mut pendingDelete: Any = []
+  # qml:ArchiveWindow.qml:237
+  def askDelete -> Any
+    { const s = selected(); if(writable and s.length) { pendingDelete = s; confirmDel.open() } }
+  # qml:ArchiveWindow.qml:238
+  def doDelete -> Any
+    { change({ delete : pendingDelete }); pendingDelete =[] }
+  # qml:ArchiveWindow.qml:239
+  def startRename -> Any
+    { const r = selectedRows() if(!writable or r.length != = 1) return renamePop.target = r[0] renameField.text = r[0].name renamePop.open() renameField.forceActiveFocus() const dot = r[0].isDir ? - 1 : r[0].name.lastIndexOf(".") renameField.select(0, dot > 0 ? dot : r[0].name.length) }
+  # qml:ArchiveWindow.qml:249
+  def newFolder -> Any
+    { if(!writable) return let n = "untitled folder", i = 2 const names = rows.map(r => r.name) while(names.indexOf(n) >= 0) n = "untitled folder " +(i + +) change({ mkdir :[(cwd ? cwd + "/" : "") + n] }) }
+  # qml:ArchiveWindow.qml:256
+  def openOther -> Any
+    { archiver.choose("Open Archive", { currentFolder : path ? dirOf(path) : grove.home(), acceptLabel : "Open" }, ps => { if(ps and ps.length) aw.openArchive(ps[0]) }) }
+  # qml:ArchiveWindow.qml:259
+  def toast m:Any -> Any
+    { toastText.text = m; toastTimer.restart() }
+  # qml:ArchiveWindow.qml:260
+  def fmtDate t:Any -> Any
+    { return t > 0 ? new Date(t * 1000).toLocaleString(Qt.locale(), "yyyy-MM-dd HH:mm") : "" }
+  # qml:ArchiveWindow.qml:261
+  def modeText m:Any dir:Any -> Any
+    { if(!m) return "" const c = "rwxrwxrwx" let s = dir ? "d" :(m & 0o170000) == = 0o120000 ? "l" : "-" for(let i = 0; i < 9; i + +) s +=(m &(1 <<(8 - i))) ? c[i] : "-" return s }
+  # qml:ArchiveWindow.qml:268
+  def sizeText r:Any -> Any
+    { return r.isDir and !r.files ? "" : app.size(r.size) }
+  # qml:ArchiveWindow.qml:271 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+W", StandardKey.Close]
+    onActivated = aw.close()
+  # qml:ArchiveWindow.qml:272 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+O"
+    onActivated = aw.openOther()
+  # qml:ArchiveWindow.qml:273 (Shortcut)
+  ui.Shortcut
+    sequences = ["Backspace", "Alt+Up", "Ctrl+Up"]
+    enabled = !renamePop.opened and !filterField.activeFocus
+    onActivated = aw.up()
+  # qml:ArchiveWindow.qml:274 (Shortcut)
+  ui.Shortcut
+    sequences = ["Return", "Enter", "Ctrl+Down"]
+    enabled = !renamePop.opened and !pwField.activeFocus and !filterField.activeFocus
+    onActivated = aw.activate(aw.currentRow)
+  # qml:ArchiveWindow.qml:275 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+E"
+    onActivated = aw.extractSelected()
+  # qml:ArchiveWindow.qml:276 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+Shift+E"
+    onActivated = aw.extractAll()
+  # qml:ArchiveWindow.qml:277 (Shortcut)
+  ui.Shortcut
+    sequence = "F5"
+    onActivated = aw.copyTo()
+  # qml:ArchiveWindow.qml:278 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+R"
+    onActivated = aw.load()
+  # qml:ArchiveWindow.qml:279 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+T"
+    onActivated = aw.test()
+  # qml:ArchiveWindow.qml:280 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+I", "Alt+Return"]
+    onActivated = aw.showInfo = !aw.showInfo
+  # qml:ArchiveWindow.qml:281 (Shortcut)
+  ui.Shortcut
+    sequences = ["Delete", "Ctrl+Backspace"]
+    enabled = !filterField.activeFocus and !renamePop.opened
+    onActivated = aw.askDelete()
+  # qml:ArchiveWindow.qml:282 (Shortcut)
+  ui.Shortcut
+    sequence = "F2"
+    onActivated = aw.startRename()
+  # qml:ArchiveWindow.qml:283 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+Shift+N"
+    onActivated = aw.newFolder()
+  # qml:ArchiveWindow.qml:284 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+Shift+A", "Insert"]
+    onActivated = aw.chooseAdd()
+  # qml:ArchiveWindow.qml:285 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+A"
+    enabled = !filterField.activeFocus and !renamePop.opened
+    onActivated = aw.selectAll()
+  # qml:ArchiveWindow.qml:286 (Shortcut)
+  ui.Shortcut
+    sequences = ["Ctrl+F", "Ctrl+L"]
+    onActivated = filterField.forceActiveFocus()
+  # qml:ArchiveWindow.qml:287 (Shortcut)
+  ui.Shortcut
+    sequence = "F1"
+    onActivated = helpWin.show()
+  # qml:ArchiveWindow.qml:288 (Shortcut)
+  ui.Shortcut
+    sequence = "Down"
+    enabled = !renamePop.opened
+    onActivated = aw.select(Math.min(aw.rows.length - 1, aw.currentRow + 1), "set")
+  # qml:ArchiveWindow.qml:289 (Shortcut)
+  ui.Shortcut
+    sequence = "Up"
+    enabled = !renamePop.opened
+    onActivated = aw.select(Math.max(0, aw.currentRow - 1), "set")
+  # qml:ArchiveWindow.qml:290 (Shortcut)
+  ui.Shortcut
+    sequence = "Shift+Down"
+    onActivated = aw.select(Math.min(aw.rows.length - 1, aw.currentRow + 1), "range")
+  # qml:ArchiveWindow.qml:291 (Shortcut)
+  ui.Shortcut
+    sequence = "Shift+Up"
+    onActivated = aw.select(Math.max(0, aw.currentRow - 1), "range")
+  # qml:ArchiveWindow.qml:294 (Shortcut)
+  ui.Shortcut
+    sequences = ["Right", "Alt+Right"]
+    enabled = !renamePop.opened and !filterField.activeFocus
+    onActivated = aw.keyDisclose(true, false)
+  # qml:ArchiveWindow.qml:295 (Shortcut)
+  ui.Shortcut
+    sequences = ["Left"]
+    enabled = !renamePop.opened and !filterField.activeFocus
+    onActivated = aw.keyDisclose(false, false)
+  # qml:ArchiveWindow.qml:296 (Shortcut)
+  ui.Shortcut
+    sequences = ["Alt+Shift+Right"]
+    onActivated = aw.keyDisclose(true, true)
+  # qml:ArchiveWindow.qml:297 (Shortcut)
+  ui.Shortcut
+    sequences = ["Alt+Shift+Left"]
+    onActivated = aw.keyDisclose(false, true)
+  # qml:ArchiveWindow.qml:298 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+Alt+Right"
+    onActivated = aw.expandAll(true)
+  # qml:ArchiveWindow.qml:299 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+Alt+Left"
+    onActivated = aw.expandAll(false)
+  # qml:ArchiveWindow.qml:301 (HelpWindow)
+  ui.HelpWindow
+    id = helpWin
+    app = aw.app
+    query = "Archiver"
+  columns: Any = [{ k : "size", label : "Size", w : 90, right : true, tip : "How big the file is once extracted (folders: everything in them)" }
+  ,:
+    k = "packed", label : "Packed Size", w : 96, right : true, tip : "Its size inside the archive. In solid 7z archives files are packed together: the first file of each block carries the block's size"
+  ,:
+    k = "mtime", label : "Modified", w : 140, tip : "When the file was last changed (as stored in the archive)"
+  ,:
+    k = "method", label : "Method", w : 120, tip : "How it's compressed (and AES when encrypted)"
+  ,:
+    k = "crc", label : "CRC", w : 84, tip : "The CRC-32 checksum stored for the file; Test compares it with the contents"
+  ,:
+    k = "encrypted", label : "🔒", w : 30, tip : "Encrypted: needs the password to extract"
+  ,:
+    k = "mode", label : "Attributes", w : 96, tip : "Unix permissions, where the archive keeps them"
+  mut widths: Any = { const v = app.settings.archiver_columns if(typeof v == = "string") { try { return JSON.parse(v) or { } } catch(e) { return { } } } return v or { } }
+  # qml:ArchiveWindow.qml:319
+  def colW k:Any -> Any
+    { const c = columns.find(c => c.k == = k) return Math.round((widths[k] or(c ? c.w : 80)) * Theme.pt) }
+  fixedW: i64 = { let t = 0; for(const c of columns) t += colW(c.k); return t }
+  nameW: i64 = widths.name ? Math.round(widths.name * Theme.pt) : Math.max(200, list.width - fixedW - 12)
+  totalW: i64 = nameW + fixedW + 12
+  # qml:ArchiveWindow.qml:326
+  def setWidth k:Any px:Any save:Any -> Any
+    { const w = Object.assign({ }, widths) w[k] = Math.max(k == = "name" ? 120 : 28, px) / Theme.pt widths = w if(save) saveWidths() }
+  # qml:ArchiveWindow.qml:332
+  def saveWidths -> Any
+    { app.grove.setSetting("archiver_columns", JSON.stringify(widths)) }
+  # qml:ArchiveWindow.qml:333
+  def resetWidths -> Any
+    { widths = { }; saveWidths() }
+  # qml:ArchiveWindow.qml:334
+  def cellText r:Any k:Any -> Any
+    { switch(k) { case "size" : return sizeText(r) case "packed" : return r.packed == = null or r.packed == = undefined or(r.isDir and !r.packed) ? "" : app.size(r.packed) case "mtime" : return fmtDate(r.mtime) case "method" : return r.method or "" case "crc" : return r.crc or "" case "encrypted" : return r.encrypted ? "🔒" : "" case "mode" : return modeText(r.mode, r.isDir) } return "" }
+  # qml:ArchiveWindow.qml:347
+  def fitWidth k:Any -> Any
+    { const n = Math.min(rows.length, 5000) if(k == = "name") { let w = 0 for(let i = 0; i < n; i + +) { const r = rows[i] nameMetrics.text = r.name +(r.link and r.link != = "→" ? "  → " + r.link : "") +(r.where ? "   — " + r.where : "") w = Math.max(w, nameMetrics.implicitWidth + 56 +(r.depth or 0) * 16) } return Math.max(w + 8, 120) } const c = columns.find(c => c.k == = k) cellMetrics.font.family = k == = "crc" or k == = "mode" ? Theme.mono : nameMetrics.font.family let w = 0 for(let i = 0; i < n; i + +) { cellMetrics.text = cellText(rows[i], k); w = Math.max(w, cellMetrics.implicitWidth) } headMetrics.text = c ? c.label : "" return Math.ceil(Math.max(w + 12, headMetrics.implicitWidth + 28) + 4) }
+  # qml:ArchiveWindow.qml:365
+  def fitColumn k:Any -> Any
+    { setWidth(k, fitWidth(k), true) }
+  # qml:ArchiveWindow.qml:366
+  def fitAll -> Any
+    { const w = { } for(const c of columns) w[c.k] = fitWidth(c.k) / Theme.pt w.name = fitWidth("name") / Theme.pt widths = w saveWidths() }
+  # qml:ArchiveWindow.qml:374 (Timer)
+  ui.Timer
+    interval = 1200
+    running = (aw.app.grove.env("GROVE_TEST") or "") != = ""
+    onTriggered = { for(const st of aw.app.grove.env("GROVE_TEST").split(";")) { const[c, a] = st.split("=") if(c == = "fitall") aw.fitAll() else if(c == = "fit") aw.fitColumn(a) else if(c == = "colw") { const[k, px] = a.split(","); aw.setWidth(k, Number(px), true) } else if(c == = "dumpcols") console.warn("grove test cols", aw.nameW, JSON.stringify(aw.columns.map(c =>[c.k, aw.colW(c.k)])), "total", aw.totalW, "list", list.width) } }
+  # qml:ArchiveWindow.qml:388 (GLabel)
+  ui.GLabel
+    id = nameMetrics
+    visible = false
+    elide = Text.ElideNone
+  # qml:ArchiveWindow.qml:389 (GLabel)
+  ui.GLabel
+    id = cellMetrics
+    visible = false
+    elide = Text.ElideNone
+    font.pixelSize = Theme.small
+    font.features = { "tnum" : 1 }
+  # qml:ArchiveWindow.qml:390 (GLabel)
+  ui.GLabel
+    id = headMetrics
+    visible = false
+    elide = Text.ElideNone
+    font.pixelSize = Theme.small
+    font.bold = true
+  # qml:ArchiveWindow.qml:392 (Item)
+  ui.Box
+    anchors.fill = parent
+    transform:
+      # qml:ArchiveWindow.qml:394 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    # qml:ArchiveWindow.qml:397 (Rectangle)
+    ui.Rect
+      id = bar
+      width = parent.width
+      height = Theme.toolbarHeight
+      color = Theme.toolbar
+      # qml:ArchiveWindow.qml:402 (Rectangle)
+      ui.Rect
+        anchors.bottom = parent.bottom
+        width = parent.width
+        height = 1
+        color = Theme.separator
+      # qml:ArchiveWindow.qml:403 (Row)
+      ui.Row
+        x = 10
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 4 component
+        Tool:
+          # qml:ArchiveWindow.qml:407 (GButton)
+          ui.GButton
+            mut label: String = ""
+            width = Math.max(54, lbl.implicitWidth + 12)
+            height = bar.height - 8
+            iconSize = 20
+            # qml:ArchiveWindow.qml:412 (GLabel)
+            ui.GLabel
+              id = lbl
+              text = parent.label
+              font.pixelSize = Theme.caption
+              anchors.horizontalCenter = parent.horizontalCenter
+              anchors.bottom = parent.bottom
+              anchors.bottomMargin = 2
+              color = Theme.fgSecondary
+        # qml:ArchiveWindow.qml:414 (Tool)
+        ui.Tool
+          label = "Up"
+          iconName = "go-up|go-previous"
+          enabled = aw.cwd != = ""
+          tip = "Up one folder (Backspace)"
+          onClicked = aw.up()
+        # qml:ArchiveWindow.qml:415 (Tool)
+        ui.Tool
+          label = "Open"
+          iconName = "document-open|folder-open"
+          tip = "Open another archive (Ctrl+O)"
+          onClicked = aw.openOther()
+        # qml:ArchiveWindow.qml:416 (Rectangle)
+        ui.Rect
+          width = 1
+          height = bar.height - 20
+          anchors.verticalCenter = parent.verticalCenter
+          color = Theme.separator
+        # qml:ArchiveWindow.qml:417 (Tool)
+        ui.Tool
+          label = "Add"
+          iconName = "list-add|archive-insert"
+          enabled = aw.writable
+          tip = aw.writable ? "Add files to this archive (or drop them on the window) — Ctrl+Shift+A" : "This kind of archive can only be read"
+          onClicked = aw.chooseAdd()
+        # qml:ArchiveWindow.qml:418 (Tool)
+        ui.Tool
+          label = "Extract"
+          iconName = "archive-extract|document-export"
+          enabled = !!aw.listing
+          tip = aw.selCount ? "Extract what's selected… (Ctrl+E)" : "Extract everything… (Ctrl+E)"
+          onClicked = aw.extractSelected()
+        # qml:ArchiveWindow.qml:419 (Tool)
+        ui.Tool
+          label = "Test"
+          iconName = "dialog-ok-apply|checkmark"
+          enabled = !!aw.listing
+          tip = "Check every file against its checksum, to find damage (Ctrl+T)"
+          onClicked = aw.test()
+        # qml:ArchiveWindow.qml:420 (Tool)
+        ui.Tool
+          label = "Copy To"
+          iconName = "edit-copy"
+          enabled = aw.selCount > 0
+          tip = "Extract what's selected straight into a folder you pick (F5)"
+          onClicked = aw.copyTo()
+        # qml:ArchiveWindow.qml:421 (Tool)
+        ui.Tool
+          label = "Delete"
+          iconName = "edit-delete"
+          enabled = aw.writable and aw.selCount > 0
+          tip = "Remove what's selected from the archive (Delete)"
+          onClicked = aw.askDelete()
+        # qml:ArchiveWindow.qml:422 (Tool)
+        ui.Tool
+          label = "Info"
+          iconName = "documentinfo|dialog-information"
+          checked = aw.showInfo
+          enabled = !!aw.listing
+          tip = "About this archive: format, method, solid, encryption, sizes, volumes (Ctrl+I)"
+          onClicked = aw.showInfo = !aw.showInfo
+      # qml:ArchiveWindow.qml:424 (Row)
+      ui.Row
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 6
+        # qml:ArchiveWindow.qml:428 (GField)
+        ui.GField
+          id = filterField
+          width = 180
+          iconName = "edit-find|search"
+          clearable = true
+          placeholderText = "Filter"
+          tip = "Filter names by words or wildcards: *, ?, [abc], [a-z], [!abc] (Ctrl+F)"
+          onTextChanged = aw.filter = text
+          Keys.onEscapePressed = { text = ""; list.forceActiveFocus() }
+        # qml:ArchiveWindow.qml:430 (GButton)
+        ui.GButton
+          iconName = "help-contents|help-about"
+          tip = "Help and shortcuts (F1)"
+          onClicked = helpMenu.popup()
+        # qml:ArchiveWindow.qml:431 (GMenu)
+        ui.GMenu
+          id = helpMenu
+          # qml:ArchiveWindow.qml:433 (GMenuItem)
+          ui.GMenuItem
+            text = "Grove Archiver Help"
+            iconName = "help-contents"
+            shortcutText = "F1"
+            onTriggered = helpWin.show()
+          # qml:ArchiveWindow.qml:434 (GMenuItem)
+          ui.GMenuItem
+            text = "Add to Archive…"
+            iconName = "archive-insert"
+            tip = "Make a new archive from files you pick"
+            onTriggered = aw.archiver.choose("Add to Archive", { multiple : true, currentFolder : aw.path ? aw.dirOf(aw.path) : aw.grove.home(), acceptLabel : "Choose" }
+            =>:
+          # qml:ArchiveWindow.qml:436 (GMenuItem)
+          ui.GMenuItem
+            text = "New Folder"
+            iconName = "folder-new"
+            enabled = aw.writable
+            shortcutText = "Ctrl+Shift+N"
+            onTriggered = aw.newFolder()
+          # qml:ArchiveWindow.qml:437 (GMenuItem)
+          ui.GMenuItem
+            text = "Show Archive in grove"
+            iconName = "folder-open"
+            enabled = !!aw.path
+            onTriggered = aw.app.openOrTab([aw.dirOf(aw.path)],[aw.path])
+    # qml:ArchiveWindow.qml:443 (Rectangle)
+    ui.Rect
+      id = crumbs
+      y = bar.height
+      width = parent.width
+      height = Math.round(26 * Theme.pt)
+      color = Theme.window
+      # qml:ArchiveWindow.qml:448 (Row)
+      ui.Row
+        x = 12
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 4
+        # qml:ArchiveWindow.qml:451 (Repeater)
+        ui.List
+          model = aw.path ?[""].concat(aw.cwd ? aw.cwd.split("/") :[]) :[]
+          # qml:ArchiveWindow.qml:453 (Row)
+          ui.Row
+            mut modelData: Any = None
+            mut index: i64 = None
+            spacing = 4
+            # qml:ArchiveWindow.qml:457 (GLabel)
+            ui.GLabel
+              visible = index > 0
+              text = "›"
+              color = Theme.fgTertiary
+            # qml:ArchiveWindow.qml:458 (GIcon)
+            ui.GIcon
+              size = 16
+              name = index == = 0 ? "package-x-generic" : "folder"
+              anchors.verticalCenter = parent.verticalCenter
+            # qml:ArchiveWindow.qml:459 (GLabel)
+            ui.GLabel
+              text = index == = 0 ? aw.name(aw.path) : modelData
+              font.pixelSize = Theme.small
+              # qml:ArchiveWindow.qml:462 (MouseArea)
+              ui.MouseArea
+                anchors.fill = parent
+                onClicked = aw.enter(aw.cwd.split("/").slice(0, index).join("/"))
+      # qml:ArchiveWindow.qml:467 (Row)
+      ui.Row
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 2
+        visible = !!aw.listing and !aw.filter
+        # qml:ArchiveWindow.qml:472 (GButton)
+        ui.GButton
+          text = "Expand All"
+          height = crumbs.height - 4
+          enabled = aw.rows.some(r => r.isDir and !r.open)
+          tip = "Open every folder in place (Ctrl+Alt+Right)"
+          onClicked = aw.expandAll(true)
+        # qml:ArchiveWindow.qml:473 (GButton)
+        ui.GButton
+          text = "Collapse All"
+          height = crumbs.height - 4
+          enabled = Object.keys(aw.expanded).length > 0
+          tip = "Close every open folder (Ctrl+Alt+Left)"
+          onClicked = aw.expandAll(false)
+      # qml:ArchiveWindow.qml:475 (Rectangle)
+      ui.Rect
+        anchors.bottom = parent.bottom
+        width = parent.width
+        height = 1
+        color = Theme.separator
+    # qml:ArchiveWindow.qml:479 (Item)
+    ui.Box
+      id = body
+      clip = true
+      y = crumbs.y + crumbs.height
+      width = parent.width -(aw.showInfo ? info.width : 0)
+      height = parent.height - y - status.height
+      # qml:ArchiveWindow.qml:486 (Rectangle)
+      ui.Rect
+        id = header
+        width = parent.width
+        height = Math.round(24 * Theme.pt)
+        color = Theme.window
+        visible = !!aw.listing
+        clip = true
+        # qml:ArchiveWindow.qml:492 (Row)
+        ui.Row
+          x = 6 - list.contentX
+          height = parent.height component
+          Head:
+            # qml:ArchiveWindow.qml:495 (Item)
+            ui.Box
+              mut k: String = ""
+              mut label: String = ""
+              mut alignEnd: bool = false
+              mut tip: String = ""
+              height = header.height
+              # qml:ArchiveWindow.qml:501 (GLabel)
+              ui.GLabel
+                anchors.fill = parent
+                anchors.leftMargin = 6
+                anchors.rightMargin = 6
+                text = parent.label +(aw.sortKey == = parent.k ?(aw.sortDesc ? "  ⌄" : "  ⌃") : "")
+                font.pixelSize = Theme.small
+                font.bold = aw.sortKey == = parent.k
+                color = Theme.fgSecondary
+                horizontalAlignment = parent.alignEnd ? Text.AlignRight : Text.AlignLeft
+              # qml:ArchiveWindow.qml:508 (Rectangle)
+              ui.Rect
+                anchors.right = parent.right
+                width = 1
+                height = parent.height - 8
+                anchors.verticalCenter = parent.verticalCenter
+                color = Theme.separator
+              # qml:ArchiveWindow.qml:509 (MouseArea)
+              ui.MouseArea
+                id = hm
+                anchors.fill = parent
+                hoverEnabled = true
+                acceptedButtons = Qt.LeftButton | Qt.RightButton
+                onClicked = (m) => { if(m.button == = Qt.RightButton) headMenu.popup(); else aw.sortBy(parent.k) }
+              # qml:ArchiveWindow.qml:514 (GTip)
+              ui.GTip
+                visible = hm.containsMouse and parent.tip != = ""
+                text = parent.tip + " — click to sort; right-click to fit the columns"
+              # qml:ArchiveWindow.qml:516 (MouseArea)
+              ui.MouseArea
+                id = edge
+                width = 8
+                height = parent.height
+                anchors.right = parent.right
+                anchors.rightMargin = - 4
+                z = 2
+                hoverEnabled = true
+                cursorShape = Qt.SplitHCursor
+                mut startX: i64 = 0
+                mut startW: i64 = 0
+                onPressed = (m) => { startX = mapToItem(null, m.x, 0).x; startW = parent.width }
+                onPositionChanged = (m) => { if(pressed) aw.setWidth(parent.k, startW + mapToItem(null, m.x, 0).x - startX, false) }
+                onReleased = aw.saveWidths()
+                onDoubleClicked = aw.fitColumn(parent.k)
+              # qml:ArchiveWindow.qml:530 (GTip)
+              ui.GTip
+                visible = edge.containsMouse and !edge.pressed
+                text = "Drag to resize the column; double-click to fit its contents"
+          # qml:ArchiveWindow.qml:532 (Head)
+          ui.Head
+            k = "name"
+            label = "Name"
+            width = aw.nameW
+            tip = "The file or folder's name"
+          # qml:ArchiveWindow.qml:533 (Repeater)
+          ui.List
+            model = aw.columns
+            # qml:ArchiveWindow.qml:535 (Head)
+            ui.Head
+              mut modelData: Any = None
+              k = modelData.k
+              label = modelData.label
+              alignEnd = !!modelData.right
+              tip = modelData.tip
+              width = aw.colW(modelData.k)
+        # qml:ArchiveWindow.qml:538 (Rectangle)
+        ui.Rect
+          anchors.bottom = parent.bottom
+          width = parent.width
+          height = 1
+          color = Theme.separator
+        # qml:ArchiveWindow.qml:539 (GMenu)
+        ui.GMenu
+          id = headMenu
+          # qml:ArchiveWindow.qml:541 (GMenuItem)
+          ui.GMenuItem
+            text = "Size All Columns to Fit"
+            iconName = "zoom-fit-width|view-list-details"
+            onTriggered = aw.fitAll()
+          # qml:ArchiveWindow.qml:542 (GMenuItem)
+          ui.GMenuItem
+            text = "Reset Column Widths"
+            iconName = "edit-undo"
+            onTriggered = aw.resetWidths()
+      # qml:ArchiveWindow.qml:546 (ListView)
+      ui.List
+        id = list
+        y = header.visible ? header.height : 0
+        width = parent.width
+        height = parent.height - y
+        clip = true
+        model = aw.rows
+        focus = true
+        boundsBehavior = Flickable.StopAtBounds
+        contentWidth = Math.max(width, aw.totalW)
+        flickableDirection = Flickable.HorizontalAndVerticalFlick
+        ScrollBar.vertical:
+          # qml:ArchiveWindow.qml:557 (GScrollBar)
+          ui.GScrollBar
+        ScrollBar.horizontal:
+          # qml:ArchiveWindow.qml:558 (GScrollBar)
+          ui.GScrollBar
+        delegate:
+          # qml:ArchiveWindow.qml:559 (Rectangle)
+          ui.Rect
+            id = row
+            mut modelData: Any = None
+            mut index: i64 = None
+            picked: bool = !!aw.sel[modelData.path]
+            width = Math.max(list.width, aw.totalW)
+            height = Theme.rowHeight
+            color = picked ?(aw.active ? Theme.accent : Theme.selectedInactive) : index % 2 ? Theme.rowAlt : "transparent"
+            radius = 4
+            ink: String = picked and aw.active ? Theme.accentText : Theme.fg
+            ink2: String = picked and aw.active ? Theme.accentText : Theme.fgSecondary
+            # qml:ArchiveWindow.qml:570 (Row)
+            ui.Row
+              z = 1
+              x = 6
+              height = parent.height
+              # qml:ArchiveWindow.qml:575 (Row)
+              ui.Row
+                width = aw.nameW
+                height = parent.height
+                spacing = 4
+                leftPadding = 4 +(row.modelData.depth or 0) * 16
+                # qml:ArchiveWindow.qml:581 (Item)
+                ui.Box
+                  width = 14
+                  height = parent.height
+                  visible = !aw.filter
+                  # qml:ArchiveWindow.qml:584 (GLabel)
+                  ui.GLabel
+                    visible = row.modelData.isDir
+                    anchors.centerIn = parent
+                    text = "›"
+                    font.pixelSize = Theme.title
+                    color = row.ink2
+                    rotation = row.modelData.open ? 90 : 0 Behavior on
+                    rotation:
+                      duration = 120
+                # qml:ArchiveWindow.qml:593 (MouseArea)
+                ui.MouseArea
+                  id = tri
+                  anchors.fill = parent
+                  enabled = row.modelData.isDir
+                  hoverEnabled = true
+                  onClicked = (e) => aw.toggle(row.modelData.path, undefined,(e.modifiers & Qt.AltModifier) != = 0)
+                # qml:ArchiveWindow.qml:600 (GTip)
+                ui.GTip
+                  visible = tri.containsMouse and row.modelData.isDir
+                  text = (row.modelData.open ? "Collapse" : "Expand") + " (Right/Left; Alt-click: everything inside too)"
+              # qml:ArchiveWindow.qml:602 (GIcon)
+              ui.GIcon
+                size = 16
+                anchors.verticalCenter = parent.verticalCenter
+                name = row.modelData.isDir ? "folder" : aw.iconFor(row.modelData.name)
+              # qml:ArchiveWindow.qml:606 (GLabel)
+              ui.GLabel
+                text = row.modelData.name +(row.modelData.link and row.modelData.link != = "→" ? "  → " + row.modelData.link : "") +(row.modelData.where ? "   — " + row.modelData.where : "")
+                width = aw.nameW - 56 -(row.modelData.depth or 0) * 16
+                color = row.ink
+                anchors.verticalCenter = parent.verticalCenter
+            Cell:
+              # qml:ArchiveWindow.qml:609 (GLabel)
+              ui.GLabel
+                mut col: String = ""
+                mut alignEnd: bool = false
+                width = aw.colW(col)
+                height = row.height
+                leftPadding = 6
+                rightPadding = 6
+                horizontalAlignment = alignEnd ? Text.AlignRight : Text.AlignLeft
+                color = row.ink2
+                font.pixelSize = Theme.small
+                font.features = { "tnum" : 1 }
+            # qml:ArchiveWindow.qml:620 (Cell)
+            ui.Cell
+              col = "size"
+              alignEnd = true
+              text = aw.sizeText(row.modelData)
+            # qml:ArchiveWindow.qml:621 (Cell)
+            ui.Cell
+              col = "packed"
+              alignEnd = true
+              text = row.modelData.packed == = null or row.modelData.packed == = undefined or(row.modelData.isDir and !row.modelData.packed) ? "" : aw.app.size(row.modelData.packed)
+            # qml:ArchiveWindow.qml:622 (Cell)
+            ui.Cell
+              col = "mtime"
+              text = aw.fmtDate(row.modelData.mtime)
+            # qml:ArchiveWindow.qml:623 (Cell)
+            ui.Cell
+              col = "method"
+              text = row.modelData.method
+            # qml:ArchiveWindow.qml:624 (Cell)
+            ui.Cell
+              col = "crc"
+              text = row.modelData.crc
+              font.family = Theme.mono
+            # qml:ArchiveWindow.qml:625 (Cell)
+            ui.Cell
+              col = "encrypted"
+              text = row.modelData.encrypted ? "🔒" : ""
+              horizontalAlignment = Text.AlignHCenter
+            # qml:ArchiveWindow.qml:626 (Cell)
+            ui.Cell
+              col = "mode"
+              text = aw.modeText(row.modelData.mode, row.modelData.isDir)
+              font.family = Theme.mono
+        # qml:ArchiveWindow.qml:628 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          acceptedButtons = Qt.LeftButton | Qt.RightButton
+          onPressed = (e) => { list.forceActiveFocus() if(e.button == = Qt.RightButton) { if(!row.picked) aw.select(row.index, "set"); rowMenu.popup(); return } aw.select(row.index,(e.modifiers & Qt.ControlModifier) ? "toggle" :(e.modifiers & Qt.ShiftModifier) ? "range" : "set") }
+          onDoubleClicked = aw.activate(row.index)
+      # qml:ArchiveWindow.qml:639 (MouseArea)
+      ui.MouseArea
+        anchors.fill = parent
+        z = - 1
+        acceptedButtons = Qt.LeftButton | Qt.RightButton
+        onPressed = (e) => { aw.sel =({ }); list.forceActiveFocus(); if(e.button == = Qt.RightButton) bgMenu.popup() }
+    # qml:ArchiveWindow.qml:648 (Column)
+    ui.Column
+      anchors.centerIn = parent
+      width = Math.min(parent.width - 40, 380)
+      spacing = 12
+      visible = !aw.listing
+      # qml:ArchiveWindow.qml:653 (GIcon)
+      ui.GIcon
+        size = 64
+        name = "package-x-generic"
+        anchors.horizontalCenter = parent.horizontalCenter
+      # qml:ArchiveWindow.qml:654 (GLabel)
+      ui.GLabel
+        width = parent.width
+        horizontalAlignment = Text.AlignHCenter
+        wrapMode = Text.Wrap
+        elide = Text.ElideNone
+        text = aw.loading ? "Reading “" + aw.name(aw.path) + "”…" : !aw.path ?
+        Open an archive to see what's inside, or drop one here.\n7z, zip, rar, tar (.gz .xz .bz2 .zst), iso, cab, deb, rpm and more. = aw.errorCode == = "needPassword" ? "“" + aw.name(aw.path) + "” is protected by a password, file names included." : aw.errorCode == = "badPassword" ?
+        That password doesn't open it. Try again: = aw.error
+        color = aw.error and aw.errorCode != = "needPassword" and aw.errorCode != = "badPassword" ? Theme.danger : Theme.fg
+      # qml:ArchiveWindow.qml:664 (GField)
+      ui.GField
+        id = pwField
+        visible = aw.errorCode == = "needPassword" or aw.errorCode == = "badPassword"
+        width = parent.width
+        echoMode = TextInput.Password
+        placeholderText = "Password"
+        tip = "The password the archive was made with"
+        onAccepted = { aw.password = text; text = ""; aw.load() }
+      # qml:ArchiveWindow.qml:673 (PushButton)
+      ui.PushButton
+        anchors.horizontalCenter = parent.horizontalCenter
+        visible = !aw.path and !aw.loading
+        primary = true
+        text = "Open Archive…"
+        tip = "Pick an archive (Ctrl+O)"
+        onClicked = aw.openOther()
+    # qml:ArchiveWindow.qml:683 (DropArea)
+    ui.DropArea
+      anchors.fill = parent
+      onEntered = (d) => { d.accepted = d.hasUrls; dropGlow.visible = d.hasUrls }
+      onExited = dropGlow.visible = false
+      onDropped = (d) => { dropGlow.visible = false const ps = d.urls.map(u => decodeURIComponent(String(u).replace(/ ^ file : \ / \ aw.addFiles(ps) }
+      # qml:ArchiveWindow.qml:692 (Rectangle)
+      ui.Rect
+        id = dropGlow
+        visible = false
+        anchors.fill = parent
+        anchors.margins = 4
+        radius = 8
+        color = Theme.dropTarget
+        border.width = 2
+        border.color = Theme.accent
+        # qml:ArchiveWindow.qml:693 (GLabel)
+        ui.GLabel
+          anchors.centerIn = parent
+          text = aw.path ?(aw.writable ? "Add to “" +(aw.cwd or aw.name(aw.path)) + "”" : "This archive can only be read") : "Open it"
+          font.bold = true
+  # qml:ArchiveWindow.qml:698 (Rectangle)
+  ui.Rect
+    id = info
+    visible = aw.showInfo and !!aw.listing
+    x = parent.width - width
+    y = body.y
+    width = Math.round(270 * Theme.pt)
+    height = body.height
+    color = Theme.sidebar
+    # qml:ArchiveWindow.qml:706 (Rectangle)
+    ui.Rect
+      width = 1
+      height = parent.height
+      color = Theme.separator
+    lst: Any = aw.listing or { }
+    total: i64 = { let t = 0; for(const i of(lst.items or[])) t += i.size; return t }
+    nfiles: i64 = (lst.items or[]).filter(i => !i.isDir).length
+    # qml:ArchiveWindow.qml:710 (Flickable)
+    ui.Scroll
+      anchors.fill = parent
+      anchors.margins = 14
+      contentHeight = facts.height
+      clip = true
+      # qml:ArchiveWindow.qml:714 (Column)
+      ui.Column
+        id = facts
+        width = parent.width
+        spacing = 6 component
+        F:
+          # qml:ArchiveWindow.qml:718 (Column)
+          ui.Column
+            mut k: String = ""
+            mut v: String = ""
+            width = facts.width
+            visible = v != = ""
+            # qml:ArchiveWindow.qml:723 (GLabel)
+            ui.GLabel
+              text = parent.k
+              font.pixelSize = Theme.caption
+              color = Theme.fgSecondary
+            # qml:ArchiveWindow.qml:724 (GLabel)
+            ui.GLabel
+              text = parent.v
+              width = parent.width
+              wrapMode = Text.WrapAnywhere
+              elide = Text.ElideNone
+              font.pixelSize = Theme.small
+        # qml:ArchiveWindow.qml:726 (GLabel)
+        ui.GLabel
+          text = aw.name(aw.path)
+          font.bold = true
+          width = parent.width
+          wrapMode = Text.WrapAnywhere
+          elide = Text.ElideNone
+        # qml:ArchiveWindow.qml:727 (F)
+        ui.F
+          k = "Kind"
+          v = (info.lst.format or "") + " archive" +(info.lst.writable ? "" : " (read only)")
+        # qml:ArchiveWindow.qml:728 (F)
+        ui.F
+          k = "Method"
+          v = info.lst.method or ""
+        # qml:ArchiveWindow.qml:729 (F)
+        ui.F
+          k = "Solid"
+          v = info.lst.format == = "7z" ?(info.lst.solid ? "Yes, " + info.lst.blocks +(info.lst.blocks == = 1 ? " block" : " blocks") : "No") : ""
+        # qml:ArchiveWindow.qml:730 (F)
+        ui.F
+          k = "Encrypted"
+          v = info.lst.headerEncrypted ? "Yes, file names too" : info.lst.encrypted ? "Yes (names visible)" : "No"
+        # qml:ArchiveWindow.qml:731 (F)
+        ui.F
+          k = "Contents"
+          v = info.nfiles +(info.nfiles == = 1 ? " file, " : " files, ") + aw.app.size(info.total)
+        # qml:ArchiveWindow.qml:732 (F)
+        ui.F
+          k = "Size on disk"
+          v = aw.app.size(info.lst.physical or 0) +(info.total > 0 ? " — " + Math.round((info.lst.physical or 0) / info.total * 100) + "% of the contents" : "")
+        # qml:ArchiveWindow.qml:733 (F)
+        ui.F
+          k = "Volumes"
+          v = (info.lst.volumes or[]).length > 1 ?(info.lst.volumes.length + " parts: " + info.lst.volumes.map(aw.name).join(", ")) : ""
+        # qml:ArchiveWindow.qml:734 (F)
+        ui.F
+          k = "Comment"
+          v = info.lst.comment or ""
+        # qml:ArchiveWindow.qml:735 (F)
+        ui.F
+          k = "Where"
+          v = aw.dirOf(aw.path)
+        # qml:ArchiveWindow.qml:736 (F)
+        ui.F
+          k = "Selected"
+          v = aw.selCount ? aw.selCount + " items, " + aw.app.size(aw.selectedRows().reduce((t, r) => t + r.size, 0)) : ""
+  # qml:ArchiveWindow.qml:742 (Rectangle)
+  ui.Rect
+    id = status
+    y = parent.height - height
+    width = parent.width
+    height = Math.round(24 * Theme.pt)
+    color = Theme.window
+    # qml:ArchiveWindow.qml:747 (Rectangle)
+    ui.Rect
+      width = parent.width
+      height = 1
+      color = Theme.separator
+    # qml:ArchiveWindow.qml:748 (GLabel)
+    ui.GLabel
+      id = busy
+      x = 12
+      anchors.verticalCenter = parent.verticalCenter
+      font.pixelSize = Theme.small
+      color = Theme.fgSecondary
+      width = parent.width - 24
+      mut text2: String = !aw.listing ? "" :(aw.selCount ? aw.selCount + " of " : "") + aw.rows.length +(aw.rows.length == = 1 ? " item" : " items") +(aw.selCount ? " selected, " + aw.app.size(aw.selectedRows().reduce((t, r) => t + r.size, 0)) : "") + "   ·   " + aw.listing.format +(aw.listing.method ? " " + aw.listing.method : "") +(aw.listing.solid ? ", solid" : "") +(aw.listing.encrypted ? ", encrypted" : "") +(aw.listing.writable ? "" : ", read only")
+      text = aw.busyText or text2
+  # qml:ArchiveWindow.qml:762 (Rectangle)
+  ui.Rect
+    visible = toastText.text != = ""
+    anchors.horizontalCenter = parent.horizontalCenter
+    y = parent.height - status.height - height - 14
+    width = Math.min(parent.width - 40, toastText.implicitWidth + 28)
+    height = toastText.implicitHeight + 14
+    radius = height / 2
+    color = Theme.glass
+    border.color = Theme.glassEdge
+    # qml:ArchiveWindow.qml:770 (GLabel)
+    ui.GLabel
+      id = toastText
+      anchors.centerIn = parent
+      width = Math.min(implicitWidth, aw.width - 68)
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+    # qml:ArchiveWindow.qml:771 (Timer)
+    ui.Timer
+      id = toastTimer
+      interval = 5000
+      onTriggered = toastText.text = ""
+# qml:ArchiveWindow.qml:776 (function)
+ui.function
+# qml:ArchiveWindow.qml:776 (iconFor)
+ui.iconFor
+# qml:ArchiveWindow.qml:776 (()
+ui.(
+# qml:ArchiveWindow.qml:776 (n)
+ui.n
+# qml:ArchiveWindow.qml:776 ())
+ui.)
+# qml:ArchiveWindow.qml:789 (GMenu)
+ui.GMenu
+  id = rowMenu
+  # qml:ArchiveWindow.qml:791 (GMenuItem)
+  ui.GMenuItem
+    text = "Open"
+    iconName = "document-open"
+    shortcutText = "Return"
+    onTriggered = aw.activate(aw.currentRow)
+  # qml:ArchiveWindow.qml:792 (GMenuItem)
+  ui.GMenuItem
+    text = (aw.rows[aw.currentRow] or { }
+    Collapse = "Expand"
+    iconName = "view-list-tree"
+    visible = !!(aw.rows[aw.currentRow] or { }
+    height = visible ? implicitHeight : 0
+    shortcutText = (aw.rows[aw.currentRow] or { }
+    Left = "Right"
+    tip = "Show or hide what's in this folder, in place"
+    onTriggered = aw.keyDisclose(!(aw.rows[aw.currentRow] or { }
+  # qml:ArchiveWindow.qml:794 (GMenuItem)
+  ui.GMenuItem
+    text = "Expand Everything Inside"
+    iconName = "view-list-tree"
+    visible = !!(aw.rows[aw.currentRow] or { }
+    height = visible ? implicitHeight : 0
+    shortcutText = "Alt+Shift+Right"
+    onTriggered = aw.keyDisclose(true, true)
+  # qml:ArchiveWindow.qml:796 (GMenuItem)
+  ui.GMenuItem
+    text = "Extract…"
+    iconName = "archive-extract"
+    shortcutText = "Ctrl+E"
+    tip = "Extract what's selected, with options"
+    onTriggered = aw.extractSelected()
+  # qml:ArchiveWindow.qml:797 (GMenuItem)
+  ui.GMenuItem
+    text = "Copy To…"
+    iconName = "edit-copy"
+    shortcutText = "F5"
+    tip = "Straight into a folder you pick"
+    onTriggered = aw.copyTo()
+  # qml:ArchiveWindow.qml:798 (GMenuSeparator)
+  ui.GMenuSeparator
+  # qml:ArchiveWindow.qml:799 (GMenuItem)
+  ui.GMenuItem
+    text = "Rename"
+    iconName = "edit-rename"
+    shortcutText = "F2"
+    enabled = aw.writable and aw.selCount == = 1
+    onTriggered = aw.startRename()
+  # qml:ArchiveWindow.qml:800 (GMenuItem)
+  ui.GMenuItem
+    text = "Delete from Archive"
+    iconName = "edit-delete"
+    shortcutText = "Delete"
+    enabled = aw.writable
+    onTriggered = aw.askDelete()
+# qml:ArchiveWindow.qml:802 (GMenu)
+ui.GMenu
+  id = bgMenu
+  # qml:ArchiveWindow.qml:804 (GMenuItem)
+  ui.GMenuItem
+    text = "Add Files…"
+    iconName = "list-add"
+    enabled = aw.writable
+    shortcutText = "Ctrl+Shift+A"
+    onTriggered = aw.chooseAdd()
+  # qml:ArchiveWindow.qml:805 (GMenuItem)
+  ui.GMenuItem
+    text = "New Folder"
+    iconName = "folder-new"
+    enabled = aw.writable
+    shortcutText = "Ctrl+Shift+N"
+    onTriggered = aw.newFolder()
+  # qml:ArchiveWindow.qml:806 (GMenuItem)
+  ui.GMenuItem
+    text = "Extract All…"
+    iconName = "archive-extract"
+    enabled = !!aw.listing
+    shortcutText = "Ctrl+Shift+E"
+    onTriggered = aw.extractAll()
+  # qml:ArchiveWindow.qml:807 (GMenuItem)
+  ui.GMenuItem
+    text = "Test Archive"
+    iconName = "dialog-ok-apply"
+    enabled = !!aw.listing
+    shortcutText = "Ctrl+T"
+    onTriggered = aw.test()
+# qml:ArchiveWindow.qml:810 (Popup)
+ui.Dialog
+  id = renamePop
+  mut target: Any = null
+  anchors.centerIn = parent
+  width = 340
+  padding = 16
+  topPadding = 16.001
+  leftPadding = 16.001
+  modal = true
+  popupType = Popup.Item
+  background:
+    # qml:ArchiveWindow.qml:818 (GlassPanel)
+    ui.GlassPanel
+      radius = Theme.glassRadius
+      tint = Theme.glassMenu
+  # qml:ArchiveWindow.qml:819 (Column)
+  ui.Column
+    spacing = 10
+    width = parent.width
+    # qml:ArchiveWindow.qml:822 (GLabel)
+    ui.GLabel
+      text = "Rename “" +(renamePop.target ? renamePop.target.name : "") + "”"
+      font.bold = true
+      width = parent.width
+    # qml:ArchiveWindow.qml:823 (GField)
+    ui.GField
+      id = renameField
+      width = parent.width
+      tip = "The new name"
+      onAccepted = { const t = renamePop.target; renamePop.close(); if(t and text and text != = t.name) aw.change({ rename :[[t.path, text]] }) }
+      Keys.onEscapePressed = renamePop.close()
+    # qml:ArchiveWindow.qml:826 (Row)
+    ui.Row
+      anchors.right = parent.right
+      spacing = 8
+      # qml:ArchiveWindow.qml:828 (PushButton)
+      ui.PushButton
+        text = "Cancel"
+        tip = "Keep the old name"
+        onClicked = renamePop.close()
+      # qml:ArchiveWindow.qml:829 (PushButton)
+      ui.PushButton
+        text = "Rename"
+        primary = true
+        tip = "Rename it inside the archive"
+        onClicked = renameField.accepted()
+# qml:ArchiveWindow.qml:833 (Popup)
+ui.Dialog
+  id = confirmDel
+  anchors.centerIn = parent
+  width = 360
+  padding = 16
+  topPadding = 16.001
+  leftPadding = 16.001
+  modal = true
+  popupType = Popup.Item
+  background:
+    # qml:ArchiveWindow.qml:840 (GlassPanel)
+    ui.GlassPanel
+      radius = Theme.glassRadius
+      tint = Theme.glassMenu
+  # qml:ArchiveWindow.qml:841 (Column)
+  ui.Column
+    spacing = 10
+    width = parent.width
+    # qml:ArchiveWindow.qml:844 (GLabel)
+    ui.GLabel
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      font.bold = true
+      text = aw.pendingDelete.length == = 1 ? "Delete “" + aw.name(aw.pendingDelete[0]) + "” from the archive?" : "Delete " + aw.pendingDelete.length + " items from the archive?"
+    # qml:ArchiveWindow.qml:846 (GLabel)
+    ui.GLabel
+      width = parent.width
+      wrapMode = Text.Wrap
+      elide = Text.ElideNone
+      font.pixelSize = Theme.small
+      color = Theme.fgSecondary
+      text = "They're removed from the archive only (not put in the Trash). This can't be undone."
+    # qml:ArchiveWindow.qml:848 (Row)
+    ui.Row
+      anchors.right = parent.right
+      spacing = 8
+      # qml:ArchiveWindow.qml:850 (PushButton)
+      ui.PushButton
+        text = "Cancel"
+        tip = "Keep them"
+        onClicked = confirmDel.close()
+      # qml:ArchiveWindow.qml:851 (PushButton)
+      ui.PushButton
+        text = "Delete"
+        destructive = true
+        tip = "Remove them from the archive"
+        onClicked = { confirmDel.close(); aw.doDelete() }
+# qml:ArchiveWindow.qml:857 (Timer)
+ui.Timer
+  interval = 900
+  running = (aw.app.grove.env("GROVE_ARC_TEST") or "") != = "" and aw.path != = ""
+  onTriggered = { for(const st of aw.app.grove.env("GROVE_ARC_TEST").split(";")) { const[k, v] = st.split("=") if(k == = "enter") aw.enter(v) else if(k == = "filter") filterField.text = v else if(k == = "expand") aw.toggle(v, true, false) else if(k == = "expandall") aw.expandAll(true) else if(k == = "openpanel") aw.openOther() else if(k == = "select") { for(let i = 0; i < aw.rows.length; i + +) if(aw.rows[i].name == = v) aw.select(i, "toggle") } else if(k == = "info") aw.showInfo = true else if(k == = "menu") rowMenu.popup(200, 160) } }
+# qml:ArchiveWindow.qml:874 (Timer)
+ui.Timer
+  interval = 300
+  running = aw.errorCode == = "needPassword" and(aw.app.grove.env("GROVE_ARC_TEST") or "").indexOf("pw=") >= 0
+  onTriggered = { const m = aw.app.grove.env("GROVE_ARC_TEST").match(/ pw =([^;] *) /); if(m) { aw.password = m[1]; aw.load() } }
+# qml:ArchiveWindow.qml:879 (})
+ui.}

@@ -1,0 +1,159 @@
+## Grove settings, Hearth appearance sync, and saved servers/smart-folders persistence
+import env
+import fs
+import json
+import string
+
+struct GroveSettings
+  theme: String
+  show_hidden: bool
+  folders_first: bool
+  default_view: String
+  sort_key: String
+  icon_size: i64
+  show_status_bar: bool
+  info_panel: bool
+  terminal_panel: bool
+  confirm_empty_trash: bool
+
+struct SavedServer
+  name: String
+  kind: String
+  url: String
+  user: String
+  mounted: bool
+  mount_path: String
+
+def grove_config_dir -> String
+  xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
+  if not xdg.is_empty
+    return "$xdg/grove"
+  home = (env.get_env "HOME") ?? "/home/ben"
+  "$home/.config/grove"
+
+def grove_hearth_is_dark -> bool
+  forced = (env.get_env "GRAFT_THEME") ?? ""
+  if forced == "light"
+    return false
+  if forced == "dark"
+    return true
+  gh = (env.get_env "GROVE_HEARTH") ?? ""
+  if gh.contains "light"
+    return false
+  if gh.contains "dark"
+    return true
+  xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
+  mut cfg_base = xdg
+  if cfg_base.is_empty
+    home = (env.get_env "HOME") ?? "/home/ben"
+    cfg_base = "$home/.config"
+  hp = "$cfg_base/hearth/settings.json"
+  if fs.path_exists hp
+    raw = (fs.read_text hp) ?? ""
+    if raw.contains "\"light\""
+      return false
+  true
+
+def grove_settings_default -> GroveSettings
+  mut th = "dark"
+  if not (grove_hearth_is_dark)
+    th = "light"
+  GroveSettings {
+    theme: th,
+    show_hidden: false,
+    folders_first: true,
+    default_view: "columns",
+    sort_key: "name",
+    icon_size: 64,
+    show_status_bar: true,
+    info_panel: false,
+    terminal_panel: false,
+    confirm_empty_trash: true
+  }
+
+def _parse_bool_field raw:String key:String fallback:bool -> bool
+  v = (json.field raw key) ?? ""
+  if v == "true"
+    return true
+  if v == "false"
+    return false
+  fallback
+
+def grove_load_settings -> GroveSettings
+  mut st = grove_settings_default
+  p = "${grove_config_dir}/settings.json"
+  if not (fs.path_exists p)
+    return st
+  raw = (fs.read_text p) ?? ""
+  if raw.is_empty
+    return st
+  th = (json.field raw "theme") ?? ""
+  if th == "light" or th == "dark"
+    st.theme = th
+  st.show_hidden = _parse_bool_field raw "show_hidden" st.show_hidden
+  st.folders_first = _parse_bool_field raw "folders_first" st.folders_first
+  dv = (json.field raw "default_view") ?? ""
+  if dv == "icons" or dv == "list" or dv == "columns" or dv == "gallery"
+    st.default_view = dv
+  sk = (json.field raw "sort_key") ?? ""
+  if not sk.is_empty
+    st.sort_key = sk
+  isz = (json.field raw "icon_size") ?? ""
+  if not isz.is_empty
+    v = string.parse_i64 isz 64
+    if v >= 16 and v <= 256
+      st.icon_size = v
+  st.show_status_bar = _parse_bool_field raw "show_status_bar" st.show_status_bar
+  st.info_panel = _parse_bool_field raw "info_panel" st.info_panel
+  st.confirm_empty_trash = _parse_bool_field raw "confirm_empty_trash" st.confirm_empty_trash
+  st
+
+def grove_save_settings st:GroveSettings -> bool
+  dir = grove_config_dir
+  _ = fs.mkdir_p dir
+  body = json.obj [
+    json.kv "theme" st.theme,
+    json.kv_bool "show_hidden" st.show_hidden,
+    json.kv_bool "folders_first" st.folders_first,
+    json.kv "default_view" st.default_view,
+    json.kv "sort_key" st.sort_key,
+    json.kv_int "icon_size" st.icon_size,
+    json.kv_bool "show_status_bar" st.show_status_bar,
+    json.kv_bool "info_panel" st.info_panel,
+    json.kv_bool "confirm_empty_trash" st.confirm_empty_trash
+  ]
+  r = fs.write_text "$dir/settings.json" body
+  not r.is_err
+
+def grove_load_servers -> Array[SavedServer]
+  mut out: Array[SavedServer] = []
+  p = "${grove_config_dir}/servers.tsv"
+  if not (fs.path_exists p)
+    return out
+  raw = (fs.read_text p) ?? ""
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or (t.starts_with "#")
+      continue
+    parts = t.split "\t"
+    if parts.length >= 3
+      mut usr = ""
+      if parts.length >= 4
+        usr = parts[3]
+      out.push (SavedServer { name: parts[0], kind: parts[1], url: parts[2], user: usr, mounted: false, mount_path: "" })
+  out
+
+def grove_save_server name:String kind:String url:String user:String -> bool
+  dir = grove_config_dir
+  _ = fs.mkdir_p dir
+  p = "$dir/servers.tsv"
+  mut existing = ""
+  if fs.path_exists p
+    existing = (fs.read_text p) ?? ""
+  mut lines: Array[String] = []
+  for ln in existing.lines
+    if not ln.trim.is_empty
+      lines.push ln.trim
+  lines.push "${name}\t${kind}\t${url}\t${user}"
+  r = fs.write_text p ((lines.join "\n") <> "\n")
+  not r.is_err

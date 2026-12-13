@@ -1,0 +1,356 @@
+## Auto-ported from FileChooser.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml:FileChooser.qml:8 (ApplicationWindow)
+ui.Window
+  id = fc
+  mut groveAppId: String = "grove-chooser"
+  mut app: Any = None
+  mut request: Any = ({ }
+  saving: bool = request.mode == = "save" or request.mode == = "savefiles"
+  dirMode: bool = !!request.directory or request.mode == = "savefiles"
+  clientDecorations: bool = false
+  chooserMode: bool = true
+  mut activePane: Any = chooserPane
+  mut currentTab: Any = null
+  mut modalOpen: bool = false
+  mut answered: bool = false
+  mut choiceValues: Any = ({ }
+  # qml:FileChooser.qml:28
+  def setChoice id:Any v:Any -> Any
+    { const c = Object.assign({ }, choiceValues); c[id] = v; choiceValues = c }
+  # qml:FileChooser.qml:29
+  def answerExtra -> Any
+    { const f =(request.filters or[])[filterBox.currentIndex] return JSON.stringify({ choices : choiceValues, filter : f ? f.name : "" }) }
+  mut onChosen: Any = null
+  wantSize: Any = app and app.settings.chooser_size and app.settings.chooser_size.length == = 2 ? app.settings.chooser_size :[960, 620]
+  width = wantSize[0]
+  height = wantSize[1]
+  visible = false
+  mut sized: bool = false
+  onVisibleChanged = if(visible and !sized) sizeTimer.restart()
+  # qml:FileChooser.qml:46 (Timer)
+  ui.Timer
+    id = sizeTimer
+    interval = 60
+    onTriggered = { fc.sized = true const w = Math.min(fc.wantSize[0], Math.round(fc.screen.desktopAvailableWidth * 0.95)) const h = Math.min(fc.wantSize[1], Math.round(fc.screen.desktopAvailableHeight * 0.9)) if(fc.width != = w or fc.height != = h) { fc.width = w; fc.height = h } }
+  # qml:FileChooser.qml:56
+  def rememberSize -> Any
+    { if(!fc.sized or !app) return const s =[Math.round(fc.width), Math.round(fc.height)] const old = app.settings.chooser_size or[] if(old[0] != = s[0] or old[1] != = s[1]) app.grove.setSetting("chooser_size", JSON.stringify(s)) }
+  color = Theme.window
+  title = request.title or(saving ? "Save" : "Open")
+  # qml:FileChooser.qml:66
+  def go p:Any -> Any
+    { chooserPane.navigate(p); chooserPane.forceActiveFocus() }
+  # qml:FileChooser.qml:67
+  def newTab p:Any -> Any
+    { go(p) }
+  # qml:FileChooser.qml:68
+  def toast level:Any msg:Any -> Any
+    { toastBox.show(level, msg) }
+  # qml:FileChooser.qml:69
+  def showInfo paths:Any -> Any
+    { }
+  # qml:FileChooser.qml:70
+  def quickLook p:Any -> Any
+    { }
+  # qml:FileChooser.qml:71
+  def quickLookFollow p:Any -> Any
+    { }
+  # qml:FileChooser.qml:72
+  def batchRename p:Any -> Any
+    { }
+  # qml:FileChooser.qml:73
+  def saveSmartFolder p:Any -> Any
+    { }
+  # qml:FileChooser.qml:74
+  def openWithDialog p:Any -> Any
+    { }
+  # qml:FileChooser.qml:75
+  def quickAction -> Any
+    { }
+  # qml:FileChooser.qml:76
+  def connectServer -> Any
+    { toast("info", "Connect to the server in a Grove window first; it then appears here.") }
+  # qml:FileChooser.qml:77
+  def connectSaved s:Any -> Any
+    { connectServer() }
+  # qml:FileChooser.qml:78
+  def eject path:Any name:Any -> Any
+    { Async.call(app.grove, k => app.grove.eject(k, path), r => { if(r.error) toast("error", r.error) }) }
+  # qml:FileChooser.qml:79
+  def showHelp -> Any
+    { }
+  # qml:FileChooser.qml:80
+  def setSetting n:Any v:Any -> Any
+    { app.grove.setSetting(n, JSON.stringify(v)) }
+  # qml:FileChooser.qml:81
+  def toggleHidden -> Any
+    { const v = !app.settings.show_hidden; setSetting("show_hidden", v); chooserPane.model.applyShowHidden(v) }
+  # qml:FileChooser.qml:83 (Shortcut)
+  ui.Shortcut
+    sequences = Help.seqs("hidden")
+    context = Qt.WindowShortcut
+    enabled = !fc.modalOpen
+    onActivated = fc.toggleHidden()
+  # qml:FileChooser.qml:86 (Shortcut)
+  ui.Shortcut
+    sequences = Help.seqs("gotofolder")
+    context = Qt.WindowShortcut
+    enabled = !fc.modalOpen
+    onActivated = chooserPath.edit()
+  # qml:FileChooser.qml:87
+  def confirm t:Any m:Any a:Any fn:Any -> Any
+    { fn() }
+  # qml:FileChooser.qml:88
+  def confirmDelete p:Any -> Any
+    { }
+  # qml:FileChooser.qml:89
+  def emptyTrash -> Any
+    { }
+  # qml:FileChooser.qml:90
+  def selectAfterJob -> Any
+    { }
+  # qml:FileChooser.qml:91
+  def toggleViewOptions -> Any
+    { }
+  # qml:FileChooser.qml:92
+  def burn p:Any -> Any
+    { }
+  # qml:FileChooser.qml:94
+  def accept paths:Any -> Any
+    { let uris =[] if(saving and !dirMode) { if(!nameField.text) { toast("error", "Type a name for the file."); return } uris =["file://" + encodeURI(chooserPane.path + "/" + nameField.text)] } else if(dirMode) { const sel = paths or chooserPane.selectedPaths() uris =(sel.length ? sel :[chooserPane.path]).map(p => "file://" + encodeURI(p)) } else { const sel = paths or chooserPane.selectedPaths() if(!sel.length) return uris = sel.map(p => "file://" + encodeURI(p)) } answered = true if(onChosen) onChosen(uris.map(u => decodeURIComponent(u.substring(7)))) else app.grove.chooserDone(request.id, true, JSON.stringify(uris), answerExtra()) close() }
+  # qml:FileChooser.qml:112
+  def chooserOpen path:Any isDir:Any -> Any
+    { if(isDir) go(path) else accept([path]) }
+  onClosing = { rememberSize(); if(!answered and !onChosen) app.grove.chooserDone(request.id, false, "[]", "{}") }
+  # qml:FileChooser.qml:118 (Item)
+  ui.Box
+    anchors.fill = parent
+    transform:
+      # qml:FileChooser.qml:120 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    # qml:FileChooser.qml:121 (Sidebar)
+    ui.Sidebar
+      id = sidebar
+      win = fc
+      x = 8
+      y = 8
+      width = Math.round(180 * Theme.pt)
+      height = parent.height - 16
+      currentPath = chooserPane.path
+    # qml:FileChooser.qml:129 (Item)
+    ui.Box
+      x = sidebar.width + 16
+      width = parent.width - x
+      height = parent.height
+      # qml:FileChooser.qml:133 (Row)
+      ui.Row
+        id = tools
+        x = 0
+        y = 10
+        spacing = 8
+        # qml:FileChooser.qml:137 (GButton)
+        ui.GButton
+          iconName = "go-previous"
+          enabled = chooserPane.backStack.length > 0
+          tip = "Back"
+          onClicked = chooserPane.goBack()
+        # qml:FileChooser.qml:138 (GButton)
+        ui.GButton
+          iconName = "go-next"
+          enabled = chooserPane.fwdStack.length > 0
+          tip = "Forward"
+          onClicked = chooserPane.goForward()
+        # qml:FileChooser.qml:139 (GButton)
+        ui.GButton
+          iconName = "go-up"
+          tip = "Enclosing folder"
+          onClicked = chooserPane.goUp()
+      # qml:FileChooser.qml:141 (PathBar)
+      ui.PathBar
+        id = chooserPath
+        pane = chooserPane
+        anchors.left = tools.right
+        anchors.leftMargin = 10
+        anchors.right = views.left
+        anchors.rightMargin = 10
+        y = 10
+      # qml:FileChooser.qml:148 (Segmented)
+      ui.Segmented
+        id = views
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        y = 10
+        items = [{ icon : "view-list-icons", tip : "Icons", value : "icons" }
+        ,:
+          icon = "view-list-details", tip : "List", value : "list"
+        ,:
+          icon = "view-file-columns|view-split-left-right", tip : "Columns", value : "columns"
+        current = chooserPane.viewMode
+        onPicked = (v) => chooserPane.setView(v)
+      # qml:FileChooser.qml:160 (FolderPane)
+      ui.FolderPane
+        id = chooserPane
+        win = fc
+        active = true
+        anchors.top = tools.bottom
+        anchors.topMargin = 10
+        anchors.bottom = bottomBar.top
+        width = parent.width
+        focus = true
+      # qml:FileChooser.qml:169 (Column)
+      ui.Column
+        id = bottomBar
+        anchors.bottom = parent.bottom
+        width = parent.width - 10
+        padding = 10
+        spacing = 8
+        # qml:FileChooser.qml:175 (Row)
+        ui.Row
+          visible = fc.saving and !fc.dirMode
+          spacing = 8
+          # qml:FileChooser.qml:178 (GLabel)
+          ui.GLabel
+            text = "Save as:"
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:FileChooser.qml:179 (GField)
+          ui.GField
+            id = nameField
+            width = 320
+            Keys.onReturnPressed = fc.accept()
+        # qml:FileChooser.qml:181 (Flow)
+        ui.Flow
+          visible = (fc.request.choices or[]).length > 0
+          width = parent.width - 20
+          spacing = 14
+          # qml:FileChooser.qml:185 (Repeater)
+          ui.List
+            model = fc.request.choices or[]
+            # qml:FileChooser.qml:187 (Item)
+            ui.Box
+              id = choice
+              mut modelData: Any = None
+              isCheck: bool = !(modelData.options or[]).length
+              width = isCheck ? check.implicitWidth : comboRow.implicitWidth
+              height = Theme.controlHeight + 4
+              # qml:FileChooser.qml:193 (GCheck)
+              ui.GCheck
+                id = check
+                visible = choice.isCheck
+                anchors.verticalCenter = parent.verticalCenter
+                text = choice.modelData.label
+                checked = fc.choiceValues[choice.modelData.id] == = "true"
+                onToggled = fc.setChoice(choice.modelData.id, checked ? "true" : "false")
+              # qml:FileChooser.qml:201 (Row)
+              ui.Row
+                id = comboRow
+                visible = !choice.isCheck
+                spacing = 8
+                anchors.verticalCenter = parent.verticalCenter
+                # qml:FileChooser.qml:206 (GLabel)
+                ui.GLabel
+                  visible = text != = ""
+                  text = choice.modelData.label + ":"
+                  anchors.verticalCenter = parent.verticalCenter
+                # qml:FileChooser.qml:207 (GCombo)
+                ui.GCombo
+                  width = 200
+                  font.family = Theme.family
+                  font.pixelSize = Theme.body
+                  model = (choice.modelData.options or[]).map(o => o.label)
+                  currentIndex = Math.max(0,(choice.modelData.options or[]).findIndex(o => o.id == = fc.choiceValues[choice.modelData.id]))
+                  onActivated = (i) => fc.setChoice(choice.modelData.id, choice.modelData.options[i].id)
+        # qml:FileChooser.qml:219 (Item)
+        ui.Box
+          width = parent.width - 20
+          height = Theme.controlHeight + 4
+          # qml:FileChooser.qml:222 (Row)
+          ui.Row
+            spacing = 8
+            anchors.verticalCenter = parent.verticalCenter
+            # qml:FileChooser.qml:225 (GCombo)
+            ui.GCombo
+              id = filterBox
+              visible = (fc.request.filters or[]).length > 0
+              width = 220
+              font.family = Theme.family
+              font.pixelSize = Theme.body
+              model = (fc.request.filters or[]).map(f => f.name)
+              onCurrentIndexChanged = if(fc.request.filters and fc.request.filters[currentIndex]) chooserPane.model.applyPatterns(JSON.stringify(fc.request.filters[currentIndex].patterns))
+            # qml:FileChooser.qml:234 (GButton)
+            ui.GButton
+              visible = fc.saving
+              text = "New Folder"
+              flat = false
+              capsule = true
+              iconName = "folder-new"
+              tip = "Make a folder here"
+              onClicked = chooserPane.newFolder()
+          # qml:FileChooser.qml:236 (Row)
+          ui.Row
+            anchors.right = parent.right
+            anchors.verticalCenter = parent.verticalCenter
+            spacing = 10
+            # qml:FileChooser.qml:240 (PushButton)
+            ui.PushButton
+              text = "Cancel"
+              onClicked = fc.close()
+            # qml:FileChooser.qml:241 (PushButton)
+            ui.PushButton
+              text = fc.request.acceptLabel or(fc.saving ? "Save" : fc.dirMode ? "Choose" : "Open")
+              primary = true
+              enabled = fc.saving or fc.dirMode or chooserPane.model.selectionCount > 0
+              onClicked = fc.accept()
+    # qml:FileChooser.qml:251 (Toast)
+    ui.Toast
+      id = toastBox
+      anchors.horizontalCenter = parent.horizontalCenter
+      anchors.bottom = parent.bottom
+      anchors.bottomMargin = 70
+  # qml:FileChooser.qml:255 (Timer)
+  ui.Timer
+    spec: String = fc.app ? fc.app.grove.env("GROVE_CHOOSER_TEST") : ""
+    running = spec != = "" and !fc.onChosen
+    interval = 1500
+    onTriggered = { const t = JSON.parse(spec) if(t.filter != = undefined) filterBox.currentIndex = t.filter if(t.name) nameField.text = t.name for(const k in(t.choices or { })) fc.setChoice(k, t.choices[k]) fc.accept() }
+  # qml:FileChooser.qml:267 (Timer)
+  ui.Timer
+    running = fc.app.screenshot != = "" and !fc.onChosen
+    interval = 2500
+    onTriggered = { fc.app.grove.grabWindows(fc.app.screenshot); fc.app.grove.chooserDone(fc.request.id, false, "[]", "{}"); fc.answered = true; Qt.quit() }
+  Component.onCompleted = { let start = request.currentFolder or "" if(request.currentFile) { const f = request.currentFile start = f.substring(0, f.lastIndexOf("/")) nameField.text = f.substring(f.lastIndexOf("/") + 1) } if(request.currentName) nameField.text = request.currentName const cv = { } for(const c of request.choices or[]) cv[c.id] = c.default or((c.options or[]).length ? c.options[0].id : "false") choiceValues = cv chooserPane.navigate(start or app.grove.home()) const fi =(request.filters or[]).findIndex(f => f.name == = request.currentFilter) if(fi >= 0) filterBox.currentIndex = fi else if((request.filters or[]).length) chooserPane.model.applyPatterns(JSON.stringify(request.filters[0].patterns)) if(nameField.visible) { nameField.forceActiveFocus(); const d = nameField.text.lastIndexOf("."); nameField.select(0, d > 0 ? d : nameField.text.length) } }
+  # qml:FileChooser.qml:292 (Repeater)
+  ui.List
+    model = fc.visibility != = Window.Maximized and fc.visibility != = Window.FullScreen ?[{ e : Qt.LeftEdge, x : 0, y : 6, w : 5, h : - 12, c : Qt.SizeHorCursor }
+    ,:
+      e = Qt.RightEdge, x : - 5, y : 6, w : 5, h : - 12, c : Qt.SizeHorCursor
+    ,:
+      e = Qt.BottomEdge, x : 6, y : - 5, w : - 12, h : 5, c : Qt.SizeVerCursor
+    ,:
+      e = Qt.TopEdge, x : 6, y : 0, w : - 12, h : 4, c : Qt.SizeVerCursor
+    ,:
+      e = Qt.BottomEdge | Qt.RightEdge, x : - 10, y : - 10, w : 10, h : 10, c : Qt.SizeFDiagCursor
+    ,:
+      e = Qt.BottomEdge | Qt.LeftEdge, x : 0, y : - 10, w : 10, h : 10, c : Qt.SizeBDiagCursor
+    ,:
+      e = Qt.TopEdge | Qt.RightEdge, x : - 10, y : 0, w : 10, h : 10, c : Qt.SizeBDiagCursor
+    ,:
+      e = Qt.TopEdge | Qt.LeftEdge, x : 0, y : 0, w : 10, h : 10, c : Qt.SizeFDiagCursor
+    ] = []
+    # qml:FileChooser.qml:298 (MouseArea)
+    ui.MouseArea
+      mut modelData: Any = None
+      parent = fc.contentItem
+      z = 1000
+      x = modelData.x < 0 ? fc.contentItem.width + modelData.x : modelData.x
+      y = modelData.y < 0 ? fc.contentItem.height + modelData.y : modelData.y
+      width = modelData.w <= 0 ? fc.contentItem.width + modelData.w : modelData.w
+      height = modelData.h <= 0 ? fc.contentItem.height + modelData.h : modelData.h
+      cursorShape = modelData.c
+      onPressed = fc.startSystemResize(modelData.e)

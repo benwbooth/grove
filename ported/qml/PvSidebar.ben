@@ -1,0 +1,504 @@
+## Auto-ported from PvSidebar.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Grove
+# qml:PvSidebar.qml:9 (Item)
+ui.Box
+  id = sb
+  mut win: Any = None
+  mode: String = win.searchHits != = null ? "search" : win.sidebarMode
+  clip = true
+  # qml:PvSidebar.qml:15 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    color = Theme.sidebar
+  # qml:PvSidebar.qml:16 (Rectangle)
+  ui.Rect
+    anchors.right = parent.right
+    width = 1
+    height = parent.height
+    color = Theme.separator
+  rows: Any = { const r =[] const many = win.docs.length > 1 for(const d of win.docs) { if(many) r.push({ t : "doc", doc : d }) if(many and d.collapsed) continue if(d.kind == = "image" or d.kind == = "text") r.push({ t : "image", doc : d, i : 0 }) else for(let i = 0; i < d.pages.length; i + +) r.push({ t : "page", doc : d, i : i }) } return r }
+  mut drag: Any = null
+  mut dropRow: i64 = - 1
+  mut dropAfter: bool = false
+  # qml:PvSidebar.qml:34 (ListView)
+  ui.List
+    id = thumbs
+    anchors.fill = parent
+    anchors.rightMargin = 1
+    visible = sb.mode == = "thumbs"
+    clip = true
+    model = sb.rows
+    topMargin = 10
+    bottomMargin = 10
+    ScrollBar.vertical:
+      # qml:PvSidebar.qml:43 (GScrollBar)
+      ui.GScrollBar
+    # qml:PvSidebar.qml:44 (KineticWheel)
+    ui.KineticWheel
+      flickable = thumbs
+    box: i64 = Math.max(60, width - 56)
+    delegate:
+      # qml:PvSidebar.qml:46 (Item)
+      ui.Box
+        id = row
+        mut modelData: Any = None
+        mut index: i64 = None
+        r: Any = modelData
+        width = thumbs.width
+        height = r.t == = "doc" ? Theme.sidebarRow + 6 : thumb.height + 30
+        # qml:PvSidebar.qml:54 (Row)
+        ui.Row
+          visible = row.r.t == = "doc"
+          x = 10
+          anchors.verticalCenter = parent.verticalCenter
+          spacing = 6
+          # qml:PvSidebar.qml:58 (GLabel)
+          ui.GLabel
+            text = row.r.doc and row.r.doc.collapsed ? "▸" : "▾"
+            color = Theme.fgSecondary
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:PvSidebar.qml:59 (GIcon)
+          ui.GIcon
+            name = row.r.doc and row.r.doc.kind == = "pdf" ? "application-pdf" : "image-x-generic"
+            size = 16
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:PvSidebar.qml:60 (GLabel)
+          ui.GLabel
+            text = row.r.doc ? row.r.doc.name +(row.r.doc.dirty ? " — Edited" : "") : ""
+            font.bold = sb.win.cur == = row.r.doc
+            width = thumbs.width - 60
+            elide = Text.ElideMiddle
+            anchors.verticalCenter = parent.verticalCenter
+        # qml:PvSidebar.qml:67 (MouseArea)
+        ui.MouseArea
+          id = headArea
+          anchors.fill = parent
+          visible = row.r.t == = "doc"
+          acceptedButtons = Qt.LeftButton | Qt.RightButton
+          onClicked = (m) => { if(m.button == = Qt.RightButton) { sb.menuDoc = row.r.doc; docMenu.popup(); return } sb.win.toggleCollapsed(row.r.doc) }
+          # qml:PvSidebar.qml:76 (GTip)
+          ui.GTip
+            visible = parent.containsMouse and !closeBtn.hovered
+            text = "Show or hide this document's pages (right-click to close it)"
+          hoverEnabled = true
+        # qml:PvSidebar.qml:80 (GButton)
+        ui.GButton
+          id = closeBtn
+          visible = row.r.t == = "doc" and(headArea.containsMouse or hovered)
+          anchors.right = parent.right
+          anchors.rightMargin = 8
+          anchors.verticalCenter = parent.verticalCenter
+          iconName = "window-close"
+          iconSize = 10
+          tip = "Close “" +(row.r.doc ? row.r.doc.name : "") + "” (other documents stay open)"
+          onClicked = sb.win.closeDoc(row.r.doc)
+        # qml:PvSidebar.qml:90 (Rectangle)
+        ui.Rect
+          visible = row.r.t != = "doc"
+          anchors.fill = thumb
+          anchors.margins = - 4
+          radius = 5
+          color = sb.win.isPageSelected(row.r.doc, row.r.i) ? Theme.accent : "transparent"
+          opacity = sb.win.cur == = row.r.doc ? 1 : 0.5
+        # qml:PvSidebar.qml:98 (PvThumb)
+        ui.PvThumb
+          id = thumb
+          visible = row.r.t != = "doc"
+          anchors.horizontalCenter = parent.horizontalCenter
+          y = 8
+          win = sb.win
+          doc = row.r.doc
+          pg = row.r.t == = "page" ? row.r.doc.pages[row.r.i] : null
+          box = thumbs.box
+        # qml:PvSidebar.qml:108 (Row)
+        ui.Row
+          visible = row.r.t == = "page"
+          anchors.horizontalCenter = parent.horizontalCenter
+          anchors.top = thumb.bottom
+          anchors.topMargin = 5
+          spacing = 4
+          # qml:PvSidebar.qml:114 (GLabel)
+          ui.GLabel
+            text = row.r.t == = "page" ? String(row.r.i + 1) : ""
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+          # qml:PvSidebar.qml:115 (GIcon)
+          ui.GIcon
+            visible = row.r.t == = "page" and(row.r.doc.bookmarks or[]).indexOf(row.r.i) >= 0
+            name = "bookmarks"
+            size = 12
+        # qml:PvSidebar.qml:118 (Rectangle)
+        ui.Rect
+          visible = sb.dropRow == = row.index
+          width = parent.width - 24
+          x = 12
+          height = 3
+          radius = 1.5
+          color = Theme.accent
+          y = sb.dropAfter ? parent.height - 2 : - 1
+        # qml:PvSidebar.qml:124 (MouseArea)
+        ui.MouseArea
+          anchors.fill = parent
+          visible = row.r.t != = "doc"
+          acceptedButtons = Qt.LeftButton | Qt.RightButton
+          hoverEnabled = true
+          mut sy: i64 = 0
+          mut dragging: bool = false
+          onPressed = (m) => { sy = m.y; dragging = false if(m.button == = Qt.RightButton) { if(!sb.win.isPageSelected(row.r.doc, row.r.i)) sb.win.clickPage(row.r.doc, row.r.i, 0) pageMenu.popup() return } if(!sb.win.isPageSelected(row.r.doc, row.r.i) or(m.modifiers &(Qt.ControlModifier | Qt.ShiftModifier))) sb.win.clickPage(row.r.doc, row.r.i, m.modifiers) else sb.win.setCurrent(row.r.doc, row.r.i) }
+          onPositionChanged = (m) => { if(!pressed or row.r.t != = "page") return if(!dragging and Math.abs(m.y - sy) > 8) { dragging = true; sb.drag = { doc : row.r.doc, from : sb.win.selectedPages(row.r.doc) } } if(dragging) { const p = mapToItem(thumbs.contentItem, m.x, m.y) const at = thumbs.indexAt(10, p.y) if(at >= 0) { const it = thumbs.itemAtIndex(at) sb.dropRow = at sb.dropAfter = it ? p.y - it.y > it.height / 2 : false } const vy = mapToItem(thumbs, m.x, m.y).y if(vy < 30) thumbs.contentY = Math.max(- thumbs.topMargin, thumbs.contentY - 12) else if(vy > thumbs.height - 30) thumbs.contentY = Math.min(thumbs.contentHeight - thumbs.height, thumbs.contentY + 12) } }
+          onReleased = { if(dragging and sb.drag and sb.dropRow >= 0) { const tr = sb.rows[sb.dropRow] if(tr.t == = "page") sb.win.movePages(sb.drag.doc, sb.drag.from, tr.doc, tr.i +(sb.dropAfter ? 1 : 0)) else if(tr.t == = "doc" and tr.doc.kind == = "pdf") sb.win.movePages(sb.drag.doc, sb.drag.from, tr.doc, 0) } dragging = false; sb.drag = null; sb.dropRow = - 1 }
+          onDoubleClicked = if(row.r.t == = "image") sb.win.setCurrent(row.r.doc, 0)
+          # qml:PvSidebar.qml:168 (GTip)
+          ui.GTip
+            visible = parent.containsMouse and !parent.pressed
+            text = row.r.t == = "page" ? "Page " +(row.r.i + 1) + ". Drag to move it; right-click for more" : row.r.doc.name
+        # qml:PvSidebar.qml:171 (DropArea)
+        ui.DropArea
+          anchors.fill = parent
+          enabled = row.r.t == = "page"
+          onEntered = (d) => { sb.dropRow = row.index; sb.dropAfter = true }
+          onExited = sb.dropRow = - 1
+          onDropped = (d) => { sb.dropRow = - 1 if(d.hasUrls) { sb.win.insertFiles(row.r.doc, row.r.i + 1, d.urls.map(u => decodeURIComponent(String(u).replace("file://", "")))); d.accept() } }
+    # qml:PvSidebar.qml:183 (DropArea)
+    ui.DropArea
+      anchors.fill = parent
+      z = - 1
+      onDropped = (d) => { if(d.hasUrls) { sb.win.openFiles(d.urls.map(u => decodeURIComponent(String(u).replace("file://", ""))), false); d.accept() } }
+  mut menuDoc: Any = null
+  # qml:PvSidebar.qml:191 (GMenu)
+  ui.GMenu
+    id = docMenu
+    # qml:PvSidebar.qml:193 (GMenuItem)
+    ui.GMenuItem
+      text = "Close Document"
+      iconName = "document-close"
+      onTriggered = sb.win.closeDoc(sb.menuDoc)
+    # qml:PvSidebar.qml:194 (GMenuItem)
+    ui.GMenuItem
+      text = "Close Other Documents"
+      iconName = "document-close"
+      onTriggered = { for(const d of sb.win.docs.slice()) if(d.id != = sb.menuDoc.id) sb.win.closeDoc(d) }
+  # qml:PvSidebar.qml:196 (GMenu)
+  ui.GMenu
+    id = pageMenu
+    # qml:PvSidebar.qml:198 (GMenuItem)
+    ui.GMenuItem
+      text = "Rotate Left"
+      iconName = "object-rotate-left"
+      shortcutText = sb.win.keyFor("pv.rotleft")
+      onTriggered = sb.win.rotate(- 90)
+    # qml:PvSidebar.qml:199 (GMenuItem)
+    ui.GMenuItem
+      text = "Rotate Right"
+      iconName = "object-rotate-right"
+      shortcutText = sb.win.keyFor("pv.rotright")
+      onTriggered = sb.win.rotate(90)
+    # qml:PvSidebar.qml:200 (GMenuSeparator)
+    ui.GMenuSeparator
+    # qml:PvSidebar.qml:201 (GMenuItem)
+    ui.GMenuItem
+      text = "Insert Blank Page"
+      iconName = "document-new"
+      enabled = sb.win.cur and sb.win.cur.kind == = "pdf"
+      onTriggered = sb.win.insertBlank()
+    # qml:PvSidebar.qml:202 (GMenuItem)
+    ui.GMenuItem
+      text = "Insert Page from File…"
+      iconName = "document-import"
+      enabled = sb.win.cur and sb.win.cur.kind == = "pdf"
+      onTriggered = sb.win.insertFromFile()
+    # qml:PvSidebar.qml:203 (GMenuItem)
+    ui.GMenuItem
+      text = "Export Page as Picture…"
+      iconName = "document-export"
+      enabled = sb.win.cur and sb.win.cur.kind == = "pdf"
+      onTriggered = sb.win.exportPage()
+    # qml:PvSidebar.qml:204 (GMenuItem)
+    ui.GMenuItem
+      text = "Add Bookmark"
+      iconName = "bookmark-new"
+      enabled = sb.win.cur and sb.win.cur.kind == = "pdf"
+      onTriggered = sb.win.toggleBookmark()
+    # qml:PvSidebar.qml:205 (GMenuSeparator)
+    ui.GMenuSeparator
+    # qml:PvSidebar.qml:206 (GMenuItem)
+    ui.GMenuItem
+      text = "Delete"
+      iconName = "edit-delete"
+      shortcutText = "Delete"
+      enabled = sb.win.cur and sb.win.cur.kind == = "pdf"
+      onTriggered = sb.win.deletePages()
+  mut tocOpen: Any = ({ }
+  tocRows: Any = { const out =[] const d = win.cur if(!d or !d.info or !d.info.outline) return out const walk =(list, depth, path) => { list.forEach((o, i) => { const id = path + "/" + i out.push({ o : o, depth : depth, id : id, kids : o.kids and o.kids.length > 0 }) if(o.kids and o.kids.length and(tocOpen[id] != = undefined ? tocOpen[id] : depth < 1)) walk(o.kids, depth + 1, id) }) } walk(d.info.outline, 0, "") return out }
+  tocCurrent: i64 = { const d = win.cur if(!d or !d.pages) return - 1 const p = d.pages[win.currentPage] const at = p and p.src == = d.path ? p.page : win.currentPage let best = - 1 tocRows.forEach((r, i) => { if(r.o.page >= 0 and r.o.page <= at) best = i }) return best }
+  # qml:PvSidebar.qml:236 (ListView)
+  ui.List
+    id = toc
+    anchors.fill = parent
+    anchors.margins = 6
+    visible = sb.mode == = "toc"
+    clip = true
+    model = sb.tocRows
+    ScrollBar.vertical:
+      # qml:PvSidebar.qml:243 (GScrollBar)
+      ui.GScrollBar
+    # qml:PvSidebar.qml:244 (KineticWheel)
+    ui.KineticWheel
+      flickable = toc
+    delegate:
+      # qml:PvSidebar.qml:245 (Item)
+      ui.Box
+        mut modelData: Any = None
+        width = toc.width
+        height = Theme.sidebarRow
+        mut index: i64 = None
+        current: bool = index == = sb.tocCurrent
+        # qml:PvSidebar.qml:251 (Rectangle)
+        ui.Rect
+          anchors.fill = parent
+          radius = 5
+          color = parent.current ?(sb.win.active ? Theme.accent : Theme.selectedInactive) : tm.containsMouse ? Theme.hover : "transparent"
+        # qml:PvSidebar.qml:252 (GLabel)
+        ui.GLabel
+          x = 4 + modelData.depth * 14
+          anchors.verticalCenter = parent.verticalCenter
+          text = modelData.kids ?((sb.tocOpen[modelData.id] != = undefined ? sb.tocOpen[modelData.id] : modelData.depth < 1) ? "▾" : "▸") : ""
+          color = parent.current and sb.win.active ? Theme.accentText : Theme.fgSecondary
+          # qml:PvSidebar.qml:257 (MouseArea)
+          ui.MouseArea
+            anchors.fill = parent
+            anchors.margins = - 4
+            onClicked = { const o = Object.assign({ }, sb.tocOpen); const id = modelData.id; o[id] = !(o[id] != = undefined ? o[id] : modelData.depth < 1); sb.tocOpen = o }
+        # qml:PvSidebar.qml:262 (GLabel)
+        ui.GLabel
+          x = 18 + modelData.depth * 14
+          width = parent.width - x - 36
+          anchors.verticalCenter = parent.verticalCenter
+          text = modelData.o.title
+          elide = Text.ElideRight
+          font.bold = modelData.depth == = 0
+          color = parent.current and sb.win.active ? Theme.accentText : Theme.fg
+        # qml:PvSidebar.qml:271 (GLabel)
+        ui.GLabel
+          anchors.right = parent.right
+          anchors.rightMargin = 6
+          anchors.verticalCenter = parent.verticalCenter
+          text = modelData.o.page >= 0 ? String(modelData.o.page + 1) : ""
+          color = parent.current and sb.win.active ? Theme.accentText : Theme.fgSecondary
+          font.pixelSize = Theme.small
+        # qml:PvSidebar.qml:272 (MouseArea)
+        ui.MouseArea
+          id = tm
+          anchors.fill = parent
+          anchors.leftMargin = 16 + modelData.depth * 14
+          hoverEnabled = true
+          onClicked = sb.win.gotoOutline(modelData.o)
+          # qml:PvSidebar.qml:277 (GTip)
+          ui.GTip
+            visible = parent.containsMouse
+            text = modelData.o.title
+    # qml:PvSidebar.qml:280 (GLabel)
+    ui.GLabel
+      anchors.centerIn = parent
+      visible = toc.count == = 0
+      text = "This document has no table of contents."
+      color = Theme.fgSecondary
+      width = parent.width - 20
+      wrapMode = Text.Wrap
+      horizontalAlignment = Text.AlignHCenter
+  # qml:PvSidebar.qml:284 (ListView)
+  ui.List
+    id = notes
+    anchors.fill = parent
+    anchors.margins = 6
+    visible = sb.mode == = "notes"
+    clip = true
+    model = sb.mode == = "notes" ? sb.win.notesOf(sb.win.cur) :[]
+    spacing = 4
+    ScrollBar.vertical:
+      # qml:PvSidebar.qml:292 (GScrollBar)
+      ui.GScrollBar
+    # qml:PvSidebar.qml:293 (KineticWheel)
+    ui.KineticWheel
+      flickable = notes
+    delegate:
+      # qml:PvSidebar.qml:294 (Rectangle)
+      ui.Rect
+        mut modelData: Any = None
+        width = notes.width
+        height = col.implicitHeight + 12
+        radius = 6
+        color = nm.containsMouse ? Theme.hover : Theme.field
+        # qml:PvSidebar.qml:300 (Rectangle)
+        ui.Rect
+          x = 0
+          width = 4
+          height = parent.height
+          radius = 2
+          color = modelData.color or "#ffcc00"
+        # qml:PvSidebar.qml:301 (Column)
+        ui.Column
+          id = col
+          x = 12
+          y = 6
+          width = parent.width - 44
+          spacing = 2
+          # qml:PvSidebar.qml:306 (GLabel)
+          ui.GLabel
+            text = modelData.kind + " · Page " +(modelData.index + 1) +(modelData.author ? " · " + modelData.author : "")
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+          # qml:PvSidebar.qml:307 (GLabel)
+          ui.GLabel
+            width = parent.width
+            text = modelData.text or "—"
+            wrapMode = Text.Wrap
+            maximumLineCount = 4
+            elide = Text.ElideRight
+        # qml:PvSidebar.qml:309 (MouseArea)
+        ui.MouseArea
+          id = nm
+          anchors.fill = parent
+          hoverEnabled = true
+          onClicked = sb.win.gotoNote(modelData)
+        # qml:PvSidebar.qml:310 (GButton)
+        ui.GButton
+          anchors.right = parent.right
+          anchors.rightMargin = 4
+          anchors.verticalCenter = parent.verticalCenter
+          iconName = "edit-delete"
+          iconSize = 14
+          tip = "Remove this " + modelData.kind.toLowerCase()
+          onClicked = sb.win.deleteNote(modelData)
+    # qml:PvSidebar.qml:317 (GLabel)
+    ui.GLabel
+      anchors.centerIn = parent
+      visible = notes.count == = 0
+      text = "No highlights or notes yet. Use the highlighter or Tools › Annotate › Note."
+      color = Theme.fgSecondary
+      width = parent.width - 20
+      wrapMode = Text.Wrap
+      horizontalAlignment = Text.AlignHCenter
+  # qml:PvSidebar.qml:321 (ListView)
+  ui.List
+    id = marks
+    anchors.fill = parent
+    anchors.margins = 6
+    visible = sb.mode == = "bookmarks"
+    clip = true
+    model = sb.win.cur ?(sb.win.cur.bookmarks or[]) :[]
+    ScrollBar.vertical:
+      # qml:PvSidebar.qml:328 (GScrollBar)
+      ui.GScrollBar
+    delegate:
+      # qml:PvSidebar.qml:329 (Item)
+      ui.Box
+        mut modelData: Any = None
+        width = marks.width
+        height = Theme.sidebarRow + 4
+        # qml:PvSidebar.qml:333 (Rectangle)
+        ui.Rect
+          anchors.fill = parent
+          radius = 5
+          color = bm.containsMouse ? Theme.hover : "transparent"
+        # qml:PvSidebar.qml:334 (GIcon)
+        ui.GIcon
+          x = 6
+          anchors.verticalCenter = parent.verticalCenter
+          name = "bookmarks"
+          size = 14
+        # qml:PvSidebar.qml:335 (GLabel)
+        ui.GLabel
+          x = 28
+          anchors.verticalCenter = parent.verticalCenter
+          text = "Page " +(modelData + 1)
+        # qml:PvSidebar.qml:336 (MouseArea)
+        ui.MouseArea
+          id = bm
+          anchors.fill = parent
+          hoverEnabled = true
+          onClicked = sb.win.setCurrent(sb.win.cur, modelData)
+        # qml:PvSidebar.qml:337 (GButton)
+        ui.GButton
+          anchors.right = parent.right
+          anchors.verticalCenter = parent.verticalCenter
+          iconName = "edit-delete"
+          iconSize = 14
+          tip = "Remove this bookmark"
+          onClicked = sb.win.toggleBookmark(modelData)
+    # qml:PvSidebar.qml:339 (GLabel)
+    ui.GLabel
+      anchors.centerIn = parent
+      visible = marks.count == = 0
+      text = "No bookmarks. Tools › Add Bookmark (" + sb.win.keyFor("pv.bookmark") + ") marks the page you're on."
+      color = Theme.fgSecondary
+      width = parent.width - 20
+      wrapMode = Text.Wrap
+      horizontalAlignment = Text.AlignHCenter
+  # qml:PvSidebar.qml:343 (Column)
+  ui.Column
+    id = shead
+    visible = sb.mode == = "search"
+    x = 10
+    y = 8
+    width = parent.width - 20
+    # qml:PvSidebar.qml:348 (GLabel)
+    ui.GLabel
+      text = sb.win.searching ? "Searching…" :(sb.win.searchHits or[]).length == = 0 ? "Not found" :(sb.win.searchHits or[]).length +((sb.win.searchHits or[]).length == = 1 ? " match" : " matches")
+      font.bold = true
+  # qml:PvSidebar.qml:353 (ListView)
+  ui.List
+    id = results
+    anchors.fill = parent
+    anchors.topMargin = shead.height + 16
+    anchors.margins = 6
+    visible = sb.mode == = "search"
+    clip = true
+    model = sb.win.searchHits or[]
+    ScrollBar.vertical:
+      # qml:PvSidebar.qml:361 (GScrollBar)
+      ui.GScrollBar
+    # qml:PvSidebar.qml:362 (KineticWheel)
+    ui.KineticWheel
+      flickable = results
+    currentIndex = sb.win.searchIndex
+    onCurrentIndexChanged = positionViewAtIndex(currentIndex, ListView.Contain)
+    delegate:
+      # qml:PvSidebar.qml:365 (Rectangle)
+      ui.Rect
+        mut modelData: Any = None
+        mut index: i64 = None
+        width = results.width
+        height = rc.implicitHeight + 10
+        radius = 5
+        color = index == = sb.win.searchIndex ? Theme.accent : rm.containsMouse ? Theme.hover : "transparent"
+        # qml:PvSidebar.qml:372 (Column)
+        ui.Column
+          id = rc
+          x = 8
+          y = 5
+          width = parent.width - 16
+          # qml:PvSidebar.qml:376 (GLabel)
+          ui.GLabel
+            text = (sb.win.docs.length > 1 ? sb.win.docById(modelData.docId).name + " · " : "") + "Page " +(modelData.index + 1)
+            font.pixelSize = Theme.small
+            color = index == = sb.win.searchIndex ? Theme.accentText : Theme.fgSecondary
+          # qml:PvSidebar.qml:377 (GLabel)
+          ui.GLabel
+            width = parent.width
+            textFormat = Text.StyledText
+            text = sb.win.hitSnippet(modelData)
+            wrapMode = Text.Wrap
+            maximumLineCount = 2
+            elide = Text.ElideRight
+            color = index == = sb.win.searchIndex ? Theme.accentText : Theme.fg
+        # qml:PvSidebar.qml:387 (MouseArea)
+        ui.MouseArea
+          id = rm
+          anchors.fill = parent
+          hoverEnabled = true
+          onClicked = sb.win.gotoHit(index)

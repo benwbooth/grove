@@ -1,0 +1,57 @@
+## PreviewWindow — Grove Preview companion window (--preview / --print)
+import ui
+import controller
+import core_fs
+import ui_theme
+
+def grove_preview_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  wrap = ui.ui_column t 10 14 0 1
+  ui.ui_set_bg t wrap th.bg
+
+  hdr = ui.ui_row t 8 8 40 0
+  ui.ui_set_bg t hdr th.header_bg
+  ui.ui_set_radius t hdr 10
+  mut title = "Grove Preview"
+  if not ctl.companion_path.is_empty
+    title = "Grove Preview — ${core_fs.grove_basename ctl.companion_path}"
+  ttl = ui.ui_label t title 0 24 1
+  ui.ui_set_font t ttl 14 true
+  ui.ui_set_fg t ttl th.fg
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr (ui.ui_pill_button t "Markup" 0 26 false true "sheet:markup")
+  ui.ui_append t hdr (ui.ui_pill_button t "Inspector" 0 26 false true "sheet:info")
+  ui.ui_append t hdr (ui.ui_pill_button t "Back to Files" 0 26 true true "companion:close")
+  ui.ui_append t wrap hdr
+
+  body = ui.ui_row t 12 0 0 1
+  thumb_col = ui.ui_column t 6 10 180 0
+  ui.ui_set_bg t thumb_col th.sidebar_bg
+  ui.ui_set_border t thumb_col th.sidebar_border
+  ui.ui_set_radius t thumb_col 10
+  ui.ui_append t thumb_col (ui.ui_label t "Pages / Files" 0 20 0)
+  ui.ui_append t thumb_col (ui.ui_pill_button t (core_fs.grove_basename ctl.companion_path) 156 26 true false "")
+  ui.ui_append t thumb_col (ui.ui_spacer t 1)
+  ui.ui_append t body thumb_col
+
+  canvas_card = ui.ui_card t 16 8 0 1 12
+  ui.ui_set_bg t canvas_card th.card_bg
+  ui.ui_set_border t canvas_card th.card_border
+  info = ctl.preview_info
+  ui.ui_append t canvas_card (ui.ui_label t "${info.kind} • ${info.size_str} • ${info.syntax_lang}" 0 22 0)
+  ui.ui_append t canvas_card (ui.ui_divider t false)
+  sv = ui.ui_scroll t 0 4 2 1
+  mut li: i64 = 1
+  for ln in ctl.preview_lines
+    if li > 28
+      break
+    ll = ui.ui_label t "$li  $ln" 0 18 0
+    ui.ui_set_font t ll 12 false
+    ui.ui_set_fg t ll th.fg
+    ui.ui_append t sv ll
+    li += 1
+  if ctl.preview_lines.is_empty
+    ui.ui_append t sv (ui.ui_label t "Document viewer ready: ${ctl.companion_path}" 0 24 0)
+  ui.ui_append t canvas_card sv
+  ui.ui_append t body canvas_card
+  ui.ui_append t wrap body
+  wrap

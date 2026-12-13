@@ -1,0 +1,129 @@
+## Previews, syntax language guessing, text/code inspection, media metadata & Get Info
+import fs
+import process
+import string
+import core_fs
+import core_ops
+
+struct FileInfoData
+  name: String
+  full_path: String
+  kind: String
+  size_bytes: i64
+  size_str: String
+  perms: String
+  owner: String
+  modified: String
+  sha256: String
+  preview_kind: String
+  syntax_lang: String
+  line_count: i64
+
+def grove_preview_kind path:String -> String
+  if core_fs.grove_is_dir path
+    return "folder"
+  ext = core_fs.grove_ext (core_fs.grove_basename path)
+  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "bmp" or ext == "svg" or ext == "ppm"
+    return "image"
+  if ext == "pdf"
+    return "pdf"
+  if ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "mp3" or ext == "flac" or ext == "ogg" or ext == "wav"
+    return "av"
+  if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "zst" or ext == "7z" or ext == "rar" or ext == "iso"
+    return "archive"
+  if ext == "md"
+    return "markdown"
+  if ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "ts" or ext == "c" or ext == "cpp" or ext == "h" or ext == "qml" or ext == "sh" or ext == "json" or ext == "toml" or ext == "yaml" or ext == "yml" or ext == "txt" or ext == "log" or ext == "ini" or ext == "conf" or ext == "xml" or ext == "html" or ext == "css"
+    return "text"
+  "binary"
+
+def grove_guess_lang path:String -> String
+  ext = core_fs.grove_ext (core_fs.grove_basename path)
+  if ext == "ben"
+    return "BenLang"
+  if ext == "rs"
+    return "Rust"
+  if ext == "qml"
+    return "QML"
+  if ext == "py"
+    return "Python"
+  if ext == "js"
+    return "JavaScript"
+  if ext == "ts"
+    return "TypeScript"
+  if ext == "c" or ext == "h"
+    return "C"
+  if ext == "cpp" or ext == "hpp"
+    return "C++"
+  if ext == "sh"
+    return "Shell"
+  if ext == "json"
+    return "JSON"
+  if ext == "toml"
+    return "TOML"
+  if ext == "md"
+    return "Markdown"
+  "Plain Text"
+
+def grove_read_text_lines path:String max_lines:i64 -> Array[String]
+  mut out: Array[String] = []
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return out
+  raw = (fs.read_text path) ?? ""
+  if raw.is_empty
+    return out
+  for ln in raw.lines
+    out.push ln
+    if out.length >= max_lines
+      break
+  out
+
+def grove_media_summary path:String -> String
+  ffp = process.which "ffprobe"
+  if ffp.is_empty
+    return "Media file: ${core_fs.grove_basename path}"
+  r = process.run_cmd ffp ["-v", "error", "-show_entries", "format=duration,bit_rate:stream=codec_name,width,height", "-of", "default=noprint_wrappers=1", path]
+  txt = (r ?? "").trim
+  if r.is_err or txt.is_empty
+    return "Media file: ${core_fs.grove_basename path}"
+  txt
+
+def grove_inspect_file path:String with_hash:bool -> FileInfoData
+  nm = core_fs.grove_basename path
+  is_d = core_fs.grove_is_dir path
+  mut sz: i64 = 0
+  mut perms = "rwxr-xr-x"
+  mut owner = "ben"
+  mut mod = ""
+  if fs.path_exists path
+    r = process.run_cmd "stat" ["-c", "%s\t%A\t%U\t%y", path]
+    if not r.is_err
+      cols = (r ?? "").trim.split "\t"
+      if cols.length >= 4
+        sz = string.parse_i64 cols[0] 0
+        perms = cols[1]
+        owner = cols[2]
+        mod = cols[3]
+        if mod.length > 19
+          mod = mod[0:19]
+  mut hash = ""
+  if with_hash and (not is_d) and sz < 50000000
+    hash = core_ops.grove_checksum path "sha256"
+  pk = grove_preview_kind path
+  mut lcnt: i64 = 0
+  if pk == "text" or pk == "markdown"
+    lcnt = (grove_read_text_lines path 500).length
+  FileInfoData {
+    name: nm,
+    full_path: path,
+    kind: core_fs.grove_kind_label nm is_d,
+    size_bytes: sz,
+    size_str: core_fs.grove_format_size sz,
+    perms: perms,
+    owner: owner,
+    modified: mod,
+    sha256: hash,
+    preview_kind: pk,
+    syntax_lang: grove_guess_lang path,
+    line_count: lcnt
+  }

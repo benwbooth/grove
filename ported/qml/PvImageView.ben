@@ -1,0 +1,226 @@
+## Auto-ported from PvImageView.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Grove
+# qml:PvImageView.qml:10 (Item)
+ui.Box
+  id = iv
+  mut win: Any = None
+  mut doc: Any = null
+  img: Any = doc ? doc.img : null
+  mut fit: String = "fit"
+  mut zoom: i64 = 1
+  dpr: i64 = Screen.devicePixelRatio
+  iw: i64 = img ? img.w : 1
+  ih: i64 = img ? img.h : 1
+  sideways: bool = img ? img.rotate % 180 != = 0 : false
+  k: i64 = { const w = Math.max(50, view.width - 40), h = Math.max(50, view.height - 40) const dw = sideways ? ih : iw, dh = sideways ? iw : ih if(fit == = "fit") return Math.min(w / dw, h / dh, 1 / dpr * 2) if(fit == = "actual") return 1 / dpr return zoom }
+  percent: i64 = Math.round(k * dpr * 100)
+  mut renderK: i64 = k
+  mut zooming: bool = false
+  onKChanged = { zooming = true; settle.restart() }
+  # qml:PvImageView.qml:34 (Timer)
+  ui.Timer
+    id = settle
+    interval = 220
+    onTriggered = { iv.renderK = iv.k; iv.zooming = false }
+  # qml:PvImageView.qml:37
+  def setZoom z:Any at:Any -> Any
+    { const a = anchorOf(at) zoom = Math.max(0.02, Math.min(32, z)); fit = "none" restore(a) }
+  # qml:PvImageView.qml:43
+  def zoomBy f:Any at:Any -> Any
+    { const one = 1 / iv.dpr, to = iv.k * f if((iv.k < one * 0.995 and to > one * 1.005) or(iv.k > one * 1.005 and to < one * 0.995) or Math.abs(to - one) < one * 0.03) { const a = anchorOf(at) iv.fit = "actual" restore(a) return } setZoom(to, at) }
+  # qml:PvImageView.qml:53
+  def anchorOf at:Any -> Any
+    { const px = at ? at.x : view.width / 2, py = at ? at.y : view.height / 2 return { px : px, py : py, u :(view.contentX + px - stage.x) / Math.max(1, stage.width), v :(view.contentY + py - stage.y) / Math.max(1, stage.height) } }
+  # qml:PvImageView.qml:59
+  def restore a:Any at:Any -> Any
+    { const px = at ? at.x : a.px, py = at ? at.y : a.py view.contentX = Math.max(0, Math.min(view.contentWidth - view.width, stage.x + a.u * stage.width - px)) view.contentY = Math.max(0, Math.min(view.contentHeight - view.height, stage.y + a.v * stage.height - py)) }
+  key: String = doc ? doc.id + ":img" : ""
+  rectSel: Any = win.rectSel and win.rectSel.key == = key ? win.rectSel.rect : null
+  # qml:PvImageView.qml:67 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    color = Theme.dark ? "#1b1b1d" : "#ececee"
+  # qml:PvImageView.qml:68 (PanWheel)
+  ui.PanWheel
+    flickable = view
+  # qml:PvImageView.qml:69 (WheelHandler)
+  ui.WheelHandler
+    acceptedModifiers = Qt.ControlModifier
+    acceptedDevices = PointerDevice.AllDevices
+    onWheel = (e) => iv.zoomBy(e.angleDelta.y > 0 or e.pixelDelta.y > 0 ? 1.12 : 1 / 1.12, point.position)
+  # qml:PvImageView.qml:75 (PinchHandler)
+  ui.PinchHandler
+    id = pinch
+    target = null
+    mut start: i64 = 1
+    mut a: Any = null
+    mut at: point = Qt.point(0, 0)
+    onActiveChanged = if(active) { start = iv.k; at = centroid.position; a = iv.anchorOf(at) }
+    onActiveScaleChanged = if(active) step()
+    onCentroidChanged = if(active and a) { at = centroid.position; step() }
+    # qml:PvImageView.qml:84
+    def step -> Any
+      { iv.zoom = Math.max(0.02, Math.min(32, start * activeScale)); iv.fit = "none" iv.restore(a, at) }
+  # qml:PvImageView.qml:90 (Flickable)
+  ui.Scroll
+    id = view
+    anchors.fill = parent
+    clip = true
+    interactive = false
+    contentWidth = Math.max(width, stage.width + 40)
+    contentHeight = Math.max(height, stage.height + 40)
+    ScrollBar.vertical:
+      # qml:PvImageView.qml:97 (GScrollBar)
+      ui.GScrollBar
+    ScrollBar.horizontal:
+      # qml:PvImageView.qml:98 (GScrollBar)
+      ui.GScrollBar
+    # qml:PvImageView.qml:99 (Item)
+    ui.Box
+      id = stage
+      width = (iv.sideways ? iv.ih : iv.iw) * iv.k
+      height = (iv.sideways ? iv.iw : iv.ih) * iv.k
+      x = (view.contentWidth - width) / 2
+      y = (view.contentHeight - height) / 2
+      # qml:PvImageView.qml:106 (Canvas)
+      ui.Canvas
+        id = checker
+        anchors.fill = parent
+        visible = iv.doc and iv.doc.info and iv.doc.info.alpha or(iv.img and iv.img.alpha.length > 0)
+        onPaint = { const g = getContext("2d"), s = 8 for(let y = 0; y < height; y += s) for(let x = 0; x < width; x += s) { g.fillStyle =((x + y) / s) % 2 ? "#cfcfcf" : "#ffffff" g.fillRect(x, y, s, s) } }
+        onWidthChanged = if(!iv.zooming) requestPaint()
+        onHeightChanged = if(!iv.zooming) requestPaint()
+        # qml:PvImageView.qml:120 (Connections)
+        ui.Connections
+          target = iv
+          # qml:PvImageView.qml:120
+          def onZoomingChanged -> Any
+            { if(!iv.zooming) checker.requestPaint() }
+      # qml:PvImageView.qml:122 (Item)
+      ui.Box
+        id = pic
+        width = iv.iw * iv.k
+        height = iv.ih * iv.k
+        x = (stage.width - width) / 2
+        y = (stage.height - height) / 2
+        rotation = iv.img ? iv.img.rotate : 0
+        transform:
+          # qml:PvImageView.qml:129 (Scale)
+          ui.Scale
+            origin.x = pic.width / 2
+            origin.y = pic.height / 2
+            xScale = iv.img and iv.img.flipH ? - 1 : 1
+            yScale = iv.img and iv.img.flipV ? - 1 : 1
+        # qml:PvImageView.qml:134 (PvCanvas)
+        ui.PvCanvas
+          id = canvas
+          anchors.fill = parent
+          px: i64 = Math.min(Math.max(iv.iw, iv.ih), Math.ceil(Math.max(iv.iw, iv.ih) * iv.renderK * iv.dpr / 128) * 128)
+          smooth = !iv.zooming
+          request = iv.doc ? JSON.stringify({ kind : "image", path : iv.doc.path, px : Math.max(64, px), alpha : iv.img.alpha, adjust : iv.img.adjust, rev : iv.doc.rev or 0 }
+          ) = ""
+        # qml:PvImageView.qml:141 (BusyDots)
+        ui.BusyDots
+          anchors.centerIn = parent
+          running = !canvas.ready and canvas.error == = ""
+        # qml:PvImageView.qml:142 (GLabel)
+        ui.GLabel
+          anchors.centerIn = parent
+          visible = canvas.error != = ""
+          text = canvas.error
+          color = Theme.fgSecondary
+        # qml:PvImageView.qml:145 (Item)
+        ui.Box
+          anchors.fill = parent
+          visible = !!(iv.img and iv.img.crop)
+          c: Any = iv.img and iv.img.crop ?[iv.img.crop[0], iv.img.crop[1], iv.img.crop[0] + iv.img.crop[2], iv.img.crop[1] + iv.img.crop[3]].map(v => v * iv.k) :[0, 0, 0, 0]
+          # qml:PvImageView.qml:149 (Rectangle)
+          ui.Rect
+            x = 0
+            y = 0
+            width = parent.width
+            height = parent.c[1]
+            color = Qt.rgba(0, 0, 0, 0.55)
+          # qml:PvImageView.qml:150 (Rectangle)
+          ui.Rect
+            x = 0
+            y = parent.c[3]
+            width = parent.width
+            height = parent.height - y
+            color = Qt.rgba(0, 0, 0, 0.55)
+          # qml:PvImageView.qml:151 (Rectangle)
+          ui.Rect
+            x = 0
+            y = parent.c[1]
+            width = parent.c[0]
+            height = parent.c[3] - parent.c[1]
+            color = Qt.rgba(0, 0, 0, 0.55)
+          # qml:PvImageView.qml:152 (Rectangle)
+          ui.Rect
+            x = parent.c[2]
+            y = parent.c[1]
+            width = parent.width - x
+            height = parent.c[3] - parent.c[1]
+            color = Qt.rgba(0, 0, 0, 0.55)
+        # qml:PvImageView.qml:155 (Rectangle)
+        ui.Rect
+          id = selBox
+          visible = iv.rectSel != = null
+          x = iv.rectSel ? Math.min(iv.rectSel[0], iv.rectSel[2]) * iv.k : 0
+          y = iv.rectSel ? Math.min(iv.rectSel[1], iv.rectSel[3]) * iv.k : 0
+          width = iv.rectSel ? Math.abs(iv.rectSel[2] - iv.rectSel[0]) * iv.k : 0
+          height = iv.rectSel ? Math.abs(iv.rectSel[3] - iv.rectSel[1]) * iv.k : 0
+          color = "transparent"
+          border.color = "white"
+          border.width = 1
+          # qml:PvImageView.qml:165 (Rectangle)
+          ui.Rect
+            anchors.fill = parent
+            anchors.margins = - 1
+            color = "transparent"
+            border.color = "black"
+            border.width = 1
+            opacity = 0.5
+          # qml:PvImageView.qml:166 (GLabel)
+          ui.GLabel
+            anchors.top = parent.bottom
+            anchors.topMargin = 4
+            anchors.horizontalCenter = parent.horizontalCenter
+            visible = iv.rectSel != = null
+            text = iv.rectSel ? Math.round(Math.abs(iv.rectSel[2] - iv.rectSel[0])) + " × " + Math.round(Math.abs(iv.rectSel[3] - iv.rectSel[1])) : ""
+            color = "white"
+            style = Text.Outline
+            styleColor = "black"
+            font.pixelSize = Theme.small
+        # qml:PvImageView.qml:176 (Rectangle)
+        ui.Rect
+          visible = layer.alphaOn
+          x = layer.ax * iv.k - width / 2
+          y = layer.ay * iv.k - height / 2
+          width = Math.max(8, layer.tol * 2 * iv.k / Math.max(0.2, iv.k))
+          height = width
+          radius = width / 2
+          color = Qt.rgba(1, 0.2, 0.6, 0.18)
+          border.color = "#ff2d92"
+        # qml:PvImageView.qml:186 (PvMarkupLayer)
+        ui.PvMarkupLayer
+          id = layer
+          anchors.fill = parent
+          win = iv.win
+          key = iv.key
+          k = iv.k
+          pdf = false
+          unit = Math.max(1, Math.max(iv.iw, iv.ih) / 1000)
+          ops = iv.img ? iv.img.ops :[]
+          onEdited = (n, label) => iv.win.changeImage(iv.doc, { ops : n }
+          mut ax: i64 = 0
+          mut ay: i64 = 0
+          mut tol: i64 = 0
+          mut alphaOn: bool = false
+          onPressAt = (x, y) => { ax = Math.max(0, Math.min(iv.iw, x)); ay = Math.max(0, Math.min(iv.ih, y)) if(iv.win.tool == = "alpha") { alphaOn = true; tol = 12; return } iv.win.rectSel = { key : iv.key, docId : iv.doc.id, rect :[ax, ay, ax, ay] } }
+          onDragTo = (x, y) => { if(alphaOn) { tol = Math.min(160, 12 + Math.hypot(x - ax, y - ay) * iv.k * 0.6); return } const r = iv.win.rectSel if(r) iv.win.rectSel = Object.assign({ }, r, { rect :[ax, ay, Math.max(0, Math.min(iv.iw, x)), Math.max(0, Math.min(iv.ih, y))] }) }
+          onReleasedAt = { if(alphaOn) { alphaOn = false iv.win.changeImage(iv.doc, { alpha : iv.img.alpha.concat([{ x : ax, y : ay, tol : Math.round(tol) }]) }, "Instant Alpha") return } const r = iv.win.rectSel if(r and(Math.abs(r.rect[2] - r.rect[0]) < 3 or Math.abs(r.rect[3] - r.rect[1]) < 3)) iv.win.rectSel = null }

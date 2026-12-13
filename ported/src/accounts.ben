@@ -1,0 +1,321 @@
+## Auto-ported from accounts.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## hearth's shared accounts (Settings > Accounts): servers and Google
+## accounts set up once for every app, through the session D-Bus service
+## io.github.benwbooth.Accounts (hearth/helpers/hearth-accounts).
+## 
+## When the service is there (running, or D-Bus can start it), grove's
+## saved SFTP/SMB/WebDAV servers and its Google sign-ins come from it; when
+## it isn't, grove keeps its own (servers.json, Google sign-in in
+## settings.json) exactly as before. The first time the service shows up,
+## grove copies its own servers and Google accounts into it once (and
+## leaves its own copies alone, so going back still works).
+## 
+## Every call here blocks on D-Bus: call them from worker threads only.
+## `available()` and `cached()` read what the watcher thread last saw.
+# use parking_lot::Mutex
+# use serde_json::{json,Value}
+# use std::collections::HashSet
+# use std::sync::OnceLock
+# use std::time::Duration
+# use zbus::blocking::Connection
+# rs:accounts.rs:22
+def NAME -> String
+  "io.github.benwbooth.Accounts"
+# rs:accounts.rs:23
+def PATH -> String
+  "/io/github/benwbooth/Accounts"
+# rs:accounts.rs:24
+def IFACE -> String
+  "io.github.benwbooth.Accounts1"
+## Why the service couldn't give something.
+# rs:accounts.rs:28
+enum Error
+  SignedOut(String)
+  NotAllowed(String)
+  Failed(String)
+
+# --- impl Error (rs:accounts.rs:36) ---
+# rs:accounts.rs:37
+def Error_message self:Error -> String
+  _m0 = self
+  match _m0
+    Error.SignedOut(m) -> m
+
+# rs:accounts.rs:42
+def Error_reason self:Error -> String
+  _m1 = self
+  match _m1
+    Error.SignedOut(_) -> "signedout"
+    Error.NotAllowed(_) -> "notallowed"
+    Error.Failed(_) -> "failed"
+
+# --- impl Error (From[Error]) (rs:accounts.rs:51) ---
+# rs:accounts.rs:52
+def Error_from e:Error -> Error
+  _m2 = e
+  match _m2
+    zbus.Error.MethodError(name, detail, _) ->
+      mut msg = detail.unwrap_or_else (fn () = name)
+      _m3 = (name.rsplit ".").next ?? ""
+      match _m3
+        "SignedOut" -> Error.SignedOut msg
+        "NotAllowed" -> Error.NotAllowed msg
+        _ -> Error.Failed msg
+    _ ->
+      mut e = _m2
+      Error.Failed "The accounts service didn't answer: $e"
+
+# rs:accounts.rs:68
+struct State
+  available: bool
+  accounts: Array[Value]
+
+def State_default -> State
+  State
+    available: false
+    accounts: []
+
+# rs:accounts.rs:73
+def state -> State
+  # rs:accounts.rs:74
+  S = OnceLock_new
+  S.get_or_init rs_compat.default_val
+
+## Sign-ins grove started (SignIn sessions), to report their failures.
+# rs:accounts.rs:79
+def pending -> Array[String]
+  # rs:accounts.rs:80
+  P = OnceLock_new
+  P.get_or_init rs_compat.default_val
+
+# rs:accounts.rs:84
+def conn -> Result[Connection, Error]
+  # rs:accounts.rs:85
+  C = OnceLock_new
+  mut c = (C.get_or_init rs_compat.default_val).lock
+  _if4 = c.as_ref
+  if _if4.is_some
+    mut c = _if4.unwrap
+    return Ok c
+  mut n = Connection_session.map_err (fn (e) = Error.Failed "No session bus: $e")?
+  c = Some n
+  Ok n
+
+# rs:accounts.rs:95
+def call method:String body:B -> Result[Message, Error]
+  Ok (conn?.call_method (Some NAME) PATH (Some IFACE) method body?)
+
+# rs:accounts.rs:102
+def call_str method:String body:B -> Result[String, Error]
+  mut m = call method body?
+  m.body.deserialize.map_err (fn (e) = Error.Failed e)
+
+## Whether the service is running or D-Bus can start it (blocking).
+# rs:accounts.rs:111
+def probe -> bool
+  _opt5 = conn
+  if _opt5.is_none
+    return false
+  mut c = _opt5.unwrap
+  mut owned = (c.call_method (Some "org.freedesktop.DBus") "/org/freedesktop/DBus" (Some "org.freedesktop.DBus") "NameHasOwner" NAME).ok.and_then (fn (r) = r.body.deserialize.ok)
+  if owned == Some true
+    return true
+  ((c.call_method (Some "org.freedesktop.DBus") "/org/freedesktop/DBus" (Some "org.freedesktop.DBus") "ListActivatableNames" ).ok.and_then (fn (r) = r.body.deserialize.ok)).is_some_and (fn (v) = v.any (fn (n) = n == NAME))
+
+## What the watcher last saw (doesn't block).
+# rs:accounts.rs:127
+def available -> bool
+  state.lock.available
+
+## The accounts the watcher last listed (no secrets).
+# rs:accounts.rs:132
+def cached -> Array[Value]
+  state.lock.accounts
+
+# rs:accounts.rs:136
+def list -> Result[Array[Value], Error]
+  mut s = call_str "List" ?
+  (serde_json_from_str s).map_err (fn (e) = Error.Failed e)
+
+# rs:accounts.rs:141
+def password id:String -> Result[String, Error]
+  call_str "Password" id
+
+## {token, expires_in, email}
+# rs:accounts.rs:146
+def access_token id:String purpose:String -> Result[Value, Error]
+  mut s = call_str "AccessToken" [id, purpose]?
+  (serde_json_from_str s).map_err (fn (e) = Error.Failed e)
+
+# rs:accounts.rs:151
+def save rec:Value -> Result[String, Error]
+  call_str "Save" rec
+
+# rs:accounts.rs:155
+def remove id:String -> Result[i64, Error]
+  (call "Remove" id) |> map (fn (_) = )
+
+# rs:accounts.rs:159
+def registrations -> Result[Value, Error]
+  mut s = call_str "Registrations" ?
+  (serde_json_from_str s).map_err (fn (e) = Error.Failed e)
+
+# rs:accounts.rs:164
+def save_registration provider:String rec:Value -> Result[i64, Error]
+  (call "SaveRegistration" [provider, rec]) |> map (fn (_) = )
+
+## Start the service's browser sign-in; its failure (if any) comes back as
+## a notification when SignInDone arrives, its success as Changed.
+# rs:accounts.rs:170
+def sign_in provider:String id:String -> Result[String, Error]
+  mut s = call_str "SignIn" [provider, id]?
+  pending.lock.insert s
+  Ok s
+
+## Settings > Accounts (at `id`); false when hearth isn't there to show it.
+# rs:accounts.rs:177
+def open_settings id:String -> bool
+  ((call "OpenSettings" id).ok.and_then (fn (m) = m.body.deserialize.ok)) ?? false
+
+## The service's SFTP/SMB/WebDAV servers as grove's sidebar lists saved
+## servers (None without the service).
+# rs:accounts.rs:185
+def servers -> Option[Array[Value]]
+  if not available
+    return None
+  Some ((cached |> filter (fn (a) = a["kind"] == "server")) |> map (fn (a) = server_entry a))
+
+# rs:accounts.rs:192
+def server_entry a:Value -> Value
+  mut name = ((a["name"] |> filter (fn (s) = not s.is_empty)).r_or a["host"]) ?? "Server"
+  json_macro ,
+
+## The service's server account behind a sidebar name.
+# rs:accounts.rs:206
+def server_by_name name:String -> Option[Value]
+  cached.rs_compat.str_find (fn (a) = (a["kind"] == "server") and (((server_entry a)["name"] == name) or (a["app_ids"]["grove"] == name)))
+
+## A server as the service keeps it.
+# rs:accounts.rs:211
+def server_record s:Server password:Option[String] -> Value
+  mut rec = json_macro ,
+  if s.port != 0
+    rec["port"] = json_macro s.port
+  _if6 = password |> filter (fn (p) = not p.is_empty)
+  if _if6.is_some
+    mut p = _if6.unwrap
+    rec["password"] = json_macro p
+  rec
+
+# rs:accounts.rs:225
+def is_service_protocol kind:String -> bool
+  rs_compat.matches_pat kind
+
+## Google accounts allowed to read files, the one named by `prefer` first.
+# rs:accounts.rs:232
+def google_file_accounts prefer:String -> Array[Value]
+  mut v: Array[Value] = cached |> filter (fn (a) = a["kind"] == "google")
+  v.sort_by_key (fn (a) = [a["uses"].as_array.is_none_or (fn (u) = not (u.any (fn (x) = x == "files"))), a["email"] ?? "" != prefer])
+  v
+
+# rs:accounts.rs:240
+def marker -> Path
+  grove_core_util_grove_config.join "accounts-migrated.json"
+
+## Copy grove's own servers and Google sign-ins into the service, once.
+## grove's own entries stay (servers.json, settings, keyring).
+# rs:accounts.rs:246
+def migrate -> Result[Value, Error]
+  if marker.exists
+    return Ok (json_macro true)
+  mut servers = 0
+  for s in crate_remote_load
+    if not (is_service_protocol s.kind)
+      continue
+    mut pw = crate_secrets_lookup s.name
+    save (server_record s pw.as_deref)?
+    servers += 1
+  mut settings = grove_core_settings_load
+  _tup7 = [settings.google_client_id.trim, settings.google_client_secret.trim]
+  mut cid = _tup7[0]
+  mut secret = _tup7[1]
+  mut google = 0
+  if not cid.is_empty
+    mut regs = registrations?
+    if regs["google"]["ready"].as_bool != Some true
+      save_registration "google" (json_macro secret)?
+    for email in settings.google_accounts
+      mut grant = json_macro crate_google_SCOPES
+      _if8 = crate_secrets_lookup (crate_google_keyring_key email)
+      if _if8.is_some
+        mut t = _if8.unwrap
+        grant["refresh_token"] = json_macro t
+      save (json_macro :[grant])?
+      google += 1
+  mut done = json_macro (((now.duration_since UNIX_EPOCH) |> map (fn (d) = d.as_secs)) ?? 0)
+  grove_core_util_write_atomic marker done
+  Ok done
+
+## Re-list the accounts; true when something changed.
+# rs:accounts.rs:284
+def refresh -> bool
+  _m9 = list
+  match _m9
+    Ok ->
+      mut v = _m9.unwrap
+      mut s = state.lock
+      mut changed = not s.available or (s.accounts != v)
+      s.available = true
+      s.accounts = v
+      changed
+    Err ->
+      mut ok = probe
+      mut s = state.lock
+      mut changed = s.available != ok
+      s.available = ok
+      changed
+
+## Watch the service: whether it's there (checked now and every minute),
+## and its Changed / SignInDone signals. `changed(available)` runs on a
+## worker thread when what grove sees changed (queue it to the Qt thread).
+# rs:accounts.rs:306
+def watch changed:Any -> i64
+
+# macro eprintln!(...)
+# macro if!(...)
+# macro json!(...)
+# --- mod tests (rs:accounts.rs:360) ---
+# use super::*
+# rs:accounts.rs:364
+def errors_by_name -> i64
+  mut e = fn (n) = match_expr (n.rsplit ".").next.unwrap
+  assert_eq_macro (e "io.github.benwbooth.Accounts1.SignedOut").reason "signedout"
+  assert_eq_macro (e "io.github.benwbooth.Accounts1.NotAllowed").reason "notallowed"
+  assert_eq_macro (e "org.freedesktop.DBus.Error.ServiceUnknown").reason "failed"
+
+# rs:accounts.rs:376
+def server_entries -> i64
+  mut a = json_macro 445
+  mut e = server_entry a
+  assert_eq_macro e["name"] "NAS"
+  assert_eq_macro e["kind"] "smb"
+  assert_eq_macro e["port"] 445
+  assert_eq_macro e["account"] "a1"
+  mut s = crate_remote_Server
+    name: "box"
+    kind: "sftp"
+    host: "h"
+    user: "u"
+  mut r = server_record s (Some "pw")
+  assert_eq_macro r["protocol"] "sftp"
+  assert_eq_macro r["app_ids"]["grove"] "box"
+  assert_eq_macro r["password"] "pw"
+  assert_macro (r.get "port").is_none
+  assert_macro ((server_record s (Some "")).get "password").is_none
+

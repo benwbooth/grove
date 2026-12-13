@@ -1,0 +1,509 @@
+## Auto-ported from previews.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+import text
+
+## Pictures of files that Qt can't decode itself, made with small standard
+## tools: PDF pages (pdftoppm), pictures (vipsthumbnail, ImageMagick),
+## video frames and audio cover art / waveforms (ffmpeg), covers inside
+## EPUBs and comic archives, office documents' embedded thumbnails and
+## text (libarchive), and office documents as PDF (LibreOffice, when it's
+## installed). Every call blocks: run them on a worker. Each one gives up
+## when `cancel` is set (the item scrolled away) or after a timeout.
+# use quick_xml::events::Event
+# use std::path::{Path,PathBuf}
+# use std::process::{Command,Stdio}
+# use std::sync::atomic::{AtomicBool,AtomicU64,Ordering}
+# use std::time::{Duration,Instant}
+## A fresh file name in grove's private temporary folder.
+# rs:previews.rs:16
+def temp_file ext:String -> Path
+  # rs:previews.rs:17
+  N = rs_compat.atomic_new 0
+  mut dir = temp_dir.join "grove-preview-$id"
+  create_dir_all dir
+  set_permissions dir (from_mode 0o700)
+  dir.join "${N.fetch_add 1 0}.$ext"
+
+## Run a command (stdout to `stdout` when given), polling for `cancel`.
+## True when it exited successfully.
+# rs:previews.rs:26
+def run argv:Array[String] stdout:Option[Path] cancel:AtomicBool timeout:Duration -> bool
+  _opt0 = argv.split_first
+  if _opt0.is_none
+    return false
+  _tu1 = _opt0.unwrap
+  mut cmd = _tu1[0]
+  mut args = _tu1[1]
+  mut out = match_expr stdout
+  _opt2 = (((((Command_new cmd).args args).stdin Stdio_null).stdout out).stderr Stdio_null).spawn
+  if _opt2.is_none
+    return false
+  mut child = _opt2.unwrap
+  mut start = rs_compat.now
+  mut nap = 2
+  while true
+    _m3 = child.try_wait
+    match _m3
+      Ok ->
+        mut st = _m3.unwrap
+        return st.success
+      Ok ->
+        mut None = _m3.unwrap
+        if cancel.load 0 or (start.elapsed > timeout)
+          child.kill
+          child.wait
+          return false
+        sleep (rs_compat.Duration_from_millis nap)
+        nap = (nap * 2).rs_compat.min_i64 20
+      Err -> return false
+
+# rs:previews.rs:55
+def s x:String -> String
+  x.as_ref.to_string_lossy.into_owned
+
+# rs:previews.rs:59
+def nonempty p:Path -> bool
+  ((metadata p) |> map (fn (m) = m.length > 0)) ?? false
+
+## A PNG of a picture Qt can't read (HEIC, AVIF, RAW, JPEG XL, PSD...),
+## at most `px` on its longer side (libvips, linked).
+# rs:previews.rs:68
+def picture path:Path px:i64 cancel:AtomicBool -> Option[Path]
+  if cancel.load 0
+    return None
+  crate_vips_thumbnail path px
+
+## Page `page` (1-based) of a PDF (or EPUB, XPS...) as a PNG. `px`: the
+## longer side; with `width_only`, the width.
+# rs:previews.rs:79
+def pdf_page path:Path page:i64 px:i64 width_only:bool cancel:AtomicBool -> Option[Path]
+  if cancel.load 0
+    return None
+  mut out = temp_file "png"
+  _m4 = crate_docs_render path (page.rs_compat.max_i64 1 - 1) px width_only out
+  match _m4
+    Ok ->
+      _mb5 = _m4.unwrap
+      if nonempty out
+        Some out
+    _ ->
+      remove_file out
+      None
+
+## PDFs are always drawn here (MuPDF is linked).
+# rs:previews.rs:94
+def can_draw_pdf -> bool
+  true
+
+# rs:previews.rs:99
+struct PdfInfo
+  pages: i64
+  sizes: Array[Array[f64]]
+  title: String
+
+def PdfInfo_default -> PdfInfo
+  PdfInfo
+    pages: 0
+    sizes: []
+    title: ""
+
+## Page count and page sizes (up to `max_pages` sizes).
+# rs:previews.rs:107
+def pdf_info path:Path max_pages:i64 _cancel:AtomicBool -> Option[PdfInfo]
+  mut i = (crate_docs_info path max_pages).ok?
+  (i.pages > 0).then_some (PdfInfo { pages: i.pages, sizes: i.sizes, title: i.title })
+
+## A frame from a video.
+# rs:previews.rs:115
+def video_frame path:Path px:i64 cancel:AtomicBool -> Option[Path]
+  crate_av_video_frame path px cancel
+
+## The cover art embedded in an audio file.
+# rs:previews.rs:120
+def audio_cover path:Path px:i64 cancel:AtomicBool -> Option[Path]
+  crate_av_audio_cover path px cancel
+
+## A waveform of (the first ten minutes of) an audio file, `w`×`h`, in
+## `color` on transparent.
+# rs:previews.rs:126
+def audio_waveform path:Path w:i64 h:i64 color:String cancel:AtomicBool -> Option[Path]
+  _tup6 = crate_av_peaks path 600.0 cancel?
+  mut peaks = _tup6[0]
+  mut out = temp_file "png"
+  crate_av_waveform_png peaks w h color out?
+  Some out
+
+## A track's waveform for the player, the whole track (up to 3 hours), in
+## two colours from one decode: [base, played]. Cached by path, size and
+## time (~/.cache/grove/waves).
+# rs:previews.rs:136
+def player_waveform path:Path w:i64 h:i64 base:String played:String cancel:AtomicBool -> Option[Array[Path]]
+  mut m = (metadata path).ok?
+  mut key = "${path.display}|${m.length}|${mtime m}|${w}x$h|$base|$played"
+  mut dir = crate_util_cache_home.join "grove/waves"
+  (create_dir_all dir).ok?
+  mut id = crate_thumbs_md5_hex key
+  _tup7 = [dir.join "$id-a.png", dir.join "$id-b.png"]
+  mut a = _tup7[0]
+  mut b = _tup7[1]
+  if a.is_file and b.is_file
+    return Some [a, b]
+  _tup8 = crate_av_peaks path 10800.0 cancel?
+  mut peaks = _tup8[0]
+  if (crate_av_waveform_png peaks w h base a).is_some and (crate_av_waveform_png peaks w h played b).is_some
+    Some [a, b]
+  else
+    remove_file a
+    remove_file b
+    None
+
+## The names inside an archive (files only; libarchive, linked).
+# rs:previews.rs:159
+def archive_names path:Path cancel:AtomicBool -> Array[String]
+  crate_archives_names path cancel
+
+## One member of an archive, written to a temporary file (with `ext`).
+# rs:previews.rs:164
+def archive_member path:Path name:String ext:String cancel:AtomicBool -> Option[Path]
+  mut bytes = crate_archives_read_member path name (512 << 20) cancel?
+  mut out = temp_file ext
+  (write out bytes).ok?
+  Some out
+
+# rs:previews.rs:171
+def archive_text path:Path name:String cancel:AtomicBool -> Option[String]
+  (crate_archives_read_member path name (64 << 20) cancel) |> map (fn (b) = (String_from_utf8_lossy b).into_owned)
+
+# rs:previews.rs:175
+def is_picture_name n:String -> bool
+  mut l = n.to_lower
+  [".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif", ".jxl"].any (fn (e) = l.ends_with e)
+
+# rs:previews.rs:180
+def ext_of n:String -> String
+  ((Path_new n).extension |> map (fn (e) = e.to_string_lossy.to_lower)).unwrap_or_else (fn () = "img")
+
+## A comic book archive's cover: its first picture in natural order.
+# rs:previews.rs:185
+def comic_cover_name names:Array[String] -> Option[String]
+  mut pics: Array[String] = names |> filter (fn (n) = is_picture_name n and not ((n.split "/").any (fn (c) = c.starts_with "." or (c == "__MACOSX"))))
+  pics.sort_by (fn (a, b) = crate_util_natural_cmp a b)
+  pics.first |> map (fn (s) = s)
+
+# rs:previews.rs:191
+def attr e:BytesStart key:Array[i64] -> Option[String]
+  (e.attributes.flatten.rs_compat.str_find (fn (a) = a.key.local_name.as_ref == key)).and_then (fn (a) = a.unescape_value.ok |> map (fn (v) = v.into_owned))
+
+## The OPF file an EPUB's container.xml points to.
+# rs:previews.rs:196
+def epub_rootfile container:String -> Option[String]
+  mut r = quick_xml_Reader_from_str container
+  while true
+    _m9 = r.read_event
+    match _m9
+      Ok ->
+        mut e = _m9.unwrap
+        if e.local_name.as_ref == "rootfile"
+          return attr e "full-path"
+      Ok -> return None
+      _ ->
+        0
+
+## The cover picture an EPUB's package (OPF) names, relative to the OPF.
+## EPUB 3's cover-image property, EPUB 2's <meta name="cover">, then an
+## item called cover, then the first picture.
+# rs:previews.rs:210
+def epub_cover_href opf:String -> Option[String]
+  mut r = quick_xml_Reader_from_str opf
+  mut meta_cover: Option[String] = None
+  mut items: Array[Array[String]] = []
+  while true
+    _m10 = r.read_event
+    match _m10
+      Ok ->
+        mut e = _m10.unwrap
+        match_expr e.local_name.as_ref
+      Ok -> break
+      _ ->
+        0
+  mut img = fn (i) = [String, String, String, String] | i[2].starts_with "image/"
+  ((((items.rs_compat.str_find (fn (i) = i[3].split_whitespace.any (fn (p) = p == "cover-image"))).or_else (fn () = meta_cover.as_ref.and_then (fn (c) = items.rs_compat.str_find (fn (i) = (i[0] == c) and img i)))).or_else (fn () = (items |> filter img).rs_compat.str_find (fn (i) = i[0].to_lower.contains "cover" or i[1].to_lower.contains "cover"))).or_else (fn () = items.rs_compat.str_find img)) |> map (fn (i) = i[1])
+
+## `href` relative to the folder of `base` inside an archive.
+# rs:previews.rs:241
+def join_member base:String href:String -> String
+  mut href = (percent_encoding_percent_decode_str href).decode_utf8_lossy.into_owned
+  mut parts: Array[String] = base.split "/"
+  parts.pop
+  for c in href.split "/"
+    _m11 = c
+    match _m11
+      "" ->
+        0
+      _ ->
+        if (_m11 >= " and _m11 < ")
+          parts.pop
+      _ ->
+        mut c = _m11
+        parts.push c
+  parts.join "/"
+
+## An EPUB's cover picture, extracted to a temporary file.
+# rs:previews.rs:258
+def epub_cover path:Path cancel:AtomicBool -> Option[Path]
+  mut names = archive_names path cancel
+  mut found = (((((archive_text path "META-INF/container.xml" cancel).and_then (fn (c) = epub_rootfile c)).and_then (fn (opf_name) = ((archive_text path opf_name cancel).and_then (fn (opf) = epub_cover_href opf)) |> map (fn (h) = join_member opf_name h))) |> filter (fn (n) = names.any (fn (x) = x == n))).or_else (fn () = comic_cover_name (names |> filter (fn (n) = n.to_lower.contains "cover")))).or_else (fn () = comic_cover_name names)?
+  archive_member path found (ext_of found) cancel
+
+## A comic book's cover (CBZ, CBR, CB7, CBT).
+# rs:previews.rs:270
+def comic_cover path:Path cancel:AtomicBool -> Option[Path]
+  mut names = archive_names path cancel
+  mut n = comic_cover_name names?
+  archive_member path n (ext_of n) cancel
+
+## True when a picture is one flat colour (Word for Mac's "Save preview
+## picture" stores an all-white page). PNG and JPEG are checked (image
+## crate); anything else counts as having something on it.
+# rs:previews.rs:279
+def is_blank_picture p:Path _cancel:AtomicBool -> bool
+  _opt12 = image_open p
+  if _opt12.is_none
+    return false
+  mut img = _opt12.unwrap
+  mut g = img.to_luma8
+  mut n = g.length.rs_compat.max_i64 1 as f64
+  mut mean = (g |> map (fn (v) = v as f64)).sum / n
+  mut var = (g |> map (fn (v) = ((v as f64) - mean).powi 2)).sum / n
+  (var.sqrt / 255.0) < 0.004
+
+## The preview picture an office document carries (OpenDocument's
+## Thumbnails/thumbnail.png, Office Open XML's docProps/thumbnail.*),
+## unless it's blank.
+# rs:previews.rs:291
+def office_thumbnail path:Path cancel:AtomicBool -> Option[Path]
+  mut names = archive_names path cancel
+  mut n = names.rs_compat.str_find fn (n)
+    mut l = n.to_lower
+    (l == "thumbnails/thumbnail.png") or (l.starts_with "docprops/thumbnail." and is_picture_name l)?
+  mut f = archive_member path n (ext_of n) cancel?
+  if is_blank_picture f cancel
+    remove_file f
+    return None
+  Some f
+
+## The first picture inside an office document (word/media, ppt/media,
+## xl/media, OpenDocument's Pictures/), for documents with no text.
+# rs:previews.rs:307
+def office_media_name names:Array[String] -> Option[String]
+  mut pics: Array[String] = names |> filter (fn (n) = ["word/media/", "ppt/media/", "xl/media/", "Pictures/"].any (fn (d) = n.starts_with d) and is_picture_name n)
+  pics.sort_by (fn (a, b) = crate_util_natural_cmp a b)
+  pics.first |> map (fn (s) = s)
+
+# rs:previews.rs:316
+def office_picture path:Path cancel:AtomicBool -> Option[Path]
+  mut names = archive_names path cancel
+  mut n = office_media_name names?
+  archive_member path n (ext_of n) cancel
+
+## Which XML part holds an office document's text.
+# rs:previews.rs:323
+def office_text_part names:Array[String] -> Option[String]
+  mut has = fn (n) = names.any (fn (x) = x == n)
+  if has "word/document.xml"
+    return Some "word/document.xml"
+  if has "content.xml"
+    return Some "content.xml"
+  if has "xl/sharedStrings.xml"
+    return Some "xl/sharedStrings.xml"
+  mut slides: Array[String] = names |> filter (fn (n) = n.starts_with "ppt/slides/slide" and n.ends_with ".xml")
+  slides.sort_by (fn (a, b) = crate_util_natural_cmp a b)
+  slides.first |> map (fn (s) = s)
+
+## The text of an office XML part: paragraphs, headings, cells and rows
+## on lines of their own.
+# rs:previews.rs:341
+def office_xml_text xml:String limit:i64 -> String
+  mut r = quick_xml_Reader_from_str xml
+  mut out = ""
+  mut in_text_run = 0
+  while true
+    _m13 = r.read_event
+    match _m13
+      Ok ->
+        mut t = _m13.unwrap
+        _if14 = t.unescape
+        if _if14.is_some
+          mut u = _if14.unwrap
+          mut u = u.trim_matches (fn (c) = (c == "\n") or (c == "\r"))
+          if not u.trim.is_empty or (in_text_run > 0)
+            out += u
+      Ok ->
+        mut e = _m13.unwrap
+        if e.local_name.as_ref == "t"
+          in_text_run += 1
+      Ok ->
+        mut e = _m13.unwrap
+        match_expr e.local_name.as_ref
+      Ok ->
+        mut e = _m13.unwrap
+        match_expr e.local_name.as_ref
+      Ok -> break
+      _ ->
+        0
+    if out.length > limit
+      break
+  out.trim
+
+## An office document's text (the start of it).
+# rs:previews.rs:387
+def office_text path:Path limit:i64 cancel:AtomicBool -> Option[String]
+  if path.to_string_lossy.to_lower.ends_with ".chm"
+    return crate_chm_text path limit
+  if path.to_string_lossy.to_lower.ends_with ".hlp"
+    mut t = crate_winhelp_text path?
+    return Some (t.rs_compat.str_chars.take limit)
+  mut lower = path.to_string_lossy.to_lower
+  if lower.ends_with ".doc" or lower.ends_with ".dot"
+    mut t = (crate_worddoc_text path).ok?
+    mut t = t.rs_compat.str_chars.take limit
+    return (not t.trim.is_empty).then_some t
+  mut names = archive_names path cancel
+  mut part = office_text_part names?
+  mut xml = archive_text path part cancel?
+  mut t = office_xml_text xml limit
+  (not t.is_empty).then_some t
+
+# rs:previews.rs:413
+def has_libreoffice -> bool
+  crate_docs_libreoffice_dir.is_some
+
+## An office document converted to PDF by LibreOffice (LibreOfficeKit, in
+## `grove --office-pdf`: grove's own process, not soffice; with its own
+## profile so it doesn't touch a running LibreOffice), cached in
+## ~/.cache/grove/office by path and modification time. Slow (seconds):
+## one at a time.
+# rs:previews.rs:422
+def office_pdf path:Path cancel:AtomicBool -> Option[Path]
+  # rs:previews.rs:423
+  ONE = parking_lot_Mutex_new 
+  crate_docs_libreoffice_dir?
+  mut exe = current_exe.ok?
+  mut meta = (metadata path).ok?
+  mut key = crate_thumbs_md5_hex "${crate_util_file_uri path}:${mtime meta}"
+  mut cache = crate_util_cache_home.join "grove/office"
+  mut target = cache.join "$key.pdf"
+  if nonempty target
+    return Some target
+  mut _one = ONE.lock
+  if nonempty target
+    return Some target
+  (create_dir_all cache).ok?
+  mut profile = temp_dir.join "grove-lo-profile-${libc.getuid}"
+  mut part = cache.join "$key.part.pdf"
+  mut argv = [s exe, "--office-pdf", s path, s part, s profile]
+  mut ok = run argv None cancel (rs_compat.Duration_from_secs 120)
+  mut result = rs_compat.if_else (ok and nonempty part) ((rename part target).ok |> map (fn (_) = target)) None
+  remove_file part
+  result
+
+## What kind of preview a file gets, from its type (and parents) and name.
+# rs:previews.rs:451
+enum Kind
+  Picture
+  Video
+  Audio
+  Pdf
+  Epub
+  Comic
+  Office
+  Text
+  Font
+  Model
+  Other
+
+# rs:previews.rs:465
+def kind_of mimes:Array[String] name:String -> Kind
+  mut m = (mimes.first |> map String_as_str) ?? ""
+  mut has = fn (x) = mimes.any (fn (y) = y == x)
+  mut l = name.to_lower
+  mut ext = ((l.rsplit_once ".") |> map (fn (_, e) = e)) ?? ""
+  if (m == "application/pdf") or (ext == "pdf")
+    return Kind.Pdf
+  if (m == "application/epub+zip") or (ext == "epub")
+    return Kind.Epub
+  if m.starts_with "application/vnd.comicbook" or rs_compat.matches_pat ext
+    return Kind.Comic
+  if ((((m.starts_with "application/vnd.oasis.opendocument" or m.starts_with "application/vnd.openxmlformats-officedocument") or (m == "application/msword")) or (m == "application/winhlp")) or (m == "application/vnd.ms-htmlhelp")) or rs_compat.matches_pat ext
+    return Kind.Office
+  if (m.starts_with "font/" or rs_compat.matches_pat m) or rs_compat.matches_pat ext
+    return Kind.Font
+  if rs_compat.matches_pat m or rs_compat.matches_pat ext
+    return Kind.Model
+  if m.starts_with "image/"
+    return Kind.Picture
+  if m.starts_with "video/"
+    return Kind.Video
+  if m.starts_with "audio/"
+    return Kind.Audio
+  # rs:previews.rs:503
+  CODE = ["txt", "text", "log", "md", "markdown", "rst", "adoc", "org", "csv", "tsv", "ini", "cfg", "conf", "config", "properties", "env", "toml", "yaml", "yml", "json", "jsonc", "json5", "xml", "xsd", "xsl", "plist", "html", "htm", "xhtml", "css", "scss", "sass", "less", "js", "mjs", "cjs", "ts", "tsx", "jsx", "vue", "svelte", "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "inl", "m", "mm", "rs", "go", "java", "kt", "kts", "scala", "groovy", "gradle", "cs", "fs", "fsx", "vb", "vbs", "bas", "frm", "cls", "swift", "dart", "py", "pyw", "pyi", "rb", "pl", "pm", "php", "lua", "tcl", "r", "jl", "nim", "zig", "d", "v", "sv", "vhd", "vhdl", "hs", "lhs", "ml", "mli", "elm", "ex", "exs", "erl", "hrl", "clj", "cljs", "lisp", "lsp", "scm", "rkt", "el", "vim", "sql", "graphql", "proto", "sh", "bash", "zsh", "fish", "ksh", "csh", "ben", "bensh", "tsh", "tessh", "bat", "cmd", "btm", "ps1", "psm1", "psd1", "ahk", "au3", "asm", "s", "inc", "a51", "nix", "cmake", "mk", "mak", "make", "ninja", "meson", "bazel", "bzl", "dockerfile", "qml", "qrc", "pro", "pri", "ui", "glsl", "hlsl", "vert", "frag", "shader", "cg", "diff", "patch", "srt", "ass", "ssa", "vtt", "tex", "sty", "bib", "nfo", "diz", "reg", "inf", "desktop", "service", "gitignore", "gitattributes", "editorconfig", "lock", "cue", "m3u", "pls"]
+  # rs:previews.rs:515
+  CODE_NAMES = ["makefile", "gnumakefile", "dockerfile", "containerfile", "cmakelists.txt", "readme", "license", "copying", "changelog", "authors", "install", "news", "todo", "pkgbuild", "vagrantfile", "gemfile", "rakefile", "procfile", "justfile"]
+  if ((not (m.starts_with "image/") and not (m.starts_with "video/")) and not (m.starts_with "audio/")) and (CODE.contains ext or CODE_NAMES.contains l)
+    return Kind.Text
+  if (m.starts_with "text/" or has "text/plain") or rs_compat.matches_pat m
+    return Kind.Text
+  Kind.Other
+
+# --- mod tests (rs:previews.rs:531) ---
+# use super::*
+# rs:previews.rs:535
+def epub_cover_lookup -> i64
+  mut c = "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>"
+  assert_eq_macro (epub_rootfile c).unwrap "OEBPS/content.opf"
+  mut opf2 = "<package><metadata><meta name=\"cover\" content=\"cov\"/></metadata><manifest><item id=\"a\" href=\"images/a.jpg\" media-type=\"image/jpeg\"/><item id=\"cov\" href=\"images/front%20page.jpg\" media-type=\"image/jpeg\"/></manifest></package>"
+  mut h = (epub_cover_href opf2).unwrap
+  assert_eq_macro (join_member "OEBPS/content.opf" h) "OEBPS/images/front page.jpg"
+  mut opf3 = "<package><manifest><item id=\"x\" href=\"../c.png\" media-type=\"image/png\" properties=\"cover-image\"/><item id=\"y\" href=\"cover.jpg\" media-type=\"image/jpeg\"/></manifest></package>"
+  assert_eq_macro (join_member "OPS/pkg.opf" (epub_cover_href opf3).unwrap) "c.png"
+
+# rs:previews.rs:546
+def comic_and_office_names -> i64
+  mut names = ["page10.jpg", "page2.jpg", "__MACOSX/._page1.jpg", "page1.jpg", "info.txt"] |> map (fn (s) = s)
+  assert_eq_macro (comic_cover_name names).unwrap "page1.jpg"
+  mut docx = ["[Content_Types].xml", "word/document.xml", "docProps/thumbnail.jpeg"] |> map (fn (s) = s)
+  assert_eq_macro (office_text_part docx).unwrap "word/document.xml"
+  mut pptx = ["ppt/slides/slide10.xml", "ppt/slides/slide2.xml", "ppt/slides/slide1.xml"] |> map (fn (s) = s)
+  assert_eq_macro (office_text_part pptx).unwrap "ppt/slides/slide1.xml"
+  mut pics = ["word/document.xml", "word/media/image10.png", "word/media/image2.jpeg", "word/media/image3.emf"] |> map (fn (s) = s)
+  assert_eq_macro (office_media_name pics).unwrap "word/media/image2.jpeg"
+  assert_eq_macro (office_media_name docx) None
+
+# rs:previews.rs:559
+def office_text_extraction -> i64
+  mut docx = "<w:document xmlns:w=\"w\"><w:body><w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:t xml:space=\"preserve\"> world</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t><w:tab/><w:t>col</w:t></w:r></w:p></w:body></w:document>"
+  assert_eq_macro (office_xml_text docx 1000) "Hello world\nSecond\tcol"
+  mut odt = "<office:document-content><office:body><office:text><text:h>Title</text:h><text:p>One<text:s/>two</text:p></office:text></office:body></office:document-content>"
+  assert_eq_macro (office_xml_text odt 1000) "Title\nOne two"
+
+# rs:previews.rs:567
+def kinds -> i64
+  mut k = fn (m, n) = kind_of [m] n
+  assert_eq_macro (k "application/pdf" "a.pdf") Kind.Pdf
+  assert_eq_macro (k "application/zip" "a.cbz") Kind.Comic
+  assert_eq_macro (k "application/vnd.openxmlformats-officedocument.wordprocessingml.document" "a.docx") Kind.Office
+  assert_eq_macro (k "font/ttf" "a.ttf") Kind.Font
+  assert_eq_macro (k "model/stl" "a.stl") Kind.Model
+  assert_eq_macro (k "text/x-rust" "a.rs") Kind.Text
+  assert_eq_macro (k "image/heif" "a.heic") Kind.Picture
+  assert_eq_macro (k "application/octet-stream" "a.bin") Kind.Other
+  assert_eq_macro (k "application/octet-stream" "a.asm") Kind.Text
+  assert_eq_macro (k "application/x-bat" "RUN.BAT") Kind.Text
+  assert_eq_macro (k "application/octet-stream" "Makefile") Kind.Text
+

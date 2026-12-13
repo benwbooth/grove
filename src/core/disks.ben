@@ -1,0 +1,167 @@
+## Disk partition table (lsblk), Disk Usage scanner, and udisksctl/umount eject
+import fs
+import process
+import string
+import core_fs
+
+struct DiskPart
+  name: String
+  dev: String
+  fs_type: String
+  label: String
+  mount: String
+  size_bytes: i64
+  size_str: String
+  pct: i64
+
+struct DiskInfo
+  dev: String
+  model: String
+  size_bytes: i64
+  size_str: String
+  table_type: String
+  parts: Array[DiskPart]
+
+struct DuItem
+  name: String
+  path: String
+  bytes: i64
+  size_str: String
+  pct: i64
+  is_dir: bool
+
+def _unquote_kv tok:String key:String -> String
+  pfx = "${key}=\""
+  if not (tok.starts_with pfx)
+    return ""
+  mut v = tok[pfx.length:]
+  if v.ends_with "\""
+    v = v[0:(v.length - 1)]
+  v
+
+def _parse_lsblk_field line:String key:String -> String
+  needle = "${key}=\""
+  if not (line.contains needle)
+    return ""
+  parts = line.split needle
+  if parts.length < 2
+    return ""
+  sub = parts[1].split "\""
+  if sub.length >= 1
+    return sub[0]
+  ""
+
+def grove_list_disks -> Array[DiskInfo]
+  mut disks: Array[DiskInfo] = []
+  if (process.which "lsblk").is_empty
+    return disks
+  r = process.run_cmd "lsblk" ["-P", "-b", "-o", "NAME,KNAME,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINT,MODEL,PTTYPE"]
+  if r.is_err
+    return disks
+  for ln in (r ?? "").lines
+    t = ln.trim
+    if t.is_empty
+      continue
+    typ = _parse_lsblk_field t "TYPE"
+    nm = _parse_lsblk_field t "NAME"
+    kname = _parse_lsblk_field t "KNAME"
+    sz = string.parse_i64 (_parse_lsblk_field t "SIZE") 0
+    fst = _parse_lsblk_field t "FSTYPE"
+    lbl = _parse_lsblk_field t "LABEL"
+    mp = _parse_lsblk_field t "MOUNTPOINT"
+    mdl = (_parse_lsblk_field t "MODEL").trim
+    ptt = _parse_lsblk_field t "PTTYPE"
+    if typ == "disk" and sz > 0
+      mut show_mdl = mdl
+      if show_mdl.is_empty
+        show_mdl = nm
+      mut show_pt = ptt
+      if show_pt.is_empty
+        show_pt = "gpt"
+      disks.push (DiskInfo {
+        dev: "/dev/$kname",
+        model: show_mdl,
+        size_bytes: sz,
+        size_str: core_fs.grove_format_size sz,
+        table_type: show_pt,
+        parts: []
+      })
+    elif typ == "part" and disks.length > 0
+      di = disks.length - 1
+      mut d = disks[di]
+      mut pct: i64 = 10
+      if d.size_bytes > 0
+        pct = (sz * 100) / d.size_bytes
+      if pct < 2
+        pct = 2
+      mut pts = d.parts
+      pts.push (DiskPart {
+        name: nm,
+        dev: "/dev/$kname",
+        fs_type: fst,
+        label: lbl,
+        mount: mp,
+        size_bytes: sz,
+        size_str: core_fs.grove_format_size sz,
+        pct: pct
+      })
+      d.parts = pts
+      disks.set di d
+  disks
+
+def grove_disk_usage path:String -> Array[DuItem]
+  mut out: Array[DuItem] = []
+  if (not (fs.path_exists path)) or (not (core_fs.grove_is_dir path))
+    return out
+  r = process.run_sh "du -B1 -d 1 '${string.replace_all path ["'", "'\\''"]}' 2>/dev/null | sort -rn | head -n 16"
+  if r.is_err
+    return out
+  mut max_b: i64 = 1
+  mut raw_items: Array[DuItem] = []
+  for ln in (r ?? "").lines
+    t = ln.trim
+    if t.is_empty
+      continue
+    cols = t.split "\t"
+    if cols.length >= 2
+      b = string.parse_i64 cols[0].trim 0
+      p = cols[1].trim
+      if p == path
+        if b > max_b
+          max_b = b
+        continue
+      if b > max_b and raw_items.is_empty
+        max_b = b
+      nm = core_fs.grove_basename p
+      raw_items.push (DuItem {
+        name: nm,
+        path: p,
+        bytes: b,
+        size_str: core_fs.grove_format_size b,
+        pct: 0,
+        is_dir: core_fs.grove_is_dir p
+      })
+  for it in raw_items
+    mut pct = (it.bytes * 100) / max_b
+    if pct < 2 and it.bytes > 0
+      pct = 2
+    out.push (DuItem {
+      name: it.name,
+      path: it.path,
+      bytes: it.bytes,
+      size_str: it.size_str,
+      pct: pct,
+      is_dir: it.is_dir
+    })
+  out
+
+def grove_eject_path mp:String -> String
+  ud = process.which "udisksctl"
+  if not ud.is_empty
+    r = process.run_cmd ud ["unmount", "-p", mp]
+    if not r.is_err
+      return "Ejected $mp"
+  r2 = process.run_cmd "umount" [mp]
+  if r2.is_err
+    return "Could not eject ${core_fs.grove_basename mp}: ${r2.error.message}"
+  "Ejected $mp"

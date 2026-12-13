@@ -1,0 +1,201 @@
+## Auto-ported from pvcanvas.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## PvCanvas: Grove Preview's drawing surface, a QQuickPaintedItem written
+## in Rust. It shows one PDF page (MuPDF, some annotations left out) or a
+## picture (with Instant Alpha and Adjust Color applied), drawn on a
+## worker thread at the size asked for and painted scaled to the item.
+## 
+## PvCanvas {
+## request: JSON.stringify({kind: "pdf", path, page, password, hide: [1, 2], px: 1200})
+## // or {kind: "image", path, px, alpha: [...], adjust: {...}}
+## }
+## 
+## `ready` turns true once something is drawn; `error` says why not.
+# use cxx_qt::{CxxQtType,Threading}
+# use cxx_qt_lib::{QImage,QRect,QString}
+# use grove_core::{imgedit,pdfedit}
+# use serde_json::Value
+# use std::pin::Pin
+# use std::sync::atomic::{AtomicU64,Ordering}
+# use std::sync::mpsc
+# use std::sync::{Arc,Mutex,OnceLock}
+# @attr [cxx_qt ::bridge ]
+# --- mod qobject (rs:pvcanvas.rs:23) ---
+# macro include!(...)
+# type QString = String
+# macro include!(...)
+# type QPainter = QPainter
+# macro include!(...)
+# type QSizeF = QSizeF
+# macro include!(...)
+# @attr [qobject ]
+# type PvCanvas = PvCanvasRust
+# rs:pvcanvas.rs:47
+def paint self:Any painter:QPainter -> i64
+  0
+
+# rs:pvcanvas.rs:50
+def set_request self:Any request:String -> i64
+  0
+
+# rs:pvcanvas.rs:55
+def size self:Any -> QSizeF
+  0
+
+# rs:pvcanvas.rs:57
+def update self:Any -> i64
+  0
+
+# rs:pvcanvas.rs:59
+def smooth self:Any -> bool
+  0
+
+# --- impl PvCanvas (rs:pvcanvas.rs:62) ---
+# --- impl PvCanvas (rs:pvcanvas.rs:64) ---
+# rs:pvcanvas.rs:67
+struct PvCanvasRust
+  request: String
+  ready: bool
+  error: String
+  image_width: i64
+  image_height: i64
+  image: Option[QImage]
+  generation: AtomicU64
+
+def PvCanvasRust_default -> PvCanvasRust
+  PvCanvasRust
+    request: ""
+    ready: false
+    error: ""
+    image_width: 0
+    image_height: 0
+    image: None
+
+# --- impl PvCanvasRust (rs:pvcanvas.rs:77) ---
+# rs:pvcanvas.rs:78
+def PvCanvasRust_default -> PvCanvasRust
+  PvCanvasRust
+    request: QString_default
+    ready: false
+    error: QString_default
+    image_width: 0
+    image_height: 0
+    image: None
+    generation: (Arc_new (rs_compat.atomic_new 0))
+
+# type Job = Any
+## Work waiting for the drawing threads; the newest is drawn first (the
+## page just scrolled to).
+# rs:pvcanvas.rs:87
+def JOBS -> Array[Job]
+  rs_compat.mutex_new []
+## Queue work for the three drawing threads (started on first use).
+# rs:pvcanvas.rs:90
+def submit j:Job -> i64
+  # rs:pvcanvas.rs:91
+  WAKE = OnceLock_new
+  mut wake = WAKE.get_or_init fn ()
+    _tup0 = mpsc_channel
+    mut tx = _tup0[0]
+    mut rx = _tup0[1]
+    mut rx = Arc_new (rs_compat.mutex_new rx)
+    for i in 0..3
+      mut rx = rx
+      (rs_compat.default_new.name "grove-pvdraw-$i").spawn (fn () = loop)
+      if true
+        if rx.lock.unwrap.recv.is_none
+          return 0
+        mut job = JOBS.lock.unwrap.pop
+        _if1 = job
+        if _if1.is_some
+          mut j = _if1.unwrap
+          j
+      ).unwrap
+    rs_compat.mutex_new tx
+  JOBS.lock.unwrap.push j
+  wake.lock.unwrap.send 
+
+# rs:pvcanvas.rs:116
+def draw req:Value -> Result[RgbaImage, String]
+  mut path = req["path"] ?? ""
+  mut px = (req["px"].as_u64 ?? 800).rs_compat.clamp_i64 16 8000
+  if req["kind"] == "pdf"
+    mut hide = (req["hide"].as_array |> map (fn (a) = (a |> filter_map (fn (v) = v.as_i64)) |> map (fn (v) = v))).unwrap_or_default
+    _tup2 = pdfedit_render path (req["password"] ?? "") (req["page"].as_u64 ?? 0) px hide?
+    mut w = _tup2[0]
+    mut h = _tup2[1]
+    mut px = _tup2[2]
+    (image_RgbaImage_from_raw w h px).ok_or_else (fn () = "The page couldn't be drawn.")
+  else
+    mut alpha = (serde_json_from_value req["alpha"]).unwrap_or_default
+    mut adjust = (serde_json_from_value req["adjust"]).unwrap_or_default
+    imgedit_preview (rs_compat.default_new path) px alpha adjust
+
+# --- impl PvCanvas (rs:pvcanvas.rs:130) ---
+# rs:pvcanvas.rs:131
+def PvCanvas_initialize self:PvCanvas -> i64
+  0
+
+# --- impl PvCanvas (rs:pvcanvas.rs:134) ---
+# rs:pvcanvas.rs:135
+def PvCanvas_set_request inout self:PvCanvas request:String -> i64
+  if request == self.rust.request
+    return 0
+  self.as_mut.rust_mut.request = request
+  self.as_mut.request_changed
+  mut text = request
+  mut generation = self.rust.generation
+  mut mine = generation.fetch_add 1 0 + 1
+  if text.is_empty
+    self.as_mut.rust_mut.image = None
+    self.as_mut.set_ready false
+    self.as_mut.update
+    return 0
+  mut qt = self.qt_thread
+  submit (Box_new fn ()
+    if generation.load 0 != mine
+      return 0
+    mut req = (serde_json_from_str text).unwrap_or_default
+    mut r = draw req
+    qt.queue fn (c_in)
+      mut c = c_in
+      if c.rust.generation.load 0 != mine
+        return 0
+      _m3 = r
+      match _m3
+        Ok ->
+          mut img = _m3.unwrap
+          _tup4 = [img.width, img.height]
+          mut w = _tup4[0]
+          mut h = _tup4[1]
+          c.as_mut.rust_mut.image = Some (QImage_from img)
+          c.as_mut.set_image_width w
+          c.as_mut.set_image_height h
+          c.as_mut.set_error QString_default
+          c.as_mut.set_ready true
+        Err ->
+          mut e = _m3.unwrap
+          c.as_mut.set_error (QString_from e)
+      c.as_mut.update)
+
+# rs:pvcanvas.rs:182
+def PvCanvas_paint self:PvCanvas painter:QPainter -> i64
+  _opt5 = self.rust.image.as_ref
+  if _opt5.is_none
+    return 0
+  mut img = _opt5.unwrap
+  _opt6 = painter.as_mut
+  if _opt6.is_none
+    return 0
+  mut p = _opt6.unwrap
+  mut p = Pin_new_unchecked p
+  mut s = self.size
+  p.as_mut.set_render_hint cxx_qt_lib_QPainterRenderHint_SmoothPixmapTransform self.smooth
+  p.as_mut.draw_image (QRect_new 0 0 s.width.round s.height.round) img
+

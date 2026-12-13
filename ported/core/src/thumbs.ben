@@ -1,0 +1,481 @@
+## Auto-ported from thumbs.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## The freedesktop.org thumbnail specification: thumbnails cached in
+## ~/.cache/thumbnails/{normal,large,x-large,xx-large}/<md5 of URI>.png
+## (shared with every other app), checked against the file's mtime, and
+## made by the system's thumbnailers (*.thumbnailer files, e.g.
+## ffmpegthumbnailer) when grove can't decode the file itself.
+# use crate::util::{self,file_uri}
+# use md5::{Digest,Md5}
+# use std::collections::HashMap
+# use std::io::Read
+# use std::os::unix::fs::{MetadataExt,PermissionsExt}
+# use std::path::{Path,PathBuf}
+# use std::sync::atomic::{AtomicBool,Ordering}
+# use std::sync::OnceLock
+# use std::time::Duration
+# rs:thumbs.rs:17
+def FLAVORS -> Array[Tuple[String, i64]]
+  [["normal", 128], ["large", 256], ["x-large", 512], ["xx-large", 1024]]
+# rs:thumbs.rs:20
+def FAIL_DIR -> String
+  "fail/grove-1.2"
+# rs:thumbs.rs:22
+def root -> Path
+  util_cache_home.join "thumbnails"
+
+# rs:thumbs.rs:26
+def md5_hex s:String -> String
+  mut d = Md5_digest s
+  d |> map (fn (b) = "$b")
+
+## The smallest flavor at least `px` big (xx-large for anything larger).
+# rs:thumbs.rs:32
+def flavor_for px:i64 -> Tuple[String, i64]
+  for f in FLAVORS
+    if px <= f[1]
+      return f
+  FLAVORS[3]
+
+## Where the thumbnail of `path` at `px` lives (whether or not it exists).
+# rs:thumbs.rs:42
+def target path:Path px:i64 -> Path
+  _tup0 = flavor_for px
+  mut dir = _tup0[0]
+  (root.join dir).join "${md5_hex (file_uri path)}.png"
+
+# rs:thumbs.rs:47
+def fail_path path:Path -> Path
+  (root.join FAIL_DIR).join "${md5_hex (file_uri path)}.png"
+
+## tEXt chunks of a PNG (keyword -> value).
+# rs:thumbs.rs:52
+def png_text bytes:Array[i64] -> Map[String, String]
+  mut out = Dict {}
+  if (bytes.length < 8) or (bytes[0:8] != "\x89PNG\r\n\x1a\n")
+    return out
+  mut i = 8
+  while (i + 8) <= bytes.length
+    mut len = u32_from_be_bytes [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]
+    mut ty = bytes[(i + 4):i + 8]
+    mut data_end = (i + 8) + len
+    if (data_end + 4) > bytes.length
+      break
+    mut data = bytes[(i + 8):data_end]
+    if ty == "tEXt"
+      _if1 = data.position (fn (b) = b == 0)
+      if _if1.is_some
+        mut z = _if1.unwrap
+        out.insert (String_from_utf8_lossy data[0:z]).into_owned (String_from_utf8_lossy data[rs_compat.range_from (z + 1)]).into_owned
+    elif ty == "iTXt"
+      mut parts = data.splitn 2 (fn (b) = b == 0)
+      if ((parts.length == 2) and (parts[1].length >= 2)) and (parts[1][0] == 0)
+        mut rest = parts[1][rs_compat.range_from 2]
+        mut it = rest.splitn 3 (fn (b) = b == 0)
+        _tup2 = [it.next, it.next, it.next]
+        mut _lang = _tup2[0]
+        mut _tr = _tup2[1]
+        mut text = _tup2[2]
+        _if3 = text
+        if _if3.is_some
+          mut t = _if3.unwrap
+          out.insert (String_from_utf8_lossy parts[0]).into_owned (String_from_utf8_lossy t).into_owned
+    elif (ty == "IDAT") or (ty == "IEND")
+      if ty == "IEND"
+        break
+    i = data_end + 4
+  out
+
+## Only the PNG's header part (thumbnails put their text before IDAT).
+# rs:thumbs.rs:94
+def read_head p:Path -> Option[Array[i64]]
+  mut f = (open p).ok?
+  mut buf = array_repeat 0 4096
+  mut n = (f.read buf).ok?
+  buf.truncate n
+  Some buf
+
+# rs:thumbs.rs:102
+def read_all p:Path -> Option[Array[i64]]
+  (read p).ok
+
+# rs:thumbs.rs:106
+def fresh thumb:Path mtime:i64 -> bool
+  _opt4 = read_head thumb
+  if _opt4.is_none
+    return false
+  mut head = _opt4.unwrap
+  mut t = png_text head
+  if not (t.contains_key "Thumb::MTime")
+    _if5 = read_all thumb
+    if _if5.is_some
+      mut all = _if5.unwrap
+      t = png_text all
+  (t.get "Thumb::MTime").and_then (fn (v) = v.trim.parse.ok) == Some mtime
+
+# rs:thumbs.rs:117
+def mtime_of path:Path -> Option[Array[i64]]
+  mut m = (metadata path).ok?
+  Some [m.mtime, m.length]
+
+## A thumbnail that's up to date: the requested flavor or a larger one.
+# rs:thumbs.rs:123
+def lookup path:Path px:i64 -> Option[Path]
+  _tup6 = mtime_of path?
+  mut mtime = _tup6[0]
+  mut uri_md5 = md5_hex (file_uri path)
+  _tup7 = flavor_for px
+  mut want = _tup7[0]
+  mut started = false
+  for _for8 in FLAVORS
+    mut dir = _for8[0]
+    if dir == want
+      started = true
+    if not started
+      continue
+    mut p = (root.join dir).join "$uri_md5.png"
+    if (p.exists and fresh p mtime) and not (needs_redraw path p)
+      return Some p
+  None
+
+## Pages grove draws differently now (Markdown rendered, tables as
+## columns): their older thumbnails (without this mark) are made again.
+# rs:thumbs.rs:145
+def PAGE_MARK -> Array[String]
+  ["X-Grove-Page", "2"]
+# rs:thumbs.rs:147
+def needs_redraw path:Path thumb:Path -> bool
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy.to_lower)).unwrap_or_default
+  mut ext = ((name.rsplit_once ".") |> map (fn (_, e) = e)) ?? ""
+  if not (rs_compat.matches_pat ext)
+    return false
+  _opt9 = read_all thumb
+  if _opt9.is_none
+    return true
+  mut all = _opt9.unwrap
+  ((png_text all).get PAGE_MARK[0]) |> map String_as_str != Some PAGE_MARK[1]
+
+## Thumbnails grove (or anyone) shouldn't make: the cache itself.
+# rs:thumbs.rs:158
+def should_skip path:Path -> bool
+  path.starts_with root
+
+# rs:thumbs.rs:162
+def failed path:Path -> bool
+  _m10 = mtime_of path
+  match _m10
+    Some ->
+      _mb11 = _m10.unwrap
+      mut m = _mb11[0]
+      mut f = fail_path path
+      f.exists and fresh f m
+    None -> true
+
+## Remember that no thumbnail can be made (until the file changes).
+# rs:thumbs.rs:173
+def mark_failed path:Path -> i64
+  _opt12 = mtime_of path
+  if _opt12.is_none
+    return 0
+  _tu13 = _opt12.unwrap
+  mut m = _tu13[0]
+  mut size = _tu13[1]
+  mut png = add_text TINY_PNG (meta_pairs path m size "")
+  mut f = fail_path path
+  create_dir_all f.parent.unwrap
+  write_private f png
+
+# rs:thumbs.rs:181
+def TINY_PNG -> Array[i64]
+  [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82]
+## The metadata keys the spec asks for.
+# rs:thumbs.rs:188
+def meta_pairs path:Path mtime:i64 size:i64 mime:String -> Array[Array[String]]
+  mut v = [["Thumb::URI", file_uri path], ["Thumb::MTime", mtime], ["Thumb::Size", size], ["Software", "grove"], [PAGE_MARK[0], PAGE_MARK[1]]]
+  if not mime.is_empty
+    v.push ["Thumb::Mimetype", mime]
+  v
+
+## The same keys for a path, from its current metadata (for the Qt side,
+## which writes built-in thumbnails itself).
+# rs:thumbs.rs:204
+def meta_for path:Path mime:String -> Array[Array[String]]
+  _tup14 = (mtime_of path) ?? [0, 0]
+  mut m = _tup14[0]
+  mut s = _tup14[1]
+  meta_pairs path m s mime
+
+## Insert tEXt chunks right after IHDR (replacing ones with the same key).
+# rs:thumbs.rs:210
+def add_text png:Array[i64] pairs:Array[Array[String]] -> Array[i64]
+  if (png.length < 33) or (png[0:8] != "\x89PNG\r\n\x1a\n")
+    return png.to_vec
+  mut keys = pairs |> map (fn (k, _) = k)
+  mut out = []
+  out.extend_from_slice png[0:8]
+  mut i = 8
+  mut inserted = false
+  while (i + 8) <= png.length
+    mut len = u32_from_be_bytes [png[i], png[i + 1], png[i + 2], png[i + 3]]
+    mut r_end = ((i + 12) + len).rs_compat.min_i64 png.length
+    mut ty = png[(i + 4):i + 8]
+    mut skip = (ty == "tEXt") and keys.any (fn (x) = x == (((png[(i + 8):(i + 8) + len.rs_compat.min_i64 ((png.length - i) - 8)]).split (fn (b) = b == 0)).next ?? []))
+    if not skip
+      out.extend_from_slice png[i:r_end]
+    if (ty == "IHDR") and not inserted
+      inserted = true
+      for _for15 in pairs
+        mut k = _for15[0]
+        mut v = _for15[1]
+        mut data = []
+        data.extend_from_slice k
+        data.push 0
+        data.extend_from_slice v
+        out.extend_from_slice (data.length).to_be_bytes
+        mut h = crc32fast_Hasher_new
+        h.update "tEXt"
+        h.update data
+        out.extend_from_slice "tEXt"
+        out.extend_from_slice data
+        out.extend_from_slice h.finalize.to_be_bytes
+    i = r_end
+  out
+
+# rs:thumbs.rs:252
+def write_private p:Path data:Array[i64] -> Result[i64]
+  mut tmp = p.with_extension "png.grove-$id"
+  write tmp data?
+  set_permissions tmp (from_mode 0o600)?
+  rename tmp p
+
+## Store PNG bytes as the thumbnail of `path` (adding the spec's keys).
+# rs:thumbs.rs:260
+def store path:Path px:i64 png:Array[i64] mime:String -> Option[Path]
+  _tup16 = mtime_of path?
+  mut m = _tup16[0]
+  mut s = _tup16[1]
+  mut t = target path px
+  (create_dir_all t.parent?).ok?
+  set_permissions root (from_mode 0o700)
+  (write_private t (add_text png (meta_pairs path m s mime))).ok?
+  Some t
+
+# rs:thumbs.rs:270
+struct Thumbnailer
+  file: Path
+  exec: String
+  try_exec: String
+  mime_types: Array[String]
+
+def Thumbnailer_default -> Thumbnailer
+  Thumbnailer
+    file: ""
+    exec: ""
+    try_exec: ""
+    mime_types: []
+
+# rs:thumbs.rs:277
+def parse_thumbnailer file:Path text:String -> Option[Thumbnailer]
+  mut in_entry = false
+  mut t = Thumbnailer
+    file: file.to_path_buf
+    exec: ""
+    try_exec: ""
+    mime_types: []
+  for line in text.lines
+    mut line = line.trim
+    if line.starts_with "["
+      in_entry = line == "[Thumbnailer Entry]"
+      continue
+    if not in_entry
+      continue
+    _if17 = line.split_once "="
+    if _if17.is_some
+      _tu18 = _if17.unwrap
+      mut k = _tu18[0]
+      mut v = _tu18[1]
+      _m19 = k.trim
+      match _m19
+        "Exec" -> t.exec = v.trim
+        "TryExec" -> t.try_exec = v.trim
+        "MimeType" -> t.mime_types = ((v.split ";") |> map (fn (s) = s.trim)) |> filter (fn (s) = not s.is_empty)
+        _ ->
+          0
+  (not t.exec.is_empty and not t.mime_types.is_empty).then_some t
+
+# rs:thumbs.rs:301
+def which cmd:String -> Option[Path]
+  if cmd.contains "/"
+    mut p = Path cmd
+    return p.is_file.then_some p
+  (var_os "PATH").and_then (fn (path) = ((split_paths path) |> map (fn (d) = d.join cmd)).rs_compat.str_find (fn (p) = p.is_file))
+
+# rs:thumbs.rs:309
+def load_thumbnailers -> Array[Thumbnailer]
+  mut dirs = [util_data_home]
+  dirs.extend util_data_dirs
+  mut seen = Set {}
+  mut out = []
+  for d in dirs
+    _opt20 = read_dir (d.join "thumbnailers")
+    if _opt20.is_none
+      continue
+    mut rd = _opt20.unwrap
+    mut files: Array[_] = (rd.flatten |> map (fn (e) = e.path)) |> filter (fn (p) = (p.extension |> map (fn (e) = e == "thumbnailer")) ?? false)
+    files.sort
+    for f in files
+      mut name = f.file_name.unwrap
+      if not (seen.insert name)
+        continue
+      _opt21 = read_to_string f
+      if _opt21.is_none
+        continue
+      mut text = _opt21.unwrap
+      _if22 = parse_thumbnailer f text
+      if _if22.is_some
+        mut t = _if22.unwrap
+        mut exe = rs_compat.if_else t.try_exec.is_empty (crate_apps_split_exec t.exec).first.unwrap_or_default t.try_exec
+        if (which exe).is_some
+          out.push t
+  out
+
+# rs:thumbs.rs:335
+def thumbnailers -> Array[Thumbnailer]
+  # rs:thumbs.rs:336
+  T = OnceLock_new
+  T.get_or_init load_thumbnailers
+
+## The thumbnailer for the first of `mimes` (a type and its parents) that
+## one handles.
+# rs:thumbs.rs:342
+def find_thumbnailer list:Array[Thumbnailer] mimes:Array[String] -> Option[Thumbnailer]
+  for m in mimes
+    _if23 = list.rs_compat.str_find (fn (t) = t.mime_types.any (fn (x) = x == m))
+    if _if23.is_some
+      mut t = _if23.unwrap
+      return Some t
+  None
+
+## Expand a thumbnailer's Exec line: %i input path, %u input URI, %o
+## output path, %s size, %% a percent sign.
+# rs:thumbs.rs:353
+def expand_exec exec:String input:Path output:Path px:i64 -> Array[String]
+  (crate_apps_split_exec exec) |> map fn (arg)
+    mut s = ""
+    mut it = arg.rs_compat.str_chars.peekable
+    while true
+      _wl24 = it.next
+      if _wl24.is_none
+        break
+      mut c = _wl24.unwrap
+      if c == "%"
+        _m25 = it.next
+        match _m25
+          Some -> s += input.to_string_lossy
+          Some -> s += file_uri input
+          Some -> s += output.to_string_lossy
+          Some -> s += px
+          Some -> s.push "%"
+          Some ->
+            0
+      else
+        s.push c
+    s
+
+## Make a thumbnail with an external thumbnailer. Blocks (call it from a
+## worker); gives up after 30 s or when `cancel` is set. Marks the file as
+## failed when the thumbnailer fails.
+# rs:thumbs.rs:381
+def generate_external t:Thumbnailer path:Path px:i64 mime:String cancel:AtomicBool -> Option[Path]
+  mut r = run_thumbnailer t path px mime cancel
+  if r.is_none and not (cancel.load 0)
+    mark_failed path
+  r
+
+## Run a system thumbnailer and store what it makes (no failure mark: the
+## caller may try something else).
+# rs:thumbs.rs:391
+def run_thumbnailer t:Thumbnailer path:Path px:i64 mime:String cancel:AtomicBool -> Option[Path]
+  _tup26 = flavor_for px
+  mut size_px = _tup26[1]
+  mut out = crate_previews_temp_file "png"
+  mut argv = expand_exec t.exec path out size_px
+  mut ok = crate_previews_run argv None cancel (rs_compat.Duration_from_secs 30)
+  mut bytes = (read out).ok
+  remove_file out
+  _m27 = bytes
+  match _m27
+    Some ->
+      mut b = _m27.unwrap
+      if ok and b.starts_with "\x89PNG"
+        store path size_px b mime
+    _ -> None
+
+# --- mod tests (rs:thumbs.rs:405) ---
+# use super::*
+# rs:thumbs.rs:409
+def md5_matches_spec_example -> i64
+  assert_eq_macro (md5_hex "file:///home/jens/photos/me.png") "c6ee772d9e49320e97ec29a7eb5b1697"
+  assert_eq_macro (flavor_for 64) ["normal", 128]
+  assert_eq_macro (flavor_for 200) ["large", 256]
+  assert_eq_macro (flavor_for 4000) ["xx-large", 1024]
+
+# rs:thumbs.rs:418
+def text_chunks_roundtrip -> i64
+  mut pairs = [["Thumb::MTime", "123"], ["Thumb::URI", "file:///x"]]
+  mut png = add_text TINY_PNG pairs
+  mut t = png_text png
+  assert_eq_macro (t.get "Thumb::MTime").unwrap "123"
+  mut png2 = add_text png [["Thumb::MTime", "456"]]
+  mut t2 = png_text png2
+  assert_eq_macro (t2.get "Thumb::MTime").unwrap "456"
+  assert_eq_macro (t2.get "Thumb::URI").unwrap "file:///x"
+  assert_eq_macro png2.length png.length
+
+# rs:thumbs.rs:432
+def parse_and_expand -> i64
+  mut t = (parse_thumbnailer (Path_new "/x.thumbnailer") "[Thumbnailer Entry]\nTryExec=ffmpegthumbnailer\nExec=ffmpegthumbnailer -i %i -o %o -s %s -f\nMimeType=video/mp4;video/webm;\n").unwrap
+  assert_eq_macro t.mime_types ["video/mp4", "video/webm"]
+  mut a = expand_exec t.exec (Path_new "/v/a b.mp4") (Path_new "/o.png") 256
+  assert_eq_macro a ["ffmpegthumbnailer", "-i", "/v/a b.mp4", "-o", "/o.png", "-s", "256", "-f"]
+  mut list = [t]
+  assert_macro (find_thumbnailer list ["video/x-matroska", "video/webm"]).is_some
+  assert_macro (find_thumbnailer list ["image/png"]).is_none
+
+# rs:thumbs.rs:443
+def store_lookup_fail_cycle_with_fake_thumbnailer -> i64
+  mut _g = crate_test_env_lock
+  mut t = tempfile_tempdir.unwrap
+  set_var "XDG_CACHE_HOME" (t.path.join "cache")
+  mut f = t.path.join "video.mp4"
+  (write f "fake").unwrap
+  assert_macro (lookup f 128).is_none
+  mut src_png = t.path.join "src.png"
+  (write src_png TINY_PNG).unwrap
+  mut th = Thumbnailer
+    file: "/x"
+    exec: "cp ${src_png.display} %o"
+    try_exec: ""
+    mime_types: ["video/mp4"]
+  mut c = rs_compat.atomic_new false
+  mut out = (generate_external th f 100 "video/mp4" c).unwrap
+  assert_eq_macro out (target f 128)
+  assert_eq_macro (lookup f 128).unwrap out
+  mut meta = png_text (read out).unwrap
+  assert_eq_macro (meta.get "Thumb::URI").unwrap (file_uri f)
+  assert_eq_macro ((metadata out).unwrap.permissions.mode & 0o777) 0o600
+  assert_macro (lookup f 256).is_none
+  mut ft = rs_compat.default_new.set_modified (UNIX_EPOCH + rs_compat.Duration_from_secs 1000)
+  (((options.write true).open f).unwrap.set_times ft).unwrap
+  assert_macro (lookup f 128).is_none
+  mut bad = Thumbnailer { exec: "false %o" }
+  assert_macro (generate_external bad f 100 "" c).is_none
+  assert_macro (failed f)
+  remove_var "XDG_CACHE_HOME"
+

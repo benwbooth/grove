@@ -1,0 +1,81 @@
+## QuickLook — Spacebar modal file preview sheet (text/code, archives, folders, media)
+import ui
+import controller
+import ui_theme
+
+def grove_quicklook_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  bd = ui.ui_sheet_backdrop t
+  card = ui.ui_card t 18 10 0 0 14
+  mut cn = t.nodes[card]
+  cn.fixed_w = 680
+  cn.fixed_h = 460
+  t.nodes.set card cn
+  ui.ui_set_bg t card th.glass_bg
+  ui.ui_set_border t card th.glass_border
+
+  info = ctl.preview_info
+  hdr = ui.ui_row t 8 0 28 0
+  mut title = info.name
+  if title.is_empty
+    title = "Quick Look"
+  ttl = ui.ui_label t title 0 24 1
+  ui.ui_set_font t ttl 16 true
+  ui.ui_set_fg t ttl th.fg
+  lang_b = ui.ui_pill_button t info.syntax_lang 0 24 false false ""
+  ui.ui_set_bg t lang_b th.pill_bg
+  ui.ui_set_fg t lang_b th.fg_muted
+  mk_b = ui.ui_pill_button t "Markup" 0 24 false true "sheet:markup"
+  inf_b = ui.ui_pill_button t "Info" 0 24 false true "sheet:info"
+  xb = ui_theme.grove_close_btn t "sheet:close"
+  ui.ui_append t hdr ttl
+  if not info.syntax_lang.is_empty
+    ui.ui_append t hdr lang_b
+  ui.ui_append t hdr mk_b
+  ui.ui_append t hdr inf_b
+  ui.ui_append t hdr xb
+  ui.ui_append t card hdr
+  ui.ui_append t card (ui.ui_divider t false)
+
+  sub = ui.ui_label t "${info.kind} • ${info.size_str} • ${info.full_path}" 0 18 0
+  ui.ui_set_font t sub 11 false
+  ui.ui_set_fg t sub th.fg_muted
+  ui.ui_append t card sub
+
+  sv = ui.ui_scroll t 0 8 3 1
+  ui.ui_set_bg t sv th.bg
+  ui.ui_set_radius t sv 8
+  if not ctl.preview_lines.is_empty
+    mut li: i64 = 1
+    for ln in ctl.preview_lines
+      if li > 24
+        break
+      row = ui.ui_row t 8 0 18 0
+      num = ui.ui_label t "$li" 34 16 0
+      ui.ui_set_font t num 11 false
+      ui.ui_set_fg t num th.fg_dim
+      ui.ui_set_align t num 2
+      txt = ui.ui_label t ln 0 16 1
+      ui.ui_set_font t txt 12 false
+      ui.ui_set_fg t txt th.fg
+      ui.ui_append t row num
+      ui.ui_append t row txt
+      ui.ui_append t sv row
+      li += 1
+  elif not ctl.archive_entries.is_empty
+    mut ai: i64 = 0
+    for ae in ctl.archive_entries
+      if ai >= 20
+        break
+      al = ui.ui_label t "${ae.name} (${ae.kind})" 0 18 0
+      ui.ui_set_font t al 12 false
+      ui.ui_set_fg t al th.fg
+      ui.ui_append t sv al
+      ai += 1
+  else
+    msg = ui.ui_label t "Preview ready for ${info.name} (${info.preview_kind})" 0 24 0
+    ui.ui_set_fg t msg th.fg_muted
+    ui.ui_append t sv msg
+  ui.ui_append t card sv
+
+  ui.ui_append t bd card
+  bd

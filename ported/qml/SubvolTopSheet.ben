@@ -1,0 +1,54 @@
+## Auto-ported from SubvolTopSheet.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:SubvolTopSheet.qml:8 (Sheet)
+ui.Sheet
+  id = ts
+  mut app: Any = None
+  mut win: Any = None
+  mut spec: String = ""
+  mut facts: Any = ({ }
+  mut busy: bool = false
+  mut working: bool = false
+  title = facts.name ? "Show All Subvolumes of “" + facts.name + "”?" : "Show All Subvolumes"
+  message = busy ? "" : facts.error ? facts.error : "This opens the top of the btrfs disk, above the folders you normally see, where subvolumes like @ (the system), @home and the snapshots live. " + "It opens read-only, so nothing there can change by accident."
+  # qml:SubvolTopSheet.qml:22
+  def ask s:Any -> Any
+    { spec = s facts =({ }) busy = true working = false rwBox.checked = false Async.call(app.grove, k => app.grove.subvolTopInfo(k, s), r => { ts.busy = false ts.facts = r or({ }) if(r and r.existing) { ts.close(); ts.win.go(r.existing) } }) open() }
+  # qml:SubvolTopSheet.qml:37 (GCheck)
+  ui.GCheck
+    id = rwBox
+    visible = !ts.busy and !ts.facts.error
+    text = "Allow changes (writable)"
+    tip = "Open it so files and subvolumes there can be changed, renamed or deleted. Be careful: @ is the running system"
+  # qml:SubvolTopSheet.qml:43 (GLabel)
+  ui.GLabel
+    visible = rwBox.checked
+    width = parent.width
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.danger
+    text = "Changes made there are real: deleting or renaming @ or @home can stop the system from starting."
+  # qml:SubvolTopSheet.qml:51 (GLabel)
+  ui.GLabel
+    visible = !ts.busy and !ts.facts.error
+    width = parent.width
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.fgSecondary
+    text = ts.facts.needsRoot ? "Your password will be asked for. This disk is in use (" +(ts.facts.device or "") +
+    ), and only an administrator can open it a second time at its top, so Grove asks the system for permission to mount just that, in a private folder of yours. It's closed again when you eject it in the sidebar or quit Grove. = "No password needed: the disk isn't open yet, so Grove opens it at its top instead. Eject it in the sidebar when you're done; quitting Grove closes it too."
+  buttons = [PushButton { text : ts.facts.error ? "OK" : "Cancel"; tip : "Close without opening anything"; onClicked : ts.close() }
+  # qml:SubvolTopSheet.qml:63 (PushButton)
+  ui.PushButton
+    visible = !ts.facts.error
+    text = ts.working ? "Opening…" : "Show Subvolumes"
+    primary = true
+    enabled = !ts.busy and !ts.working and !!ts.facts.device
+    tip = ts.facts.needsRoot ? "Ask for the administrator password and open the disk's top" : "Open the disk's top"
+    onClicked = ts.go()
+  # qml:SubvolTopSheet.qml:72
+  def go -> Any
+    { const s = spec const rw = rwBox.checked working = true Async.call(app.grove, k => app.grove.openSubvolTop(k, s, rw), r => { ts.working = false ts.close() if(r.error) { ts.win.toast("error", r.error); return } ts.win.go(r.path) }) }

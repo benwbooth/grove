@@ -1,0 +1,842 @@
+## Auto-ported from QuickLook.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml_import QtMultimedia
+# qml_import QtQuick . Pdf
+# qml:QuickLook.qml:11 (Window)
+ui.Window
+  id = ql
+  mut app: Any = None
+  mut win: Any = None
+  mut pane: Any = None
+  mut item: Any = null
+  mut pv: Any = ({ }
+  mut hexAsked: bool = false
+  mut textAsked: bool = false
+  onPvChanged = { hexAsked = false; textAsked = false; if(pendingView) Qt.callLater(applyPending) }
+  mut editing: String = ""
+  mut converting: bool = false
+  thumbSrc: String = item and item.path and item.path.indexOf("/") == = 0 ? "image://thumb/" + encodeURIComponent(item.path) + "?m=" +(item.mtime or 0) : ""
+  mut saving: bool = false
+  # qml:QuickLook.qml:29
+  def markupDemo -> Any
+    { const m = markup m.addOp({ t : "pen", c : "#ff3b30", w : 6, a : 1, p :[60, 300, 120, 250, 200, 320, 280, 260, 360, 330] }) m.addOp({ t : "pen", c : "#ffcc00", w : 24, a : 0.35, p :[80, 120, 500, 120] }) m.addOp({ t : "rect", c : "#007aff", w : 5, x1 : 420, y1 : 360, x2 : 700, y2 : 520 }) m.addOp({ t : "ellipse", c : "#34c759", w : 5, x1 : 520, y1 : 60, x2 : 740, y2 : 200 }) m.addOp({ t : "arrow", c : "#ffffff", w : 5, x1 : 260, y1 : 480, x2 : 410, y2 : 430 }) m.addOp({ t : "text", c : "#ffffff", s : 36, x1 : 90, y1 : 440, text : "grove markup" }) }
+  # qml:QuickLook.qml:39
+  def mediaState -> Any
+    { return player.mediaStatus + " pos " + player.position + "/" + player.duration +(player.error ? " ERROR " + player.errorString : "") + " video " + player.hasVideo + " audio " + player.hasAudio }
+  # qml:QuickLook.qml:40
+  def trimFrom a:Any b:Any -> Any
+    { trimRange.setValues(a, b) }
+  # qml:QuickLook.qml:41
+  def stopEditing -> Any
+    { editing = ""; markup.reset() }
+  # qml:QuickLook.qml:42
+  def saveEdit mode:Any -> Any
+    { const p = item.path saving = true const done = r => { saving = false if(r.error) { win.toast("error", r.error); return } win.toast("info", r.replaced ? "Saved. The original is in the Trash (Undo puts it back)." : "Saved “" + r.path.substring(r.path.lastIndexOf("/") + 1) + "”" +(r.converted ? " (this kind of file can't be written back, so it's a copy)" : "")) stopEditing() if(r.replaced) { pv = { kind : "loading" }; Qt.callLater(() => showItem(item)) } } if(editing == = "markup") Async.call(app.grove, k => app.grove.markupSave(k, p, JSON.stringify(markup.spec()), mode), done) else Async.call(app.grove, k => app.grove.mediaTrim(k, p, trimRange.first.value, trimRange.second.value, mode), done) }
+  width = 900
+  height = 640
+  minimumWidth = 320
+  minimumHeight = 240
+  color = Theme.glassMenu
+  flags = Qt.Window | Qt.FramelessWindowHint
+  title = item ? item.name + " — Quick Look" : "Quick Look"
+  transientParent = win
+  mut pendingView: Any = null
+  mut pendingPos: i64 = - 1
+  # qml:QuickLook.qml:67
+  def viewState -> Any
+    { if(!visible or !item or !item.path) return null const s = { path : item.fromArchive or item.path } if(codeDoc.visible) s.doc = codeDoc.viewState() else if(officeDoc.visible) s.doc = officeDoc.viewState() if(pdfLoader.item and pdfLoader.item.viewState) s.pdf = pdfLoader.item.viewState() if(pv.kind == = "media" and player.position > 0) s.pos = player.position return s }
+  # qml:QuickLook.qml:76
+  def restoreView s:Any -> Any
+    { pendingView = s; Qt.callLater(applyPending) }
+  # qml:QuickLook.qml:77
+  def applyPending -> Any
+    { const s = pendingView if(!s or !item or !pv.kind or pv.kind == = "loading") return if(s.doc and codeDoc.visible) codeDoc.restoreView(s.doc) if(s.doc and officeDoc.visible) officeDoc.restoreView(s.doc) if(s.pdf and pdfLoader.item and pdfLoader.item.restoreView) pdfLoader.item.restoreView(s.pdf) if(s.pos and pv.kind == = "media") pendingPos = s.pos pendingView = null }
+  # qml:QuickLook.qml:86 (Connections)
+  ui.Connections
+    target = ql.app
+    # qml:QuickLook.qml:88
+    def onGoogleSignInsChanged -> Any
+      { if(ql.item and ql.pv and ql.pv.gdocError) ql.showItem(ql.item) }
+  # qml:QuickLook.qml:90
+  def showItem it:Any -> Any
+    { if(editing != = "") stopEditing() item = it converting = false pv = { kind : "loading" } player.stop() const p = it.path if(p.indexOf("archive://") == = 0 and p.indexOf("#") > 0 and !it.isDir) { Async.call(app.grove, k => app.grove.archiveLocal(k, p), r => { if(!ql.item or ql.item.path != = p) return if(r.error) { ql.pv = { kind : "other" }; return } ql.showItem(Object.assign({ }, it, { path : r.path, fromArchive : p })) }) return } if(p.indexOf("/") != = 0) { pv = { kind : "other" }; return } Async.call(app.grove, k => app.grove.preview(k, p, Theme.dark), r => { if(!ql.item or ql.item.path != = p) return if(r.kind == = "gdoc") { ql.pv = r if(r.canExport) Async.call(app.grove, k => app.grove.gdocExport(k, p), e => { if(!ql.item or ql.item.path != = p) return if(e.path) ql.showItem(Object.assign({ }, it, { path : e.path, gdocUrl : r.url, gdocApp : r.app })) else ql.pv = Object.assign({ }, r, { gdocError : e.error or "", gdocSignIn : e.service ? e : null }) }) return } ql.pv = r if(r.convert) { ql.converting = true Async.call(app.grove, k => app.grove.docPdf(k, p), d => { if(!ql.item or ql.item.path != = p) return ql.converting = false if(d.kind == = "pdf" and d.paged) ql.pv = Object.assign({ }, d, { kindText : r.kindText, sizeText : r.sizeText }) else if(d.error) ql.win.toast("error", d.error) }) } if(r.kind == = "office" and r.canConvert) { ql.converting = true Async.call(app.grove, k => app.grove.officePdf(k, p), d => { if(!ql.item or ql.item.path != = p) return ql.converting = false if(d.kind == = "pdf" and d.paged) ql.pv = Object.assign({ }, d, { kindText : r.kindText, sizeText : r.sizeText, office : true }) }) } }) if(!visible) { show(); raise(); requestActivate() } }
+  onVisibleChanged = if(!visible) { player.stop(); if(pane) pane.forceActiveFocus() }
+  # qml:QuickLook.qml:148 (Item)
+  ui.Box
+    anchors.fill = parent
+    focus = true
+    transform:
+      # qml:QuickLook.qml:151 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    Keys.onPressed = (e) => { if(ql.editing != = "") { if(e.key == = Qt.Key_Escape) { ql.stopEditing(); e.accepted = true } else if(e.key == = Qt.Key_Z and(e.modifiers & Qt.ControlModifier)) { markup.undo(); e.accepted = true } return } if(ql.pv.kind == = "table" and e.key == = Qt.Key_F and(e.modifiers & Qt.ControlModifier)) { dataTable.focusSearch(); e.accepted = true; return } if(codeDoc.visible and codeDoc.treeShown and e.key == = Qt.Key_F and(e.modifiers & Qt.ControlModifier)) { codeDoc.focusSearch(); e.accepted = true; return } if(pdfLoader.item and pdfLoader.item.next and(e.key == = Qt.Key_PageDown or e.key == = Qt.Key_PageUp)) { if(e.key == = Qt.Key_PageDown) pdfLoader.item.next(); else pdfLoader.item.prev() e.accepted = true } else if(e.key == = Qt.Key_Space or e.key == = Qt.Key_Escape) { ql.close(); e.accepted = true } else if(e.key == = Qt.Key_Right or e.key == = Qt.Key_Down) { ql.pane.step(1, false); e.accepted = true } else if(e.key == = Qt.Key_Left or e.key == = Qt.Key_Up) { ql.pane.step(- 1, false); e.accepted = true } else if(e.key == = Qt.Key_Return) { ql.pane.openSelected(false); ql.close(); e.accepted = true } }
+    # qml:QuickLook.qml:174 (Rectangle)
+    ui.Rect
+      anchors.fill = parent
+      color = "transparent"
+      border.color = Theme.glassEdge
+      border.width = 1
+      radius = 0
+    # qml:QuickLook.qml:177 (Item)
+    ui.Box
+      id = bar
+      width = parent.width
+      height = Math.round(40 * Theme.pt)
+      # qml:QuickLook.qml:181 (MouseArea)
+      ui.MouseArea
+        anchors.fill = parent
+        onPressed = ql.startSystemMove()
+      # qml:QuickLook.qml:182 (GButton)
+      ui.GButton
+        x = 10
+        anchors.verticalCenter = parent.verticalCenter
+        iconName = "window-close"
+        iconSize = 12
+        tip = "Close (Space or Esc)"
+        onClicked = ql.close()
+      # qml:QuickLook.qml:183 (GButton)
+      ui.GButton
+        x = 44
+        anchors.verticalCenter = parent.verticalCenter
+        iconName = ql.visibility == = Window.FullScreen ? "view-restore" : "view-fullscreen"
+        iconSize = 14
+        tip = "Full screen"
+        onClicked = ql.visibility == = Window.FullScreen ? ql.showNormal() : ql.showFullScreen()
+      # qml:QuickLook.qml:189 (GLabel)
+      ui.GLabel
+        anchors.centerIn = parent
+        width = parent.width - 260
+        horizontalAlignment = Text.AlignHCenter
+        text = ql.item ? ql.item.name : ""
+        font.bold = true
+      # qml:QuickLook.qml:196 (Row)
+      ui.Row
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 6
+        visible = ql.editing != = ""
+        # qml:QuickLook.qml:201 (GButton)
+        ui.GButton
+          text = "Cancel"
+          flat = false
+          capsule = true
+          tip = "Stop editing without saving (Esc)"
+          onClicked = ql.stopEditing()
+        # qml:QuickLook.qml:202 (GButton)
+        ui.GButton
+          text = "Save as Copy"
+          flat = false
+          capsule = true
+          enabled = !ql.saving and(ql.editing == = "trim" or markup.dirty)
+          tip = "Save the result next to the original, as a new file"
+          onClicked = ql.saveEdit("copy")
+        # qml:QuickLook.qml:203 (GButton)
+        ui.GButton
+          text = "Save"
+          flat = false
+          capsule = true
+          tint = Theme.accent
+          enabled = !ql.saving and(ql.editing == = "trim" or markup.dirty)
+          tip = "Save over the original (it goes to the Trash, so Undo can bring it back)"
+          onClicked = ql.saveEdit("replace")
+      # qml:QuickLook.qml:205 (Row)
+      ui.Row
+        anchors.right = parent.right
+        anchors.rightMargin = 10
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 6
+        visible = ql.editing == = ""
+        # qml:QuickLook.qml:210 (GButton)
+        ui.GButton
+          visible = ql.pv.kind == = "image" and ql.item and ql.item.path.indexOf("/") == = 0
+          iconName = "draw-freehand|document-edit"
+          tip = "Markup: draw, add shapes and text, crop or rotate"
+          onClicked = ql.editing = "markup"
+        # qml:QuickLook.qml:216 (GButton)
+        ui.GButton
+          visible = ql.pv.kind == = "media" and ql.item and ql.item.path.indexOf("/") == = 0
+          iconName = "edit-cut"
+          tip = "Trim: keep only part of this " +(ql.pv.video ? "video" : "recording")
+          onClicked = { ql.editing = "trim"; trimRange.first.value = 0; trimRange.second.value = Math.max(1, player.duration); player.pause() }
+        # qml:QuickLook.qml:222 (GButton)
+        ui.GButton
+          text = ql.pv.kind == = "folder" ? "Open" : "Open with " +(ql.pv.app or "default app")
+          flat = false
+          capsule = true
+          tip = "Open it (Return)"
+          onClicked = { ql.pane.openSelected(false); ql.close() }
+    # qml:QuickLook.qml:232 (Item)
+    ui.Box
+      id = tools
+      anchors.top = bar.bottom
+      width = parent.width
+      height = ql.editing == = "markup" ? Math.round(40 * Theme.pt) : 0
+      visible = height > 0
+      # qml:QuickLook.qml:238 (Row)
+      ui.Row
+        anchors.centerIn = parent
+        spacing = 4
+        # qml:QuickLook.qml:241 (Repeater)
+        ui.List
+          model = [{ t : "pen", icon : "draw-freehand", tip : "Pen: draw freehand" }
+          ,:
+            t = "highlight", icon : "draw-highlight|draw-brush", tip : "Highlighter: a wide see-through stroke"
+          ,:
+            t = "rect", icon : "draw-rectangle", tip : "Rectangle"
+          ,:
+            t = "ellipse", icon : "draw-ellipse", tip : "Ellipse"
+          ,:
+            t = "line", icon : "draw-line", tip : "Line"
+          ,:
+            t = "arrow", icon : "draw-arrow", tip : "Arrow"
+          ,:
+            t = "text", icon : "draw-text|insert-text", tip : "Text: click where it goes, type, Return"
+          ,:
+            t = "crop", icon : "crop|transform-crop", tip : "Crop: drag the part to keep"
+          # qml:QuickLook.qml:252 (GButton)
+          ui.GButton
+            mut modelData: Any = None
+            iconName = modelData.icon
+            checked = markup.tool == = modelData.t
+            tip = modelData.tip
+            onClicked = markup.tool = modelData.t
+        # qml:QuickLook.qml:260 (Rectangle)
+        ui.Rect
+          width = 1
+          height = 20
+          color = Theme.separator
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:QuickLook.qml:261 (GButton)
+        ui.GButton
+          iconName = "object-rotate-left"
+          tip = "Rotate left"
+          onClicked = markup.rotate(- 90)
+        # qml:QuickLook.qml:262 (GButton)
+        ui.GButton
+          iconName = "object-rotate-right"
+          tip = "Rotate right"
+          onClicked = markup.rotate(90)
+        # qml:QuickLook.qml:263 (Rectangle)
+        ui.Rect
+          width = 1
+          height = 20
+          color = Theme.separator
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:QuickLook.qml:264 (Repeater)
+        ui.List
+          model = markup.swatches
+          # qml:QuickLook.qml:266 (Rectangle)
+          ui.Rect
+            mut modelData: String = None
+            anchors.verticalCenter = parent.verticalCenter
+            width = 18
+            height = 18
+            radius = 9
+            color = modelData
+            border.width = Qt.colorEqual(markup.color, modelData) ? 2.5 : 1
+            border.color = Qt.colorEqual(markup.color, modelData) ? Theme.accent : Theme.glassEdge
+            # qml:QuickLook.qml:273 (MouseArea)
+            ui.MouseArea
+              id = swm
+              anchors.fill = parent
+              anchors.margins = - 2
+              hoverEnabled = true
+              onClicked = markup.color = parent.modelData
+            # qml:QuickLook.qml:274 (GTip)
+            ui.GTip
+              visible = swm.containsMouse
+              text = "Draw in this colour"
+        # qml:QuickLook.qml:277 (Rectangle)
+        ui.Rect
+          width = 1
+          height = 20
+          color = Theme.separator
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:QuickLook.qml:278 (Repeater)
+        ui.List
+          model = [{ s : 0, d : 4, tip : "Thin lines, small text" }
+          ,:
+            s = 1, d : 7, tip : "Medium lines and text"
+          ,:
+            s = 2, d : 11, tip : "Thick lines, big text"
+          # qml:QuickLook.qml:280 (GButton)
+          ui.GButton
+            mut modelData: Any = None
+            checked = markup.size == = modelData.s
+            tip = modelData.tip
+            onClicked = markup.size = modelData.s
+            contentItem:
+              # qml:QuickLook.qml:285 (Item)
+              ui.Box
+                # qml:QuickLook.qml:285 (Rectangle)
+                ui.Rect
+                  anchors.centerIn = parent
+                  width = parent.parent.modelData.d
+                  height = width
+                  radius = width / 2
+                  color = Theme.fg
+        # qml:QuickLook.qml:288 (Rectangle)
+        ui.Rect
+          width = 1
+          height = 20
+          color = Theme.separator
+          anchors.verticalCenter = parent.verticalCenter
+        # qml:QuickLook.qml:289 (GButton)
+        ui.GButton
+          iconName = "edit-undo"
+          enabled = markup.dirty
+          tip = "Undo the last change (Ctrl+Z)"
+          onClicked = markup.undo()
+    # qml:QuickLook.qml:293 (Item)
+    ui.Box
+      id = body
+      anchors.top = tools.bottom
+      anchors.left = parent.left
+      anchors.right = parent.right
+      anchors.bottom = foot.top
+      anchors.margins = 8
+      clip = true
+      # qml:QuickLook.qml:302 (BusyDots)
+      ui.BusyDots
+        anchors.centerIn = parent
+        running = ql.pv.kind == = "loading"
+      # qml:QuickLook.qml:304 (Markup)
+      ui.Markup
+        id = markup
+        anchors.fill = parent
+        visible = ql.editing == = "markup"
+        src = ql.editing == = "markup" and ql.item ? "file://" + encodeURI(ql.item.path).replace(/ # / g, "%23") : ""
+      # qml:QuickLook.qml:311 (Column)
+      ui.Column
+        anchors.centerIn = parent
+        spacing = 10
+        visible = ql.pv.kind == = "gdoc"
+        width = Math.min(parent.width - 40, 460)
+        # qml:QuickLook.qml:316 (GIcon)
+        ui.GIcon
+          anchors.horizontalCenter = parent.horizontalCenter
+          size = 128
+          name = ql.item ?(ql.item.icon or ql.item.iconName or "") : ""
+        # qml:QuickLook.qml:317 (GLabel)
+        ui.GLabel
+          width = parent.width
+          horizontalAlignment = Text.AlignHCenter
+          wrapMode = Text.Wrap
+          color = Theme.fgSecondary
+          text = ql.pv.gdocError ? ql.pv.gdocError : ql.pv.canExport ? "Getting it from Google Drive…" :(ql.pv.app or "") + " — it lives online"
+        # qml:QuickLook.qml:319 (Row)
+        ui.Row
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 6
+          # qml:QuickLook.qml:322 (PushButton)
+          ui.PushButton
+            text = "Open in " +(ql.pv.app or "Google")
+            tip = "Open it in your web browser"
+            onClicked = ql.app.grove.openUrl(ql.pv.url)
+          # qml:QuickLook.qml:323 (PushButton)
+          ui.PushButton
+            visible = !!ql.pv.gdocSignIn and(ql.pv.gdocSignIn.reason == = "signedout" or ql.pv.gdocSignIn.reason == = "notallowed")
+            text = "Sign In Again"
+            tip = "Sign in to this Google account again in the browser (and allow reading your files): the document then shows here"
+            onClicked = ql.win.accountSignInAgain(ql.pv.gdocSignIn.account)
+          # qml:QuickLook.qml:325 (PushButton)
+          ui.PushButton
+            visible = !!ql.pv.gdocSignIn and ql.pv.gdocSignIn.reason != = "failed"
+            text = "Open Settings"
+            tip = "Your accounts are in hearth's Settings › Accounts, for all your apps"
+            onClicked = ql.win.openAccounts(ql.pv.gdocSignIn.account or "setup:google",() => ql.win.googleSheetStart())
+          # qml:QuickLook.qml:327 (PushButton)
+          ui.PushButton
+            visible = !ql.pv.gdocSignIn and(ql.pv.gdocError or "").indexOf("Sign in") == = 0
+            text = "Sign in with Google…"
+            tip = "Sign in to your Google account in the browser: Google documents then show here"
+            onClicked = ql.win.googleSignIn()
+      # qml:QuickLook.qml:330 (PushButton)
+      ui.PushButton
+        z = 5
+        visible = !!(ql.item and ql.item.gdocUrl)
+        anchors.right = parent.right
+        anchors.bottom = parent.bottom
+        anchors.margins = 12
+        text = ql.item and ql.item.gdocApp ? "Open in " + ql.item.gdocApp : ""
+        tip = "This is a copy exported from Google Drive; open the document itself in your browser"
+        onClicked = ql.app.grove.openUrl(ql.item.gdocUrl)
+      # qml:QuickLook.qml:340 (ZoomView)
+      ui.ZoomView
+        id = qlZoom
+        anchors.fill = parent
+        visible = ql.pv.kind == = "image" and ql.editing != = "markup"
+        key = ql.pv.kind == = "image" ?(ql.pv.src or "") : ""
+        actualZoom = qlPic.paintedWidth > 0 and ql.pv.width > 0 ? ql.pv.width / qlPic.paintedWidth : 2
+        # qml:QuickLook.qml:346 (Image)
+        ui.Image
+          id = qlPic
+          anchors.fill = parent
+          cache = false
+          source = ql.pv.kind == = "image" ? "file://" + encodeURI(ql.pv.src).replace(/ # / g, "%23") : ""
+          fillMode = Image.PreserveAspectFit
+          asynchronous = true
+          autoTransform = true
+          smooth = true
+          mipmap = true
+      # qml:QuickLook.qml:359 (Item)
+      ui.Box
+        anchors.fill = parent
+        visible = ql.pv.kind == = "media"
+        # qml:QuickLook.qml:362 (MediaDevices)
+        ui.MediaDevices
+          id = qlOutputs
+        # qml:QuickLook.qml:363 (MediaPlayer)
+        ui.MediaPlayer
+          id = player
+          source = ql.pv.kind == = "media" ? "file://" + encodeURI(ql.item.path).replace(/ # / g, "%23") : ""
+          videoOutput = video
+          audioOutput:
+            # qml:QuickLook.qml:368 (AudioOutput)
+            ui.AudioOutput
+              device = qlOutputs.defaultAudioOutput
+          onSourceChanged = if(source != "" and ql.pendingPos < 0) play()
+          onMediaStatusChanged = if(ql.pendingPos >= 0 and(mediaStatus == = MediaPlayer.LoadedMedia or mediaStatus == = MediaPlayer.BufferedMedia)) { position = ql.pendingPos; ql.pendingPos = - 1 }
+        # qml:QuickLook.qml:372 (VideoOutput)
+        ui.VideoOutput
+          id = video
+          anchors.fill = parent
+          anchors.bottomMargin = ql.editing == = "trim" ? 80 : 44
+          visible = !!ql.pv.video
+          # qml:QuickLook.qml:374 (MouseArea)
+          ui.MouseArea
+            anchors.fill = parent
+            enabled = ql.editing == = ""
+            onClicked = player.playbackState == = MediaPlayer.PlayingState ? player.pause() : player.play()
+            onDoubleClicked = ql.visibility == = Window.FullScreen ? ql.showNormal() : ql.showFullScreen()
+        # qml:QuickLook.qml:378 (Image)
+        ui.Image
+          id = cover
+          visible = !ql.pv.video and status == = Image.Ready
+          anchors.centerIn = parent
+          anchors.verticalCenterOffset = - 60
+          width = Math.min(parent.width - 40, parent.height - 190, 420)
+          height = width
+          fillMode = Image.PreserveAspectFit
+          asynchronous = true
+          sourceSize.width = 512
+          sourceSize.height = 512
+          source = ql.pv.kind == = "media" and !ql.pv.video ? ql.thumbSrc : ""
+        # qml:QuickLook.qml:390 (PreviewSpinner)
+        ui.PreviewSpinner
+          visible = shown and !ql.pv.video
+          image = cover
+          size = 22
+          anchors.centerIn = parent
+        # qml:QuickLook.qml:391 (GIcon)
+        ui.GIcon
+          anchors.centerIn = parent
+          size = 128
+          name = ql.item ? ql.item.icon : ""
+          visible = !ql.pv.video and cover.status != = Image.Ready and cover.status != = Image.Loading
+        # qml:QuickLook.qml:393 (Column)
+        ui.Column
+          visible = ql.editing == = "trim"
+          anchors.bottom = parent.bottom
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 4
+          width = Math.min(640, body.width - 40)
+          # qml:QuickLook.qml:399 (RangeSlider)
+          ui.RangeSlider
+            id = trimRange
+            width = parent.width
+            from = 0
+            to = Math.max(1, player.duration, ql.item ? 1000 *(ql.pv.seconds or 0) : 0)
+            first.onMoved = player.position = first.value
+            second.onMoved = player.position = second.value
+            background:
+              # qml:QuickLook.qml:405 (Rectangle)
+              ui.Rect
+                x = trimRange.leftPadding
+                y = trimRange.topPadding + trimRange.availableHeight / 2 - 14
+                width = trimRange.availableWidth
+                height = 28
+                radius = 6
+                color = Theme.field
+                # qml:QuickLook.qml:409 (Rectangle)
+                ui.Rect
+                  x = trimRange.first.visualPosition * parent.width
+                  width = (trimRange.second.visualPosition - trimRange.first.visualPosition) * parent.width
+                  height = parent.height
+                  radius = 6
+                  color = "transparent"
+                  border.width = 3
+                  border.color = "#ffcc00"
+                # qml:QuickLook.qml:416 (Rectangle)
+                ui.Rect
+                  x = player.duration > 0 ? player.position / player.duration * parent.width : 0
+                  width = 2
+                  height = parent.height
+                  color = Theme.fg
+            first.handle:
+              # qml:QuickLook.qml:418 (Rectangle)
+              ui.Rect
+                x = trimRange.leftPadding + trimRange.first.visualPosition *(trimRange.availableWidth - width)
+                y = trimRange.topPadding + trimRange.availableHeight / 2 - 15
+                width = 10
+                height = 30
+                radius = 3
+                color = "#ffcc00"
+            second.handle:
+              # qml:QuickLook.qml:419 (Rectangle)
+              ui.Rect
+                x = trimRange.leftPadding + trimRange.second.visualPosition *(trimRange.availableWidth - width)
+                y = trimRange.topPadding + trimRange.availableHeight / 2 - 15
+                width = 10
+                height = 30
+                radius = 3
+                color = "#ffcc00"
+            # qml:QuickLook.qml:420 (GTip)
+            ui.GTip
+              visible = trimRange.hovered
+              text = "Drag the yellow handles to the start and end of the part to keep"
+          # qml:QuickLook.qml:422 (Row)
+          ui.Row
+            anchors.horizontalCenter = parent.horizontalCenter
+            spacing = 10
+            # qml:QuickLook.qml:425 (GButton)
+            ui.GButton
+              iconName = player.playbackState == = MediaPlayer.PlayingState ? "media-playback-pause" : "media-playback-start"
+              tip = "Play the trimmed part"
+              onClicked = { if(player.playbackState == = MediaPlayer.PlayingState) player.pause(); else { if(player.position < trimRange.first.value or player.position >= trimRange.second.value) player.position = trimRange.first.value; player.play() } }
+            # qml:QuickLook.qml:426 (GLabel)
+            ui.GLabel
+              anchors.verticalCenter = parent.verticalCenter
+              color = Theme.fgSecondary
+              text = "Keep " + fmt(trimRange.first.value) + " – " + fmt(trimRange.second.value) + "  (" + fmt(trimRange.second.value - trimRange.first.value) + ")" function fmt(ms
+              ):
+                + = +("0" +(s % 60)).slice(- 2) + "." + Math.floor((ms % 1000) / 100)
+          # qml:QuickLook.qml:434 (Connections)
+          ui.Connections
+            target = player
+            enabled = ql.editing == = "trim"
+            # qml:QuickLook.qml:437
+            def onPositionChanged -> Any
+              { if(player.playbackState == = MediaPlayer.PlayingState and player.position >= trimRange.second.value) player.pause() }
+        # qml:QuickLook.qml:441 (Waveform)
+        ui.Waveform
+          id = qlWave
+          visible = ql.pv.kind == = "media" and !ql.pv.video and ql.editing != = "trim"
+          anchors.bottom = parent.bottom
+          anchors.bottomMargin = 48
+          anchors.horizontalCenter = parent.horizontalCenter
+          width = Math.min(parent.width - 60, 820)
+          height = 72
+          app = ql.app
+          player = player
+          duration = Math.max(player.duration, 1000 *(ql.pv.seconds or 0))
+          path = visible and ql.item ? ql.item.path : ""
+        # qml:QuickLook.qml:454 (Row)
+        ui.Row
+          visible = ql.editing != = "trim"
+          anchors.bottom = parent.bottom
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 10
+          height = 36
+          # qml:QuickLook.qml:460 (GButton)
+          ui.GButton
+            iconName = player.playbackState == = MediaPlayer.PlayingState ? "media-playback-pause" : "media-playback-start"
+            tip = "Play / pause"
+            onClicked = player.playbackState == = MediaPlayer.PlayingState ? player.pause() : player.play()
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:QuickLook.qml:461 (Slider)
+          ui.Slider
+            visible = !(qlWave.visible and qlWave.base != = "")
+            width = Math.min(500, body.width - 200)
+            anchors.verticalCenter = parent.verticalCenter
+            from = 0
+            to = Math.max(1, player.duration, ql.item ? 1000 *(ql.pv.seconds or 0) : 0)
+            value = player.position
+            onMoved = player.position = value
+          # qml:QuickLook.qml:470 (GLabel)
+          ui.GLabel
+            anchors.verticalCenter = parent.verticalCenter
+            text = fmt(player.position) + " / " + fmt(player.duration)
+            color = Theme.fgSecondary
+            # qml:QuickLook.qml:474
+            def fmt ms:Any -> Any
+              { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" +("0" +(s % 60)).slice(- 2) }
+      # qml:QuickLook.qml:481 (Loader)
+      ui.Loader
+        id = pdfLoader
+        anchors.fill = parent
+        active = ql.pv.kind == = "pdf"
+        onLoaded = if(ql.pendingView) Qt.callLater(ql.applyPending)
+        sourceComponent = ql.pv.kind != = "pdf" ? null : ql.pv.paged ? pagedPdf : qtPdf
+      # qml:QuickLook.qml:490 (Component)
+      ui.Component
+        id = pagedPdf
+        # qml:QuickLook.qml:492 (PdfPages)
+        ui.PdfPages
+          src = ql.pv.src or ""
+          pages = ql.pv.pages or 0
+          sizes = ql.pv.sizes or[]
+          mtime = ql.item ? ql.item.mtime or 0 : 0
+      # qml:QuickLook.qml:494 (Component)
+      ui.Component
+        id = qtPdf
+        # qml:QuickLook.qml:496 (PdfMultiPageView)
+        ui.PdfMultiPageView
+          document:
+            # qml:QuickLook.qml:497 (PdfDocument)
+            ui.PdfDocument
+              source = "file://" + encodeURI(ql.pv.src or ql.item.path).replace(/ # / g, "%23")
+      # qml:QuickLook.qml:503 (Item)
+      ui.Box
+        anchors.fill = parent
+        visible = ql.pv.kind == = "thumb"
+        # qml:QuickLook.qml:506 (Image)
+        ui.Image
+          id = bigThumb
+          anchors.fill = parent
+          anchors.bottomMargin = ql.pv.pages ? 30 : 0
+          fillMode = Image.PreserveAspectFit
+          asynchronous = true
+          smooth = true
+          sourceSize.width = 1024
+          sourceSize.height = 1024
+          source = ql.pv.kind == = "thumb" ? ql.thumbSrc : ""
+        # qml:QuickLook.qml:516 (PreviewSpinner)
+        ui.PreviewSpinner
+          image = bigThumb
+          size = 24
+          anchors.centerIn = parent
+        # qml:QuickLook.qml:517 (Row)
+        ui.Row
+          visible = ql.converting and !!ql.pv.convert
+          anchors.bottom = parent.bottom
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 8
+          # qml:QuickLook.qml:522 (PreviewSpinner)
+          ui.PreviewSpinner
+            pending = parent.visible
+            delay = 0
+            size = 14
+            backdrop = false
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:QuickLook.qml:523 (GLabel)
+          ui.GLabel
+            text = "Getting every page ready…"
+            color = Theme.fgSecondary
+            anchors.verticalCenter = parent.verticalCenter
+        # qml:QuickLook.qml:525 (GLabel)
+        ui.GLabel
+          visible = !!ql.pv.pages
+          anchors.bottom = parent.bottom
+          anchors.horizontalCenter = parent.horizontalCenter
+          text = ql.pv.pages + " pages"
+          color = Theme.fgSecondary
+        # qml:QuickLook.qml:532 (Column)
+        ui.Column
+          anchors.centerIn = parent
+          spacing = 10
+          visible = bigThumb.status == = Image.Error
+          # qml:QuickLook.qml:536 (GIcon)
+          ui.GIcon
+            anchors.horizontalCenter = parent.horizontalCenter
+            size = 160
+            name = ql.item ? ql.item.icon : ""
+          # qml:QuickLook.qml:537 (GLabel)
+          ui.GLabel
+            anchors.horizontalCenter = parent.horizontalCenter
+            text = "No preview of this file"
+            color = Theme.fgSecondary
+      # qml:QuickLook.qml:542 (Image)
+      ui.Image
+        id = specimen
+        anchors.fill = parent
+        visible = ql.pv.kind == = "font"
+        fillMode = Image.PreserveAspectFit
+        asynchronous = true
+        smooth = true
+        sourceSize.width = Math.ceil(Math.min(body.width, 1600) * Screen.devicePixelRatio / 200) * 200
+        source = ql.pv.kind == = "font" ? "image://specimen/" + encodeURIComponent(ql.item.path) + "?m=" +(ql.item.mtime or 0) : ""
+      # qml:QuickLook.qml:552 (PreviewSpinner)
+      ui.PreviewSpinner
+        image = specimen
+        size = 24
+        anchors.centerIn = parent
+      # qml:QuickLook.qml:556 (Item)
+      ui.Box
+        anchors.fill = parent
+        visible = ql.pv.kind == = "office"
+        # qml:QuickLook.qml:559 (Row)
+        ui.Row
+          id = convRow
+          visible = ql.converting
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 8
+          height = visible ? 28 : 0
+          # qml:QuickLook.qml:565 (PreviewSpinner)
+          ui.PreviewSpinner
+            pending = ql.converting
+            delay = 0
+            size = 14
+            backdrop = false
+            anchors.verticalCenter = parent.verticalCenter
+          # qml:QuickLook.qml:566 (GLabel)
+          ui.GLabel
+            text = "Making a preview of the pages with LibreOffice…"
+            color = Theme.fgSecondary
+            anchors.verticalCenter = parent.verticalCenter
+        # qml:QuickLook.qml:568 (DocView)
+        ui.DocView
+          id = officeDoc
+          anchors.fill = parent
+          anchors.topMargin = convRow.height
+          visible = !!ql.pv.hasText
+          active = visible and ql.visible and ql.pv.kind == = "office"
+          path = active and ql.item ? ql.item.path : ""
+          mode = "office"
+        # qml:QuickLook.qml:577 (Image)
+        ui.Image
+          anchors.fill = parent
+          anchors.topMargin = convRow.height
+          visible = !ql.pv.hasText
+          fillMode = Image.PreserveAspectFit
+          asynchronous = true
+          sourceSize.width = 1024
+          sourceSize.height = 1024
+          source = ql.pv.kind == = "office" and !ql.pv.hasText ? ql.thumbSrc : ""
+      # qml:QuickLook.qml:590 (DocView)
+      ui.DocView
+        id = codeDoc
+        anchors.fill = parent
+        visible = ql.pv.kind == = "code" or ql.pv.kind == = "markdown" or ql.pv.kind == = "html" or(ql.pv.kind == = "other" and ql.textAsked)
+        active = visible and ql.visible
+        path = visible and ql.item ? ql.item.path : ""
+        mode = ql.pv.kind == = "markdown" ? "markdown" : ql.pv.kind == = "html" ? "html" : "code"
+      # qml:QuickLook.qml:600 (DataTable)
+      ui.DataTable
+        id = dataTable
+        anchors.fill = parent
+        visible = ql.pv.kind == = "table"
+        active = visible and ql.visible
+        path = visible and ql.item ? ql.item.path : ""
+        app = ql.app
+      # qml:QuickLook.qml:609 (KineticWheel)
+      ui.KineticWheel
+        flickable = kwList364
+        visible = kwList364.visible
+      # qml:QuickLook.qml:610 (ListView)
+      ui.List
+        id = kwList364
+        anchors.fill = parent
+        visible = ql.pv.kind == = "archive"
+        clip = true
+        model = ql.pv.kind == = "archive" ? ql.pv.entries :[]
+        ScrollBar.vertical:
+          # qml:QuickLook.qml:616 (GScrollBar)
+          ui.GScrollBar
+        header:
+          # qml:QuickLook.qml:617 (GLabel)
+          ui.GLabel
+            text = ql.pv.total +(ql.pv.torrent ?(ql.pv.total == = 1 ? " file in this torrent" : " files in this torrent") +(ql.pv.note ? " · tracker " + ql.pv.note : "") : " items in this archive" +(ql.pv.total > 500 ? " (first 500 shown)" : ""))
+            color = Theme.fgSecondary
+            padding = 8
+            elide = Text.ElideRight
+            width = parent ? parent.width : implicitWidth
+        delegate:
+          # qml:QuickLook.qml:618 (Item)
+          ui.Box
+            mut modelData: Any = None
+            width = ListView.view.width
+            height = Theme.rowHeight
+            # qml:QuickLook.qml:622 (GIcon)
+            ui.GIcon
+              x = 8 +(modelData.path.split("/").length - 1) * 14
+              anchors.verticalCenter = parent.verticalCenter
+              size = 16
+              name = modelData.dir ? "folder" : "text-x-generic"
+            # qml:QuickLook.qml:623 (GLabel)
+            ui.GLabel
+              x = 30 +(modelData.path.split("/").length - 1) * 14
+              anchors.verticalCenter = parent.verticalCenter
+              text = modelData.path.substring(modelData.path.lastIndexOf("/") + 1)
+            # qml:QuickLook.qml:624 (GLabel)
+            ui.GLabel
+              anchors.right = parent.right
+              anchors.rightMargin = 16
+              anchors.verticalCenter = parent.verticalCenter
+              text = modelData.dir ? "" : ql.app.size(modelData.size)
+              color = Theme.fgSecondary
+      # qml:QuickLook.qml:629 (HexView)
+      ui.HexView
+        anchors.fill = parent
+        visible = ql.pv.kind == = "other" and !!ql.item and !ql.item.isDir and ql.hexAsked
+        active = visible and ql.visible
+        path = visible ? ql.item.path : ""
+      # qml:QuickLook.qml:636 (Column)
+      ui.Column
+        anchors.centerIn = parent
+        spacing = 12
+        visible = ql.pv.kind == = "folder" or ql.pv.kind == = "error" or(ql.pv.kind == = "other" and !!ql.item and(ql.item.isDir or(!ql.hexAsked and !ql.textAsked)))
+        # qml:QuickLook.qml:640 (GIcon)
+        ui.GIcon
+          anchors.horizontalCenter = parent.horizontalCenter
+          size = 160
+          name = ql.item ? ql.item.icon : ""
+        # qml:QuickLook.qml:641 (GLabel)
+        ui.GLabel
+          anchors.horizontalCenter = parent.horizontalCenter
+          text = ql.item ? ql.item.name : ""
+          font.pixelSize = Theme.large
+          font.bold = true
+        # qml:QuickLook.qml:642 (GLabel)
+        ui.GLabel
+          anchors.horizontalCenter = parent.horizontalCenter
+          color = Theme.fgSecondary
+          text = ql.pv.kind == = "folder" ?(ql.pv.folders + " folders, " + ql.pv.files + " files") : ql.pv.kind == = "error" ? ql.pv.error :((ql.pv.kindText or "") +(ql.pv.sizeText ? " — " + ql.pv.sizeText : ""))
+        # qml:QuickLook.qml:647 (GLabel)
+        ui.GLabel
+          anchors.horizontalCenter = parent.horizontalCenter
+          visible = ql.pv.kind == = "folder" and(ql.pv.sample or[]).length > 0
+          text = (ql.pv.sample or[]).join("   ·   ")
+          color = Theme.fgTertiary
+          width = Math.min(implicitWidth, body.width - 40)
+          wrapMode = Text.Wrap
+          horizontalAlignment = Text.AlignHCenter
+        # qml:QuickLook.qml:656 (GLabel)
+        ui.GLabel
+          anchors.horizontalCenter = parent.horizontalCenter
+          visible = !!ql.pv.note
+          text = ql.pv.note or ""
+          color = Theme.fgSecondary
+          width = Math.min(implicitWidth, body.width - 40)
+          wrapMode = Text.Wrap
+        # qml:QuickLook.qml:657 (Row)
+        ui.Row
+          anchors.horizontalCenter = parent.horizontalCenter
+          spacing = 8
+          visible = ql.pv.kind == = "other" and !!ql.item and !ql.item.isDir
+          # qml:QuickLook.qml:661 (PushButton)
+          ui.PushButton
+            text = "View as Text"
+            tip = "Read it as text (logs and data files grove didn't recognise)"
+            onClicked = ql.textAsked = true
+          # qml:QuickLook.qml:662 (PushButton)
+          ui.PushButton
+            text = "View as Hex"
+            tip = "Show the file's bytes in hex"
+            onClicked = ql.hexAsked = true
+    # qml:QuickLook.qml:666 (GLabel)
+    ui.GLabel
+      id = foot
+      anchors.bottom = parent.bottom
+      width = parent.width
+      height = 26
+      horizontalAlignment = Text.AlignHCenter
+      font.pixelSize = Theme.small
+      color = Theme.fgSecondary
+      text = (ql.pv.kindText or "") +(ql.pv.sizeText ? "  ·  " + ql.pv.sizeText : "") +(codeDoc.visible and codeDoc.lines ? "  ·  " + codeDoc.lines.toLocaleString(Qt.locale(), "f", 0) + " lines" : "") + "     ←/→ next file · Space closes"

@@ -1,0 +1,412 @@
+## Auto-ported from gitrepo.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+import view
+
+## The Git Changes window's side (libgit2, no git command): a repository's
+## branch and its upstream, its branches, and its files by state (staged,
+## changed but not staged, untracked, conflicted, and ignored on request);
+## staging, unstaging and discarding, switching and making branches,
+## committing what's staged, fetching; and one file's diff as a patch file
+## for the delta-style diff view. Paths are relative to the repository's top.
+# use serde_json::{json,Value}
+# use std::path::{Path,PathBuf}
+# rs:gitrepo.rs:11
+def e x:Error -> String
+  x.message
+
+# rs:gitrepo.rs:15
+def open dir:String -> Result[Repository, String]
+  (git2_Repository_discover dir).map_err (fn (_) = "This folder isn't in a git repository.")
+
+# rs:gitrepo.rs:19
+def top repo:Repository -> Path
+  (repo.workdir |> map Path_to_path_buf).unwrap_or_else (fn () = repo.path.to_path_buf)
+
+## What a status means for each list, as a letter: A added, M modified,
+## D deleted, R renamed, T type changed.
+# rs:gitrepo.rs:25
+def index_code s:Status -> Option[String]
+  if s.contains S.INDEX_NEW
+    Some "A"
+  elif s.contains S.INDEX_MODIFIED
+    Some "M"
+  elif s.contains S.INDEX_DELETED
+    Some "D"
+  elif s.contains S.INDEX_RENAMED
+    Some "R"
+  elif s.contains S.INDEX_TYPECHANGE
+    Some "T"
+  else
+    None
+
+# rs:gitrepo.rs:42
+def work_code s:Status -> Option[String]
+  if s.contains S.WT_MODIFIED
+    Some "M"
+  elif s.contains S.WT_DELETED
+    Some "D"
+  elif s.contains S.WT_RENAMED
+    Some "R"
+  elif s.contains S.WT_TYPECHANGE
+    Some "T"
+  else
+    None
+
+# rs:gitrepo.rs:57
+def state_word s:RepositoryState -> String
+  _m0 = s
+  match _m0
+    R.Clean -> ""
+    R.Merge -> "A merge is in progress."
+    R.Revert -> "A revert is in progress."
+    R.CherryPick -> "A cherry-pick is in progress."
+    R.Bisect -> "A bisect is in progress."
+    R.Rebase -> "A rebase is in progress."
+    R.ApplyMailbox -> "Applying patches (git am) is in progress."
+
+## The repository at a glance (`ignored`: list ignored files and folders too).
+# rs:gitrepo.rs:71
+def overview dir:String ignored:bool -> Value
+  mut repo = match_expr (open dir)
+  if repo.is_bare
+    return json_macro "This is a bare repository: it has no files to show."
+  mut root = top repo
+  mut head = repo.head.ok
+  mut unborn = head.is_none
+  mut detached = repo.head_detached ?? false
+  mut branch = match_expr head
+  _tup1 = ["", 0, 0]
+  mut upstream = _tup1[0]
+  mut ahead = _tup1[1]
+  mut behind = _tup1[2]
+  _if2 = head.as_ref |> filter (fn (h) = h.is_branch)
+  if _if2.is_some
+    mut h = _if2.unwrap
+    _if3 = repo.find_branch branch git2_BranchType_Local
+    if _if3.is_some
+      mut b = _if3.unwrap
+      _if4 = b.upstream
+      if _if4.is_some
+        mut u = _if4.unwrap
+        upstream = u.name.ok.flatten ?? ""
+        _if5 = [h.target, u.get.target]
+        if (_if5[0].is_some) and (_if5[1].is_some)
+          mut l = _if5[0].unwrap
+          mut r = _if5[1].unwrap
+          _if6 = repo.graph_ahead_behind l r
+          if _if6.is_some
+            _tu7 = _if6.unwrap
+            mut a = _tu7[0]
+            mut b = _tu7[1]
+            [ahead, behind] = [a, b]
+  mut locals: Array[Tuple[i64, Value]] = []
+  mut remotes: Array[Tuple[i64, Value]] = []
+  _if8 = repo.branches None
+  if _if8.is_some
+    mut bs = _if8.unwrap
+    for _for9 in bs.flatten
+      mut b = _for9[0]
+      mut kind = _for9[1]
+      _opt10 = b.name
+      if _opt10.is_none
+        continue
+      if name.ends_with "/HEAD"
+        continue
+      mut c = b.get.peel_to_commit.ok
+      mut when = (c.as_ref |> map (fn (c) = c.time.seconds)) ?? 0
+      mut v = json_macro ,
+      if kind == git2_BranchType_Local
+        locals.push [when, v]
+      else
+        remotes.push [when, v]
+  locals.sort_by (fn (a, b) = b[0].cmp a[0])
+  remotes.sort_by (fn (a, b) = b[0].cmp a[0])
+  mut o = git2_StatusOptions_new
+  (((((o.include_untracked true).recurse_untracked_dirs false).include_ignored ignored).recurse_ignored_dirs false).renames_head_to_index true).renames_index_to_workdir true
+  _tup11 = [[], [], [], [], []]
+  mut staged = _tup11[0]
+  mut changed = _tup11[1]
+  mut untracked = _tup11[2]
+  mut conflicts = _tup11[3]
+  mut ignored_list = _tup11[4]
+  _m12 = repo.statuses (Some o)
+  match _m12
+    Ok ->
+      mut st = _m12.unwrap
+      for x in st
+        mut s = x.status
+        mut path = x.path ?? ""
+        if s.contains git2_Status_CONFLICTED
+          conflicts.push (json_macro "U")
+          continue
+        if s.contains git2_Status_IGNORED
+          ignored_list.push (json_macro "I")
+          continue
+        _if13 = index_code s
+        if _if13.is_some
+          mut c = _if13.unwrap
+          mut old = (x.head_to_index.and_then (fn (d) = d.old_file.path |> map (fn (p) = p.to_string_lossy.into_owned))) |> filter (fn (o) = o != path)
+          mut shown = (x.head_to_index.and_then (fn (d) = d.new_file.path |> map (fn (p) = p.to_string_lossy.into_owned))) ?? path
+          staged.push (json_macro old)
+        if s.contains git2_Status_WT_NEW
+          untracked.push (json_macro "?")
+        else
+          _if14 = work_code s
+          if _if14.is_some
+            mut c = _if14.unwrap
+            mut shown = (x.index_to_workdir.and_then (fn (d) = d.new_file.path |> map (fn (p) = p.to_string_lossy.into_owned))) ?? path
+            changed.push (json_macro c)
+    Err ->
+      mut err = _m12.unwrap
+      return json_macro (e err)
+  json_macro ,
+
+## Just the branch name and how many files changed (the path bar's chip),
+## quickly: no ignored files, no branch list.
+# rs:gitrepo.rs:183
+def summary dir:String -> Value
+  _opt15 = git2_Repository_discover dir
+  if _opt15.is_none
+    return json_macro 0
+  mut repo = _opt15.unwrap
+  if repo.is_bare
+    return json_macro 0
+  mut head = repo.head.ok
+  mut branch = match_expr head
+  mut o = git2_StatusOptions_new
+  ((o.include_untracked true).recurse_untracked_dirs false).include_ignored false
+  mut changes = ((repo.statuses (Some o)) |> map (fn (s) = s.length)) ?? 0
+  json_macro changes
+
+# rs:gitrepo.rs:200
+def head_commit repo:Repository -> Option[Commit]
+  repo.head.ok.and_then (fn (h) = h.peel_to_commit.ok)
+
+# rs:gitrepo.rs:204
+def unstage repo:Repository rels:Array[String] -> Result[String, String]
+  _m16 = head_commit repo
+  match _m16
+    Some ->
+      mut c = _m16.unwrap
+      mut specs = rs_compat.if_else rels.is_empty ["."] (rels |> map String_as_str)
+      (repo.reset_default (Some c.as_object) specs).map_err e?
+    None ->
+      mut idx = repo.index.map_err e?
+      if rels.is_empty
+        idx.clear.map_err e?
+      else
+        for r in rels
+          idx.remove_path (Path_new r)
+          idx.remove_dir (Path_new r) 0
+      idx.write.map_err e?
+  Ok "Unstaged ${count rels}."
+
+# rs:gitrepo.rs:227
+def count rels:Array[String] -> String
+  _m17 = rels.length
+  match _m17
+    0 -> "everything"
+    1 -> rels[0]
+    _ ->
+      mut n = _m17
+      "$n files"
+
+## Throw away changes not staged: tracked files go back to what's staged
+## (or committed); untracked ones go to the Trash.
+# rs:gitrepo.rs:237
+def discard repo:Repository rels:Array[String] -> Result[String, String]
+  mut root = top repo
+  mut tracked = []
+  mut trashed = 0
+  for r in rels
+    mut st = (repo.status_file (Path_new (r.trim_end_matches "/"))) ?? git2_Status_WT_NEW
+    if st.contains git2_Status_WT_NEW or r.ends_with "/"
+      grove_core_trash_trash (root.join (r.trim_end_matches "/"))?
+      trashed += 1
+    else
+      tracked.push r
+  if not tracked.is_empty
+    mut co = git2_build_CheckoutBuilder_new
+    co.force
+    for r in tracked
+      co.path r
+    (repo.checkout_index None (Some co)).map_err e?
+  Ok (match_expr [tracked.length, trashed])
+
+# rs:gitrepo.rs:265
+def switch repo:Repository name:String -> Result[String, String]
+  mut local = match_expr (repo.find_branch name git2_BranchType_Local)
+  mut refname = local.get.name.map_err (fn (_) = "That branch has a name git can't read.")?
+  mut target = (local.get.peel git2_ObjectType_Commit).map_err e?
+  mut co = git2_build_CheckoutBuilder_new
+  co.safe
+  (repo.checkout_tree target (Some co)).map_err fn (x)
+    if x.code == git2_ErrorCode_Conflict
+      "Your changes to some files would be lost by switching: commit or stash them first."
+    else
+      e x?
+  (repo.set_head refname).map_err e?
+  Ok ("Switched to " + (refname.trim_start_matches "refs/heads/") + ".")
+
+# rs:gitrepo.rs:298
+def new_branch repo:Repository name:String -> Result[String, String]
+  mut name = name.trim
+  if name.is_empty or not ((git2_Branch_name_is_valid name) ?? false)
+    return Err "“$name” can't be a branch name (no spaces, ~ ^ : ? * [ or ..)."
+  mut c = (head_commit repo).ok_or "Make a first commit before branching."?
+  (repo.branch name c false).map_err (fn (x) = rs_compat.if_else (x.code == git2_ErrorCode_Exists) "There's already a branch “$name”." (e x))?
+  switch repo name
+
+## Commit what's staged, as it is (`amend`: replace the last commit).
+# rs:gitrepo.rs:309
+def commit_staged repo:Repository msg:String amend:bool -> Result[String, String]
+  if msg.trim.is_empty
+    return Err "A commit needs a message describing the change."
+  mut sig = repo.signature.map_err (fn (_) = "git doesn't know who you are: set user.name and user.email.")?
+  mut idx = repo.index.map_err e?
+  if idx.has_conflicts
+    return Err "Some files still have conflicts: resolve them and stage them first."
+  mut tree = (repo.find_tree (idx.write_tree.map_err e?)).map_err e?
+  mut parent = head_commit repo
+  mut id = rs_compat.if_else amend (((parent.ok_or "There's no commit to amend yet."?).amend (Some "HEAD") None (Some sig) None (Some msg) (Some tree)).map_err e?) ((repo.commit (Some "HEAD") sig sig msg tree (parent)).map_err e?)
+  Ok ("[${id[0:7]}] " + (msg.lines.next ?? "") + "")
+
+# rs:gitrepo.rs:333
+def fetch repo:Repository -> Result[String, String]
+  mut cfg = repo.config.map_err e?
+  mut names = (repo.remotes.map_err e?) |> filter_map (fn (n) = n.ok.flatten |> map str_to_string)
+  if names.is_empty
+    return Err "This repository has no remotes to fetch from."
+  for n in names
+    mut remote = (repo.find_remote n).map_err e?
+    mut tried = rs_compat.default_new 0
+    mut fo = git2_FetchOptions_new
+    fo.remote_callbacks (crate_gitstatus_callbacks (cfg.snapshot.map_err e?) tried)
+    mut specs: Array[String] = []
+    (remote.fetch specs (Some fo) None).map_err e?
+  Ok ("Fetched " + (names.join ", ") + ".")
+
+## stage, unstage, discard, switch (arg: branch), newbranch (arg: name),
+## commit (arg: {"message", "amend"}), fetch; pull and push go to gitstatus.
+# rs:gitrepo.rs:352
+def change dir:String action:String rels:Array[String] arg:String -> Value
+  if (action == "pull") or (action == "push")
+    return crate_gitstatus_action dir action [] "" true
+  mut repo = match_expr (open dir)
+  mut r = match_expr action
+  _m18 = r
+  match _m18
+    Ok ->
+      mut out = _m18.unwrap
+      json_macro out
+    Err ->
+      mut err = _m18.unwrap
+      json_macro err
+
+## One file's (or folder's) changes as a patch: `which` "staged" (HEAD to
+## the index), "changed" (index to the files), "untracked" (all of it,
+## added), "conflicts" (the file with its conflict markers, against HEAD).
+# rs:gitrepo.rs:383
+def diff_text dir:String rel:String which:String -> Result[String, String]
+  mut repo = open dir?
+  mut o = git2_DiffOptions_new
+  ((((o.pathspec (rel.trim_end_matches "/")).include_untracked true).recurse_untracked_dirs true).show_untracked_content true).context_lines 3
+  mut d = match_expr which
+  mut text = ""
+  (d.r_print git2_DiffFormat_Patch fn (_, _, line)
+    mut c = line.origin
+    if rs_compat.matches_pat c
+      text.push c
+    text += String_from_utf8_lossy line.content
+    true).map_err e?
+  Ok text
+
+## The diff as a .diff file for the viewer (in the runtime folder, one per
+## file and list, replaced each time).
+# rs:gitrepo.rs:413
+def diff_file dir:String rel:String which:String -> Value
+  mut text = match_expr (diff_text dir rel which)
+  if text.trim.is_empty
+    return json_macro true
+  mut base = ((((var "XDG_RUNTIME_DIR") |> map Path).unwrap_or_else (fn (_) = temp_dir)).join "grove").join "diffs"
+  if (create_dir_all base).is_none
+    return json_macro "Couldn't make a place for the diff."
+  mut h = rs_compat.default_new
+  [dir, rel, which].hash h
+  mut n = ((now.duration_since UNIX_EPOCH) |> map (fn (d) = d.as_nanos)) ?? 0
+  mut path = base.join "${h.finish}-$n.diff"
+  _if19 = read_dir base
+  if _if19.is_some
+    mut rd = _if19.unwrap
+    mut prefix = "${h.finish}-"
+    for x in rd.flatten
+      if x.file_name.to_string_lossy.starts_with prefix
+        remove_file x.path
+  _m20 = write path text
+  match _m20
+    Ok ->
+      _mb21 = _m20.unwrap
+      json_macro path.to_string_lossy
+    Err ->
+      mut err = _m20.unwrap
+      json_macro err
+
+# --- mod tests (rs:gitrepo.rs:447) ---
+# use super::*
+# rs:gitrepo.rs:450
+def run dir:Path args:Array[String] -> i64
+  mut ok = ((((((rs_compat.default_new "git").args args).current_dir dir).env "GIT_CONFIG_GLOBAL" "/dev/null").env "GIT_CONFIG_SYSTEM" "/dev/null").status |> map (fn (s) = s.success)) ?? false
+  assert_macro ok "git {args:?}"
+
+# rs:gitrepo.rs:456
+def stages_switches_and_commits -> i64
+  mut d = temp_dir.join "grove-gitrepo-test-$id"
+  remove_dir_all d
+  (create_dir_all d).unwrap
+  if ((rs_compat.default_new "git").arg "--version").output.is_none
+    return 0
+  run d ["init", "-q", "-b", "main"]
+  run d ["config", "user.name", "T"]
+  run d ["config", "user.email", "t@example.com"]
+  (write (d.join "a.txt") "one\ntwo\n").unwrap
+  (write (d.join ".gitignore") "build/\n").unwrap
+  run d ["add", "."]
+  run d ["commit", "-q", "-m", "first"]
+  (write (d.join "a.txt") "one\nTWO\n").unwrap
+  (write (d.join "new.txt") "hi\n").unwrap
+  (create_dir_all (d.join "build")).unwrap
+  (write (d.join "build/x.o") "x").unwrap
+  mut dir = d.to_str.unwrap
+  mut o = overview dir true
+  assert_eq_macro o["branch"] "main"
+  assert_eq_macro o["changed"][0]["path"] "a.txt"
+  assert_eq_macro o["untracked"][0]["path"] "new.txt"
+  assert_eq_macro o["ignored"][0]["path"] "build/"
+  assert_macro ((diff_text dir "a.txt" "changed").unwrap.contains "+TWO")
+  assert_eq_macro (change dir "stage" ["a.txt"] "")["ok"] true
+  mut o = overview dir false
+  assert_eq_macro [o["staged"][0]["path"], o["staged"][0]["code"]] [Some "a.txt", Some "M"]
+  assert_macro o["changed"].as_array.unwrap.is_empty
+  assert_macro ((diff_text dir "a.txt" "staged").unwrap.contains "-two")
+  change dir "unstage" ["a.txt"] ""
+  assert_macro (overview dir false)["staged"].as_array.unwrap.is_empty
+  change dir "stage" ["a.txt"] ""
+  mut r = change dir "commit" [] (json_macro "second")
+  assert_eq_macro r["ok"] true "{r}"
+  mut o = overview dir false
+  assert_macro o["staged"].as_array.unwrap.is_empty
+  assert_eq_macro o["untracked"][0]["path"] "new.txt"
+  assert_eq_macro (change dir "newbranch" [] "feature")["ok"] true
+  assert_eq_macro (overview dir false)["branch"] "feature"
+  assert_eq_macro (change dir "switch" [] "main")["ok"] true
+  assert_eq_macro (overview dir false)["branches"].as_array.unwrap.length 2
+  (write (d.join "a.txt") "changed again\n").unwrap
+  change dir "discard" ["a.txt"] ""
+  assert_eq_macro (read_to_string (d.join "a.txt")).unwrap "one\nTWO\n"
+  remove_dir_all d
+

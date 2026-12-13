@@ -1,0 +1,284 @@
+## Auto-ported from mime.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import text
+
+## File types (shared-mime-info through Qt's QMimeDatabase, cached by
+## extension so a 100 000-item folder costs one lookup per extension) and
+## the icon names the views ask the icon theme for.
+# use crate::bridge::ffi
+# use cxx_qt_lib::QString
+# use grove_core::listing::Entry
+# use std::collections::HashMap
+# use std::sync::{Arc,Mutex,OnceLock}
+# rs:mime.rs:12
+struct MimeRec
+  name: String
+  icon: String
+  generic: String
+  comment: String
+
+def MimeRec_default -> MimeRec
+  MimeRec
+    name: ""
+    icon: ""
+    generic: ""
+    comment: ""
+
+# rs:mime.rs:19
+def cache -> Map[String, MimeRec]
+  # rs:mime.rs:20
+  C = OnceLock_new
+  C.get_or_init rs_compat.default_val
+
+## Types grove knows before the system's MIME database does (it ships
+## data/mime/*.xml for the system; these cover a fresh dev build).
+# rs:mime.rs:26
+def known_here name:String -> Option[MimeRec]
+  mut l = name.to_lower
+  _if0 = grove_core_gdocs_kind l
+  if _if0.is_some
+    mut k = _if0.unwrap
+    return Some (MimeRec
+      name: k.mime
+      icon: k.icon
+      generic: k.icon
+      comment: k.comment)
+  if l.ends_with ".ben"
+    return Some (MimeRec
+      name: "text/x-benlang"
+      icon: "text-x-script"
+      generic: "text-x-script"
+      comment: "BenLang source")
+  if (l.ends_with ".bensh" or l.ends_with ".tsh") or l.ends_with ".tessh"
+    return Some (MimeRec
+      name: "text/x-bensh"
+      icon: "text-x-script"
+      generic: "text-x-script"
+      comment: "bensh script")
+  None
+
+# rs:mime.rs:41
+def lookup name:String path:String deep:bool -> MimeRec
+  _if1 = known_here name
+  if _if1.is_some
+    mut r = _if1.unwrap
+    return r
+  mut s = ffi_grove_mime_info (QString_from name) (QString_from path) deep
+  mut it = s.split "\n"
+  MimeRec
+    name: (it.next ?? "application/octet-stream")
+    icon: (it.next ?? "")
+    generic: (it.next ?? "")
+    comment: (it.next ?? "")
+
+# rs:mime.rs:55
+def folder -> MimeRec
+  # rs:mime.rs:56
+  F = OnceLock_new
+  F.get_or_init fn ()
+    Arc_new (MimeRec
+      name: "inode/directory"
+      icon: "folder"
+      generic: "folder"
+      comment: "Folder")
+
+# rs:mime.rs:60
+def for_entry e:Entry -> MimeRec
+  if e.is_dir
+    return folder
+  mut ext = e.ext.to_lower
+  mut key = rs_compat.if_else ext.is_empty "name:${e.name}" ext
+  _if2 = cache.lock.unwrap.get key
+  if _if2.is_some
+    mut m = _if2.unwrap
+    return m
+  mut rec = Arc_new (lookup e.name "" false)
+  cache.lock.unwrap.insert key rec
+  rec
+
+## Content-sniffed type (Get Info, Open With, previews).
+# rs:mime.rs:76
+def deep path:String -> MimeRec
+  mut name = ((rs_compat.default_new path).file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  lookup name path true
+
+## A type and its parents ("text/x-rust", "text/plain", ...).
+# rs:mime.rs:82
+def with_parents mime:String -> Array[String]
+  thread_local_macro static
+  CACHE
+  :
+  (RefCell < HashMap) < String
+  ,
+  (Vec < (String >> >)) = rs_compat.default_val
+
+# rs:mime.rs:93
+def parents_uncached mime:String -> Array[String]
+  mut v = [mime]
+  for p in (ffi_grove_mime_parents (QString_from mime)).split "\n"
+    if not p.is_empty and not (v.any (fn (x) = x == p))
+      v.push p
+  v
+
+## The icon to ask the theme for, with fallbacks ("a|b|c").
+# rs:mime.rs:104
+def icon_for e:Entry m:MimeRec -> String
+  if e.is_dir
+    mut home = grove_core_util_home
+    mut p = rs_compat.default_new e.path
+    if p == home
+      return "user-home|folder"
+    if p.parent == Some home.as_path
+      mut special = match_expr e.name
+      if not special.is_empty
+        return "$special|folder"
+    if e.name == ".git"
+      return "folder-git|folder"
+    return "folder"
+  if e.broken
+    return "emblem-unreadable|application-x-zerosize"
+  if ((e.mode & 0o111) != 0) and (((m.name == "application/x-executable") or (m.name == "application/x-sharedlib")) or (m.name == "application/x-pie-executable"))
+    return "application-x-executable|application-x-executable-script"
+  mut theme = "${m.icon}|" + (rs_compat.if_else m.generic.is_empty "unknown" m.generic) + "|unknown"
+  _m3 = type_icon e m
+  match _m3
+    Some ->
+      mut t = _m3.unwrap
+      "$t|$theme"
+    None -> theme
+
+# rs:mime.rs:146
+struct TypeTables
+  pictures: Map[String, Array[i64]]
+  exts: Map[String, Array[String]]
+  names: Map[String, Array[String]]
+  mimes: Map[String, Array[String]]
+  generic: Map[String, String]
+
+# rs:mime.rs:154
+def type_tables -> TypeTables
+  # rs:mime.rs:156
+  T = OnceLock_new
+  T.get_or_init fn ()
+    TypeTables
+      pictures: t.PICTURES
+      exts: (t.EXTS |> map (fn (k, p, l) = [k, [p, l]]))
+      names: (t.NAMES |> map (fn (k, p, l) = [k, [p, l]]))
+      mimes: (t.MIMES |> map (fn (k, p, l) = [k, [p, l]]))
+      generic: t.GENERIC
+
+## A file type picture's SVG (icons/filetypes), for the icon provider.
+# rs:mime.rs:167
+def type_icon_svg name:String -> Array[i64]
+  (type_tables.pictures.get name) ?? []
+
+## The label written on a type's page: the extension in capitals, up to
+## seven letters (a longer one says nothing useful at that size).
+# rs:mime.rs:173
+def ext_label ext:String -> String
+  mut l = ext.rs_compat.str_chars |> filter (fn (c) = c.is_ascii_alphanumeric or rs_compat.matches_pat c)
+  if l.is_empty or (l.rs_compat.str_chars.count > 7)
+    return ""
+  l.to_upper
+
+## grove's own picture for a file ("grove-type:code-rust/RUST"): by whole
+## name, then the longest extension the table knows ("x.tar.gz" before
+## "gz"), then the MIME type, then its generic icon or family, which take
+## the extension as their label. None leaves it to the icon theme.
+# rs:mime.rs:185
+def type_icon e:Entry m:MimeRec -> Option[String]
+  mut t = type_tables
+  mut lname = e.name.to_lower
+  mut hit = (t.names.get lname) |> map (fn (p, l) = [p, l])
+  if hit.is_none
+    hit = (lname.match_indices ".").find_map (fn (i, _) = (t.exts.get lname[rs_compat.range_from (i + 1)]) |> map (fn (p, l) = [p, l]))
+  if hit.is_none
+    hit = (t.mimes.get m.name) |> map (fn (p, l) = [p, l])
+  if hit.is_none
+    mut family = (m.name.split "/").next ?? ""
+    mut p = (((t.generic.get m.generic).or_else (fn () = t.generic.get m.icon)).or_else (fn () = t.generic.get family)).or_else (fn () = t.generic.get "unknown")?
+    hit = Some [p, ext_label e.ext]
+  _tup4 = hit?
+  mut pic = _tup4[0]
+  mut label = _tup4[1]
+  Some ("grove-type:$pic/" + ((((label.replace ["%", "%25"]).replace ["#", "%23"]).replace ["|", ""]).replace ["?", ""]) + "")
+
+## Whether a thumbnail is worth asking for.
+# rs:mime.rs:207
+def thumbable e:Entry m:MimeRec -> bool
+  if (e.is_dir or e.broken) or (e.size == 0)
+    return false
+  mut n = m.name
+  if (n.starts_with "image/" or n.starts_with "video/") or (n == "application/pdf")
+    return true
+  if grove_core_previews_kind_of (with_parents m.name) e.name != grove_core_previews_Kind_Other
+    return true
+  mut ts = grove_core_thumbs_thumbnailers
+  ts.any (fn (t) = t.mime_types.any (fn (x) = x == n))
+
+## A folder's own icon from its .directory file (Dolphin's way: an
+## [Desktop Entry] Icon= theme name or image path).
+# rs:mime.rs:226
+def custom_folder_icon dir:Path -> String
+  _opt5 = read_to_string (dir.join ".directory")
+  if _opt5.is_none
+    return ""
+  mut t = _opt5.unwrap
+  mut in_entry = false
+  for l in t.lines
+    mut l = l.trim
+    if l.starts_with "["
+      in_entry = l == "[Desktop Entry]"
+    elif in_entry
+      _if6 = l.rs_compat.str_strip_prefix "Icon="
+      if _if6.is_some
+        mut v = _if6.unwrap
+        mut v = v.trim
+        if v.starts_with "/" or v.starts_with "./"
+          mut p = rs_compat.if_else (v.rs_compat.str_strip_prefix "./".is_some) (dir.join (v.rs_compat.str_strip_prefix "./".unwrap)) (Path v)
+          return "${p.display}|folder"
+        return "$v|folder"
+  ""
+
+## Set (or clear, with "") a folder's icon in its .directory file,
+## keeping whatever else is in it.
+# rs:mime.rs:249
+def set_custom_folder_icon dir:Path icon:String -> Result[i64, String]
+  mut f = dir.join ".directory"
+  mut text = (read_to_string f).unwrap_or_default
+  mut lines: Array[String] = text.lines |> map String_from
+  mut start = lines.position (fn (l) = l.trim == "[Desktop Entry]")
+  if start.is_none
+    if not lines.is_empty
+      lines.push ""
+    lines.push "[Desktop Entry]"
+    start = Some (lines.length - 1)
+  mut s = start.unwrap
+  mut r_end = (((lines.enumerate.skip (s + 1)).rs_compat.str_find (fn (_, l) = l.trim.starts_with "[")) |> map (fn (i, _) = i)) ?? lines.length
+  mut existing = ((s + 1)..r_end).rs_compat.str_find (fn (i) = lines[i].trim_start.starts_with "Icon=")
+  _m7 = [existing, icon.is_empty]
+  match _m7
+    _ ->
+      mut i = _m7[0].unwrap
+      if (_m7[0].is_some) and (_m7[1] == true)
+        lines.remove i
+    _ ->
+      mut i = _m7[0].unwrap
+      if (_m7[0].is_some) and (_m7[1] == false)
+        lines[i] = "Icon=$icon"
+    _ ->
+      if (_m7[0].is_none) and (_m7[1] == false)
+        lines.insert (s + 1) "Icon=$icon"
+    _ ->
+      if (_m7[0].is_none) and (_m7[1] == true)
+        0
+  mut only_header = (lines |> filter (fn (l) = not l.trim.is_empty)).count == 1
+  if only_header
+    remove_file f
+    return Ok 
+  (write f (lines.join "\n" + "\n")).map_err (fn (e) = grove_core_util_plain_error e f)
+

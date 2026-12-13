@@ -1,0 +1,61 @@
+## IconGrid — icon grid view with zoomable tiles and selection checkboxes
+import ui
+import controller
+import core_fs
+import ui_theme
+
+def grove_icon_grid inout t:UiTree ctl:GroveController lst:DirListing sel_path:String scroll_y:i64 th:GroveTheme -> i64
+  sv = ui.ui_scroll t scroll_y 14 10 1
+  flow = ui.ui_flow t 12 4
+
+  mut tile_w: i64 = 112
+  mut ico_sz: i64 = 44
+  if ctl.icon_size >= 96
+    tile_w = 136
+    ico_sz = 56
+  elif ctl.icon_size <= 48
+    tile_w = 96
+    ico_sz = 34
+
+  mut idx: i64 = 0
+  for e in lst.entries
+    if idx >= 80
+      break
+    is_sel = (e.full_path == sel_path) or (ctl.selected_paths.contains e.full_path)
+    tile = ui.ui_column t 4 8 tile_w 0
+    ui.ui_set_radius t tile 10
+    ui.ui_set_action t tile ("sel:" <> e.full_path)
+    if is_sel
+      ui.ui_set_bg t tile th.accent
+    else
+      ui.ui_set_bg t tile ui.color_none
+
+    if ctl.selection_mode
+      chk = ui.ui_checkbox t "" is_sel ("sel:" <> e.full_path)
+      ui.ui_append t tile chk
+
+    mut icon_spec = "@icon:document-open-folder-symbolic"
+    mut icon_fg = th.folder_blue
+    if not e.is_dir
+      icon_spec = "@icon:document-new-symbolic|document-open-symbolic"
+      icon_fg = th.fg_muted
+    ico_row = ui.ui_row t 0 0 ico_sz 0
+    ico = ui.ui_label t icon_spec ico_sz ico_sz 1
+    ui.ui_set_fg t ico icon_fg
+    ui.ui_set_align t ico 1
+    ui.ui_append t ico_row ico
+    ui.ui_append t tile ico_row
+
+    lbl = ui.ui_label t e.name 0 18 0
+    ui.ui_set_font t lbl 12 is_sel
+    ui.ui_set_align t lbl 1
+    if is_sel
+      ui.ui_set_fg t lbl (Color { r: 255, g: 255, b: 255, a: 255 })
+    else
+      ui.ui_set_fg t lbl th.fg
+    ui.ui_append t tile lbl
+    ui.ui_append t flow tile
+    idx += 1
+
+  ui.ui_append t sv flow
+  sv

@@ -1,0 +1,59 @@
+## Direct 1-to-1 port of grove/src/main.rs — Pure BenLang GUI + CLI file manager
+import env
+import ui
+import controller
+import bridge
+import cli
+import ui_main_window
+
+def run_grove -> i64
+  parsed = cli.grove_parse_cli cli_args
+  if parsed.handled_and_exit
+    return parsed.exit_code
+
+  mut ctl = controller.grove_controller_new
+  cli.grove_apply_cli ctl parsed
+
+  mut win_w: i64 = 1200
+  mut win_h: i64 = 740
+  mut scroll_y: i64 = 0
+
+  if ui.ui_window_open_app "Grove" "grove" true
+    init_w = ui.ui_window_width
+    init_h = ui.ui_window_height
+    if init_w >= 640 and init_h >= 480
+      win_w = init_w
+      win_h = init_h
+    canvas = ui.ui_canvas_new win_w win_h
+    while not ctl.should_quit
+      ids = ui_main_window.qml_grove_window ctl win_w win_h scroll_y
+      if ids.scroll_id >= 0 and ids.scroll_id < ids.tree.nodes.length
+        scroll_y = ids.tree.nodes[ids.scroll_id].value
+      ui.ui_render_tree_hovered canvas ids.tree ctl.hovered_action
+      _ = ui.ui_window_present canvas
+      ev = ui.ui_window_wait_event
+      if ev < 0
+        ctl.should_quit = true
+      elif ev == 1
+        act = ui.ui_hit_test ids.tree ui.ui_mouse_x ui.ui_mouse_y
+        bridge.grove_bridge_dispatch ctl act
+      elif ev == 2
+        nw = ui.ui_window_width
+        nh = ui.ui_window_height
+        if nw >= 640 and nh >= 480
+          win_w = nw
+          win_h = nh
+          ui.ui_canvas_resize canvas win_w win_h
+      elif ev == 3
+        scroll_y = scroll_y + ui.ui_scroll_dy
+        if scroll_y < 0
+          scroll_y = 0
+      elif ev == 4
+        _ = bridge.grove_handle_key ctl ui.ui_key_code ui.ui_key_char
+      elif ev == 5
+        ctl.hovered_action = ui.ui_hit_test ids.tree ui.ui_mouse_x ui.ui_mouse_y
+    return 0
+
+  cli.grove_run_headless ctl parsed
+
+exit run_grove

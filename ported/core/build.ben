@@ -1,0 +1,26 @@
+## Auto-ported from build.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+# rs:build.rs:3
+def main -> i64
+  print "cargo::rerun-if-changed=csrc/docs.c"
+  print "cargo::rerun-if-changed=csrc/burn.c"
+  print "cargo::rerun-if-changed=csrc/pdfedit.c"
+  print "cargo::rerun-if-changed=csrc/print.c"
+  print "cargo::rerun-if-changed=csrc/parted.c"
+  print "cargo::rerun-if-env-changed=GROVE_LIBGS"
+  mut b = cc_Build_new
+  (((((b.file "csrc/docs.c").file "csrc/burn.c").file "csrc/pdfedit.c").file "csrc/print.c").file "csrc/parted.c").warnings false
+  _if0 = var "GROVE_LIBGS"
+  if _if0.is_some
+    mut gs = _if0.unwrap
+    b.define "GROVE_LIBGS" (Some "\"$gs\"")
+  b.compile "grove_docs"
+  print "cargo::rustc-link-lib=dylib=dl"
+  for lib in ["mupdf", "djvulibre", "isofs", "burn", "cups", "parted", "parted-fs-resize"]
+    print "cargo::rustc-link-lib=dylib=$lib"
+

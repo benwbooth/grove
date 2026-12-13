@@ -1,0 +1,178 @@
+## Auto-ported from PreviewPanel.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:PreviewPanel.qml:6 (Item)
+ui.Box
+  id = p
+  mut pane: Any = None
+  mut item: Any = null
+  mut compact: bool = false
+  mut viewer: Any = viewer
+  mut info: Any = ({ }
+  mut arch: Any = null
+  onItemChanged = load()
+  Component.onCompleted = load()
+  mut shown: Any = null
+  # qml:PreviewPanel.qml:21
+  def settle it:Any i:Any a:Any -> Any
+    { shown = it; info = i; arch = a }
+  mut life: Any = ({ alive : true }
+  Component.onDestruction = life.alive = false
+  # qml:PreviewPanel.qml:25
+  def load -> Any
+    { const life = p.life if(!item or !item.path) { settle(null, { }, null); return } if(item.path.indexOf("archive://") == = 0) { const ap = item.path if(item.isDir) { settle(item, { }, null); return } Async.call(pane.grove, k => pane.grove.archiveLocal(k, ap), r => { if(!life.alive or !r.path or !p.item or p.item.path != = ap) return Async.call(pane.grove, k => pane.grove.info(k, r.path), i => { if(life.alive and p.item and p.item.path == = ap and !i.error) p.settle(p.item, Object.assign(i, { path : ap, parent : ap.substring(10, ap.indexOf("#")) }), null) }) }) return } if(item.path.indexOf("/") != = 0) { settle(item, { }, null); return } const path = item.path, it = item Async.call(pane.grove, k => pane.grove.info(k, path), r => { if(!life.alive or !p.item or p.item.path != = path) return p.settle(it, r, null) if(it.isArchive) Async.call(pane.grove, k => pane.grove.archiveSizes(k, path), a => { if(life.alive and p.item and p.item.path == = path and !a.error) p.arch = a }) }) }
+  big: i64 = Math.max(64, Math.min(width - 40, compact ? height - 20 : height * 0.55, 512))
+  # qml:PreviewPanel.qml:51 (KineticWheel)
+  ui.KineticWheel
+    flickable = pflick
+  # qml:PreviewPanel.qml:52 (Flickable)
+  ui.Scroll
+    id = pflick
+    anchors.fill = parent
+    clip = true
+    contentWidth = width
+    contentHeight = Math.max(height, pcol.height + 24)
+    # qml:PreviewPanel.qml:58 (Column)
+    ui.Column
+      id = pcol
+      x = 16
+      y = !p.compact ? 12 : Math.max(12,(pflick.height - height) / 2)
+      width = pflick.width - 32
+      spacing = 10
+      # qml:PreviewPanel.qml:66 (Item)
+      ui.Box
+        width = parent.width
+        height = !p.compact ? Math.max(p.big, pflick.height - 230) : p.big
+        # qml:PreviewPanel.qml:71 (FileViewer)
+        ui.FileViewer
+          id = viewer
+          anchors.fill = parent
+          visible = !p.compact
+          slim = true
+          app = p.pane ? p.pane.app : null
+          item = p.compact ? null : p.item
+          active = !p.compact and p.visible
+        # qml:PreviewPanel.qml:80 (GIcon)
+        ui.GIcon
+          anchors.centerIn = parent
+          visible = p.compact and(th.status != = Image.Ready or th.implicitWidth <= 1)
+          size = Math.min(p.big, 256)
+          name = p.item ? p.item.icon : ""
+        # qml:PreviewPanel.qml:86 (Image)
+        ui.Image
+          id = th
+          anchors.fill = parent
+          visible = p.compact
+          fillMode = Image.PreserveAspectFit
+          asynchronous = true
+          sourceSize.width = Math.ceil(p.big * Screen.devicePixelRatio)
+          sourceSize.height = Math.ceil(p.big * Screen.devicePixelRatio)
+          source = p.compact and p.item and p.item.thumb ? "image://thumb/" + encodeURIComponent(p.item.path) + "?m=" + p.item.mtime : ""
+        # qml:PreviewPanel.qml:96 (PreviewSpinner)
+        ui.PreviewSpinner
+          visible = p.compact
+          image = th
+          size = 18
+          anchors.horizontalCenter = parent.horizontalCenter
+          anchors.bottom = parent.bottom
+          anchors.bottomMargin = 6
+      # qml:PreviewPanel.qml:98 (GLabel)
+      ui.GLabel
+        visible = !p.compact
+        width = parent.width
+        horizontalAlignment = Text.AlignHCenter
+        text = p.shown ? p.shown.name : ""
+        font.bold = true
+        font.pixelSize = Theme.title
+        wrapMode = Text.WrapAnywhere
+        maximumLineCount = 3
+      # qml:PreviewPanel.qml:108 (GLabel)
+      ui.GLabel
+        visible = !p.compact
+        width = parent.width
+        horizontalAlignment = Text.AlignHCenter
+        text = (p.info.kind or(p.shown ? p.shown.kind : "")) +(p.info.sizeText and !p.info.isDir ? " — " + p.info.sizeText : "")
+        color = Theme.fgSecondary
+      # qml:PreviewPanel.qml:115 (Grid)
+      ui.Grid
+        visible = !p.compact and p.info.path != = undefined
+        anchors.horizontalCenter = parent.horizontalCenter
+        columns = 2
+        columnSpacing = 10
+        rowSpacing = 4
+        # qml:PreviewPanel.qml:121 (GLabel)
+        ui.GLabel
+          text = "Compressed"
+          color = Theme.fgSecondary
+          horizontalAlignment = Text.AlignRight
+          width = 90
+          visible = !!p.arch
+        # qml:PreviewPanel.qml:122 (GLabel)
+        ui.GLabel
+          text = p.arch ? p.arch.compressedText : ""
+          visible = !!p.arch
+        # qml:PreviewPanel.qml:123 (GLabel)
+        ui.GLabel
+          text = "Uncompressed"
+          color = Theme.fgSecondary
+          horizontalAlignment = Text.AlignRight
+          width = 90
+          visible = !!p.arch
+        # qml:PreviewPanel.qml:124 (GLabel)
+        ui.GLabel
+          visible = !!p.arch
+          text = !p.arch ? "" : p.arch.uncompressedText +(p.arch.ratio and p.arch.ratio < 1 ? " (packed to " + Math.round(p.arch.ratio * 100) + "%)" : "") +(p.arch.files > 1 ? ", " + p.arch.files + " files" : "")
+        # qml:PreviewPanel.qml:126 (GLabel)
+        ui.GLabel
+          text = "Created"
+          color = Theme.fgSecondary
+          horizontalAlignment = Text.AlignRight
+          width = 90
+        # qml:PreviewPanel.qml:127 (GLabel)
+        ui.GLabel
+          text = p.info.btime ? new Date(p.info.btime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "--"
+        # qml:PreviewPanel.qml:128 (GLabel)
+        ui.GLabel
+          text = "Modified"
+          color = Theme.fgSecondary
+          horizontalAlignment = Text.AlignRight
+          width = 90
+        # qml:PreviewPanel.qml:129 (GLabel)
+        ui.GLabel
+          text = p.info.mtime ? new Date(p.info.mtime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "--"
+        # qml:PreviewPanel.qml:130 (GLabel)
+        ui.GLabel
+          text = "Opens with"
+          color = Theme.fgSecondary
+          horizontalAlignment = Text.AlignRight
+          width = 90
+          visible = !!p.info.defaultApp
+        # qml:PreviewPanel.qml:131 (GLabel)
+        ui.GLabel
+          text = p.info.defaultApp ? p.info.defaultApp.name : ""
+          visible = !!p.info.defaultApp
+        # qml:PreviewPanel.qml:132 (GLabel)
+        ui.GLabel
+          text = "Tags"
+          color = Theme.fgSecondary
+          horizontalAlignment = Text.AlignRight
+          width = 90
+          visible = !!(p.info.tags and p.info.tags.length > 0)
+        # qml:PreviewPanel.qml:133 (GLabel)
+        ui.GLabel
+          text = p.info.tags ? p.info.tags.join(", ") : ""
+          visible = !!(p.info.tags and p.info.tags.length > 0)
+      # qml:PreviewPanel.qml:135 (OpenButtons)
+      ui.OpenButtons
+        anchors.horizontalCenter = parent.horizontalCenter
+        pane = p.pane
+        item = p.item
+      # qml:PreviewPanel.qml:140 (PushButton)
+      ui.PushButton
+        visible = !p.compact
+        anchors.horizontalCenter = parent.horizontalCenter
+        text = "More Info…"
+        tip = "Open the Get Info window (Alt+Return)"
+        onClicked = p.pane.win.showInfo([p.item.path])

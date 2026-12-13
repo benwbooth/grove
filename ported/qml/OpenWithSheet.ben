@@ -1,0 +1,91 @@
+## Auto-ported from OpenWithSheet.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:OpenWithSheet.qml:7 (Sheet)
+ui.Sheet
+  id = ow
+  mut app: Any = None
+  mut win: Any = None
+  mut path: String = ""
+  mut mime: String = ""
+  mut kind: String = ""
+  mut apps: Any = []
+  mut chosen: String = ""
+  title = "Open “" + path.substring(path.lastIndexOf("/") + 1) + "” with…"
+  width = Math.min(parent ? parent.width - 40 : 520, Math.round(480 * Theme.pt))
+  # qml:OpenWithSheet.qml:18
+  def start p:Any -> Any
+    { path = p; chosen = ""; filter.text = ""; always.checked = false Async.call(app.grove, k => app.grove.appsFor(k, p), r => { ow.mime = r.mime; ow.kind = r.kind }) Async.call(app.grove, k => app.grove.allApps(k), r => ow.apps = r) open() }
+  # qml:OpenWithSheet.qml:24 (GField)
+  ui.GField
+    id = filter
+    width = parent.width
+    iconName = "edit-find"
+    placeholderText = "Find an app"
+    clearable = true
+  # qml:OpenWithSheet.qml:25 (Rectangle)
+  ui.Rect
+    width = parent.width
+    height = 260
+    radius = 8
+    color = Theme.field
+    # qml:OpenWithSheet.qml:27 (KineticWheel)
+    ui.KineticWheel
+      flickable = list
+    # qml:OpenWithSheet.qml:28 (ListView)
+    ui.List
+      id = list
+      anchors.fill = parent
+      anchors.margins = 4
+      clip = true
+      model = ow.apps.filter(a => filter.text == = "" or a.name.toLowerCase().indexOf(filter.text.toLowerCase()) >= 0)
+      ScrollBar.vertical:
+        # qml:OpenWithSheet.qml:33 (GScrollBar)
+        ui.GScrollBar
+      delegate:
+        # qml:OpenWithSheet.qml:34 (Rectangle)
+        ui.Rect
+          mut modelData: Any = None
+          width = list.width
+          height = Theme.rowHeight + 4
+          radius = 6
+          color = ow.chosen == = modelData.id ? Theme.accent : am.containsMouse ? Theme.hover : "transparent"
+          # qml:OpenWithSheet.qml:39 (GIcon)
+          ui.GIcon
+            x = 6
+            anchors.verticalCenter = parent.verticalCenter
+            size = 20
+            name = modelData.icon or "application-x-executable"
+          # qml:OpenWithSheet.qml:40 (GLabel)
+          ui.GLabel
+            x = 34
+            width = parent.width - 40
+            anchors.verticalCenter = parent.verticalCenter
+            text = modelData.name
+            color = ow.chosen == = modelData.id ? Theme.accentText : Theme.fg
+          # qml:OpenWithSheet.qml:41 (MouseArea)
+          ui.MouseArea
+            id = am
+            anchors.fill = parent
+            hoverEnabled = true
+            onClicked = ow.chosen = modelData.id
+            onDoubleClicked = openBtn.clicked()
+          # qml:OpenWithSheet.qml:42 (GTip)
+          ui.GTip
+            visible = am.containsMouse and modelData.comment != = ""
+            text = modelData.comment
+  # qml:OpenWithSheet.qml:46 (GCheck)
+  ui.GCheck
+    id = always
+    text = "Always open " +(ow.kind or "files like this") + " with this app"
+    tip = "Make it the default for " + ow.mime
+  buttons = [PushButton { text : "Cancel"; onClicked : ow.close() }
+  # qml:OpenWithSheet.qml:49 (PushButton)
+  ui.PushButton
+    id = openBtn
+    text = "Open"
+    primary = true
+    enabled = ow.chosen != = ""
+    onClicked = { if(always.checked) Async.call(ow.app.grove, k => ow.app.grove.setDefaultApp(k, ow.mime, ow.chosen), r => { if(r.error) ow.win.toast("error", r.error) }) ow.app.grove.openWith(JSON.stringify([ow.path]), ow.chosen) ow.close() }

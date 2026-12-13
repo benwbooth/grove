@@ -1,0 +1,329 @@
+## Grove Controller — tabs, split view, selection mode, search/filter, panels, companion modes, sheets, undo
+import env
+import fs
+import process
+import string
+import core_settings
+import core_fs
+import core_search
+import core_ops
+import core_archives
+import core_previews
+import core_disks
+
+struct TabState
+  path: String
+  title: String
+  view_mode: String
+  selected_path: String
+
+struct GroveController
+  home: String
+  user_name: String
+  is_dark: bool
+  settings: GroveSettings
+  current_path: String
+  listing: DirListing
+  selected_path: String
+  selected_paths: Array[String]
+  col2_listing: DirListing
+  has_col2: bool
+  col3_listing: DirListing
+  has_col3: bool
+  col3_selected: String
+  back_stack: Array[String]
+  fwd_stack: Array[String]
+  tabs: Array[TabState]
+  active_tab: i64
+  split_open: bool
+  split_path: String
+  split_listing: DirListing
+  split_selected: String
+  active_pane: i64
+  view_mode: String
+  sort_key: String
+  descending: bool
+  folders_first: bool
+  show_hidden: bool
+  group_by: String
+  icon_size: i64
+  selection_mode: bool
+  sidebar_open: bool
+  info_panel_open: bool
+  bottom_preview_open: bool
+  terminal_panel_open: bool
+  terminal_input: String
+  terminal_output: Array[String]
+  filter_open: bool
+  filter_text: String
+  search_active: bool
+  search_query: String
+  search_kind: String
+  search_content: bool
+  text_focus: String
+  path_editing: bool
+  path_edit_text: String
+  mounts: Array[MountPlace]
+  servers: Array[SavedServer]
+  smart_folders: Array[SmartFolder]
+  tags: Array[TagDef]
+  trash_count: i64
+  active_sheet: String
+  open_menu: String
+  companion_mode: String
+  companion_path: String
+  archive_entries: Array[ArchiveEntry]
+  disks: Array[DiskInfo]
+  du_items: Array[DuItem]
+  preview_info: FileInfoData
+  preview_lines: Array[String]
+  diff_text: String
+  git_info: GitStatusInfo
+  subvols: Array[String]
+  apps_list: Array[DesktopApp]
+  rename_find: String
+  rename_replace: String
+  rename_case: String
+  toast_msg: String
+  undo_stack: Array[UndoEntry]
+  hovered_action: String
+  should_quit: bool
+
+def _empty_listing -> DirListing
+  DirListing { path: "", title: "", entries: [], folder_count: 0, file_count: 0, free_bytes: 0, total_bytes: 0, free_text: "" }
+
+def _empty_file_info -> FileInfoData
+  FileInfoData {
+    name: "", full_path: "", kind: "", size_bytes: 0, size_str: "",
+    perms: "", owner: "", modified: "", sha256: "", preview_kind: "",
+    syntax_lang: "", line_count: 0
+  }
+
+def _empty_git -> GitStatusInfo
+  GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
+
+def grove_controller_new -> GroveController
+  home = (env.get_env "HOME") ?? "/home/ben"
+  usr = (env.get_env "USER") ?? (core_fs.grove_basename home)
+  st = core_settings.grove_load_settings
+  is_dk = st.theme != "light"
+  mut init_view = st.default_view
+  if init_view.is_empty or (env.get_env "GROVE_VIEW").is_none
+    init_view = "columns"
+  gv = (env.get_env "GROVE_VIEW") ?? ""
+  if not gv.is_empty
+    init_view = gv
+  lst = core_fs.grove_read_dir_opts home st.show_hidden st.sort_key false st.folders_first (init_view == "list")
+  mnts = core_fs.grove_detect_mount_places
+  srvs = core_settings.grove_load_servers
+  smarts = core_search.grove_load_smart_folders
+  tgs = core_search.grove_default_tags
+  tcnt = core_fs.grove_trash_count
+  t0 = TabState { path: home, title: lst.title, view_mode: init_view, selected_path: "" }
+  GroveController {
+    home: home,
+    user_name: usr,
+    is_dark: is_dk,
+    settings: st,
+    current_path: home,
+    listing: lst,
+    selected_path: "",
+    selected_paths: [],
+    col2_listing: _empty_listing,
+    has_col2: false,
+    col3_listing: _empty_listing,
+    has_col3: false,
+    col3_selected: "",
+    back_stack: [],
+    fwd_stack: [],
+    tabs: [t0],
+    active_tab: 0,
+    split_open: false,
+    split_path: home,
+    split_listing: _empty_listing,
+    split_selected: "",
+    active_pane: 0,
+    view_mode: init_view,
+    sort_key: st.sort_key,
+    descending: false,
+    folders_first: st.folders_first,
+    show_hidden: st.show_hidden,
+    group_by: "",
+    icon_size: st.icon_size,
+    selection_mode: false,
+    sidebar_open: true,
+    info_panel_open: st.info_panel,
+    bottom_preview_open: false,
+    terminal_panel_open: st.terminal_panel,
+    terminal_input: "",
+    terminal_output: ["grove terminal — cwd: $home"],
+    filter_open: false,
+    filter_text: "",
+    search_active: false,
+    search_query: "",
+    search_kind: "",
+    search_content: false,
+    text_focus: "",
+    path_editing: false,
+    path_edit_text: home,
+    mounts: mnts,
+    servers: srvs,
+    smart_folders: smarts,
+    tags: tgs,
+    trash_count: tcnt,
+    active_sheet: "",
+    open_menu: "",
+    companion_mode: "",
+    companion_path: "",
+    archive_entries: [],
+    disks: [],
+    du_items: [],
+    preview_info: _empty_file_info,
+    preview_lines: [],
+    diff_text: "",
+    git_info: _empty_git,
+    subvols: [],
+    apps_list: [],
+    rename_find: "",
+    rename_replace: "",
+    rename_case: "",
+    toast_msg: "",
+    undo_stack: [],
+    hovered_action: "",
+    should_quit: false
+  }
+
+def _sync_active_tab inout ctl:GroveController -> ()
+  if ctl.active_tab >= 0 and ctl.active_tab < ctl.tabs.length
+    mut tb = ctl.tabs[ctl.active_tab]
+    tb.path = ctl.current_path
+    tb.title = ctl.listing.title
+    tb.view_mode = ctl.view_mode
+    tb.selected_path = ctl.selected_path
+    ctl.tabs.set ctl.active_tab tb
+  ()
+
+def grove_refresh_listing inout ctl:GroveController -> ()
+  if ctl.search_active
+    ctl.listing = core_search.grove_search_run ctl.current_path ctl.search_query ctl.search_kind ctl.search_content 120
+  elif ctl.current_path.starts_with "tag:"
+    ctl.listing = core_search.grove_items_with_tag ctl.current_path[4:]
+  else
+    with_stats = ctl.view_mode == "list" or ctl.sort_key == "size" or ctl.sort_key == "modified"
+    mut raw_lst = core_fs.grove_read_dir_opts ctl.current_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first with_stats
+    if ctl.filter_open and not ctl.filter_text.trim.is_empty
+      mut filtered: Array[DirEntry] = []
+      mut dirs: i64 = 0
+      mut files: i64 = 0
+      for e in raw_lst.entries
+        if core_search.grove_name_matches ctl.filter_text e.name
+          filtered.push e
+          if e.is_dir
+            dirs += 1
+          else
+            files += 1
+      raw_lst.entries = filtered
+      raw_lst.folder_count = dirs
+      raw_lst.file_count = files
+    ctl.listing = raw_lst
+  ctl.trash_count = core_fs.grove_trash_count
+  _sync_active_tab ctl
+  ()
+
+def grove_navigate_no_hist inout ctl:GroveController path:String -> ()
+  mut target = path
+  if target == "computer:///"
+    target = "/"
+  is_special = (target == "recent:///") or (target == "trash:///") or (target.starts_with "tag:")
+  if is_special or (core_fs.grove_is_dir target)
+    ctl.search_active = false
+    ctl.current_path = target
+    ctl.path_edit_text = target
+    ctl.selected_path = ""
+    ctl.selected_paths = []
+    ctl.has_col2 = false
+    ctl.has_col3 = false
+    ctl.col3_selected = ""
+    grove_refresh_listing ctl
+  ()
+
+def grove_navigate inout ctl:GroveController path:String -> ()
+  mut target = path
+  if target == "computer:///"
+    target = "/"
+  is_special = (target == "recent:///") or (target == "trash:///") or (target.starts_with "tag:")
+  if is_special or (core_fs.grove_is_dir target)
+    if not ctl.current_path.is_empty and ctl.current_path != target
+      ctl.back_stack.push ctl.current_path
+      ctl.fwd_stack = []
+    grove_navigate_no_hist ctl target
+  ()
+
+def grove_select_item inout ctl:GroveController p:String -> ()
+  ctl.selected_path = p
+  ctl.has_col3 = false
+  ctl.col3_selected = ""
+  if ctl.selection_mode
+    if ctl.selected_paths.contains p
+      mut kept: Array[String] = []
+      for sp in ctl.selected_paths
+        if sp != p
+          kept.push sp
+      ctl.selected_paths = kept
+    else
+      ctl.selected_paths.push p
+  else
+    ctl.selected_paths = [p]
+  if core_fs.grove_is_dir p
+    ctl.col2_listing = core_fs.grove_read_dir_opts p ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
+    ctl.has_col2 = true
+  else
+    ctl.has_col2 = false
+    ctl.preview_info = core_previews.grove_inspect_file p false
+    if ctl.preview_info.preview_kind == "text" or ctl.preview_info.preview_kind == "markdown"
+      ctl.preview_lines = core_previews.grove_read_text_lines p 40
+    elif ctl.preview_info.preview_kind == "archive"
+      ar = core_archives.grove_archive_list p
+      ctl.archive_entries = ar.entries
+    else
+      ctl.preview_lines = []
+  ()
+
+def grove_select_col2_item inout ctl:GroveController p:String -> ()
+  ctl.col3_selected = p
+  ctl.selected_path = p
+  ctl.selected_paths = [p]
+  if core_fs.grove_is_dir p
+    ctl.col3_listing = core_fs.grove_read_dir_opts p ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
+    ctl.has_col3 = true
+  else
+    ctl.has_col3 = false
+    ctl.preview_info = core_previews.grove_inspect_file p false
+    if ctl.preview_info.preview_kind == "text" or ctl.preview_info.preview_kind == "markdown"
+      ctl.preview_lines = core_previews.grove_read_text_lines p 40
+    else
+      ctl.preview_lines = []
+  ()
+
+def grove_open_companion inout ctl:GroveController mode:String path:String -> ()
+  ctl.companion_mode = mode
+  ctl.companion_path = path
+  if mode == "archiver" and not path.is_empty and not (core_fs.grove_is_dir path)
+    ar = core_archives.grove_archive_list path
+    ctl.archive_entries = ar.entries
+    if not ar.ok
+      ctl.toast_msg = ar.message
+  elif mode == "disk_utility"
+    ctl.disks = core_disks.grove_list_disks
+  elif mode == "disk_usage"
+    mut tgt = path
+    if tgt.is_empty
+      tgt = ctl.current_path
+    ctl.companion_path = tgt
+    ctl.du_items = core_disks.grove_disk_usage tgt
+  elif mode == "preview" and not path.is_empty
+    ctl.preview_info = core_previews.grove_inspect_file path true
+    ctl.preview_lines = core_previews.grove_read_text_lines path 80
+  elif mode == "player" and not path.is_empty
+    ctl.preview_info = core_previews.grove_inspect_file path false
+  ()

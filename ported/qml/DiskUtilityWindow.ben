@@ -1,0 +1,1742 @@
+## Auto-ported from DiskUtilityWindow.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Window
+# qml_import GlobalMenu
+# qml:DiskUtilityWindow.qml:14 (Window)
+ui.Window
+  id = dk
+  mut app: Any = None
+  mut info: Any = ({ filesystems :[], flags : { gpt :[], dos :[] }, caps : { } }
+  mut disks: Any = []
+  mut diskId: String = ""
+  mut loading: bool = false
+  mut queues: Any = ({ }
+  mut plan: Any = null
+  mut planError: String = ""
+  mut sel: i64 = - 1
+  mut unlocked: Any = ({ }
+  mut clip: Any = null
+  mut applying: bool = false
+  mut progress: Any = ({ }
+  base: Any = disks.find(d => d.id == = diskId) or null
+  queue: Any = (queues[diskId] or { ops :[], next_new : 0 }
+  view: Any = plan and plan.result ? plan.result : base
+  seg: Any = view and sel >= 0 and sel <(view.segments or[]).length ? view.segments[sel] : null
+  part: Any = seg and seg.part >= 0 ? view.parts[seg.part] : null
+  locked: bool = !!base and(base.system and !unlocked[base.id] or base.read_only)
+  canEdit: bool = !!base and !locked and !applying
+  pending: i64 = queue.ops.length
+  mib: i64 = 1048576
+  mut groveAppId: String = "grove-disk-utility"
+  width = Math.min(Math.round(1120 * Theme.pt), Math.round((Screen.desktopAvailableWidth or 1600) * 0.8), Math.round((Screen.desktopAvailableHeight or 1000) * 0.8 * 16 / 9))
+  height = Math.round(width * 9 / 16)
+  minimumWidth = 640
+  minimumHeight = 480
+  color = Theme.window
+  title = "Grove Disk Utility" +(base ? " — " + base.device : "")
+  Component.onCompleted = { Async.call(app.grove, k => app.grove.diskInfo(k), r => { dk.info = r; dk.reload() }) }
+  onClosing = (close) => { if(applying) { close.accepted = false; dk.toast("Wait for the changes to finish: stopping half way could lose data.") } }
+  # qml:DiskUtilityWindow.qml:57
+  def reload keepQueue:Any -> Any
+    { loading = true Async.call(app.grove, k => app.grove.diskList(k), r => { dk.loading = false if(r.error) { dk.toast(r.error); return } dk.disks = r.disks or[] if(!keepQueue) dk.queues =({ }) if(!dk.disks.find(d => d.id == = dk.diskId)) dk.diskId = dk.disks.length ? dk.disks[0].id : "" dk.replan() }) }
+  # qml:DiskUtilityWindow.qml:68
+  def chooseDisk id:Any -> Any
+    { diskId = id; sel = - 1; replan() }
+  # qml:DiskUtilityWindow.qml:69
+  def replan -> Any
+    { planError = "" if(!base) { plan = null; return } const r = JSON.parse(app.grove.diskPlan(JSON.stringify(base), JSON.stringify(queue))) if(r.error) planError = r.error plan = r if(sel >=(view.segments or[]).length) sel = - 1 }
+  # qml:DiskUtilityWindow.qml:78
+  def push op:Any -> Any
+    { if(!canEdit) return false const r = JSON.parse(app.grove.diskPush(JSON.stringify(base), JSON.stringify(queue), JSON.stringify(op))) if(r.error) { problem.show(r.error); return false } const q = Object.assign({ }, queues); q[diskId] = r.queue; queues = q replan() return true }
+  # qml:DiskUtilityWindow.qml:86
+  def setQueue ops:Any -> Any
+    { const q = Object.assign({ }, queues); q[diskId] = { ops : ops, next_new : queue.next_new or 0 }; queues = q replan() }
+  # qml:DiskUtilityWindow.qml:90
+  def undo -> Any
+    { if(pending and !applying) setQueue(queue.ops.slice(0, - 1)) }
+  # qml:DiskUtilityWindow.qml:91
+  def clearQueue -> Any
+    { if(pending and !applying) setQueue([]) }
+  # qml:DiskUtilityWindow.qml:92
+  def toast msg:Any -> Any
+    { toastLabel.text = msg; toastBox.opacity = 1; toastTimer.restart() }
+  # qml:DiskUtilityWindow.qml:93
+  def size n:Any -> Any
+    { return app.size(n) }
+  # qml:DiskUtilityWindow.qml:94
+  def plural n:Any w:Any -> Any
+    { return n + " " + w +(n == = 1 ? "" : "s") }
+  # qml:DiskUtilityWindow.qml:95
+  def mb n:Any -> Any
+    { return Math.round(n / mib) }
+  # qml:DiskUtilityWindow.qml:96
+  def segIndexOf id:Any -> Any
+    { return(view.segments or[]).findIndex(s => s.part >= 0 and view.parts[s.part].id == = id) }
+  # qml:DiskUtilityWindow.qml:99
+  def fsColor fs:Any -> Any
+    { switch(fs) { case "ext2" : return "#9db8d2" case "ext3" : return "#7590ae" case "ext4" : return "#4b6983" case "btrfs" : return "#ff9955" case "xfs" : return "#eed680" case "f2fs" : return "#df421e" case "ntfs" : return "#42e5ac" case "vfat" : return "#18d918" case "exfat" : return "#2e8b57" case "swap" : return "#c1665a" case "crypto_LUKS" : return "#625b81" case "LVM2_member" : return "#cc9966" case "udf" : return "#105210" case "" : return "#555555" default : return "#888888" } }
+  # qml:DiskUtilityWindow.qml:118
+  def fsName fs:Any -> Any
+    { const f = info.filesystems.find(x => x.id == = fs); return fs == = "" ? "unknown" : f ? f.name : fs }
+  # qml:DiskUtilityWindow.qml:119
+  def caps fs:Any -> Any
+    { return(info.caps or { })[fs] or { } }
+  # qml:DiskUtilityWindow.qml:122
+  def newPartition -> Any
+    { if(canEdit and seg and seg.part < 0) geo.openNew() }
+  # qml:DiskUtilityWindow.qml:123
+  def deletePartition -> Any
+    { if(canEdit and part) push({ op : "delete", id : part.id }) }
+  # qml:DiskUtilityWindow.qml:124
+  def resizePartition -> Any
+    { if(canEdit and part) geo.openResize() }
+  # qml:DiskUtilityWindow.qml:125
+  def formatAs fs:Any -> Any
+    { if(canEdit and part and part.kind != = "extended") { fmt.fs = fs; fmt.open() } }
+  # qml:DiskUtilityWindow.qml:126
+  def labelPartition -> Any
+    { if(canEdit and part and part.kind != = "extended") lbl.open() }
+  # qml:DiskUtilityWindow.qml:127
+  def flagsPartition -> Any
+    { if(canEdit and part) flg.open() }
+  # qml:DiskUtilityWindow.qml:128
+  def checkPartition -> Any
+    { if(canEdit and part and part.fs) push({ op : "check", id : part.id }) }
+  # qml:DiskUtilityWindow.qml:129
+  def newTable -> Any
+    { if(canEdit) tbl.open() }
+  # qml:DiskUtilityWindow.qml:130
+  def copyPartition -> Any
+    { if(!part or part.number == = 0 or part.kind == = "extended") return const now = base.parts.find(x => x.id == = part.id) if(!now) return clip = { part : now, diskId : diskId } toast("Copied " + part.device + ". Select free space and choose Paste.") }
+  # qml:DiskUtilityWindow.qml:138
+  def pastePartition -> Any
+    { if(canEdit and clip and seg and seg.part < 0) geo.openPaste() }
+  # qml:DiskUtilityWindow.qml:139
+  def applyAll -> Any
+    { if(pending and !applying and !planError) confirmApply.open() }
+  # qml:DiskUtilityWindow.qml:140
+  def unmountSel -> Any
+    { if(!part or !part.busy) return Async.call(app.grove, k => app.grove.diskUnmount(k, part.id), r => { if(r.error) problem.show(r.error); dk.reload(true) }) }
+  # qml:DiskUtilityWindow.qml:144
+  def mountSel -> Any
+    { if(!part or part.busy or !part.fs) return Async.call(app.grove, k => app.grove.diskMount(k, part.id), r => { if(r.error) problem.show(r.error); dk.reload(true) }) }
+  # qml:DiskUtilityWindow.qml:148
+  def startApply -> Any
+    { applying = true progress = { text : "Starting…", fraction : 0, step : 0, steps : pending } const d = JSON.stringify(base), q = JSON.stringify(queue) Async.call(app.grove, k => app.grove.diskApply(k, d, q, !!dk.unlocked[dk.diskId]), r => { dk.applying = false done.ok = !r.error done.message = r.error ? r.error : "All " + dk.pending + " operation" +(dk.pending == = 1 ? " was" : "s were") + " carried out." done.open() dk.reload(false) }) }
+  # qml:DiskUtilityWindow.qml:160 (Connections)
+  ui.Connections
+    target = dk.app.grove
+    enabled = dk.applying
+    # qml:DiskUtilityWindow.qml:163
+    def onDiskProgress json:Any -> Any
+      { dk.progress = JSON.parse(json) }
+  # qml:DiskUtilityWindow.qml:166 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+N"
+    onActivated = dk.newPartition()
+  # qml:DiskUtilityWindow.qml:167 (Shortcut)
+  ui.Shortcut
+    sequences = ["Delete"]
+    onActivated = dk.deletePartition()
+  # qml:DiskUtilityWindow.qml:168 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+R"
+    onActivated = dk.resizePartition()
+  # qml:DiskUtilityWindow.qml:169 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+C"
+    onActivated = dk.copyPartition()
+  # qml:DiskUtilityWindow.qml:170 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+V"
+    onActivated = dk.pastePartition()
+  # qml:DiskUtilityWindow.qml:171 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+Z"
+    onActivated = dk.undo()
+  # qml:DiskUtilityWindow.qml:172 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+Return"
+    onActivated = dk.applyAll()
+  # qml:DiskUtilityWindow.qml:173 (Shortcut)
+  ui.Shortcut
+    sequence = "F5"
+    onActivated = if(!dk.applying) dk.reload(true)
+  # qml:DiskUtilityWindow.qml:174 (Shortcut)
+  ui.Shortcut
+    sequence = "F2"
+    onActivated = dk.labelPartition()
+  # qml:DiskUtilityWindow.qml:175 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+I"
+    onActivated = if(dk.part) infoSheet.open()
+  # qml:DiskUtilityWindow.qml:176 (Shortcut)
+  ui.Shortcut
+    sequence = "Ctrl+W"
+    onActivated = dk.close()
+  # qml:DiskUtilityWindow.qml:178 (Item)
+  ui.Box
+    anchors.fill = parent
+    transform:
+      # qml:DiskUtilityWindow.qml:180 (Translate)
+      ui.Translate
+        x = 0.001
+        y = 0.001
+    # qml:DiskUtilityWindow.qml:183 (Rectangle)
+    ui.Rect
+      id = side
+      width = Math.round(230 * Theme.pt)
+      height = parent.height
+      color = Theme.sidebar
+      # qml:DiskUtilityWindow.qml:188 (Column)
+      ui.Column
+        anchors.fill = parent
+        anchors.topMargin = 14
+        spacing = 2
+        # qml:DiskUtilityWindow.qml:192 (GLabel)
+        ui.GLabel
+          x = 16
+          text = "Disks"
+          font.bold = true
+          color = Theme.fgSecondary
+          font.pixelSize = Theme.small
+        # qml:DiskUtilityWindow.qml:193 (Repeater)
+        ui.List
+          model = dk.disks
+          # qml:DiskUtilityWindow.qml:195 (Item)
+          ui.Box
+            mut modelData: Any = None
+            width = side.width
+            height = Math.round(44 * Theme.pt)
+            # qml:DiskUtilityWindow.qml:198 (Rectangle)
+            ui.Rect
+              anchors.fill = parent
+              anchors.leftMargin = 8
+              anchors.rightMargin = 8
+              radius = Math.round(7 * Theme.pt)
+              color = modelData.id == = dk.diskId ? Theme.selectedInactive : dma.containsMouse ? Theme.hover : "transparent"
+            # qml:DiskUtilityWindow.qml:203 (GIcon)
+            ui.GIcon
+              x = 16
+              anchors.verticalCenter = parent.verticalCenter
+              size = 24
+              name = modelData.loop_file ? "media-optical|drive-harddisk" : modelData.removable ? "drive-removable-media-usb|drive-removable-media" : "drive-harddisk"
+            # qml:DiskUtilityWindow.qml:207 (Column)
+            ui.Column
+              x = 48
+              width = parent.width - 48 - 30
+              anchors.verticalCenter = parent.verticalCenter
+              # qml:DiskUtilityWindow.qml:210 (GLabel)
+              ui.GLabel
+                width = parent.width
+                text = modelData.model or modelData.device
+                elide = Text.ElideRight
+              # qml:DiskUtilityWindow.qml:211 (GLabel)
+              ui.GLabel
+                width = parent.width
+                text = modelData.device + " · " + dk.size(modelData.size) +(dk.queues[modelData.id] and dk.queues[modelData.id].ops.length ? " · " + dk.queues[modelData.id].ops.length + " pending" : "")
+                color = Theme.fgSecondary
+                font.pixelSize = Theme.small
+                elide = Text.ElideRight
+            # qml:DiskUtilityWindow.qml:213 (GIcon)
+            ui.GIcon
+              visible = modelData.system
+              anchors.right = parent.right
+              anchors.rightMargin = 16
+              anchors.verticalCenter = parent.verticalCenter
+              size = 14
+              name = dk.unlocked[modelData.id] ? "object-unlocked|changes-allow" : "object-locked|changes-prevent"
+              tint = Theme.fgSecondary
+            # qml:DiskUtilityWindow.qml:220 (MouseArea)
+            ui.MouseArea
+              id = dma
+              anchors.fill = parent
+              hoverEnabled = true
+              onClicked = if(!dk.applying) dk.chooseDisk(modelData.id)
+            # qml:DiskUtilityWindow.qml:224 (GTip)
+            ui.GTip
+              visible = dma.containsMouse
+              text = (modelData.model or modelData.device) + " (" + modelData.device + ", " + dk.size(modelData.size) + ")" +(modelData.system ? ". Holds the running system: locked." : "") +(modelData.loop_file ? ". A disk image: " + modelData.loop_file : "")
+        # qml:DiskUtilityWindow.qml:227 (GLabel)
+        ui.GLabel
+          visible = dk.disks.length == = 0 and !dk.loading
+          x = 16
+          width = side.width - 32
+          wrapMode = Text.Wrap
+          color = Theme.fgSecondary
+          text = dk.info.sandbox ? "No disk images attached in " + dk.info.sandbox + "." : "No disks found."
+    # qml:DiskUtilityWindow.qml:238 (Item)
+    ui.Box
+      id = main
+      x = side.width
+      width = parent.width - side.width
+      height = parent.height
+      # qml:DiskUtilityWindow.qml:245 (Row)
+      ui.Row
+        id = bar
+        x = 12
+        y = 10
+        spacing = 2
+        height = Theme.controlHeight
+        # qml:DiskUtilityWindow.qml:250 (GButton)
+        ui.GButton
+          iconName = "list-add"
+          enabled = dk.canEdit and !!dk.seg and dk.seg.part < 0
+          tip = "New partition in the selected free space (Ctrl+N)"
+          onClicked = dk.newPartition()
+        # qml:DiskUtilityWindow.qml:251 (GButton)
+        ui.GButton
+          iconName = "list-remove|edit-delete"
+          enabled = dk.canEdit and !!dk.part
+          tip = "Delete the selected partition (Delete)"
+          onClicked = dk.deletePartition()
+        # qml:DiskUtilityWindow.qml:252 (GButton)
+        ui.GButton
+          iconName = "transform-scale|zoom-fit-best"
+          enabled = dk.canEdit and !!dk.part
+          tip = "Resize or move the selected partition (Ctrl+R)"
+          onClicked = dk.resizePartition()
+        # qml:DiskUtilityWindow.qml:253 (Item)
+        ui.Box
+          width = 8
+          height = 1
+        # qml:DiskUtilityWindow.qml:254 (GButton)
+        ui.GButton
+          iconName = "edit-copy"
+          enabled = !!dk.part and dk.part.number > 0 and dk.part.kind != = "extended"
+          tip = "Copy the selected partition, to paste it into free space (Ctrl+C)"
+          onClicked = dk.copyPartition()
+        # qml:DiskUtilityWindow.qml:255 (GButton)
+        ui.GButton
+          iconName = "edit-paste"
+          enabled = dk.canEdit and !!dk.clip and !!dk.seg and dk.seg.part < 0
+          tip = dk.clip ? "Paste a copy of " + dk.clip.part.device + " into the selected free space (Ctrl+V)" : "Paste a copied partition (copy one first)"
+          onClicked = dk.pastePartition()
+        # qml:DiskUtilityWindow.qml:256 (Item)
+        ui.Box
+          width = 8
+          height = 1
+        # qml:DiskUtilityWindow.qml:257 (GButton)
+        ui.GButton
+          iconName = "edit-undo"
+          enabled = dk.pending > 0 and !dk.applying
+          tip = "Undo the last pending operation (Ctrl+Z)"
+          onClicked = dk.undo()
+        # qml:DiskUtilityWindow.qml:258 (GButton)
+        ui.GButton
+          iconName = "dialog-ok-apply|checkmark"
+          enabled = dk.pending > 0 and !dk.applying and dk.planError == = ""
+          tip = "Apply all pending operations (Ctrl+Return)"
+          onClicked = dk.applyAll()
+        # qml:DiskUtilityWindow.qml:259 (Item)
+        ui.Box
+          width = 8
+          height = 1
+        # qml:DiskUtilityWindow.qml:260 (GButton)
+        ui.GButton
+          iconName = "view-refresh"
+          enabled = !dk.applying
+          tip = "Look at the disks again (F5). Pending operations are kept."
+          onClicked = dk.reload(true)
+        # qml:DiskUtilityWindow.qml:262 (MacMenuButton)
+        ui.MacMenuButton
+          id = menuButton
+          dark = Theme.dark
+          menu = appMenu
+          tip = "Menus: Disk Utility, Edit, Partition, Disk, Window, Help (also in the menu bar at the top of the screen)"
+      # qml:DiskUtilityWindow.qml:271 (Column)
+      ui.Column
+        id = head
+        x = 16
+        y = bar.y + bar.height + 12
+        width = main.width - 32
+        spacing = 6
+        # qml:DiskUtilityWindow.qml:276 (GLabel)
+        ui.GLabel
+          text = dk.base ?(dk.base.model or dk.base.device) :(dk.loading ? "Looking for disks…" : "")
+          font.pixelSize = Theme.large
+          font.bold = true
+        # qml:DiskUtilityWindow.qml:280 (GLabel)
+        ui.GLabel
+          visible = !!dk.base
+          color = Theme.fgSecondary
+          text = dk.base ? dk.base.device + " · " + dk.size(dk.base.size) + " · " +(dk.view.table == = "gpt" ? "GPT partition table" : dk.view.table == = "dos" ? "MBR (msdos) partition table" : "no partition table") +(dk.base.connection ? " · " + dk.base.connection.toUpperCase() : "") : ""
+        # qml:DiskUtilityWindow.qml:285 (Rectangle)
+        ui.Rect
+          visible = !!dk.base and(dk.base.system or dk.base.read_only)
+          width = parent.width
+          height = lockRow.height + 16
+          radius = Theme.radius
+          color = dk.locked ? Qt.rgba(1, 0.75, 0.2, Theme.dark ? 0.18 : 0.22) : Qt.rgba(1, 0.27, 0.23, 0.18)
+          # qml:DiskUtilityWindow.qml:290 (Row)
+          ui.Row
+            id = lockRow
+            x = 10
+            anchors.verticalCenter = parent.verticalCenter
+            spacing = 10
+            # qml:DiskUtilityWindow.qml:294 (GIcon)
+            ui.GIcon
+              size = 16
+              name = dk.locked ? "object-locked|changes-prevent" : "dialog-warning"
+              anchors.verticalCenter = parent.verticalCenter
+            # qml:DiskUtilityWindow.qml:295 (GLabel)
+            ui.GLabel
+              width = main.width - 32 - 150
+              wrapMode = Text.Wrap
+              anchors.verticalCenter = parent.verticalCenter
+              text = !dk.base ? "" : dk.base.read_only ? "This disk is read-only: nothing on it can be changed." : dk.locked ?
+              This disk holds the running system (/, /home or /boot). It's locked so nothing here can break the computer by accident. = "Unlocked: changes to the system's disk can stop the computer from starting. Partitions in use (mounted) still can't be changed."
+          # qml:DiskUtilityWindow.qml:304 (PushButton)
+          ui.PushButton
+            visible = !!dk.base and dk.base.system and !dk.base.read_only
+            anchors.right = parent.right
+            anchors.rightMargin = 8
+            anchors.verticalCenter = parent.verticalCenter
+            text = dk.locked ? "Unlock…" : "Lock"
+            tip = dk.locked ? "Allow changes to the system's disk (asks first)" : "Lock the system's disk again"
+            onClicked = { if(dk.locked) unlockSheet.open() else { const u = Object.assign({ }, dk.unlocked); delete u[dk.diskId]; dk.unlocked = u; dk.clearQueue() } }
+      # qml:DiskUtilityWindow.qml:318 (Item)
+      ui.Box
+        id = map
+        x = 16
+        y = head.y + head.height + 12
+        width = main.width - 32
+        height = Math.round(98 * Theme.pt)
+        visible = !!dk.view
+        segs: Any = dk.view ?(dk.view.segments or[]) :[]
+        total: i64 = dk.view ? Math.max(1, dk.view.size) : 1
+        minW: i64 = 18
+        layout: Any = { const out =[] const top =[] for(let i = 0; i < segs.length; i + +) if(!segs[i].inExtended) top.push(i) const ws = top.map(i => Math.max(minW, segs[i].size / total * width)) const sum = ws.reduce((a, b) => a + b, 0) const k = sum > 0 ? Math.min(1, width / sum) : 1 let x = 0 for(let t = 0; t < top.length; t + +) { const i = top[t] out[i] = { x : x, w : ws[t] * k } x += ws[t] * k } for(let i = 0; i < segs.length; i + +) { if(!segs[i].inExtended) continue const e = segs.findIndex(s => s.part >= 0 and dk.view.parts[s.part].kind == = "extended") if(e < 0 or !out[e]) continue const E = segs[e], L = out[e] out[i] = { x : L.x + 3 +(segs[i].offset - E.offset) / Math.max(1, E.size) *(L.w - 6), w : Math.max(6, segs[i].size / Math.max(1, E.size) *(L.w - 6)) } } return out }
+        # qml:DiskUtilityWindow.qml:351 (Rectangle)
+        ui.Rect
+          anchors.fill = parent
+          radius = 6
+          color = Theme.field
+        # qml:DiskUtilityWindow.qml:352 (Repeater)
+        ui.List
+          model = map.segs.length
+          # qml:DiskUtilityWindow.qml:354 (Item)
+          ui.Box
+            id = cell
+            mut index: i64 = None
+            s: Any = map.segs[index]
+            p: Any = s and s.part >= 0 ? dk.view.parts[s.part] : null
+            ext: bool = !!p and p.kind == = "extended"
+            lay: Any = map.layout[index] or { x : 0, w : 0 }
+            x = Math.round(lay.x)
+            width = Math.round(lay.x + lay.w) - Math.round(lay.x)
+            y = s and s.inExtended ? 5 : 0
+            height = s and s.inExtended ? map.height - 10 : map.height
+            z = s and s.inExtended ? 2 : 1
+            # qml:DiskUtilityWindow.qml:365 (Rectangle)
+            ui.Rect
+              anchors.fill = parent
+              anchors.margins = 1
+              radius = 5
+              color = !cell.p ?(Theme.dark ? "#3a3a3c" : "#d8d8dc") : cell.ext ? Qt.rgba(0.49, 0.99, 1, 0.12) : Theme.content
+              border.width = cell.ext ? 2 : 0
+              border.color = "#7dfcfe"
+              # qml:DiskUtilityWindow.qml:372 (Rectangle)
+              ui.Rect
+                visible = !!cell.p and !cell.ext
+                width = parent.width
+                height = 6
+                radius = 3
+                color = cell.p ? dk.fsColor(cell.p.fs) : "transparent"
+              # qml:DiskUtilityWindow.qml:379 (Rectangle)
+              ui.Rect
+                visible = !!cell.p and !cell.ext and cell.p.used != = null and cell.p.used != = undefined and cell.p.fs != = "swap"
+                x = 6
+                y = parent.height - 9
+                width = parent.width - 12
+                height = 4
+                radius = 2
+                color = Theme.separator
+                # qml:DiskUtilityWindow.qml:384 (Rectangle)
+                ui.Rect
+                  width = cell.p and cell.p.used ? Math.max(2, parent.width * Math.min(1, cell.p.used / Math.max(1, cell.p.size))) : 0
+                  height = parent.height
+                  radius = 2
+                  color = cell.p ? dk.fsColor(cell.p.fs) : "transparent"
+              # qml:DiskUtilityWindow.qml:391 (Rectangle)
+              ui.Rect
+                visible = !!cell.p and cell.p.pending
+                anchors.fill = parent
+                radius = 5
+                color = "transparent"
+                border.width = 2
+                border.color = Theme.accent
+              # qml:DiskUtilityWindow.qml:397 (Column)
+              ui.Column
+                id = cellText
+                visible = cell.width > 46 and !cell.ext
+                x = Math.round((parent.width - width) / 2)
+                y = Math.round((parent.height - height) / 2)
+                # qml:DiskUtilityWindow.qml:403 (GLabel)
+                ui.GLabel
+                  x = Math.round((cellText.width - width) / 2)
+                  width = Math.ceil(Math.min(implicitWidth, cell.width - 8))
+                  elide = Text.ElideRight
+                  text = cell.p ?(cell.p.label or cell.p.title.replace("/dev/", "")) : "unallocated"
+                  font.pixelSize = Theme.small
+                # qml:DiskUtilityWindow.qml:409 (GLabel)
+                ui.GLabel
+                  x = Math.round((cellText.width - width) / 2)
+                  width = Math.ceil(Math.min(implicitWidth, cell.width - 8))
+                  elide = Text.ElideRight
+                  text = cell.s ? dk.size(cell.s.size) : ""
+                  font.pixelSize = Theme.caption
+                  color = Theme.fgSecondary
+                # qml:DiskUtilityWindow.qml:416 (GLabel)
+                ui.GLabel
+                  visible = !!cell.p and cell.p.used != = null and cell.p.used != = undefined and cell.p.fs != = "swap"
+                  x = Math.round((cellText.width - width) / 2)
+                  width = Math.ceil(Math.min(implicitWidth, cell.width - 8))
+                  elide = Text.ElideRight
+                  text = cell.p and cell.p.used != = null and cell.p.used != = undefined ? dk.size(cell.p.used) + " used · " + dk.size(Math.max(0, cell.p.size - cell.p.used)) + " free" : ""
+                  font.pixelSize = Theme.caption
+                  color = Theme.fgSecondary
+                # qml:DiskUtilityWindow.qml:424 (GLabel)
+                ui.GLabel
+                  visible = !!cell.p and cell.p.subvols != = null and cell.p.subvols != = undefined
+                  x = Math.round((cellText.width - width) / 2)
+                  width = Math.ceil(Math.min(implicitWidth, cell.width - 8))
+                  elide = Text.ElideRight
+                  text = visible ? dk.plural(cell.p.subvols, "subvolume") + " · " + dk.plural(cell.p.snapshots, "snapshot") : ""
+                  font.pixelSize = Theme.caption
+                  color = Theme.fgSecondary
+                # qml:DiskUtilityWindow.qml:432 (GLabel)
+                ui.GLabel
+                  visible = !!cell.p and(cell.p.mounts.length > 0 or(cell.p.busy and cell.p.fs == = "swap"))
+                  x = Math.round((cellText.width - width) / 2)
+                  width = Math.ceil(Math.min(implicitWidth, cell.width - 8))
+                  elide = Text.ElideMiddle
+                  text = cell.p ?(cell.p.mounts.length ? cell.p.mounts.join(", ") : "swap") : ""
+                  font.pixelSize = Theme.caption
+                  color = Theme.fg
+            # qml:DiskUtilityWindow.qml:442 (Rectangle)
+            ui.Rect
+              visible = dk.sel == = cell.index
+              anchors.fill = parent
+              radius = 6
+              color = "transparent"
+              border.width = 2
+              border.color = Theme.fg
+              # qml:DiskUtilityWindow.qml:447 (Rectangle)
+              ui.Rect
+                anchors.fill = parent
+                anchors.margins = 2
+                radius = 4
+                color = "transparent"
+                border.width = 1
+                border.color = Theme.window
+            # qml:DiskUtilityWindow.qml:449 (MouseArea)
+            ui.MouseArea
+              id = cm
+              anchors.fill = parent
+              hoverEnabled = true
+              acceptedButtons = Qt.LeftButton | Qt.RightButton
+              onClicked = (m) => { dk.sel = cell.index; if(m.button == = Qt.RightButton) partMenu.popup() }
+              onDoubleClicked = { dk.sel = cell.index; if(cell.p) infoSheet.open(); else dk.newPartition() }
+            # qml:DiskUtilityWindow.qml:457 (GTip)
+            ui.GTip
+              visible = cm.containsMouse
+              text = cell.p ? cell.p.title + " — " + dk.fsName(cell.p.fs) +(cell.p.label ? " “" + cell.p.label + "”" : "") + ", " + dk.size(cell.p.size) +(cell.p.mounts.length ? ", open at " + cell.p.mounts[0] : "") + ". Double-click for details; right-click for what you can do." : "Free space, " + dk.size(cell.s.size) +(cell.s.inExtended ? " inside the extended partition (logical partitions go here)" : "") + ". Double-click to make a partition here."
+      # qml:DiskUtilityWindow.qml:467 (Item)
+      ui.Box
+        id = table
+        x = 16
+        y = map.y + map.height + 14
+        width = main.width - 32
+        height = queueBox.y - y - 12
+        cols: Any = [{ t : "Partition", w : 0.17 }
+        ,:
+          t = "Name", w : 0.10
+        ,:
+          t = "File System", w : 0.12
+        ,:
+          t = "Label", w : 0.11
+        ,:
+          t = "Size", w : 0.09
+        ,:
+          t = "Used", w : 0.09
+        ,:
+          t = "Unused", w : 0.09
+        ,:
+          t = "Flags", w : 0.12
+        ,:
+          t = "Mount Point", w : 0.11
+        # qml:DiskUtilityWindow.qml:476 (Row)
+        ui.Row
+          id = thead
+          height = Theme.rowHeight
+          # qml:DiskUtilityWindow.qml:479 (Repeater)
+          ui.List
+            model = table.cols
+            # qml:DiskUtilityWindow.qml:481 (GLabel)
+            ui.GLabel
+              mut modelData: Any = None
+              width = table.width * modelData.w
+              text = modelData.t
+              color = Theme.fgSecondary
+              font.pixelSize = Theme.small
+              elide = Text.ElideRight
+        # qml:DiskUtilityWindow.qml:484 (Rectangle)
+        ui.Rect
+          y = thead.height
+          width = parent.width
+          height = 1
+          color = Theme.separator
+        # qml:DiskUtilityWindow.qml:485 (ListView)
+        ui.List
+          id = rows
+          y = thead.height + 2
+          width = parent.width
+          height = parent.height - y
+          clip = true
+          model = map.segs.length
+          boundsBehavior = Flickable.StopAtBounds
+          ScrollBar.vertical:
+            # qml:DiskUtilityWindow.qml:492 (GScrollBar)
+            ui.GScrollBar
+          delegate:
+            # qml:DiskUtilityWindow.qml:493 (Rectangle)
+            ui.Rect
+              id = row
+              mut index: i64 = None
+              s: Any = map.segs[index]
+              p: Any = s and s.part >= 0 ? dk.view.parts[s.part] : null
+              width = rows.width
+              height = Theme.rowHeight
+              radius = 5
+              color = dk.sel == = index ? Theme.accent : index % 2 ? Theme.rowAlt : "transparent"
+              tc: String = dk.sel == = index ? Theme.accentText : Theme.fg
+              cells: Any = [(s and s.inExtended ? "    " : "") +(p ? p.title : "unallocated") +(p and p.busy ? "  🔑" : ""), p ? p.name : "", p ?(p.kind == = "extended" ? "extended" : dk.fsName(p.fs)) : "unallocated", p ? p.label : "", s ? dk.size(s.size) : "", p and p.used != = null and p.used != = undefined and p.kind != = "extended" ? dk.size(p.used) : p ? "—" : "", p and p.used != = null and p.used != = undefined and p.kind != = "extended" ? dk.size(Math.max(0, p.size - p.used)) : p ? "—" : "", p ?(p.flags or[]).join(", ") : "", p ?(p.mounts or[]).join(", ") : ""]
+              # qml:DiskUtilityWindow.qml:513 (Row)
+              ui.Row
+                anchors.verticalCenter = parent.verticalCenter
+                # qml:DiskUtilityWindow.qml:515 (Repeater)
+                ui.List
+                  model = table.cols.length
+                  # qml:DiskUtilityWindow.qml:517 (Item)
+                  ui.Box
+                    mut index: i64 = None
+                    width = table.width * table.cols[index].w
+                    height = Theme.rowHeight
+                    # qml:DiskUtilityWindow.qml:520 (Rectangle)
+                    ui.Rect
+                      visible = index == = 2 and !!row.p and row.p.kind != = "extended"
+                      x = 0
+                      anchors.verticalCenter = parent.verticalCenter
+                      width = 10
+                      height = 10
+                      radius = 2
+                      color = row.p ? dk.fsColor(row.p.fs) : "transparent"
+                    # qml:DiskUtilityWindow.qml:526 (GLabel)
+                    ui.GLabel
+                      x = index == = 2 and !!row.p and row.p.kind != = "extended" ? 16 : 4
+                      width = parent.width - x - 4
+                      anchors.verticalCenter = parent.verticalCenter
+                      text = row.cells[index]
+                      color = row.tc
+                      font.bold = index == = 0 and !!row.p and row.p.pending
+                      elide = Text.ElideRight
+              # qml:DiskUtilityWindow.qml:538 (MouseArea)
+              ui.MouseArea
+                anchors.fill = parent
+                acceptedButtons = Qt.LeftButton | Qt.RightButton
+                onClicked = (m) => { dk.sel = row.index; if(m.button == = Qt.RightButton) partMenu.popup() }
+                onDoubleClicked = { dk.sel = row.index; if(row.p) infoSheet.open(); else dk.newPartition() }
+        # qml:DiskUtilityWindow.qml:546 (GLabel)
+        ui.GLabel
+          visible = !!dk.view and dk.view.table == = "" and !!dk.base
+          anchors.centerIn = parent
+          width = parent.width * 0.7
+          horizontalAlignment = Text.AlignHCenter
+          wrapMode = Text.Wrap
+          color = Theme.fgSecondary
+          text = dk.base and dk.base.whole_fs ? "This disk holds a " + dk.fsName(dk.base.whole_fs) + " filesystem directly, without a partition table. To partition it, make a new partition table (Device › New Partition Table…): that erases it." : "This disk has no partition table. Make one (Device › New Partition Table…) to add partitions."
+      # qml:DiskUtilityWindow.qml:559 (Rectangle)
+      ui.Rect
+        id = queueBox
+        x = 16
+        width = main.width - 32
+        height = Math.round((dk.pending or dk.applying or dk.planError ? 150 : 40) * Theme.pt)
+        y = main.height - height - 12
+        radius = Theme.radius
+        color = Theme.field Behavior on
+        height:
+          duration = Theme.reduceMotion ? 0 : 160
+      # qml:DiskUtilityWindow.qml:567 (GLabel)
+      ui.GLabel
+        id = qtitle
+        x = 12
+        y = 10
+        font.bold = true
+        text = dk.applying ? "Applying " + dk.pending + " operation" +(dk.pending == = 1 ? "" : "s") + "…" : dk.pending ? dk.pending + " operation" +(dk.pending == = 1 ? "" : "s") + " pending" : "No pending operations"
+      # qml:DiskUtilityWindow.qml:573 (GLabel)
+      ui.GLabel
+        anchors.left = qtitle.right
+        anchors.leftMargin = 12
+        anchors.verticalCenter = qtitle.verticalCenter
+        visible = dk.pending == = 0 and !dk.applying
+        text = "Changes you make are listed here and only carried out when you click Apply."
+        color = Theme.fgSecondary
+        font.pixelSize = Theme.small
+      # qml:DiskUtilityWindow.qml:579 (Row)
+      ui.Row
+        anchors.right = parent.right
+        anchors.rightMargin = 8
+        y = 5
+        spacing = 8
+        visible = dk.pending > 0
+        # qml:DiskUtilityWindow.qml:583 (PushButton)
+        ui.PushButton
+          text = "Undo"
+          enabled = !dk.applying
+          tip = "Take back the last pending operation (Ctrl+Z)"
+          onClicked = dk.undo()
+        # qml:DiskUtilityWindow.qml:584 (PushButton)
+        ui.PushButton
+          text = "Clear All"
+          enabled = !dk.applying
+          tip = "Take back every pending operation"
+          onClicked = dk.clearQueue()
+        # qml:DiskUtilityWindow.qml:585 (PushButton)
+        ui.PushButton
+          text = dk.applying ? "Stop After This Step" : "Apply"
+          primary = !dk.applying
+          enabled = dk.applying or dk.planError == = ""
+          tip = dk.applying ? "Finish the current step, then stop (a step can't stop half way without losing data)" : "Carry out all pending operations, in order (Ctrl+Return)"
+          onClicked = dk.applying ? dk.app.grove.diskCancel() : dk.applyAll()
+      # qml:DiskUtilityWindow.qml:587 (ListView)
+      ui.List
+        x = 12
+        y = 38
+        width = parent.width - 24
+        height = parent.height - y -(dk.applying ? 30 : 8)
+        clip = true
+        visible = dk.pending > 0
+        model = dk.plan and dk.plan.steps ? dk.plan.steps :[]
+        delegate:
+          # qml:DiskUtilityWindow.qml:593 (Row)
+          ui.Row
+            mut modelData: Any = None
+            mut index: i64 = None
+            spacing = 8
+            height = Math.round(20 * Theme.pt)
+            # qml:DiskUtilityWindow.qml:598 (GLabel)
+            ui.GLabel
+              width = 18
+              text = dk.applying ?(index < dk.progress.step ? "✓" : index == = dk.progress.step ? "›" : "") :(index + 1) + "."
+              color = Theme.fgSecondary
+            # qml:DiskUtilityWindow.qml:602 (GLabel)
+            ui.GLabel
+              text = modelData.text
+        ScrollBar.vertical:
+          # qml:DiskUtilityWindow.qml:604 (GScrollBar)
+          ui.GScrollBar
+      # qml:DiskUtilityWindow.qml:606 (GLabel)
+      ui.GLabel
+        visible = dk.planError != = ""
+        x = 12
+        y = parent.height - 26
+        width = parent.width - 24
+        color = Theme.danger
+        text = "Can't be carried out: " + dk.planError
+        elide = Text.ElideRight
+      # qml:DiskUtilityWindow.qml:614 (Column)
+      ui.Column
+        visible = dk.applying
+        x = 12
+        y = parent.height - 28
+        width = parent.width - 24
+        spacing = 4
+        # qml:DiskUtilityWindow.qml:619 (GLabel)
+        ui.GLabel
+          width = parent.width
+          text = dk.progress.text or ""
+          color = Theme.fgSecondary
+          font.pixelSize = Theme.small
+          elide = Text.ElideRight
+        # qml:DiskUtilityWindow.qml:620 (Rectangle)
+        ui.Rect
+          width = parent.width
+          height = 5
+          radius = 2.5
+          color = Theme.separator
+          # qml:DiskUtilityWindow.qml:622 (Rectangle)
+          ui.Rect
+            width = parent.width * Math.max(0.02, dk.progress.fraction or 0)
+            height = parent.height
+            radius = 2.5
+            color = Theme.accent
+  # qml:DiskUtilityWindow.qml:629 (Rectangle)
+  ui.Rect
+    id = toastBox
+    anchors.horizontalCenter = parent.horizontalCenter
+    y = parent.height - height - 180
+    width = toastLabel.implicitWidth + 32
+    height = toastLabel.implicitHeight + 16
+    radius = height / 2
+    color = Theme.glassMenu
+    border.width = 1
+    border.color = Theme.glassEdge
+    opacity = 0
+    visible = opacity > 0 Behavior on
+    opacity:
+      duration = 200
+  # qml:DiskUtilityWindow.qml:640 (GLabel)
+  ui.GLabel
+    id = toastLabel
+    anchors.centerIn = parent
+  # qml:DiskUtilityWindow.qml:641 (Timer)
+  ui.Timer
+    id = toastTimer
+    interval = 3500
+    onTriggered = toastBox.opacity = 0
+# qml:DiskUtilityWindow.qml:643 (})
+ui.}
+# qml:DiskUtilityWindow.qml:646 (MouseArea)
+ui.MouseArea
+  parent = dk.contentItem
+  x = side.width
+  width = dk.width - side.width
+  height = Math.round(48 * Theme.pt)
+  z = - 1
+  onPressed = dk.startSystemMove()
+  onDoubleClicked = dk.visibility == = Window.Maximized ? dk.showNormal() : dk.showMaximized()
+# qml:DiskUtilityWindow.qml:654 (Repeater)
+ui.List
+  model = dk.visibility != = Window.Maximized and dk.visibility != = Window.FullScreen ?[{ e : Qt.LeftEdge, x : 0, y : 6, w : 5, h : - 12, c : Qt.SizeHorCursor }
+  ,:
+    e = Qt.RightEdge, x : - 5, y : 6, w : 5, h : - 12, c : Qt.SizeHorCursor
+  ,:
+    e = Qt.BottomEdge, x : 6, y : - 5, w : - 12, h : 5, c : Qt.SizeVerCursor
+  ,:
+    e = Qt.TopEdge, x : 6, y : 0, w : - 12, h : 4, c : Qt.SizeVerCursor
+  ,:
+    e = Qt.BottomEdge | Qt.RightEdge, x : - 10, y : - 10, w : 10, h : 10, c : Qt.SizeFDiagCursor
+  ,:
+    e = Qt.BottomEdge | Qt.LeftEdge, x : 0, y : - 10, w : 10, h : 10, c : Qt.SizeBDiagCursor
+  ,:
+    e = Qt.TopEdge | Qt.RightEdge, x : - 10, y : 0, w : 10, h : 10, c : Qt.SizeBDiagCursor
+  ,:
+    e = Qt.TopEdge | Qt.LeftEdge, x : 0, y : 0, w : 10, h : 10, c : Qt.SizeFDiagCursor
+  ] = []
+  # qml:DiskUtilityWindow.qml:660 (MouseArea)
+  ui.MouseArea
+    mut modelData: Any = None
+    parent = dk.contentItem
+    z = 1000
+    x = modelData.x < 0 ? dk.contentItem.width + modelData.x : modelData.x
+    y = modelData.y < 0 ? dk.contentItem.height + modelData.y : modelData.y
+    width = modelData.w <= 0 ? dk.contentItem.width + modelData.w : modelData.w
+    height = modelData.h <= 0 ? dk.contentItem.height + modelData.h : modelData.h
+    cursorShape = modelData.c
+    onPressed = dk.startSystemResize(modelData.e)
+# qml:DiskUtilityWindow.qml:674 (readonly)
+ui.readonly
+# qml:DiskUtilityWindow.qml:674 (property)
+ui.property
+# qml:DiskUtilityWindow.qml:674 (var)
+ui.var
+# qml:DiskUtilityWindow.qml:674 (menuModel)
+ui.menuModel
+# qml:DiskUtilityWindow.qml:674 (:)
+ui.:
+  (:
+    id = "format." + f.id, icon : "", text : f.name, enabled : can and !!p and p.kind != = "extended" and !!f.caps and f.caps.format
+  [:
+    title = "Disk Utility", icon : "drive-harddisk", items :[{ id : "refresh", icon : "view-refresh", text : "Refresh", shortcut : "F5", enabled : !applying }
+    separator = true
+  ,:
+    id = "close", icon : "window-close", text : "Close Window", shortcut : "Ctrl+W"
+# qml:DiskUtilityWindow.qml:682 (,)
+ui.,
+  title = "Edit", icon : "edit-undo", items :[{ id : "undo", icon : "edit-undo", text : "Undo Last Operation", shortcut : "Ctrl+Z", enabled : pending > 0 and !applying }
+  ,:
+    id = "clear", icon : "edit-clear-all|edit-clear", text : "Clear All Operations", enabled : pending > 0 and !applying
+  ,:
+    id = "apply", icon : "dialog-ok-apply", text : "Apply All Operations", shortcut : "Ctrl+Return", enabled : pending > 0 and !applying and planError == = ""
+  ,:
+    separator = true
+  ,:
+    id = "copy", icon : "edit-copy", text : "Copy Partition", shortcut : "Ctrl+C", enabled : !!p and p.number > 0 and p.kind != = "extended"
+  ,:
+    id = "paste", icon : "edit-paste", text : "Paste Partition…", shortcut : "Ctrl+V", enabled : can and !!clip and free
+# qml:DiskUtilityWindow.qml:690 (,)
+ui.,
+  title = "Partition", icon : "drive-harddisk", items :[{ id : "new", icon : "list-add", text : "New…", shortcut : "Ctrl+N", enabled : can and free }
+  ,:
+    id = "delete", icon : "list-remove|edit-delete", text : "Delete", shortcut : "Delete", enabled : can and !!p
+  ,:
+    id = "resize", icon : "transform-scale|zoom-fit-best", text : "Resize/Move…", shortcut : "Ctrl+R", enabled : can and !!p
+  ,:
+    separator = true
+  ,:
+    id = "formatmenu", icon : "drive-harddisk", text : "Format to", enabled : can and !!p and p.kind != = "extended", items : fsItems
+  ,:
+    id = "label", icon : "edit-rename", text : "Label and Name…", shortcut : "F2", enabled : can and !!p and p.kind != = "extended"
+  ,:
+    id = "flags", icon : "flag", text : "Manage Flags…", enabled : can and !!p
+  ,:
+    id = "check", icon : "tools-check-spelling|system-run", text : "Check and Repair", enabled : can and !!p and !!p.fs and p.kind != = "extended"
+  ,:
+    separator = true
+  ,:
+    id = "unmount", icon : "media-eject", text : p and p.fs == = "swap" ? "Turn Swap Off" : "Unmount", enabled : !!p and p.busy and !applying
+  ,:
+    id = "mount", icon : "drive-harddisk", text : "Mount", enabled : !!p and !p.busy and !!p.fs and p.number > 0 and p.fs != = "swap" and !applying
+  ,:
+    id = "info", icon : "documentinfo|dialog-information", text : "Information", shortcut : "Ctrl+I", enabled : !!p
+# qml:DiskUtilityWindow.qml:704 (,)
+ui.,
+  title = "Disk", icon : "drive-harddisk", items :[{ id : "newtable", icon : "document-new", text : "New Partition Table…", enabled : can }
+  ,:
+    id = "unlock", icon : locked ? "object-unlocked|changes-allow" : "object-locked|changes-prevent", text : locked ? "Unlock System Disk…" : "Lock System Disk", enabled : !!base and base.system and !base.read_only and !applying
+# qml:DiskUtilityWindow.qml:708 (,)
+ui.,
+  title = "Window", icon : "window-duplicate", items :[{ id : "minimize", icon : "window-minimize", text : "Minimize" }
+  ,:
+    id = "zoom", icon : "window-maximize", text : "Zoom"
+# qml:DiskUtilityWindow.qml:712 (,)
+ui.,
+  title = "Help", icon : "help-browser", items :[{ id : "help", icon : "help-contents", text : "Disk Utility Help and Shortcuts", shortcut : "F1" }
+# qml:DiskUtilityWindow.qml:716 (])
+ui.]
+# qml:DiskUtilityWindow.qml:717 (})
+ui.}
+# qml:DiskUtilityWindow.qml:718 (function)
+ui.function
+# qml:DiskUtilityWindow.qml:718 (menuAction)
+ui.menuAction
+# qml:DiskUtilityWindow.qml:718 (()
+ui.(
+# qml:DiskUtilityWindow.qml:718 (id)
+ui.id
+# qml:DiskUtilityWindow.qml:718 ())
+ui.)
+  ):
+  ):
+    refresh = if(!applying) reload(true)
+    close = close()
+    undo = undo()
+    clear = clearQueue()
+    apply = applyAll()
+    copy = copyPartition()
+    paste = pastePartition()
+    new = newPartition()
+    delete = deletePartition()
+    resize = resizePartition()
+    label = labelPartition()
+    flags = flagsPartition()
+    check = checkPartition()
+    unmount = unmountSel()
+    mount = mountSel()
+    info = if(part) infoSheet.open()
+    newtable = newTable()
+    unlock = if(locked) unlockSheet.open()
+# qml:DiskUtilityWindow.qml:741 (break)
+ui.break
+# qml:DiskUtilityWindow.qml:742 (case)
+ui.case
+# qml:DiskUtilityWindow.qml:742 (minimize)
+ui.minimize
+# qml:DiskUtilityWindow.qml:742 (:)
+ui.:
+# qml:DiskUtilityWindow.qml:742 (showMinimized)
+ui.showMinimized
+# qml:DiskUtilityWindow.qml:742 (()
+ui.(
+# qml:DiskUtilityWindow.qml:742 ())
+ui.)
+# qml:DiskUtilityWindow.qml:742 (;)
+ui.;
+# qml:DiskUtilityWindow.qml:742 (break)
+ui.break
+# qml:DiskUtilityWindow.qml:743 (case)
+ui.case
+# qml:DiskUtilityWindow.qml:743 (zoom)
+ui.zoom
+# qml:DiskUtilityWindow.qml:743 (:)
+ui.:
+# qml:DiskUtilityWindow.qml:743 (visibility)
+ui.visibility
+# qml:DiskUtilityWindow.qml:743 (==)
+ui.==
+# qml:DiskUtilityWindow.qml:743 (=)
+ui.=
+# qml:DiskUtilityWindow.qml:743 (Window.Maximized)
+ui.Window.Maximized
+# qml:DiskUtilityWindow.qml:743 (?)
+ui.?
+# qml:DiskUtilityWindow.qml:743 (showNormal)
+ui.showNormal
+# qml:DiskUtilityWindow.qml:743 (()
+ui.(
+# qml:DiskUtilityWindow.qml:743 ())
+ui.)
+# qml:DiskUtilityWindow.qml:743 (:)
+ui.:
+# qml:DiskUtilityWindow.qml:743 (showMaximized)
+ui.showMaximized
+# qml:DiskUtilityWindow.qml:743 (()
+ui.(
+# qml:DiskUtilityWindow.qml:743 ())
+ui.)
+# qml:DiskUtilityWindow.qml:743 (;)
+ui.;
+# qml:DiskUtilityWindow.qml:743 (break)
+ui.break
+# qml:DiskUtilityWindow.qml:744 (case)
+ui.case
+# qml:DiskUtilityWindow.qml:744 (help)
+ui.help
+# qml:DiskUtilityWindow.qml:744 (:)
+ui.:
+# qml:DiskUtilityWindow.qml:744 (showHelp)
+ui.showHelp
+# qml:DiskUtilityWindow.qml:744 (()
+ui.(
+# qml:DiskUtilityWindow.qml:744 ())
+ui.)
+# qml:DiskUtilityWindow.qml:744 (;)
+ui.;
+# qml:DiskUtilityWindow.qml:744 (break)
+ui.break
+# qml:DiskUtilityWindow.qml:745 (})
+ui.}
+# qml:DiskUtilityWindow.qml:746 (})
+ui.}
+# qml:DiskUtilityWindow.qml:749 (function)
+ui.function
+# qml:DiskUtilityWindow.qml:749 (showHelp)
+ui.showHelp
+# qml:DiskUtilityWindow.qml:749 (()
+ui.(
+# qml:DiskUtilityWindow.qml:749 ())
+ui.)
+  ):
+# qml:DiskUtilityWindow.qml:754 (HelpWindow)
+ui.HelpWindow
+  id = helpWin
+  app = dk.app
+# qml:DiskUtilityWindow.qml:755 (Shortcut)
+ui.Shortcut
+  sequence = "F1"
+  onActivated = dk.showHelp()
+# qml:DiskUtilityWindow.qml:756 (GlobalMenuBar)
+ui.GlobalMenuBar
+  id = globalMenu
+  window = dk
+  model = dk.menuModel
+  onTriggered = id => dk.menuAction(id)
+# qml:DiskUtilityWindow.qml:757 (onVisibleChanged)
+ui.onVisibleChanged
+# qml:DiskUtilityWindow.qml:757 (:)
+ui.:
+# qml:DiskUtilityWindow.qml:757 (if)
+ui.if
+# qml:DiskUtilityWindow.qml:757 (()
+ui.(
+# qml:DiskUtilityWindow.qml:757 (visible)
+ui.visible
+# qml:DiskUtilityWindow.qml:757 ())
+ui.)
+# qml:DiskUtilityWindow.qml:757 (Qt.callLater)
+ui.Qt.callLater
+# qml:DiskUtilityWindow.qml:757 (()
+ui.(
+# qml:DiskUtilityWindow.qml:757 (globalMenu.attach)
+ui.globalMenu.attach
+# qml:DiskUtilityWindow.qml:757 ())
+ui.)
+# qml:DiskUtilityWindow.qml:758 (AppMenu)
+ui.AppMenu
+  iconUrl = (n, px) => Theme.iconUrl(n) + "&exact=1"
+  id = appMenu
+  model = dk.menuModel
+  onTriggered = id => dk.menuAction(id)
+  accent = Theme.accent
+  dark = Theme.dark
+  popupType = Popup.Item
+  mut closedAt: i64 = 0
+  onClosed = closedAt = Date.now()
+# qml:DiskUtilityWindow.qml:771 (GMenu)
+ui.GMenu
+  id = partMenu
+  # qml:DiskUtilityWindow.qml:773 (GMenuItem)
+  ui.GMenuItem
+    text = "New…"
+    iconName = "list-add"
+    shortcutText = "Ctrl+N"
+    enabled = dk.canEdit and !!dk.seg and dk.seg.part < 0
+    tip = "Make a partition in this free space"
+    onTriggered = dk.newPartition()
+  # qml:DiskUtilityWindow.qml:774 (GMenuItem)
+  ui.GMenuItem
+    text = "Delete"
+    iconName = "list-remove|edit-delete"
+    shortcutText = "Delete"
+    enabled = dk.canEdit and !!dk.part
+    tip = "Remove this partition and everything on it"
+    onTriggered = dk.deletePartition()
+  # qml:DiskUtilityWindow.qml:775 (GMenuItem)
+  ui.GMenuItem
+    text = "Resize/Move…"
+    iconName = "transform-scale|zoom-fit-best"
+    shortcutText = "Ctrl+R"
+    enabled = dk.canEdit and !!dk.part
+    tip = "Change its size or where it starts"
+    onTriggered = dk.resizePartition()
+  # qml:DiskUtilityWindow.qml:776 (GMenuSeparator)
+  ui.GMenuSeparator
+  # qml:DiskUtilityWindow.qml:777 (GMenuItem)
+  ui.GMenuItem
+    text = "Copy"
+    iconName = "edit-copy"
+    shortcutText = "Ctrl+C"
+    enabled = !!dk.part and dk.part.number > 0 and dk.part.kind != = "extended"
+    tip = "Copy this partition (then paste it into free space)"
+    onTriggered = dk.copyPartition()
+  # qml:DiskUtilityWindow.qml:778 (GMenuItem)
+  ui.GMenuItem
+    text = "Paste…"
+    iconName = "edit-paste"
+    shortcutText = "Ctrl+V"
+    enabled = dk.canEdit and !!dk.clip and !!dk.seg and dk.seg.part < 0
+    tip = "Put a copy of the copied partition here"
+    onTriggered = dk.pastePartition()
+  # qml:DiskUtilityWindow.qml:779 (GMenuSeparator)
+  ui.GMenuSeparator
+  # qml:DiskUtilityWindow.qml:780 (GMenu)
+  ui.GMenu
+    id = fmtMenu
+    title = "Format to"
+    enabled = dk.canEdit and !!dk.part and dk.part.kind != = "extended"
+    # qml:DiskUtilityWindow.qml:784 (Instantiator)
+    ui.Instantiator
+      model = dk.info.filesystems
+      delegate:
+        # qml:DiskUtilityWindow.qml:786 (GMenuItem)
+        ui.GMenuItem
+          mut modelData: Any = None
+          text = modelData.name
+          swatch = dk.fsColor(modelData.id == = "empty" ? "" : modelData.id)
+          enabled = !!modelData.caps and modelData.caps.format
+          tip = modelData.help +(modelData.caps and !modelData.caps.format and modelData.caps.missing ? " (needs " + modelData.caps.missing + ")" : "") onTriggered : dk.formatAs(modelData.id)
+      onObjectAdded = (i, o) => fmtMenu.insertItem(i, o)
+      onObjectRemoved = (i, o) => fmtMenu.removeItem(o)
+  # qml:DiskUtilityWindow.qml:798 (GMenuItem)
+  ui.GMenuItem
+    text = "Label and Name…"
+    iconName = "edit-rename"
+    shortcutText = "F2"
+    enabled = dk.canEdit and !!dk.part and dk.part.kind != = "extended"
+    tip = "The filesystem's label (shown when it's mounted) and the GPT partition name"
+    onTriggered = dk.labelPartition()
+  # qml:DiskUtilityWindow.qml:799 (GMenuItem)
+  ui.GMenuItem
+    text = "Manage Flags…"
+    iconName = "flag"
+    enabled = dk.canEdit and !!dk.part
+    tip = "Boot, EFI system, hidden, LVM, RAID and other flags"
+    onTriggered = dk.flagsPartition()
+  # qml:DiskUtilityWindow.qml:800 (GMenuItem)
+  ui.GMenuItem
+    text = "Check and Repair"
+    iconName = "tools-check-spelling|system-run"
+    enabled = dk.canEdit and !!dk.part and !!dk.part.fs and dk.part.kind != = "extended"
+    tip = "Check the filesystem for errors, repair them, then let it fill its partition"
+    onTriggered = dk.checkPartition()
+  # qml:DiskUtilityWindow.qml:801 (GMenuSeparator)
+  ui.GMenuSeparator
+  # qml:DiskUtilityWindow.qml:802 (GMenuItem)
+  ui.GMenuItem
+    text = "Unmount"
+    iconName = "media-eject"
+    visible = !!dk.part and dk.part.busy
+    height = visible ? implicitHeight : 0
+    enabled = !dk.applying
+    tip = "Close it (or turn the swap off), so it can be changed"
+    onTriggered = dk.unmountSel()
+  # qml:DiskUtilityWindow.qml:803 (GMenuItem)
+  ui.GMenuItem
+    text = "Mount"
+    iconName = "drive-harddisk"
+    visible = !!dk.part and !dk.part.busy and !!dk.part.fs and dk.part.number > 0 and dk.part.fs != = "swap"
+    height = visible ? implicitHeight : 0
+    enabled = !dk.applying
+    tip = "Open it (in /run/media)"
+    onTriggered = dk.mountSel()
+  # qml:DiskUtilityWindow.qml:804 (GMenuItem)
+  ui.GMenuItem
+    text = "Information"
+    iconName = "documentinfo|dialog-information"
+    shortcutText = "Ctrl+I"
+    enabled = !!dk.part
+    tip = "Everything known about this partition"
+    onTriggered = infoSheet.open()
+# qml:DiskUtilityWindow.qml:806 (GMenu)
+ui.GMenu
+  id = devMenu
+  # qml:DiskUtilityWindow.qml:808 (GMenuItem)
+  ui.GMenuItem
+    text = "New Partition Table…"
+    iconName = "document-new"
+    enabled = dk.canEdit
+    tip = "Start the disk over with an empty GPT or MBR partition table (erases everything on it)"
+    onTriggered = dk.newTable()
+  # qml:DiskUtilityWindow.qml:809 (GMenuItem)
+  ui.GMenuItem
+    text = "Refresh"
+    iconName = "view-refresh"
+    shortcutText = "F5"
+    enabled = !dk.applying
+    tip = "Look at the disks again"
+    onTriggered = dk.reload(true)
+  # qml:DiskUtilityWindow.qml:810 (GMenuSeparator)
+  ui.GMenuSeparator
+  # qml:DiskUtilityWindow.qml:811 (GMenuItem)
+  ui.GMenuItem
+    text = "Apply All Operations"
+    iconName = "dialog-ok-apply"
+    shortcutText = "Ctrl+Return"
+    enabled = dk.pending > 0 and !dk.applying and dk.planError == = ""
+    onTriggered = dk.applyAll()
+  # qml:DiskUtilityWindow.qml:812 (GMenuItem)
+  ui.GMenuItem
+    text = "Undo Last Operation"
+    iconName = "edit-undo"
+    shortcutText = "Ctrl+Z"
+    enabled = dk.pending > 0 and !dk.applying
+    onTriggered = dk.undo()
+  # qml:DiskUtilityWindow.qml:813 (GMenuItem)
+  ui.GMenuItem
+    text = "Clear All Operations"
+    iconName = "edit-clear-all|edit-clear"
+    enabled = dk.pending > 0 and !dk.applying
+    onTriggered = dk.clearQueue()
+# qml:DiskUtilityWindow.qml:817 (component)
+ui.component
+# qml:DiskUtilityWindow.qml:817 (Field)
+ui.Field
+# qml:DiskUtilityWindow.qml:817 (:)
+ui.:
+# qml:DiskUtilityWindow.qml:817 (Row)
+ui.Row
+  mut label: Any = l.text
+  mut body: Any = holder.data
+  width = parent ? parent.width : 0
+  spacing = 8
+  # qml:DiskUtilityWindow.qml:822 (GLabel)
+  ui.GLabel
+    id = l
+    width = Math.round(130 * Theme.pt)
+    anchors.verticalCenter = parent.verticalCenter
+    color = Theme.fgSecondary
+    horizontalAlignment = Text.AlignRight
+  # qml:DiskUtilityWindow.qml:823 (Item)
+  ui.Box
+    id = holder
+    width = parent.width - l.width - 8
+    height = Theme.controlHeight
+# qml:DiskUtilityWindow.qml:828 (Sheet)
+ui.Sheet
+  id = geo
+  mut mode: String = "new"
+  mut lo: i64 = 0
+  mut hi: i64 = 0
+  mut start: i64 = 0
+  mut len: i64 = 0
+  mut minLen: i64 = 1048576
+  mut maxLen: i64 = 0
+  mut canMove: bool = true
+  mut canResize: bool = true
+  mut inExt: bool = false
+  mut kind: String = "primary"
+  mut err: String = ""
+  width = Math.min(parent ? parent.width - 40 : 560, Math.round(560 * Theme.pt))
+  title = mode == = "new" ? "New Partition" : mode == = "paste" ? "Paste " +(dk.clip ? dk.clip.part.device : "") : "Resize/Move " +(dk.part ? dk.part.title : "")
+  message = mode == = "resize" and dk.part ?(canResize ? "Drag the ends to resize, the middle to move. " : "This filesystem can't be resized here, only moved. ") +(dk.part.used != = null and dk.part.used != = undefined ? "Files on it use " + dk.size(dk.part.used) + "." : "How full it is isn't known, so it can't shrink.") +(canMove ? " Moving copies all its data: it can take a while." : "") : mode == = "paste" ?
+  The copy is the same size as the original or bigger (its filesystem then grows to fill it). = "Partitions start and end on whole MiB."
+  # qml:DiskUtilityWindow.qml:847
+  def fill s:Any -> Any
+    { lo = s.offset; hi = s.offset + s.size; inExt = s.inExtended }
+  # qml:DiskUtilityWindow.qml:848
+  def openNew -> Any
+    { mode = "new"; fill(dk.seg); start = lo; len = hi - lo; canMove = true; canResize = true kind = inExt ? "logical" : "primary" minLen = 1048576; maxLen = hi - lo fsPick.currentIndex = Math.max(0, dk.info.filesystems.findIndex(f => f.id == = "ext4")) newLabel.text = ""; newName.text = ""; err = "" open() }
+  # qml:DiskUtilityWindow.qml:856
+  def openPaste -> Any
+    { mode = "paste"; fill(dk.seg); start = lo; len = Math.min(hi - lo, Math.ceil(dk.clip.part.size / dk.mib) * dk.mib); canMove = true; canResize = true kind = inExt ? "logical" : "primary" minLen = Math.ceil(dk.clip.part.size / dk.mib) * dk.mib; maxLen = hi - lo; err = "" if(minLen > maxLen) { problem.show("The copied partition (" + dk.size(dk.clip.part.size) + ") doesn't fit in this free space (" + dk.size(hi - lo) + ")."); return } open() }
+  # qml:DiskUtilityWindow.qml:863
+  def openResize -> Any
+    { const p = dk.part mode = "resize"; lo = p.roomStart; hi = p.roomEnd; start = p.offset; len = p.size; err = "" const c = dk.caps(p.fs) const fresh = p.number == = 0 canMove = !(p.number > 0 and(p.kind == = "logical" or p.kind == = "extended")) canResize = fresh or p.kind == = "extended" or(!!p.fs and(c.grow or c.shrink)) minLen = fresh ? 1048576 : p.kind == = "extended" ? p.size :(c.shrink ? p.minSize : p.size) maxLen = fresh or p.kind == = "extended" or c.grow ? hi - lo : p.size if(!canResize) { minLen = p.size; maxLen = p.size } open() if(!fresh and(p.used == = null or p.used == = undefined) and p.fs and p.kind != = "extended") Async.call(dk.app.grove, k => dk.app.grove.diskUsage(k, p.id, p.fs), r => { if(r.used == = null or r.used == = undefined or !dk.part or dk.part.id != = p.id) return const m = Math.ceil((r.used + Math.max(r.used / 20, 16 * dk.mib)) / dk.mib) * dk.mib geo.minLen = c.shrink ? Math.min(p.size, Math.max(m, 1048576)) : p.size const b = dk.disks.find(d => d.id == = dk.diskId) const bp = b ? b.parts.find(x => x.id == = p.id) : null if(bp) { bp.used = r.used; dk.disks = dk.disks.slice(); dk.replan() } }) }
+  # qml:DiskUtilityWindow.qml:885
+  def clampAll -> Any
+    { len = Math.max(minLen, Math.min(maxLen, len)) if(!canMove and mode == = "resize") start = dk.part.offset start = Math.max(lo, Math.min(hi - len, start)) start = Math.round(start / dk.mib) * dk.mib len = Math.floor(len / dk.mib) * dk.mib }
+  # qml:DiskUtilityWindow.qml:892
+  def submit -> Any
+    { clampAll() let op if(mode == = "new") { const f = dk.info.filesystems[fsPick.currentIndex] op = { op : "create", newId : "", offset : start, size : len, kind : kind, fs : kind == = "extended" ? "" : f.id, label : newLabel.text, name : newName.text } } else if(mode == = "paste") { op = { op : "paste", newId : "", offset : start, size : len, kind : kind, source : dk.clip.part, sourceDisk : dk.clip.diskId } } else op = { op : "resize", id : dk.part.id, offset : start, size : len } if(dk.push(op)) { close(); if(mode != = "resize") dk.sel = - 1 } }
+  # qml:DiskUtilityWindow.qml:904 (Item)
+  ui.Box
+    width = parent.width
+    height = 44
+    # qml:DiskUtilityWindow.qml:906 (Rectangle)
+    ui.Rect
+      anchors.fill = parent
+      radius = 6
+      color = Theme.field
+      border.width = 1
+      border.color = Theme.separator
+    # qml:DiskUtilityWindow.qml:907 (Rectangle)
+    ui.Rect
+      id = block
+      scale: i64 = (parent.width - 4) / Math.max(1, geo.hi - geo.lo)
+      x = 2 +(geo.start - geo.lo) * scale
+      width = Math.max(10, geo.len * scale)
+      y = 2
+      height = parent.height - 4
+      radius = 5
+      color = Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.30)
+      border.width = 2
+      border.color = Theme.accent
+      # qml:DiskUtilityWindow.qml:916 (Rectangle)
+      ui.Rect
+        visible = geo.mode == = "resize" and !!dk.part and dk.part.used != = null and dk.part.used != = undefined
+        x = 3
+        y = 3
+        height = parent.height - 6
+        radius = 3
+        width = dk.part and dk.part.used ? Math.min(parent.width - 6, dk.part.used * block.scale) : 0
+        color = Qt.rgba(0.95, 0.80, 0.35, 0.6)
+      # qml:DiskUtilityWindow.qml:922 (MouseArea)
+      ui.MouseArea
+        anchors.fill = parent
+        anchors.leftMargin = 8
+        anchors.rightMargin = 8
+        enabled = geo.canMove
+        cursorShape = enabled ? Qt.SizeAllCursor : Qt.ArrowCursor
+        mut px: i64 = 0
+        mut s0: i64 = 0
+        onPressed = (m) => { px = mapToItem(geo.contentItem, m.x, 0).x; s0 = geo.start }
+        onPositionChanged = (m) => { if(pressed) { geo.start = s0 +(mapToItem(geo.contentItem, m.x, 0).x - px) / block.scale; geo.start = Math.max(geo.lo, Math.min(geo.hi - geo.len, geo.start)) } }
+        onReleased = geo.clampAll()
+      # qml:DiskUtilityWindow.qml:931 (Repeater)
+      ui.List
+        model = 2
+        # qml:DiskUtilityWindow.qml:933 (Rectangle)
+        ui.Rect
+          mut index: i64 = None
+          visible = geo.canResize
+          x = index == = 0 ? - 3 : parent.width - 5
+          y = 4
+          width = 8
+          height = parent.height - 8
+          radius = 3
+          color = Theme.accent
+          # qml:DiskUtilityWindow.qml:939 (MouseArea)
+          ui.MouseArea
+            anchors.fill = parent
+            anchors.margins = - 4
+            cursorShape = Qt.SizeHorCursor
+            mut px: i64 = 0
+            mut s0: i64 = 0
+            mut l0: i64 = 0
+            onPressed = (m) => { px = mapToItem(geo.contentItem, m.x, 0).x; s0 = geo.start; l0 = geo.len }
+            onPositionChanged = (m) => { if(!pressed) return const d =(mapToItem(geo.contentItem, m.x, 0).x - px) / block.scale if(index == = 1) geo.len = Math.max(geo.minLen, Math.min(Math.min(geo.maxLen, geo.hi - geo.start), l0 + d)) else if(geo.canMove) { const e = s0 + l0 const s = Math.max(geo.lo, Math.min(e - geo.minLen, s0 + d)) geo.start = s; geo.len = Math.min(geo.maxLen, e - s) } }
+            onReleased = geo.clampAll()
+  # qml:DiskUtilityWindow.qml:960 (Field)
+  ui.Field
+    label = "Free before (MiB):"
+    # qml:DiskUtilityWindow.qml:962 (GField)
+    ui.GField
+      width = parent.width
+      enabled = geo.canMove
+      text = Math.round((geo.start - geo.lo) / dk.mib)
+      validator:
+        # qml:DiskUtilityWindow.qml:965 (IntValidator)
+        ui.IntValidator
+          bottom = 0
+      tip = "Space left empty before the partition"
+      onEditingFinished = { geo.start = geo.lo + Number(text) * dk.mib; geo.clampAll() }
+  # qml:DiskUtilityWindow.qml:970 (Field)
+  ui.Field
+    label = "Size (MiB):"
+    # qml:DiskUtilityWindow.qml:972 (GField)
+    ui.GField
+      width = parent.width
+      enabled = geo.canResize
+      text = Math.round(geo.len / dk.mib)
+      validator:
+        # qml:DiskUtilityWindow.qml:975 (IntValidator)
+        ui.IntValidator
+          bottom = 1
+      tip = "The partition's size: from " + Math.ceil(geo.minLen / dk.mib) + " to " + Math.floor(geo.maxLen / dk.mib) + " MiB"
+      onEditingFinished = { geo.len = Number(text) * dk.mib; geo.clampAll() }
+  # qml:DiskUtilityWindow.qml:980 (Field)
+  ui.Field
+    label = "Free after (MiB):"
+    # qml:DiskUtilityWindow.qml:982 (GField)
+    ui.GField
+      width = parent.width
+      enabled = geo.canMove or geo.canResize
+      text = Math.round((geo.hi - geo.start - geo.len) / dk.mib)
+      validator:
+        # qml:DiskUtilityWindow.qml:985 (IntValidator)
+        ui.IntValidator
+          bottom = 0
+      tip = "Space left empty after the partition"
+      onEditingFinished = { const after = Number(text) * dk.mib; if(geo.canResize) geo.len = geo.hi - geo.start - after; else geo.start = geo.hi - geo.len - after; geo.clampAll() }
+  # qml:DiskUtilityWindow.qml:990 (Field)
+  ui.Field
+    visible = geo.mode != = "resize" and dk.view and dk.view.table == = "dos"
+    label = "Create as:"
+    # qml:DiskUtilityWindow.qml:993 (GCombo)
+    ui.GCombo
+      width = parent.width
+      model = geo.inExt ?["Logical partition"] :["Primary partition", "Extended partition"]
+      currentIndex = geo.kind == = "extended" ? 1 : 0
+      tip = "MBR disks hold four primary partitions; an extended one holds any number of logical partitions"
+      onActivated = geo.kind = geo.inExt ? "logical" : currentIndex == = 1 ? "extended" : "primary"
+  # qml:DiskUtilityWindow.qml:1001 (Field)
+  ui.Field
+    visible = geo.mode == = "new" and geo.kind != = "extended"
+    label = "File system:"
+    # qml:DiskUtilityWindow.qml:1004 (GCombo)
+    ui.GCombo
+      id = fsPick
+      width = parent.width
+      model = dk.info.filesystems.map(f => f.name +(f.caps and f.caps.format ? "" : " (not available)"))
+      tip = dk.info.filesystems[currentIndex] ? dk.info.filesystems[currentIndex].help : "The filesystem to make"
+  # qml:DiskUtilityWindow.qml:1011 (Field)
+  ui.Field
+    visible = geo.mode == = "new" and geo.kind != = "extended"
+    label = "Label:"
+    # qml:DiskUtilityWindow.qml:1014 (GField)
+    ui.GField
+      id = newLabel
+      width = parent.width
+      placeholderText = "Optional"
+      tip = "The filesystem's name, shown when it's mounted"
+  # qml:DiskUtilityWindow.qml:1016 (Field)
+  ui.Field
+    visible = geo.mode == = "new" and geo.kind != = "extended" and dk.view and dk.view.table == = "gpt"
+    label = "Partition name:"
+    # qml:DiskUtilityWindow.qml:1019 (GField)
+    ui.GField
+      id = newName
+      width = parent.width
+      placeholderText = "Optional"
+      maximumLength = 36
+      tip = "A GPT partition's own name (separate from the filesystem label)"
+  buttons = [PushButton { text : "Cancel"; tip : "Leave it as it is"; onClicked : geo.close() }
+  # qml:DiskUtilityWindow.qml:1023 (PushButton)
+  ui.PushButton
+    text = geo.mode == = "new" ? "Add" : geo.mode == = "paste" ? "Paste" : "Resize/Move"
+    primary = true
+    tip = "Add this to the pending operations (nothing changes until you Apply)"
+    onClicked = geo.submit()
+# qml:DiskUtilityWindow.qml:1027 (Sheet)
+ui.Sheet
+  id = fmt
+  mut fs: String = "ext4"
+  title = "Format " +(dk.part ? dk.part.title : "") + " as " + dk.fsName(fs)
+  message = "Everything on it will be erased when the operations are applied."
+  onOpened = fmtLabel.text = dk.part ? dk.part.label : ""
+  # qml:DiskUtilityWindow.qml:1033 (Field)
+  ui.Field
+    label = "Label:"
+    visible = fmt.fs != = "empty"
+    # qml:DiskUtilityWindow.qml:1036 (GField)
+    ui.GField
+      id = fmtLabel
+      width = parent.width
+      placeholderText = "Optional"
+      tip = "The new filesystem's name"
+  buttons = [PushButton { text : "Cancel"; onClicked : fmt.close() }
+  # qml:DiskUtilityWindow.qml:1040 (PushButton)
+  ui.PushButton
+    text = "Format"
+    primary = true
+    tip = "Add this to the pending operations"
+    onClicked = if(dk.push({ op : "format", id : dk.part.id, fs : fmt.fs, label : fmtLabel.text }
+# qml:DiskUtilityWindow.qml:1044 (Sheet)
+ui.Sheet
+  id = lbl
+  title = "Label and Name"
+  message = dk.part ? dk.part.title + " (" + dk.fsName(dk.part.fs) + ")" : "" onOpened : { lblField.text = dk.part ? dk.part.label : ""; nameField.text = dk.part ? dk.part.name : "" }
+  # qml:DiskUtilityWindow.qml:1049 (Field)
+  ui.Field
+    label = "Filesystem label:"
+    visible = !!dk.part and !!dk.part.fs
+    # qml:DiskUtilityWindow.qml:1052 (GField)
+    ui.GField
+      id = lblField
+      width = parent.width
+      tip = "The name shown when the filesystem is mounted"
+  # qml:DiskUtilityWindow.qml:1054 (Field)
+  ui.Field
+    label = "Partition name:"
+    visible = !!dk.view and dk.view.table == = "gpt"
+    # qml:DiskUtilityWindow.qml:1057 (GField)
+    ui.GField
+      id = nameField
+      width = parent.width
+      maximumLength = 36
+      tip = "A GPT partition's own name"
+  buttons = [PushButton { text : "Cancel"; onClicked : lbl.close() }
+  # qml:DiskUtilityWindow.qml:1061 (PushButton)
+  ui.PushButton
+    text = "OK"
+    primary = true
+    tip = "Add the changes to the pending operations"
+    onClicked = { let ok = true if(dk.part.fs and lblField.text != = dk.part.label) ok = dk.push({ op : "label", id : dk.part.id, label : lblField.text }) if(ok and dk.view.table == = "gpt" and nameField.text != = dk.part.name) ok = dk.push({ op : "name", id : dk.part.id, name : nameField.text }) if(ok) lbl.close() }
+# qml:DiskUtilityWindow.qml:1073 (Sheet)
+ui.Sheet
+  id = flg
+  mut chosen: Any = []
+  title = "Flags on " +(dk.part ? dk.part.title : "")
+  message = "Some flags set the partition's type, so setting one of those clears the others."
+  onOpened = chosen = dk.part ?(dk.part.flags or[]).slice() :[]
+  # qml:DiskUtilityWindow.qml:1079 (Grid)
+  ui.Grid
+    columns = 2
+    columnSpacing = 16
+    rowSpacing = 2
+    # qml:DiskUtilityWindow.qml:1083 (Repeater)
+    ui.List
+      model = dk.view ?(dk.view.table == = "gpt" ? dk.info.flags.gpt : dk.info.flags.dos) :[]
+      # qml:DiskUtilityWindow.qml:1085 (GCheck)
+      ui.GCheck
+        mut modelData: Any = None
+        text = modelData.id
+        checked = flg.chosen.indexOf(modelData.id) >= 0
+        tip = modelData.help
+        onToggled = flg.chosen = checked ? flg.chosen.concat([modelData.id]) : flg.chosen.filter(f => f != = modelData.id)
+  buttons = [PushButton { text : "Cancel"; onClicked : flg.close() }
+  # qml:DiskUtilityWindow.qml:1096 (PushButton)
+  ui.PushButton
+    text = "OK"
+    primary = true
+    tip = "Add the change to the pending operations"
+    onClicked = if(dk.push({ op : "flags", id : dk.part.id, flags : flg.chosen }
+# qml:DiskUtilityWindow.qml:1100 (Sheet)
+ui.Sheet
+  id = tbl
+  title = "New Partition Table on " +(dk.base ? dk.base.device : "")
+  message = "Every partition on " +(dk.base ? dk.base.device + " (" + dk.size(dk.base.size) + ")" : "the disk") + " and everything on them will be erased when the operations are applied." Field { label : "Type:" GCombo { id : tblPick width : parent.width model :["GPT (current computers, disks of any size)", "MBR / msdos (old computers, up to 2 TB)"] tip : "GPT for nearly everything; MBR for very old computers and some devices" } }
+  buttons = [PushButton { text : "Cancel"; onClicked : tbl.close() }
+  # qml:DiskUtilityWindow.qml:1115 (PushButton)
+  ui.PushButton
+    text = "Create"
+    destructive = true
+    tip = "Add this to the pending operations"
+    onClicked = if(dk.push({ op : "newTable", kind : tblPick.currentIndex == = 0 ? "gpt" : "dos" }
+    ):
+# qml:DiskUtilityWindow.qml:1119 (Sheet)
+ui.Sheet
+  id = confirmApply
+  title = "Apply " + dk.pending + " Operation" +(dk.pending == = 1 ? "" : "s") + "?"
+  message = "Changing partitions can lose data if something goes wrong (a power cut, a disk error). Make sure anything important on " +(dk.base ? dk.base.device : "the disk") + " is backed up. Don't unplug the disk until it's done." +(dk.base and dk.base.system ? "\n\nThis is the disk the running system is on." : "")
+  buttons = [PushButton { text : "Cancel"; onClicked : confirmApply.close() }
+  # qml:DiskUtilityWindow.qml:1125 (PushButton)
+  ui.PushButton
+    text = "Apply"
+    primary = true
+    tip = "Carry out the pending operations now"
+    onClicked = { confirmApply.close(); dk.startApply() }
+# qml:DiskUtilityWindow.qml:1129 (Sheet)
+ui.Sheet
+  id = unlockSheet
+  title = "Unlock the System's Disk?"
+  message = (dk.base ? dk.base.device : "This disk") + " holds the running system. A mistake here can stop the computer from starting or lose your files. Partitions in use (mounted) still can't be changed. Only unlock it if you know exactly what you're changing."
+  buttons = [PushButton { text : "Keep Locked"; primary : true; onClicked : unlockSheet.close() }
+  # qml:DiskUtilityWindow.qml:1135 (PushButton)
+  ui.PushButton
+    text = "Unlock"
+    destructive = true
+    tip = "Allow changes to this disk until the window is closed"
+    onClicked = { const u = Object.assign({ }, dk.unlocked); u[dk.diskId] = true; dk.unlocked = u; unlockSheet.close() }
+# qml:DiskUtilityWindow.qml:1139 (Sheet)
+ui.Sheet
+  id = done
+  mut ok: bool = true
+  title = ok ? "Done" : "Not All Done"
+  buttons = [PushButton { text : "OK"; primary : true; onClicked : done.close() }
+# qml:DiskUtilityWindow.qml:1146 (Sheet)
+ui.Sheet
+  id = problem
+  title = "Can't Do That"
+  # qml:DiskUtilityWindow.qml:1149
+  def show m:Any -> Any
+    { message = m; open() }
+  buttons = [PushButton { text : "OK"; primary : true; onClicked : problem.close() }
+# qml:DiskUtilityWindow.qml:1153 (Sheet)
+ui.Sheet
+  id = infoSheet
+  title = dk.part ? dk.part.title : ""
+  p: Any = dk.part
+  # qml:DiskUtilityWindow.qml:1157 (Grid)
+  ui.Grid
+    columns = 2
+    columnSpacing = 12
+    rowSpacing = 4
+    # qml:DiskUtilityWindow.qml:1160 (Repeater)
+    ui.List
+      model = !infoSheet.p ?[] :[["File system", infoSheet.p.kind == = "extended" ? "extended" : dk.fsName(infoSheet.p.fs)],["Label", infoSheet.p.label or "—"],["Name", infoSheet.p.name or "—"],["UUID", infoSheet.p.uuid or "—"],["Size", dk.size(infoSheet.p.size) + " (" + infoSheet.p.size + " bytes)"],["Used", infoSheet.p.used != = null and infoSheet.p.used != = undefined ? dk.size(infoSheet.p.used) : "not known (unmounted)"],["Starts at", "sector " + Math.round(infoSheet.p.offset / dk.base.sector) + " (" + dk.mb(infoSheet.p.offset) + " MiB)"],["Ends at", "sector " +(Math.round((infoSheet.p.offset + infoSheet.p.size) / dk.base.sector) - 1)],["Type", infoSheet.p.ptype or "—"],["Flags",(infoSheet.p.flags or[]).join(", ") or "—"],["Subvolumes", infoSheet.p.subvols != = null and infoSheet.p.subvols != = undefined ? dk.plural(infoSheet.p.subvols, "subvolume") + ", " + dk.plural(infoSheet.p.snapshots, "snapshot") : infoSheet.p.fs == = "btrfs" ? "mount it to see" : "—"],["Mounted at",(infoSheet.p.mounts or[]).join(", ") or "not mounted"],["Status", infoSheet.p.pending ? "changed by pending operations" : infoSheet.p.busy ? "in use" : "not in use"]].reduce((a, r) => a.concat(r),[])
+      # qml:DiskUtilityWindow.qml:1176 (GLabel)
+      ui.GLabel
+        mut modelData: Any = None
+        mut index: i64 = None
+        text = modelData
+        color = index % 2 ? Theme.fg : Theme.fgSecondary
+        horizontalAlignment = index % 2 ? Text.AlignLeft : Text.AlignRight
+        width = index % 2 ? Math.round(280 * Theme.pt) : Math.round(90 * Theme.pt)
+        wrapMode = Text.WrapAnywhere
+  buttons = [PushButton { text : "Close"; primary : true; onClicked : infoSheet.close() }
+# qml:DiskUtilityWindow.qml:1191 (function)
+ui.function
+# qml:DiskUtilityWindow.qml:1191 (testStep)
+ui.testStep
+# qml:DiskUtilityWindow.qml:1191 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1191 (s)
+ui.s
+# qml:DiskUtilityWindow.qml:1191 ())
+ui.)
+  ( = ) const cmd = a[0] const M = n => Number(n) * mib if(cmd == = "disk"
+  ):
+  ):
+  (:
+    op = "newTable", kind : a[1]
+  (:
+    op = "create", newId : "", offset : a[3] ? M(a[3]) : seg.offset, size : M(a[2]), kind : a[4] or(seg and seg.inExtended ? "logical" : "primary"), fs : a[1], label : a[5] or "", name : ""
+  (:
+    op = "resize", id : part.id, offset : M(a[1]), size : M(a[2])
+  (:
+    op = "format", id : part.id, fs : a[1], label : a[2] or ""
+  (:
+    op = "label", id : part.id, label : a[1]
+  (:
+    op = "name", id : part.id, name : a[1]
+  (:
+    op = "flags", id : part.id, flags : a[1] ? a[1].split(",") :[]
+  (:
+    op = "paste", newId : "", offset : seg.offset, size : M(a[1]) or Math.ceil(clip.part.size / mib) * mib, kind : seg.inExtended ? "logical" : "primary", source : clip.part, sourceDisk : clip.diskId
+  ):
+# qml:DiskUtilityWindow.qml:1214 (else)
+ui.else
+# qml:DiskUtilityWindow.qml:1214 (if)
+ui.if
+# qml:DiskUtilityWindow.qml:1214 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1214 (cmd)
+ui.cmd
+# qml:DiskUtilityWindow.qml:1214 (==)
+ui.==
+# qml:DiskUtilityWindow.qml:1214 (=)
+ui.=
+# qml:DiskUtilityWindow.qml:1214 (sheet)
+ui.sheet
+# qml:DiskUtilityWindow.qml:1214 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1219 (else)
+ui.else
+# qml:DiskUtilityWindow.qml:1219 (if)
+ui.if
+# qml:DiskUtilityWindow.qml:1219 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1219 (cmd)
+ui.cmd
+# qml:DiskUtilityWindow.qml:1219 (==)
+ui.==
+# qml:DiskUtilityWindow.qml:1219 (=)
+ui.=
+# qml:DiskUtilityWindow.qml:1219 (menu)
+ui.menu
+# qml:DiskUtilityWindow.qml:1219 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1219 (partMenu.popup)
+ui.partMenu.popup
+# qml:DiskUtilityWindow.qml:1219 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1219 (map)
+ui.map
+# qml:DiskUtilityWindow.qml:1219 (,)
+ui.,
+# qml:DiskUtilityWindow.qml:1219 (40)
+ui.40
+# qml:DiskUtilityWindow.qml:1219 (,)
+ui.,
+# qml:DiskUtilityWindow.qml:1219 (map.height)
+ui.map.height
+# qml:DiskUtilityWindow.qml:1219 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1220 (else)
+ui.else
+# qml:DiskUtilityWindow.qml:1220 (if)
+ui.if
+# qml:DiskUtilityWindow.qml:1220 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1220 (cmd)
+ui.cmd
+# qml:DiskUtilityWindow.qml:1220 (==)
+ui.==
+# qml:DiskUtilityWindow.qml:1220 (=)
+ui.=
+# qml:DiskUtilityWindow.qml:1220 (appmenu)
+ui.appmenu
+# qml:DiskUtilityWindow.qml:1220 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1220 (appMenu.openBelow)
+ui.appMenu.openBelow
+# qml:DiskUtilityWindow.qml:1220 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1220 (menuButton)
+ui.menuButton
+# qml:DiskUtilityWindow.qml:1220 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1221 (else)
+ui.else
+# qml:DiskUtilityWindow.qml:1221 (if)
+ui.if
+# qml:DiskUtilityWindow.qml:1221 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1221 (cmd)
+ui.cmd
+# qml:DiskUtilityWindow.qml:1221 (==)
+ui.==
+# qml:DiskUtilityWindow.qml:1221 (=)
+ui.=
+# qml:DiskUtilityWindow.qml:1221 (dump)
+ui.dump
+# qml:DiskUtilityWindow.qml:1221 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1221 (console.warn)
+ui.console.warn
+# qml:DiskUtilityWindow.qml:1221 (()
+ui.(
+# qml:DiskUtilityWindow.qml:1221 (grove test dk)
+ui.grove test dk
+# qml:DiskUtilityWindow.qml:1221 (,)
+ui.,
+# qml:DiskUtilityWindow.qml:1221 (JSON.stringify)
+ui.JSON.stringify
+# qml:DiskUtilityWindow.qml:1221 (()
+ui.(
+  disks = disks.map(d => d.device +(d.system ? "(system)" : "")), disk : base ? base.device : "", table : view ? view.table : "", locked : locked, pending : pending, planError : planError, error : problem.opened ? problem.message : "", done : done.opened ? done.message : "",
+  parts = view ? view.parts.map(p =>({ n : p.number, kind : p.kind, fs : p.fs, label : p.label, name : p.name, off : mb(p.offset), size : mb(p.size), flags : p.flags, used : p.used, busy : p.busy }
+  ) = []
+# qml:DiskUtilityWindow.qml:1222 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1222 ())
+ui.)
+# qml:DiskUtilityWindow.qml:1223 (})
+ui.}
+# qml:DiskUtilityWindow.qml:1224 (})
+ui.}

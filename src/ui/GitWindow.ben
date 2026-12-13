@@ -1,0 +1,56 @@
+## GitWindow — Git status, branch, stage, pull, and commit actions sheet
+import ui
+import controller
+import ui_theme
+
+def grove_git_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  bd = ui.ui_sheet_backdrop t
+  card = ui.ui_card t 20 10 0 0 14
+  mut cn = t.nodes[card]
+  cn.fixed_w = 540
+  cn.fixed_h = 400
+  t.nodes.set card cn
+  ui.ui_set_bg t card th.glass_bg
+  ui.ui_set_border t card th.glass_border
+
+  gi = ctl.git_info
+  hdr = ui.ui_row t 8 0 28 0
+  mut title = "Git Repository"
+  if gi.is_repo
+    title = "Git — ${gi.branch} (${gi.changed_count} changed)"
+  ttl = ui.ui_label t title 0 24 1
+  ui.ui_set_font t ttl 15 true
+  ui.ui_set_fg t ttl th.fg
+  xb = ui_theme.grove_close_btn t "sheet:close"
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr xb
+  ui.ui_append t card hdr
+  ui.ui_append t card (ui.ui_divider t false)
+
+  sv = ui.ui_scroll t 0 6 3 1
+  ui.ui_set_bg t sv th.bg
+  ui.ui_set_radius t sv 8
+  if not gi.is_repo
+    ui.ui_append t sv (ui.ui_label t "Current folder is not a Git repository." 0 22 0)
+  elif gi.lines.is_empty
+    ui.ui_append t sv (ui.ui_label t "Working tree clean." 0 22 0)
+  else
+    mut i: i64 = 0
+    for ln in gi.lines
+      if i >= 20
+        break
+      ll = ui.ui_label t ln 0 18 0
+      ui.ui_set_font t ll 12 false
+      ui.ui_set_fg t ll th.fg
+      ui.ui_append t sv ll
+      i += 1
+  ui.ui_append t card sv
+
+  ftr = ui.ui_row t 8 0 30 0
+  ui.ui_append t ftr (ui.ui_pill_button t "Stage All" 88 28 false true "git:stage")
+  ui.ui_append t ftr (ui.ui_pill_button t "Pull" 68 28 false true "git:pull")
+  ui.ui_append t ftr (ui.ui_spacer t 1)
+  ui.ui_append t ftr (ui.ui_pill_button t "Close" 78 28 true true "sheet:close")
+  ui.ui_append t card ftr
+  ui.ui_append t bd card
+  bd

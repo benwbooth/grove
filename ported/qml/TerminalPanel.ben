@@ -1,0 +1,105 @@
+## Auto-ported from TerminalPanel.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import Grove
+# qml:TerminalPanel.qml:7 (Item)
+ui.Box
+  id = tp
+  mut win: Any = None
+  mut folder: String = win.activePane and win.activePane.path.indexOf("/") == = 0 ? win.activePane.path : ""
+  mut screen: Any = ({ rows :[] }
+  cellW: i64 = fm.averageCharacterWidth
+  cellH: i64 = Math.ceil(fm.height)
+  cols: i64 = Math.max(10, Math.floor((width - 16) / cellW))
+  rowsN: i64 = Math.max(3, Math.floor((height - 12) / cellH))
+  # qml:TerminalPanel.qml:17 (FontMetrics)
+  ui.FontMetrics
+    id = fm
+    font.family = Theme.mono
+    font.pixelSize = Theme.body * 0.95
+  # qml:TerminalPanel.qml:19 (TerminalSession)
+  ui.TerminalSession
+    id = session
+    onChanged = { tp.screen = JSON.parse(session.screen()); if(tp.win.app.grove.env("GROVE_DEBUG")) console.log("term", JSON.stringify(tp.screen).substring(0, 300)) }
+    onAliveChanged = if(!alive and tp.visible) restartTimer.start()
+  # qml:TerminalPanel.qml:24 (Timer)
+  ui.Timer
+    id = restartTimer
+    interval = 300
+    onTriggered = { session.stop(); tp.ensure() }
+  # qml:TerminalPanel.qml:25
+  def ensure -> Any
+    { if(!session.alive and visible and width > 50 and height > 30) session.start(folder or tp.win.app.grove.home(), cols, rowsN, Math.round(cellW), Math.round(cellH), Theme.dark) }
+  onVisibleChanged = if(visible) { ensure(); keys.forceActiveFocus() }
+  Component.onCompleted = startTimer.start()
+  # qml:TerminalPanel.qml:31 (Timer)
+  ui.Timer
+    id = startTimer
+    interval = 50
+    onTriggered = tp.ensure()
+  onColsChanged = if(session.alive) session.resize(cols, rowsN, Math.round(cellW), Math.round(cellH))
+  onRowsNChanged = if(session.alive) session.resize(cols, rowsN, Math.round(cellW), Math.round(cellH))
+  onFolderChanged = if(session.alive and folder) session.follow(folder)
+  # qml:TerminalPanel.qml:36 (Rectangle)
+  ui.Rect
+    anchors.fill = parent
+    color = Theme.dark ? "#141416" : "#fbfbfb"
+  # qml:TerminalPanel.qml:37 (Rectangle)
+  ui.Rect
+    width = parent.width
+    height = 1
+    color = Theme.separator
+  # qml:TerminalPanel.qml:39 (Column)
+  ui.Column
+    x = 8
+    y = 6
+    # qml:TerminalPanel.qml:41 (Repeater)
+    ui.List
+      model = tp.screen.rows
+      # qml:TerminalPanel.qml:43 (Text)
+      ui.Label
+        mut modelData: String = None
+        height = tp.cellH
+        text = modelData
+        textFormat = Text.RichText
+        font = fm.font
+        renderType = Text.NativeRendering
+        color = Theme.fg
+        wrapMode = Text.NoWrap
+  # qml:TerminalPanel.qml:55 (Rectangle)
+  ui.Rect
+    visible = tp.screen.cursor == = true
+    x = 8 + tp.screen.cx * tp.cellW
+    y = 6 + tp.screen.cy * tp.cellH
+    width = keys.activeFocus ? tp.cellW : tp.cellW
+    height = tp.cellH
+    color = keys.activeFocus ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.55) : "transparent"
+    border.width = 1
+    border.color = Theme.fg
+  # qml:TerminalPanel.qml:66 (TextInput)
+  ui.TextField
+    id = clip
+    visible = false
+  # qml:TerminalPanel.qml:67 (Item)
+  ui.Box
+    id = keys
+    anchors.fill = parent
+    focus = true
+    Keys.onPressed = (e) => { if((e.modifiers & Qt.ControlModifier) and(e.modifiers & Qt.ShiftModifier) and e.key == = Qt.Key_V) { clip.text = ""; clip.paste(); session.sendText(clip.text); e.accepted = true; return } if(e.key == = Qt.Key_F4 or(e.key == = Qt.Key_Escape and(e.modifiers & Qt.ShiftModifier))) return session.key(e.key, e.text, e.modifiers) e.accepted = true }
+  # qml:TerminalPanel.qml:80 (MouseArea)
+  ui.MouseArea
+    anchors.fill = parent
+    onPressed = keys.forceActiveFocus()
+    onWheel = (w) => session.scroll(Math.round(w.angleDelta.y / 40))
+  # qml:TerminalPanel.qml:85 (GButton)
+  ui.GButton
+    anchors.right = parent.right
+    anchors.rightMargin = 6
+    anchors.top = parent.top
+    anchors.topMargin = 6
+    iconName = "window-close"
+    iconSize = 10
+    tip = "Close the terminal panel (F4)"
+    onClicked = tp.win.setPanel("terminal_panel", false)

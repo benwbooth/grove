@@ -1,0 +1,198 @@
+## Auto-ported from localsend.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Share with nearby devices over LocalSend (an open protocol, like AirDrop:
+## phones and computers running the LocalSend app on the same network).
+## grove finds them with the protocol's UDP multicast announcement and
+## sends files with its HTTP(S) upload API (v2). Sending only: receiving
+## is left to the LocalSend app.
+# use serde_json::{json,Value}
+# use std::io::Read
+# use std::net::{Ipv4Addr,SocketAddrV4,UdpSocket}
+# use std::path::PathBuf
+# use std::sync::atomic::{AtomicBool,Ordering}
+# use std::sync::OnceLock
+# use std::time::{Duration,Instant}
+# rs:localsend.rs:15
+def GROUP -> Ipv4Addr
+  Ipv4Addr_new 224 0 0 167
+# rs:localsend.rs:16
+def PORT -> i64
+  53317
+# rs:localsend.rs:19
+struct Device
+  alias: String
+  ip: String
+  port: i64
+  protocol: String
+  device_type: String
+  device_model: String
+  fingerprint: String
+
+def Device_default -> Device
+  Device
+    alias: ""
+    ip: ""
+    port: 0
+    protocol: ""
+    device_type: ""
+    device_model: ""
+    fingerprint: ""
+
+# rs:localsend.rs:29
+def fingerprint -> String
+  # rs:localsend.rs:30
+  F = OnceLock_new
+  F.get_or_init fn ()
+    mut r = rand_rng
+    (0..32) |> map (fn (_) = "${r.random_range (0..16)}")
+
+# rs:localsend.rs:38
+def alias -> String
+  mut host = (read_to_string "/proc/sys/kernel/hostname").unwrap_or_default.trim
+  if host.is_empty
+    "Grove"
+  else
+    "Grove on $host"
+
+# rs:localsend.rs:47
+def info announce:bool -> Value
+  json_macro ,
+
+# rs:localsend.rs:54
+def socket -> Result[UdpSocket]
+  mut s = Socket_new Domain.IPV4 Type.DGRAM (Some Protocol.UDP)?
+  s.set_reuse_address true?
+  s.set_reuse_port true?
+  s.bind (SocketAddrV4_new Ipv4Addr.UNSPECIFIED PORT)?
+  mut u = s
+  u.join_multicast_v4 GROUP Ipv4Addr.UNSPECIFIED?
+  u.set_multicast_loop_v4 false?
+  u.set_read_timeout (Some (rs_compat.Duration_from_millis 200))?
+  Ok u
+
+## Announce ourselves and collect the devices that answer within `wait`.
+# rs:localsend.rs:68
+def discover wait:Duration -> Result[Array[Device], String]
+  mut s = socket.map_err (fn (e) = "Can't look for nearby devices: $e")?
+  mut hello = info true
+  s.send_to hello (SocketAddrV4_new GROUP PORT)
+  mut start = rs_compat.now
+  mut found: Array[Device] = []
+  mut buf = array_repeat 0 8192
+  mut resent = false
+  while start.elapsed < wait
+    if not resent and (start.elapsed > (wait / 2))
+      resent = true
+      s.send_to hello (SocketAddrV4_new GROUP PORT)
+    _opt0 = s.recv_from buf
+    if _opt0.is_none
+      continue
+    _tu1 = _opt0.unwrap
+    mut n = _tu1[0]
+    mut r_from = _tu1[1]
+    _opt2 = serde_json_from_slice buf[0:n]
+    if _opt2.is_none
+      continue
+    mut v = _opt2.unwrap
+    mut fp = v["fingerprint"] ?? ""
+    if ((fp == fingerprint) or fp.is_empty) or found.any (fn (d) = d.fingerprint == fp)
+      continue
+    if v["announce"].as_bool ?? false
+      s.send_to (info false) (SocketAddrV4_new GROUP PORT)
+    found.push (Device
+      alias: (v["alias"] ?? "Device")
+      ip: r_from.ip
+      port: (v["port"].as_u64 ?? PORT)
+      protocol: (v["protocol"] ?? "https")
+      device_type: (v["deviceType"] ?? "")
+      device_model: (v["deviceModel"] ?? "")
+      fingerprint: fp)
+  Ok found
+
+# rs:localsend.rs:104
+def agent -> Agent
+  (((ureq_Agent_config_builder.tls_config (ureq_tls_TlsConfig_builder.disable_verification true).build).timeout_global None).http_status_as_error false).build.new_agent
+
+# rs:localsend.rs:114
+struct Counting
+  inner: R
+  done: i64
+  tick: Any
+  cancel: AtomicBool
+
+def Counting_default -> Counting
+  Counting
+    done: 0
+
+# --- impl Counting[R] (rs:localsend.rs:121) ---
+# rs:localsend.rs:122
+def Counting[R]_read inout self:Counting[R] inout buf:Array[i64] -> Result[i64]
+  if self.cancel.load 0
+    return Err (other "cancelled")
+  mut n = self.inner.read buf?
+  self.done += n
+  (self.tick) self.done
+  Ok n
+
+## Send files to a device. `progress(done_bytes, total_bytes)`.
+# rs:localsend.rs:134
+def send dev:Device files:Array[Path] cancel:AtomicBool progress_in:Any -> Result[i64, String]
+  mut progress = progress_in
+  mut base = "${dev.protocol}://${dev.ip}:${dev.port}/api/localsend/v2"
+  mut meta = serde_json_Map_new
+  mut total = 0
+  for _for3 in files.enumerate
+    mut i = _for3[0]
+    mut f = _for3[1]
+    mut m = (metadata f).map_err (fn (e) = grove_core_util_plain_error e f)?
+    if m.is_dir
+      return Err "Folders can't be sent with LocalSend; compress the folder first (right-click › Compress)."
+    total += m.length
+    mut mime = (crate_mime_deep f.to_string_lossy).name
+    meta.insert "f$i" (json_macro mime)
+  mut a = agent
+  mut resp = ((a.post "$base/prepare-upload").send_json (json_macro meta)).map_err (fn (e) = "Couldn't reach “${dev.alias}”: $e")?
+  _m4 = resp.status.as_u16
+  match _m4
+    200 ->
+      0
+    204 -> return Ok 
+    403 -> return Err "“${dev.alias}” declined the files."
+    409 -> return Err "“${dev.alias}” is busy receiving something else."
+    429 -> return Err "“${dev.alias}” is getting too many requests; try again in a moment."
+    _ ->
+      mut s = _m4
+      return Err "“${dev.alias}” answered with an error ($s)."
+  mut v = resp.into_body.read_json.map_err (fn (e) = e)?
+  mut session = v["sessionId"] ?? ""
+  mut done = 0
+  for _for5 in files.enumerate
+    mut i = _for5[0]
+    mut f = _for5[1]
+    mut id = "f$i"
+    _opt6 = v["files"][id]
+    if _opt6.is_none
+      continue
+    mut token = _opt6.unwrap
+    mut file = (open f).map_err (fn (e) = grove_core_util_plain_error e f)?
+    mut tick = fn (d) = progress d total
+    mut reader = Counting
+      inner: file
+      done: done
+      tick: tick
+      cancel: cancel
+    mut url = "$base/upload?sessionId=$session&fileId=$id&token=$token"
+    mut r = ((a.post url).send (ureq_SendBody_from_reader reader)).map_err fn (e)
+      if cancel.load 0
+        "Cancelled"
+      else
+        "Sending stopped: $e"?
+    if r.status.as_u16 != 200
+      return Err "“${dev.alias}” didn't accept ${f.display} (${r.status})."
+  Ok 
+

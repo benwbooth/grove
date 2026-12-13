@@ -1,0 +1,31 @@
+## Auto-ported from ItemMouse.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml:ItemMouse.qml:7 (MouseArea)
+ui.MouseArea
+  id = ma
+  mut pane: Any = None
+  mut row: i64 = - 1
+  mut iconUrl: String = ""
+  acceptedButtons = Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+  hoverEnabled = true
+  drag.target = proxy
+  drag.threshold = 6
+  mut wasSelected: bool = false
+  # signal leftPressed(int modifiers)
+  onPressed = (m) => { if(m.button == = Qt.RightButton) { pane.showItemMenu(row, m.x, m.y); return } if(m.button == = Qt.MiddleButton) { pane.openRow(row, true); return } pane.pressItem(row, m.modifiers) proxy.x = m.x; proxy.y = m.y proxy.Drag.mimeData = { "text/uri-list" : pane.dragUris() } proxy.Drag.hotSpot.x = 0; proxy.Drag.hotSpot.y = 0 ma.leftPressed(m.modifiers) }
+  onReleased = (m) => { if(m.button == = Qt.LeftButton and !drag.active) pane.releaseItem(row, m.modifiers) proxy.x = 0; proxy.y = 0 }
+  onClicked = (m) => { if(m.button == = Qt.LeftButton and pane.app.settings.single_click and !pane.selectionMode and !(m.modifiers &(Qt.ShiftModifier | Qt.ControlModifier))) pane.openRow(row, false) }
+  onDoubleClicked = (m) => { if(m.button == = Qt.LeftButton and !pane.app.settings.single_click and !pane.selectionMode) pane.openRow(row,(m.modifiers & Qt.ControlModifier) != = 0) }
+  # qml:ItemMouse.qml:40 (Item)
+  ui.Box
+    id = proxy
+    width = 1
+    height = 1
+    Drag.active = ma.drag.active
+    Drag.dragType = Drag.Automatic
+    Drag.supportedActions = Qt.CopyAction | Qt.MoveAction | Qt.LinkAction
+    Drag.proposedAction = Qt.MoveAction
+    Drag.imageSource = ma.iconUrl
+    Drag.onDragFinished = (action) => { proxy.x = 0; proxy.y = 0 }

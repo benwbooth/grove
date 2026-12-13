@@ -1,0 +1,187 @@
+## Auto-ported from mtp.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Phones, e-readers and cameras that share files over MTP (Media Transfer
+## Protocol: Android phones, newer Kindles, Boox readers...), found by
+## looking at the USB devices in sysfs: an interface that is MTP (still
+## image class 6/1, or one that names itself "MTP"). Named by their maker
+## and product ("Amazon Kindle"). They show in the sidebar by themselves;
+## opening one mounts it with simple-mtpfs or aft-mtp-mount (remote.rs).
+# use std::path::Path
+# rs:mtp.rs:11
+struct Device
+  name: String
+  busnum: i64
+  devnum: i64
+  usb_id: String
+  serial: String
+
+def Device_default -> Device
+  Device
+    name: ""
+    busnum: 0
+    devnum: 0
+    usb_id: ""
+    serial: ""
+
+# --- impl Device (rs:mtp.rs:22) ---
+# rs:mtp.rs:25
+def Device_is_apple self:Device -> bool
+  self.usb_id.starts_with "05ac:"
+
+# rs:mtp.rs:30
+def Device_apple_udid self:Device -> String
+  if (self.serial.length == 24) and not (self.serial.contains "-")
+    "${self.serial[0:8]}-${self.serial[rs_compat.range_from 8]}"
+  else
+    self.serial
+
+# rs:mtp.rs:39
+def read p:Path -> String
+  ((read_to_string p) |> map (fn (s) = s.trim)).unwrap_or_default
+
+## A USB device folder in sysfs is an MTP device.
+# rs:mtp.rs:44
+def is_mtp dev:Path -> bool
+  _opt0 = dev.file_name |> map (fn (n) = n.to_string_lossy.into_owned)
+  if _opt0.is_none
+    return false
+  mut base = _opt0.unwrap
+  _opt1 = read_dir dev
+  if _opt1.is_none
+    return false
+  mut rd = _opt1.unwrap
+  for e in rd.flatten
+    mut n = e.file_name.to_string_lossy.into_owned
+    if not (n.starts_with "$base:")
+      continue
+    mut p = e.path
+    _tup2 = [read (p.join "bInterfaceClass"), read (p.join "bInterfaceSubClass")]
+    mut class = _tup2[0]
+    mut sub = _tup2[1]
+    if (class == "06") and (sub == "01")
+      return true
+    if (read (p.join "interface")).to_upper.contains "MTP"
+      return true
+  false
+
+## MTP devices plugged in now, in USB order.
+# rs:mtp.rs:66
+def devices -> Array[Device]
+  _m3 = var_os "GROVE_TEST_USB_SYSFS"
+  match _m3
+    Some ->
+      mut p = _m3.unwrap
+      devices_in (Path_new p)
+    None -> devices_in (Path_new "/sys/bus/usb/devices")
+
+# rs:mtp.rs:74
+def devices_in sys:Path -> Array[Device]
+  _opt4 = read_dir sys
+  if _opt4.is_none
+    return []
+  mut rd = _opt4.unwrap
+  mut out = []
+  for e in rd.flatten
+    mut n = e.file_name.to_string_lossy.into_owned
+    if n.contains ":" or n.starts_with "usb"
+      continue
+    mut p = e.path
+    if not (is_mtp p)
+      continue
+    _tup5 = [read (p.join "manufacturer"), read (p.join "product")]
+    mut maker = _tup5[0]
+    mut product = _tup5[1]
+    mut name = rs_compat.if_else product.is_empty (rs_compat.if_else maker.is_empty "Phone" maker) (rs_compat.if_else (maker.is_empty or product.to_lower.starts_with maker.to_lower) product "$maker $product")
+    mut num = fn (f) = (read (p.join f)).parse ?? 0
+    mut usb_id = "" + (read (p.join "idVendor")) + ":" + (read (p.join "idProduct")) + ""
+    out.push (Device
+      name: name
+      busnum: (num "busnum")
+      devnum: (num "devnum")
+      usb_id: usb_id
+      serial: (read (p.join "serial")))
+  out.sort_by_key (fn (d) = [d.busnum, d.devnum])
+  mut names = out |> map (fn (d) = d.name)
+  for _for6 in out.iter_mut.enumerate
+    mut i = _for6[0]
+    mut d = _for6[1]
+    mut same = (names |> filter (fn (n) = n == d.name)).count
+    if same > 1
+      mut k = (names[0:i] |> filter (fn (n) = n == d.name)).count + 1
+      d.name = "${d.name} $k"
+  out
+
+## The number simple-mtpfs gives the device called `name` (its own list:
+## "1: Amazon Kindle"), else its place in USB order.
+# rs:mtp.rs:115
+def device_number name:String list_output:String -> Option[String]
+  mut squash = fn (s) = (s.rs_compat.str_chars |> filter (fn (c) = c.is_alphanumeric)).to_lower
+  mut want = squash name
+  for line in list_output.lines
+    _opt7 = line.split_once ":"
+    if _opt7.is_none
+      continue
+    _tu8 = _opt7.unwrap
+    mut n = _tu8[0]
+    mut rest = _tu8[1]
+    mut n = n.trim
+    if n.parse.is_none
+      continue
+    mut rest = squash rest
+    if not rest.is_empty and (want.contains rest or rest.contains want)
+      return Some n
+  mut pos = devices.position (fn (d) = d.name == name)?
+  Some (pos + 1)
+
+# --- mod tests (rs:mtp.rs:135) ---
+# use super::*
+# rs:mtp.rs:137
+def dev sys:Path name:String maker:String product:String ifaces:Array[Array[String]] bus:i64 num:i64 -> i64
+  mut d = sys.join name
+  (create_dir_all d).unwrap
+  (write (d.join "manufacturer") maker).unwrap
+  (write (d.join "product") product).unwrap
+  (write (d.join "busnum") bus).unwrap
+  (write (d.join "devnum") num).unwrap
+  (write (d.join "idVendor") "18d1").unwrap
+  (write (d.join "idProduct") "$num").unwrap
+  for _for9 in ifaces.enumerate
+    mut i = _for9[0]
+    mut class = _for9[1][0]
+    mut sub = _for9[1][1]
+    mut label = _for9[1][2]
+    mut f = d.join "$name:1.$i"
+    (create_dir_all f).unwrap
+    (write (f.join "bInterfaceClass") class).unwrap
+    (write (f.join "bInterfaceSubClass") sub).unwrap
+    (write (f.join "interface") label).unwrap
+
+# rs:mtp.rs:155
+def finds_mtp_devices -> i64
+  mut dir = temp_dir.join "grove-mtp-test-$id"
+  remove_dir_all dir
+  mut s = dir.as_path
+  dev s "3-2" "Amazon" "Kindle" [["ff", "ff", "MTP"]] 3 7
+  dev s "1-4" "Google" "Pixel 8" [["06", "01", ""]] 1 5
+  dev s "1-5" "Logitech" "USB Receiver" [["03", "01", ""]] 1 6
+  dev s "2-1" "SanDisk" "Cruzer" [["08", "06", ""]] 2 2
+  mut d = devices_in s
+  mut names = d |> map (fn (d) = d.name)
+  assert_eq_macro names ["Google Pixel 8", "Amazon Kindle"]
+  assert_eq_macro d[0].usb_id "18d1:0005"
+  mut phone = Device
+    name: "iPhone"
+    busnum: 1
+    devnum: 2
+    usb_id: "05ac:12a8"
+    serial: "00008150001C3DC12292401C"
+  assert_macro phone.is_apple
+  assert_eq_macro phone.apple_udid "00008150-001C3DC12292401C"
+  assert_eq_macro (device_number "Amazon Kindle" "Available devices:\n1: GooglePixel 8\n2: AmazonKindle") (Some "2")
+  remove_dir_all dir
+

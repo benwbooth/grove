@@ -1,0 +1,52 @@
+## ArchiveWindow — Grove Archiver 7-Zip-style browse/extract/test/compress window (--archive)
+import ui
+import controller
+import core_fs
+import ui_theme
+
+def grove_archive_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  wrap = ui.ui_column t 10 14 0 1
+  ui.ui_set_bg t wrap th.bg
+
+  hdr = ui.ui_row t 8 8 42 0
+  ui.ui_set_bg t hdr th.header_bg
+  ui.ui_set_radius t hdr 10
+  mut title = "Grove Archiver"
+  if not ctl.companion_path.is_empty
+    title = "Grove Archiver — ${core_fs.grove_basename ctl.companion_path}"
+  ttl = ui.ui_label t title 0 24 1
+  ui.ui_set_font t ttl 14 true
+  ui.ui_set_fg t ttl th.fg
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr (ui.ui_pill_button t "Extract" 0 26 true true "archive:extract")
+  ui.ui_append t hdr (ui.ui_pill_button t "Test" 0 26 false true "archive:test")
+  ui.ui_append t hdr (ui.ui_pill_button t "Compress" 0 26 false true "archive:compress")
+  ui.ui_append t hdr (ui.ui_pill_button t "Back to Files" 0 26 false true "companion:close")
+  ui.ui_append t wrap hdr
+
+  sv = ui.ui_scroll t 0 6 2 1
+  ui.ui_set_bg t sv th.card_bg
+  ui.ui_set_border t sv th.card_border
+  ui.ui_set_radius t sv 10
+  if ctl.archive_entries.is_empty
+    ui.ui_append t sv (ui.ui_label t "Open an archive (.zip, .tar.*, .7z, .rar, .iso) to browse its entries." 0 24 0)
+  else
+    mut i: i64 = 0
+    for ae in ctl.archive_entries
+      if i >= 80
+        break
+      row = ui.ui_row t 8 6 26 0
+      nm = ui.ui_label t ae.name 0 18 1
+      ui.ui_set_fg t nm th.fg
+      kd = ui.ui_label t ae.kind 120 18 0
+      ui.ui_set_fg t kd th.fg_muted
+      sz = ui.ui_label t (core_fs.grove_format_size ae.size) 90 18 0
+      ui.ui_set_align t sz 2
+      ui.ui_set_fg t sz th.fg_muted
+      ui.ui_append t row nm
+      ui.ui_append t row kd
+      ui.ui_append t row sz
+      ui.ui_append t sv row
+      i += 1
+  ui.ui_append t wrap sv
+  wrap

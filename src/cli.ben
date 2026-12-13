@@ -1,0 +1,260 @@
+## Grove CLI parsing & headless subcommand execution (--help, --version, PATH, --select, --archive, --preview, --play, --disk-utility, --service, --portal, --screenshot, --root-helper)
+import env
+import fs
+import process
+import string
+import controller
+import core_fs
+import core_archives
+import core_ops
+import core_previews
+import core_disks
+
+struct CliParse
+  handled_and_exit: bool
+  exit_code: i64
+  action: String
+  paths: Array[String]
+  new_window: bool
+  print_mode: bool
+  service_mode: bool
+  portal_mode: bool
+  screenshot_path: String
+
+def grove_usage_text -> String
+  "grove [--new-window] [--select] [--play] [PATH|URI ...]\n\nA Finder-style file manager. Press F1 in a window for help and shortcuts.\n--play opens the files in Grove Player.\n--preview opens PDFs and pictures in Grove Preview.\n--print opens them in Grove Preview's Print sheet.\n--disk-utility opens Grove Disk Utility (partitions, formatting).\n\nGrove Archiver:\n  --archive [ARCHIVE ...]   browse archives (7-Zip-style window)\n  --extract-here ARCHIVE    extract next to it\n  --extract-to ARCHIVE      pick where and how to extract\n  --compress PATH ...       Add to Archive (format, level, password, volumes)\n  --test-archive ARCHIVE    check an archive for damage"
+
+def _abs_path raw:String -> String
+  p = core_fs.grove_path_from_uri raw
+  if p.starts_with "/"
+    return p
+  cwd = (env.current_dir) ?? "/home/ben"
+  if cwd == "/"
+    return "/$p"
+  "$cwd/$p"
+
+def grove_parse_cli args:Array[String] -> CliParse
+  if args.length > 1 and args[1] == "--root-helper"
+    mut sub: Array[String] = []
+    mut k: i64 = 2
+    while k < args.length
+      sub.push args[k]
+      k += 1
+    rc = core_ops.grove_root_helper_run sub
+    return CliParse {
+      handled_and_exit: true, exit_code: rc, action: "roothelper", paths: [],
+      new_window: false, print_mode: false, service_mode: false, portal_mode: false, screenshot_path: ""
+    }
+
+  mut action = "folders"
+  mut paths: Array[String] = []
+  mut new_window = false
+  mut print_mode = false
+  mut service_mode = false
+  mut portal_mode = false
+  mut shot_path = ""
+  mut i: i64 = 1
+  while i < args.length
+    a = args[i]
+    if a == "--help" or a == "-h"
+      print (grove_usage_text)
+      return CliParse {
+        handled_and_exit: true, exit_code: 0, action: "help", paths: [],
+        new_window: false, print_mode: false, service_mode: false, portal_mode: false, screenshot_path: ""
+      }
+    elif a == "--version" or a == "-V"
+      print "grove 0.1.0"
+      return CliParse {
+        handled_and_exit: true, exit_code: 0, action: "version", paths: [],
+        new_window: false, print_mode: false, service_mode: false, portal_mode: false, screenshot_path: ""
+      }
+    elif a == "--new-window" or a == "-n"
+      new_window = true
+    elif a == "--select" or a == "-s"
+      action = "items"
+    elif a == "--play" or a == "-p"
+      action = "play"
+    elif a == "--print"
+      action = "preview"
+      print_mode = true
+    elif a == "--preview" or a == "-P"
+      action = "preview"
+    elif a == "--archive" or a == "-a"
+      action = "archive"
+    elif a == "--extract-here"
+      action = "extracthere"
+    elif a == "--extract-to"
+      action = "extractto"
+    elif a == "--compress"
+      action = "compress"
+    elif a == "--test-archive"
+      action = "testarchive"
+    elif a == "--disk-utility"
+      action = "diskutility"
+    elif a == "--service"
+      service_mode = true
+      action = "service"
+    elif a == "--portal"
+      portal_mode = true
+      action = "portal"
+    elif a == "--screenshot" and i + 1 < args.length
+      i += 1
+      shot_path = _abs_path args[i]
+      env.set_env "BENUI_SCREENSHOT" shot_path
+    elif a.starts_with "--"
+      mut _ignored = 0
+    else
+      if action == "play" and (a.contains "://") and not (a.starts_with "file://")
+        paths.push a
+      else
+        paths.push (_abs_path a)
+    i += 1
+
+  CliParse {
+    handled_and_exit: false,
+    exit_code: 0,
+    action: action,
+    paths: paths,
+    new_window: new_window,
+    print_mode: print_mode,
+    service_mode: service_mode,
+    portal_mode: portal_mode,
+    screenshot_path: shot_path
+  }
+
+def grove_apply_cli inout ctl:GroveController cli:CliParse -> ()
+  if cli.action == "archive" or cli.action == "extracthere" or cli.action == "extractto" or cli.action == "compress" or cli.action == "testarchive"
+    mut tgt = ""
+    if cli.paths.length > 0
+      tgt = cli.paths[0]
+    controller.grove_open_companion ctl "archiver" tgt
+    return ()
+  if cli.action == "preview"
+    mut tgt = ""
+    if cli.paths.length > 0
+      tgt = cli.paths[0]
+    controller.grove_open_companion ctl "preview" tgt
+    return ()
+  if cli.action == "play"
+    mut tgt = ""
+    if cli.paths.length > 0
+      tgt = cli.paths[0]
+    controller.grove_open_companion ctl "player" tgt
+    return ()
+  if cli.action == "diskutility"
+    controller.grove_open_companion ctl "disk_utility" ""
+    return ()
+  if cli.portal_mode
+    controller.grove_open_companion ctl "file_chooser" ctl.current_path
+    return ()
+  if cli.paths.length > 0
+    p = cli.paths[0]
+    if core_fs.grove_is_dir p
+      controller.grove_navigate_no_hist ctl p
+    elif fs.path_exists p
+      par = core_fs.grove_parent_dir p
+      if not par.is_empty
+        controller.grove_navigate_no_hist ctl par
+      controller.grove_select_item ctl p
+  gt = (env.get_env "GROVE_TEST") ?? ""
+  if not gt.is_empty
+    for step in gt.split ";"
+      s = step.trim
+      if s.starts_with "view="
+        ctl.view_mode = s[5:]
+        controller.grove_refresh_listing ctl
+      elif s.starts_with "menu="
+        ctl.open_menu = s[5:]
+      elif s.starts_with "sheet="
+        sh = s[6:]
+        ctl.active_sheet = sh
+        if (sh == "quicklook" or sh == "info" or sh == "markup") and not ctl.selected_path.is_empty
+          ctl.preview_info = core_previews.grove_inspect_file ctl.selected_path true
+          ctl.preview_lines = core_previews.grove_read_text_lines ctl.selected_path 80
+      elif s == "split"
+        ctl.split_open = true
+        ctl.split_path = ctl.current_path
+        ctl.split_listing = core_fs.grove_read_dir_opts ctl.split_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
+      elif s == "terminal"
+        ctl.terminal_panel_open = true
+      elif s == "info"
+        ctl.info_panel_open = true
+  ()
+
+def grove_run_headless ctl:GroveController cli:CliParse -> i64
+  if cli.action == "archive"
+    if cli.paths.length == 0
+      print "grove-ben: archive browser ready"
+      return 0
+    p = cli.paths[0]
+    if core_fs.grove_is_dir p
+      print "grove-ben: archive mode on directory $p"
+      return 0
+    res = core_archives.grove_archive_list p
+    print "grove-ben: archive ${res.message}"
+    if res.ok
+      return 0
+    return 1
+  if cli.action == "extracthere" and cli.paths.length > 0
+    p = cli.paths[0]
+    dest = core_fs.grove_parent_dir p
+    res = core_archives.grove_archive_extract p dest
+    print "grove-ben: archive ${res.message}"
+    if res.ok
+      return 0
+    return 1
+  if cli.action == "extractto" and cli.paths.length >= 2
+    res = core_archives.grove_archive_extract cli.paths[0] cli.paths[1]
+    print "grove-ben: archive ${res.message}"
+    if res.ok
+      return 0
+    return 1
+  if cli.action == "compress" and cli.paths.length >= 2
+    out_arc = cli.paths[0]
+    mut srcs: Array[String] = []
+    mut idx: i64 = 1
+    while idx < cli.paths.length
+      srcs.push cli.paths[idx]
+      idx += 1
+    res = core_archives.grove_archive_compress srcs out_arc
+    print "grove-ben: archive ${res.message}"
+    if res.ok
+      return 0
+    return 1
+  if cli.action == "testarchive" and cli.paths.length > 0
+    res = core_archives.grove_archive_test cli.paths[0]
+    print "grove-ben: archive ${res.message}"
+    if res.ok
+      return 0
+    return 1
+  if cli.action == "preview"
+    mut tgt = ctl.current_path
+    if cli.paths.length > 0
+      tgt = cli.paths[0]
+    info = core_previews.grove_inspect_file tgt false
+    if cli.print_mode
+      print "grove-ben: preview print $tgt (${info.kind}, ${info.size_str})"
+    else
+      print "grove-ben: preview $tgt (${info.kind}, ${info.size_str})"
+    return 0
+  if cli.action == "play"
+    mut tgt = ""
+    if cli.paths.length > 0
+      tgt = cli.paths[0]
+    print "grove-ben: player $tgt"
+    return 0
+  if cli.action == "diskutility"
+    disks = core_disks.grove_list_disks
+    print "grove-ben: disk-utility (${disks.length} disks)"
+    return 0
+  if cli.service_mode
+    print "grove-ben: D-Bus FileManager1 service mode"
+    return 0
+  if cli.portal_mode
+    print "grove-ben: xdg-desktop-portal FileChooser mode"
+    return 0
+  if cli.action == "items" and not ctl.selected_path.is_empty
+    print "grove-ben: ${ctl.current_path} selected=${ctl.selected_path} (${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files)"
+    return 0
+  print "grove-ben: ${ctl.current_path} (${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files)"
+  0

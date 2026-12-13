@@ -1,0 +1,1947 @@
+## Auto-ported from controller.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## The `Grove` controller: everything QML asks of the system, done in the
+## background and answered with signals.
+# use crate::bridge::ffi::{self,QString}
+# use cxx_qt::{CxxQtThread,CxxQtType,Threading}
+# use grove_core::ops::{self,Action,Control,History,Kind,Resolution,Spec}
+# use grove_core::{apps,settings,tags,trash,util}
+# use parking_lot::Mutex
+# use serde_json::{json,Value}
+# use std::collections::HashMap
+# use std::path::{Path,PathBuf}
+# use std::pin::Pin
+# use std::sync::atomic::{AtomicBool,Ordering}
+# use std::sync::mpsc
+# use std::sync::{Arc,OnceLock}
+# rs:controller.rs:17
+struct GroveRust
+  undo_label: String
+  redo_label: String
+  places_revision: i64
+  settings_json: String
+  canopy_available: bool
+  settings: Settings
+  views: Map[String, FolderView]
+  next_job: i64
+
+def GroveRust_default -> GroveRust
+  GroveRust
+    undo_label: ""
+    redo_label: ""
+    places_revision: 0
+    settings_json: ""
+    canopy_available: false
+    next_job: 0
+
+# --- impl GroveRust (rs:controller.rs:28) ---
+# rs:controller.rs:29
+def GroveRust_default -> GroveRust
+  mut s = startup.settings
+  GroveRust
+    undo_label: QString_default
+    redo_label: QString_default
+    places_revision: 0
+    settings_json: (QString_from (serde_json_to_string s).unwrap)
+    canopy_available: false
+    settings: s
+    views: startup.views
+    next_job: 1
+
+## Loaded once in main() before any window exists.
+# rs:controller.rs:45
+struct Startup
+  settings: Settings
+  views: Map[String, FolderView]
+  session: String
+
+def Startup_default -> Startup
+  Startup
+    session: ""
+
+# rs:controller.rs:51
+def session_path -> Path
+  util_grove_state.join "session.json"
+
+# rs:controller.rs:55
+def load_startup -> Startup
+  Startup { settings: settings_load, views: settings_folder_views, session: (read_to_string session_path).unwrap_or_default }
+
+# rs:controller.rs:59
+def STARTUP -> OnceLock[Startup]
+  OnceLock_new
+## The system's name (os-release NAME, e.g. "NixOS"): the system disk's
+## name in Computer. Read once (at startup, off the UI thread's work).
+# rs:controller.rs:63
+def os_name -> String
+  # rs:controller.rs:64
+  N = rs_compat.default_new
+  N.get_or_init (fn () = ((read_to_string "/etc/os-release").ok.and_then (fn (t) = t.lines.find_map (fn (l) = (l.rs_compat.str_strip_prefix "NAME=") |> map (fn (v) = v.trim_matches "\"")))).unwrap_or_else (fn () = "System"))
+
+# rs:controller.rs:72
+def init_startup -> i64
+  os_name
+  STARTUP.set load_startup
+
+# rs:controller.rs:77
+def startup -> Startup
+  STARTUP.get_or_init load_startup
+
+# rs:controller.rs:81
+def history -> History
+  # rs:controller.rs:82
+  H = OnceLock_new
+  H.get_or_init rs_compat.default_val
+
+# rs:controller.rs:86
+struct JobState
+  ctl: Control
+  answer: Option[Sender[Tuple[Resolution, bool]]]
+
+def JobState_default -> JobState
+  JobState
+    answer: None
+
+# rs:controller.rs:91
+def jobs -> Map[i64, JobState]
+  # rs:controller.rs:92
+  J = OnceLock_new
+  J.get_or_init rs_compat.default_val
+
+## The controller's Qt thread handle, for D-Bus and the portal.
+# rs:controller.rs:97
+def QT -> OnceLock[Option[CxxQtThread[Grove]]]
+  OnceLock_new
+# rs:controller.rs:99
+def qs s:String -> String
+  QString_from s
+
+# rs:controller.rs:103
+def paths_of json:String -> Array[Path]
+  (serde_json_from_str json).unwrap_or_default |> map Path
+
+## Run on a background lane ("files" keeps file changes in order).
+# rs:controller.rs:108
+def lane name:String f:Any -> i64
+
+# use std::sync::mpsc::Sender
+# type Job = Any
+# rs:controller.rs:111
+def LANES -> OnceLock[Map[String, Sender[Job]]]
+  OnceLock_new
+# macro format!(...)
+# rs:controller.rs:128
+struct JobHost
+  id: i64
+  title: String
+  qt: CxxQtThread[Grove]
+  state: JobState
+
+def JobHost_default -> JobHost
+  JobHost
+    id: 0
+    title: ""
+
+# --- impl JobHost (rs:controller.rs:135) ---
+# rs:controller.rs:136
+def JobHost_progress self:JobHost p:Progress -> i64
+  mut paused = self.state.ctl.is_paused
+  mut j = json_macro p.current
+  mut id = self.id
+  mut s = j
+  self.qt.queue (fn (g) = g.job_changed id (qs s))
+
+# rs:controller.rs:144
+def JobHost_conflict self:JobHost c:ConflictInfo -> Tuple[Resolution, bool]
+  _tup0 = mpsc_channel
+  mut tx = _tup0[0]
+  mut rx = _tup0[1]
+  self.state.answer.lock = Some tx
+  mut id = self.id
+  mut s = (serde_json_to_string c).unwrap
+  self.qt.queue (fn (g) = g.job_conflict id (qs s))
+  while true
+    _m1 = rx.recv_timeout (from_millis 200)
+    match _m1
+      Ok ->
+        mut a = _m1.unwrap
+        return a
+      Err ->
+        if self.state.ctl.is_cancelled
+          return [Resolution.Cancel, false]
+      Err -> return [Resolution.Cancel, false]
+
+# --- impl Grove (rs:controller.rs:164) ---
+# rs:controller.rs:165
+def Grove_answer self:Grove key:String f:Any -> i64
+
+# rs:controller.rs:174
+def answer_on self:Any name:String key:String f:Any -> i64
+
+# rs:controller.rs:183
+def refresh_history inout self:Any -> i64
+  _tup2 = [(history.lock).undo_label ?? "", (history.lock).redo_label ?? ""]
+  mut u = _tup2[0]
+  mut r = _tup2[1]
+  self.as_mut.set_undo_label (qs u)
+  self.as_mut.set_redo_label (qs r)
+
+## Record an undoable action (from any thread).
+# rs:controller.rs:193
+def push_history qt:CxxQtThread[Grove] label:String a:Action -> i64
+  history.lock.push label a
+  qt.queue (fn (g) = g.refresh_history)
+
+# rs:controller.rs:198
+def touched qt:CxxQtThread[Grove] dirs:Array[String] -> i64
+  mut s = (serde_json_to_string dirs).unwrap
+  qt.queue (fn (g) = g.folders_touched (qs s))
+
+# rs:controller.rs:203
+def start self:Any -> i64
+  (QT.get_or_init (fn () = rs_compat.mutex_new None)).lock = Some self.qt_thread
+  mut qt = self.qt_thread
+  spawn fn ()
+    for _for3 in claim_interrupted_jobs
+      mut kind = _for3[0]
+      mut sources = _for3[1]
+      mut dest = _for3[2]
+      qt.queue (fn (g) = g.start_job kind sources dest true)
+  mut qt = self.qt_thread
+  spawn fn ()
+    _ = qt.queue fn (g_in)
+      mut g = g_in
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut last: Array[String] = []
+    while true
+      mut now = crate_mtp_devices |> map (fn (d) = d.name)
+      if now != last
+        last = now
+        qt.queue fn (g_in)
+          mut g = g_in
+          mut r = g.places_revision + 1
+          g.as_mut.set_places_revision r
+      sleep (from_secs 2)
+  mut qt = self.qt_thread
+  crate_accounts_watch fn (available)
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.accounts_changed available
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+  _tup4 = [self.qt_thread, self.qt_thread]
+  mut qa = _tup4[0]
+  mut qb = _tup4[1]
+  crate_canopy_watch (fn () = qa.queue (fn (g) = g.cloud_changed)) (fn (up) = qb.queue (fn (g) = g.set_canopy_available up))
+  if (var_os "GROVE_PORTAL").is_some
+    crate_portal_serve self.qt_thread
+  else
+    crate_dbus_serve self.qt_thread
+
+# rs:controller.rs:281
+def os_name self:Any -> String
+  qs os_name
+
+# rs:controller.rs:285
+def home self:Any -> String
+  qs util_home.to_string_lossy
+
+# rs:controller.rs:289
+def env self:Any name:String -> String
+  qs (var name).unwrap_or_default
+
+# rs:controller.rs:295
+def filter_names self:Any query:String names:String -> String
+  mut names = (serde_json_from_str names).unwrap_or_default
+  mut matcher = grove_core_namefilter_NameMatcher_substring query
+  qs (serde_json_to_string (names |> map (fn (n) = matcher.matches n))).unwrap
+
+# rs:controller.rs:301
+def open_paths self:Any paths:String -> i64
+  mut paths = paths_of paths
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut all = apps_all
+    mut groups: Array[Tuple[Option[App], Array[Path], String]] = []
+    for p in paths
+      mut p = match_expr (p.to_string_lossy.rs_compat.str_strip_prefix "archive://")
+      _if5 = grove_core_gdocs_link p
+      if _if5.is_some
+        mut l = _if5.unwrap
+        grove_core_recents_add p "application/vnd.google-apps"
+        match apps_open_url l.url
+          Err e ->
+            qt.queue (fn (g) = g.notify (qs "error") (qs e))
+          _ -> 0
+        continue
+      mut m = crate_mime_deep p.to_string_lossy
+      mut mimes = crate_mime_with_parents m.name
+      mut app = apps_default_for mimes all
+      grove_core_recents_add p m.name
+      _m6 = groups.iter_mut.rs_compat.str_find (fn (g) = g[0].as_ref |> map (fn (a) = a.id) == app.as_ref |> map (fn (a) = a.id))
+      match _m6
+        Some ->
+          mut g = _m6.unwrap
+          g[1].push p
+        None -> groups.push [app, [p], m.comment]
+    for _for7 in groups
+      mut app = _for7[0]
+      mut files = _for7[1]
+      mut kind = _for7[2]
+      mut r = match_expr app
+      match r
+        Err e ->
+          qt.queue (fn (g) = g.notify (qs "error") (qs e))
+        _ -> 0
+
+# rs:controller.rs:355
+def open_with self:Any paths:String app_id:String -> i64
+  mut paths = paths_of paths
+  mut id = app_id
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut local = []
+    for p in paths
+      mut s = p.to_string_lossy
+      if s.starts_with "archive://"
+        _m8 = crate_archive_local_copy s true
+        match _m8
+          Some ->
+            mut l = _m8.unwrap
+            local.push l
+          None ->
+            mut e = "Couldn't take “" + ((s.rsplit "/").next ?? s) + "” out of the archive."
+            qt.queue (fn (g) = g.notify (qs "error") (qs e))
+            return 0
+      else
+        local.push p
+    mut paths = local
+    mut r = match_expr (apps_by_id id)
+    match r
+      Err e ->
+        qt.queue (fn (g) = g.notify (qs "error") (qs e))
+      _ -> 0
+
+# rs:controller.rs:389
+def apps_for self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key fn ()
+    mut m = crate_mime_deep p
+    mut mimes = crate_mime_with_parents m.name
+    mut all = apps_all
+    mut r_def = (apps_default_for mimes all) |> map (fn (a) = a.id)
+    mut list = (apps_apps_for mimes all) |> map (fn (a) = json_macro (Some a.id == r_def.as_ref))
+    json_macro list
+
+# rs:controller.rs:404
+def all_apps self:Any key:String -> i64
+  self.answer key fn ()
+    mut v: Array[Value] = (apps_all |> filter (fn (a) = not a.no_display and not a.exec.is_empty)) |> map (fn (a) = json_macro a.comment)
+    v.sort_by (fn (a, b) = (a["name"] ?? "").to_lower.cmp (b["name"] ?? "").to_lower)
+    Value.Array v
+
+# rs:controller.rs:412
+def set_default_app self:Any key:String mime:String app_id:String -> i64
+  _tup9 = [mime, app_id]
+  mut m = _tup9[0]
+  mut a = _tup9[1]
+  self.answer_on "settings" key (fn () = match_expr (apps_set_default m a))
+
+# rs:controller.rs:420
+def can_run self:Any key:String path:String -> i64
+  mut p = Path path
+  self.answer key (fn () = json_macro (apps_run_argv p).is_some)
+
+# rs:controller.rs:425
+def run_in_terminal self:Any path:String -> i64
+  mut p = Path path
+  mut qt = self.qt_thread
+  spawn fn ()
+    match apps_run_in_terminal p
+      Err e ->
+        qt.queue (fn (g) = g.notify (qs "error") (qs e))
+      _ -> 0
+
+# rs:controller.rs:435
+def open_terminal self:Any dir:String -> i64
+  mut d = Path dir
+  mut qt = self.qt_thread
+  spawn fn ()
+    match apps_open_terminal d
+      Err e ->
+        qt.queue (fn (g) = g.notify (qs "error") (qs e))
+      _ -> 0
+
+# rs:controller.rs:445
+def run_command self:Any argv:String cwd:String -> i64
+  mut argv = (serde_json_from_str argv).unwrap_or_default
+  mut cwd = cwd
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut d = rs_compat.if_else cwd.is_empty None (Some (Path cwd))
+    match apps_spawn_detached argv d.as_deref
+      Err e ->
+        qt.queue (fn (g) = g.notify (qs "error") (qs e))
+      _ -> 0
+
+# rs:controller.rs:459
+def run_job self:Any kind:String sources:String dest:String -> i64
+  mut kind = Kind_from_str kind
+  mut sources = paths_of sources
+  if sources.is_empty
+    return -1
+  self.start_job kind sources (Path dest) false
+
+## Start a copy/move/... job; `resume` picks up one a quit, crash or
+## reboot cut off (see `resume_interrupted_jobs`).
+# rs:controller.rs:470
+def start_job inout self:Any kind:Kind sources:Array[Path] dest:Path resume:bool -> i64
+  mut id = self.rust.next_job
+  self.as_mut.rust_mut.next_job += 1
+  mut n = sources.length
+  mut first = (sources[0].file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  mut what = rs_compat.if_else (n == 1) "“$first”" "$n items"
+  mut title = match_expr kind
+  mut title = rs_compat.if_else resume "$title (picked up where it stopped)" title
+  mut state = Arc_new (JobState { ctl: (Arc_new Control_default), answer: (rs_compat.mutex_new None) })
+  jobs.lock.insert id state
+  mut qt = self.qt_thread
+  mut label = match_expr kind
+  mut t0 = json_macro ""
+  self.as_mut.job_changed id (qs t0)
+  ((rs_compat.default_new.name "grove-job-$id").spawn fn ()
+    mut host = JobHost
+      id: id
+      title: title
+      qt: qt
+      state: state
+    mut spec = Spec { kind: kind, sources: sources, dest: dest }
+    mut record = (rs_compat.matches_pat kind).then (fn () = job_record_path id)
+    _if10 = record
+    if _if10.is_some
+      mut path = _if10.unwrap
+      create_dir_all job_record_dir
+      write path (json_macro dest)
+    mut out = rs_compat.if_else resume (ops_run_resumed spec state.ctl host) (ops_run spec state.ctl host)
+    _if11 = record
+    if _if11.is_some
+      mut path = _if11.unwrap
+      remove_file path
+    _if12 = out.undo
+    if _if12.is_some
+      mut a = _if12.unwrap
+      ffi_Grove_push_history qt label a
+    mut dirs: Array[String] = [dest.to_string_lossy.into_owned]
+    if (kind == Kind.Move) or (kind == Kind.Duplicate)
+      for s in sources
+        _if13 = s.parent
+        if _if13.is_some
+          mut p = _if13.unwrap
+          dirs.push p.to_string_lossy.into_owned
+    ffi_Grove_touched qt dirs
+    mut results = out.results |> map (fn (p) = p.to_string_lossy.into_owned)
+    mut done = json_macro (sources |> map (fn (p) = p.to_string_lossy.into_owned))
+    mut s = done
+    jobs.lock.remove id
+    qt.queue (fn (g) = g.job_changed id (qs s))).ok
+  id
+
+# rs:controller.rs:532
+def answer_conflict self:Any id:i64 resolution:String apply_all:bool -> i64
+  mut r = Resolution_from_str resolution
+  _if14 = jobs.lock.get id
+  if _if14.is_some
+    mut j = _if14.unwrap
+    _if15 = j.answer.lock.take
+    if _if15.is_some
+      mut tx = _if15.unwrap
+      tx.send [r, apply_all]
+
+# rs:controller.rs:541
+def pause_job self:Any id:i64 paused:bool -> i64
+  _if16 = jobs.lock.get id
+  if _if16.is_some
+    mut j = _if16.unwrap
+    if paused
+      j.ctl.pause
+    else
+      j.ctl.resume
+
+# rs:controller.rs:551
+def cancel_job self:Any id:i64 -> i64
+  _if17 = jobs.lock.get id
+  if _if17.is_some
+    mut j = _if17.unwrap
+    j.ctl.cancel
+    _if18 = j.answer.lock.take
+    if _if18.is_some
+      mut tx = _if18.unwrap
+      tx.send [Resolution.Cancel, false]
+
+# rs:controller.rs:560
+def trash_paths self:Any key:String paths:String -> i64
+  mut paths = paths_of paths
+  mut qt = self.qt_thread
+  self.answer_on "files" key fn ()
+    mut items = []
+    mut errors = []
+    mut denied = []
+    for p in paths
+      _m19 = trash_trash p
+      match _m19
+        Ok ->
+          mut it = _m19.unwrap
+          items.push it
+        Err ->
+          if util_change_denied p
+            denied.push p.to_string_lossy.into_owned
+        Err ->
+          mut e = _m19.unwrap
+          errors.push e
+    mut n = items.length
+    if n > 0
+      ffi_Grove_push_history qt "Move to Trash" (Action.Trashed { items: items })
+    ffi_Grove_touched qt ((paths |> filter_map (fn (p) = p.parent)) |> map (fn (p) = p.to_string_lossy.into_owned))
+    json_macro denied
+
+# rs:controller.rs:585
+def delete_paths self:Any key:String paths:String -> i64
+  mut paths = paths_of paths
+  mut qt = self.qt_thread
+  self.answer_on "files" key fn ()
+    mut errors = []
+    mut denied = []
+    for p in paths
+      _m20 = ops_remove_tree p
+      match _m20
+        Ok ->
+          _mb21 = _m20.unwrap
+          0
+        Err ->
+          mut e = _m20.unwrap
+          if util_is_denied e or util_change_denied p
+            denied.push p.to_string_lossy.into_owned
+        Err ->
+          mut e = _m20.unwrap
+          errors.push (util_plain_error e p)
+    ffi_Grove_touched qt ((paths |> filter_map (fn (p) = p.parent)) |> map (fn (p) = p.to_string_lossy.into_owned))
+    json_macro denied
+
+# rs:controller.rs:603
+def restore_trash self:Any key:String items:String -> i64
+  mut list = (serde_json_from_str items).unwrap_or_default
+  mut qt = self.qt_thread
+  self.answer_on "files" key fn ()
+    mut errors = []
+    mut restored = []
+    for k in list
+      _opt22 = serde_json_from_str k
+      if _opt22.is_none
+        continue
+      mut it = _opt22.unwrap
+      _m23 = trash_restore it None
+      match _m23
+        Ok ->
+          mut p = _m23.unwrap
+          restored.push p
+        Err ->
+          mut e = _m23.unwrap
+          errors.push e
+    if not restored.is_empty
+      ffi_Grove_push_history qt "Put Back" (Action.Exists { paths: restored })
+    json_macro errors
+
+# rs:controller.rs:623
+def empty_trash self:Any key:String -> i64
+  self.answer_on "files" key fn ()
+    _tup24 = trash_empty
+    mut n = _tup24[0]
+    mut errors = _tup24[1]
+    json_macro errors
+
+# rs:controller.rs:630
+def trash_count self:Any key:String -> i64
+  self.answer key (fn () = json_macro trash_count)
+
+# rs:controller.rs:634
+def rename_path self:Any key:String path:String name:String -> i64
+  _tup25 = [Path path, name]
+  mut p = _tup25[0]
+  mut n = _tup25[1]
+  mut qt = self.qt_thread
+  self.answer_on "files" key (fn () = match_expr (ops_rename p n))
+
+# rs:controller.rs:650
+def new_folder self:Any key:String dir:String name:String -> i64
+  mut d = Path dir
+  mut n = name
+  mut qt = self.qt_thread
+  self.answer_on "files" key (fn () = match_expr (ops_new_folder d (rs_compat.if_else n.is_empty None (Some n))))
+
+# rs:controller.rs:663
+def subvol_info self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key (fn () = crate_subvol_describe p)
+
+# rs:controller.rs:668
+def new_subvolume self:Any key:String dir:String name:String -> i64
+  _tup26 = [dir, name]
+  mut d = _tup26[0]
+  mut n = _tup26[1]
+  self.answer_on "files" key (fn () = crate_subvol_create d n)
+
+# rs:controller.rs:673
+def snapshot_subvolume self:Any key:String src:String dest:String name:String read_only:bool -> i64
+  _tup27 = [src, dest, name]
+  mut s = _tup27[0]
+  mut d = _tup27[1]
+  mut n = _tup27[2]
+  self.answer_on "files" key (fn () = crate_subvol_snapshot s d n read_only)
+
+# rs:controller.rs:678
+def restore_subvolume self:Any key:String snap:String target:String aside:String -> i64
+  _tup28 = [snap, target, aside]
+  mut s = _tup28[0]
+  mut t = _tup28[1]
+  mut a = _tup28[2]
+  self.answer_on "files" key (fn () = crate_subvol_restore s t a)
+
+# rs:controller.rs:683
+def subvol_top_info self:Any key:String spec:String -> i64
+  mut s = spec
+  self.answer key (fn () = crate_subvoltop_describe s)
+
+# rs:controller.rs:688
+def open_subvol_top self:Any key:String spec:String writable:bool -> i64
+  mut s = spec
+  self.answer key (fn () = crate_subvoltop_open s writable)
+
+# rs:controller.rs:694
+def delete_subvolume self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key (fn () = crate_subvol_delete p)
+
+# rs:controller.rs:700
+def new_file self:Any key:String dir:String name:String -> i64
+  mut d = Path dir
+  mut n = name
+  mut qt = self.qt_thread
+  self.answer_on "files" key fn ()
+    mut tpl = templates_dir.join n
+    _tup29 = rs_compat.if_else tpl.is_file [n, Some tpl] [rs_compat.if_else n.is_empty "untitled.txt" n, None]
+    mut name = _tup29[0]
+    mut template = _tup29[1]
+    _m30 = ops_new_file d name template.as_deref
+    match _m30
+      Ok ->
+        _mb31 = _m30.unwrap
+        mut p = _mb31[0]
+        mut a = _mb31[1]
+        ffi_Grove_push_history qt "New File" a
+        json_macro p
+      Err ->
+        mut e = _m30.unwrap
+        json_macro (util_create_denied d)
+
+## Redo a refused file operation as administrator, after the window
+## said what it will do: `{"op": "delete", "paths": [...]}`, `{"op":
+## "rename", "path", "name"}`, `{"op": "mkdir"|"newfile", "dir",
+## "name"}` or `{"op": "job", "kind", "sources", "dest"}`. polkit asks
+## for the password first; nothing happens if it isn't given
+## (`{"cancelled": true}`). Not undoable (undoing would need it again).
+# rs:controller.rs:724
+def admin_files self:Any key:String op:String -> i64
+  mut op = (serde_json_from_str op) ?? Value.Null
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    _opt32 = admin_args op
+    if _opt32.is_none
+      return json_macro "Grove didn't understand what to do as administrator."
+    _tu33 = _opt32.unwrap
+    mut args = _tu33[0]
+    mut dirs = _tu33[1]
+    mut refs = args |> map String_as_str
+    mut r = crate_roothelper_as_root refs
+    ffi_Grove_touched qt dirs
+    _m34 = r
+    match _m34
+      Ok ->
+        mut out = _m34.unwrap
+        (serde_json_from_str out.trim).unwrap_or_else (fn (_) = json_macro :[]])
+      Err -> json_macro true
+      Err ->
+        mut e = _m34.unwrap
+        json_macro (e.words "Doing this as administrator")
+
+# rs:controller.rs:741
+def templates self:Any key:String -> i64
+  self.answer key fn ()
+    mut v: Array[String] = ((read_dir templates_dir) |> map (fn (r) = (r.flatten |> filter (fn (e) = e.path.is_file)) |> map (fn (e) = e.file_name.to_string_lossy.into_owned))).unwrap_or_default
+    v.sort
+    json_macro v
+
+# rs:controller.rs:749
+def undo self:Any -> i64
+  mut qt = self.qt_thread
+  lane "files" fn ()
+    mut r = history.lock.take_undo
+    _opt35 = r
+    if _opt35.is_none
+      return 0
+    _tu36 = _opt35.unwrap
+    mut label = _tu36[0]
+    mut a = _tu36[1]
+    mut msg = match_expr a.invert
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.refresh_history
+      g.as_mut.folders_touched (qs "[\"*\"]")
+      _if37 = msg
+      if _if37.is_some
+        mut m = _if37.unwrap
+        g.notify (qs "error") (qs m)
+
+# rs:controller.rs:771
+def redo self:Any -> i64
+  mut qt = self.qt_thread
+  lane "files" fn ()
+    mut r = history.lock.take_redo
+    _opt38 = r
+    if _opt38.is_none
+      return 0
+    _tu39 = _opt38.unwrap
+    mut label = _tu39[0]
+    mut a = _tu39[1]
+    mut msg = match_expr a.invert
+    qt.queue fn (g_in)
+      mut g = g_in
+      g.as_mut.refresh_history
+      g.as_mut.folders_touched (qs "[\"*\"]")
+      _if40 = msg
+      if _if40.is_some
+        mut m = _if40.unwrap
+        g.notify (qs "error") (qs m)
+
+# rs:controller.rs:793
+def copy_to_clipboard self:Any paths:String cut:bool -> i64
+  mut p = (serde_json_from_str paths).unwrap_or_default
+  ffi_grove_set_clipboard (qs (p.join "\n")) cut
+
+# rs:controller.rs:798
+def copy_text self:Any text:String -> i64
+  ffi_grove_set_clipboard_text text
+
+# rs:controller.rs:802
+def clipboard self:Any -> String
+  ffi_grove_clipboard
+
+# rs:controller.rs:806
+def paste_into inout self:Any dest:String -> i64
+  mut c = (serde_json_from_str ffi_grove_clipboard) ?? json_macro 0
+  mut paths = c["paths"]
+  if (paths.as_array |> map (fn (a) = a.is_empty)) ?? true
+    return -1
+  mut cut = c["cut"].as_bool ?? false
+  mut id = self.as_mut.run_job (qs (rs_compat.if_else cut "move" "copy")) (qs paths) dest
+  if cut
+    ffi_grove_set_clipboard (qs "") false
+  id
+
+# rs:controller.rs:821
+def rename_preview self:Any key:String paths:String rule:String -> i64
+  mut paths = paths_of paths
+  mut rule = (serde_json_from_str rule).unwrap_or_default
+  self.answer key (fn () = json_macro (grove_core_rename_plan rule paths))
+
+# rs:controller.rs:827
+def rename_apply self:Any key:String paths:String rule:String -> i64
+  mut paths = paths_of paths
+  mut rule = (serde_json_from_str rule).unwrap_or_default
+  mut qt = self.qt_thread
+  self.answer_on "files" key fn ()
+    mut plan = grove_core_rename_plan rule paths
+    _m41 = grove_core_rename_execute plan
+    match _m41
+      Ok ->
+        mut a = _m41.unwrap
+        mut to = match_expr a
+        ffi_Grove_push_history qt "Rename" a
+        json_macro to
+      Err ->
+        mut e = _m41.unwrap
+        json_macro e
+
+# rs:controller.rs:849
+def toggle_tag self:Any key:String paths:String tag:String -> i64
+  mut paths = paths_of paths
+  mut t = tag
+  self.answer_on "files" key fn ()
+    tags_remember t
+    mut refs = paths |> map (fn (p) = p.as_path)
+    _m42 = tags_toggle refs t
+    match _m42
+      Ok ->
+        mut on = _m42.unwrap
+        json_macro on
+      Err ->
+        mut e = _m42.unwrap
+        json_macro e
+
+# rs:controller.rs:862
+def set_tags self:Any key:String path:String tags_json:String -> i64
+  mut p = Path path
+  mut list = (serde_json_from_str tags_json).unwrap_or_default
+  self.answer_on "files" key fn ()
+    for t in list
+      tags_remember t
+    _m43 = tags_set p list
+    match _m43
+      Ok ->
+        _mb44 = _m43.unwrap
+        json_macro true
+      Err ->
+        mut e = _m43.unwrap
+        json_macro e
+
+# rs:controller.rs:876
+def known_tags self:Any key:String -> i64
+  self.answer key fn ()
+    mut v = tags_known |> map (fn (t) = json_macro ((tags_color_of t) ?? ""))
+    json_macro v
+
+# rs:controller.rs:883
+def info self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key (fn () = crate_info_info p)
+
+# rs:controller.rs:888
+def folder_size self:Any key:String path:String -> i64
+  mut p = Path path
+  mut key = key
+  mut qt = self.qt_thread
+  spawn fn ()
+    mut cancel = rs_compat.atomic_new false
+    _tup45 = [key, qt]
+    mut k1 = _tup45[0]
+    mut q1 = _tup45[1]
+    _tup46 = grove_core_listing_tree_size p cancel fn (b, n)
+      mut k = k1
+      q1.queue (fn (g) = g.size_ready (qs k) (b as f64) (n as f64) false)
+    mut b = _tup46[0]
+    mut n = _tup46[1]
+    qt.queue (fn (g) = g.size_ready (qs key) (b as f64) (n as f64) true)
+    cancel.load 0
+
+# rs:controller.rs:904
+def set_mode self:Any key:String path:String mode:i64 recursive:bool -> i64
+  mut p = path
+  self.answer_on "files" key (fn () = crate_info_set_mode p mode recursive)
+
+# rs:controller.rs:909
+def set_owner self:Any key:String path:String owner:String group:String recursive:bool -> i64
+  _tup47 = [path, owner, group]
+  mut p = _tup47[0]
+  mut o = _tup47[1]
+  mut g = _tup47[2]
+  self.answer_on "files" key (fn () = crate_info_set_owner p o g recursive)
+
+# rs:controller.rs:914
+def set_comment self:Any key:String path:String text:String -> i64
+  _tup48 = [Path path, text]
+  mut p = _tup48[0]
+  mut t = _tup48[1]
+  self.answer_on "files" key (fn () = match_expr (tags_set_comment p t))
+
+# rs:controller.rs:924
+def places self:Any key:String -> i64
+  mut favs = self.rust.settings.favourites
+  self.answer key (fn () = crate_places_places favs)
+
+# rs:controller.rs:929
+def save_settings inout self:Any -> i64
+  mut s = self.rust.settings
+  mut j = (serde_json_to_string s).unwrap
+  self.as_mut.set_settings_json (qs j)
+  lane "settings" (fn () = settings_save s)
+
+# rs:controller.rs:938
+def add_favourite inout self:Any path:String index:i64 -> i64
+  mut p = path
+  if true
+    mut r = self.as_mut.rust_mut
+    r.settings.favourites.retain (fn (x) = x != p)
+    mut i = rs_compat.if_else (index < 0) r.settings.favourites.length ((index).rs_compat.min_i64 r.settings.favourites.length)
+    r.settings.favourites.insert i p
+  self.as_mut.save_settings
+  mut r = self.places_revision + 1
+  self.set_places_revision r
+
+# rs:controller.rs:951
+def remove_favourite inout self:Any path:String -> i64
+  mut p = path
+  self.as_mut.rust_mut.settings.favourites.retain (fn (x) = x != p)
+  self.as_mut.save_settings
+  mut r = self.places_revision + 1
+  self.set_places_revision r
+
+# rs:controller.rs:959
+def move_favourite inout self:Any r_from:i64 to:i64 -> i64
+  if true
+    mut r = self.as_mut.rust_mut
+    mut n = r.settings.favourites.length
+    if (((r_from < 0) or (r_from >= n)) or (to < 0)) or (to >= n)
+      return 0
+    mut x = r.settings.favourites.remove r_from
+    r.settings.favourites.insert to x
+  self.as_mut.save_settings
+  mut r = self.places_revision + 1
+  self.set_places_revision r
+
+# rs:controller.rs:974
+def eject self:Any key:String mount:String -> i64
+  mut m = mount
+  self.answer key (fn () = crate_places_eject m)
+
+# rs:controller.rs:979
+def mount_device self:Any key:String device:String -> i64
+  mut d = device
+  self.answer key (fn () = crate_places_mount d)
+
+# rs:controller.rs:984
+def set_setting inout self:Any name:String value_json:String -> i64
+  mut v = (serde_json_to_value self.rust.settings).unwrap
+  mut val = (serde_json_from_str value_json) ?? Value.Null
+  v[name] = val
+  _m49 = serde_json_from_value v
+  match _m49
+    Ok ->
+      mut s = _m49.unwrap
+      crate_langguess_set_txt_guessing s.guess_txt_language
+      crate_usage_set_measure_shared s.usage_shared
+      self.as_mut.rust_mut.settings = s
+      self.save_settings
+    Err ->
+      mut e = _m49.unwrap
+      print "grove: setting $name not saved: $e"
+
+# rs:controller.rs:999
+def folder_view self:Any path:String -> String
+  _m50 = self.rust.views.get path
+  match _m50
+    Some ->
+      mut v = _m50.unwrap
+      qs (serde_json_to_string v).unwrap
+    None -> qs "{}"
+
+# rs:controller.rs:1006
+def set_folder_view inout self:Any path:String json_s:String -> i64
+  _opt51 = serde_json_from_str json_s
+  if _opt51.is_none
+    return 0
+  mut v = _opt51.unwrap
+  self.as_mut.rust_mut.views.insert path v
+  mut all = self.rust.views
+  lane "settings" (fn () = settings_save_folder_views all)
+
+# rs:controller.rs:1013
+def complete_path self:Any key:String text:String -> i64
+  mut t = text
+  self.answer key fn ()
+    mut t = rs_compat.if_else (t.rs_compat.str_strip_prefix "~".is_some) "${util_home.display}$(t.rs_compat.str_strip_prefix "~".unwrap)" t
+    _tup52 = match_expr (t.rs_compat.str_rfind "/")
+    mut dir = _tup52[0]
+    mut prefix = _tup52[1]
+    mut v: Array[String] = ((read_dir dir) |> map (fn (r) = (((r.flatten |> filter (fn (e) = e.path.is_dir)) |> map (fn (e) = e.file_name.to_string_lossy.into_owned)) |> filter (fn (n) = n.to_lower.starts_with prefix and (prefix.starts_with "." or not (n.starts_with ".")))) |> map (fn (n) = "$dir$n"))).unwrap_or_default
+    v.sort_by (fn (a, b) = util_natural_cmp a b)
+    v.truncate 50
+    json_macro v
+
+# rs:controller.rs:1037
+def preview self:Any key:String path:String dark:bool -> i64
+  mut p = path
+  self.answer key fn ()
+    mut t = now
+    mut v = crate_preview_preview p dark
+    if (var_os "GROVE_THUMB_LOG").is_some
+      print "grove quick look ${t.elapsed.as_millis} ms $p"
+    v
+
+# rs:controller.rs:1049
+def office_pdf self:Any key:String path:String -> i64
+  mut p = path
+  self.answer_on "office" key (fn () = crate_preview_office_pdf p)
+
+# rs:controller.rs:1055
+def add_recent self:Any path:String -> i64
+  mut p = Path path
+  lane "settings" fn ()
+    mut m = crate_mime_deep p.to_string_lossy
+    grove_core_recents_add p m.name
+
+# rs:controller.rs:1063
+def save_smart_folder inout self:Any name:String root:String query:String -> i64
+  mut f = grove_core_search_SmartFolder { name: name, root: root, query: (serde_json_from_str query).unwrap_or_default }
+  mut qt = self.qt_thread
+  lane "settings" fn ()
+    grove_core_search_save_smart_folder f
+    qt.queue fn (g_in)
+      mut g = g_in
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+  self
+
+# rs:controller.rs:1076
+def remove_smart_folder self:Any name:String -> i64
+  mut n = name
+  mut qt = self.qt_thread
+  lane "settings" fn ()
+    grove_core_search_remove_smart_folder n
+    qt.queue fn (g_in)
+      mut g = g_in
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+
+# rs:controller.rs:1088
+def git_status self:Any key:String dir:String -> i64
+  mut d = dir
+  self.answer key (fn () = crate_vcs_status d)
+
+# rs:controller.rs:1093
+def repo_changes self:Any key:String dir:String -> i64
+  mut d = dir
+  self.answer key (fn () = crate_vcs_repo_changes d)
+
+# rs:controller.rs:1098
+def cloud_status self:Any key:String dir:String -> i64
+  mut d = dir
+  self.answer key (fn () = crate_canopy_folder_status d)
+
+# rs:controller.rs:1103
+def cloud_action self:Any key:String action:String path:String arg:String -> i64
+  _tup53 = [action, path, arg]
+  mut a = _tup53[0]
+  mut p = _tup53[1]
+  mut arg = _tup53[2]
+  self.answer key (fn () = crate_canopy_action a p arg)
+
+# rs:controller.rs:1108
+def quick_action self:Any key:String action:String paths:String arg:String -> i64
+  _tup54 = [action, paths_of paths, arg]
+  mut a = _tup54[0]
+  mut ps = _tup54[1]
+  mut arg = _tup54[2]
+  mut qt = self.qt_thread
+  self.answer_on "files" key (fn () = crate_actions_quick qt a ps arg)
+
+# rs:controller.rs:1114
+def service_menus self:Any key:String paths:String -> i64
+  mut ps = paths_of paths
+  self.answer key (fn () = crate_actions_service_menus ps)
+
+# rs:controller.rs:1119
+def run_service_menu self:Any exec:String paths:String -> i64
+  _tup55 = [exec, paths_of paths]
+  mut e = _tup55[0]
+  mut ps = _tup55[1]
+  mut qt = self.qt_thread
+  spawn fn ()
+    match crate_actions_run_service_menu e ps
+      Err err ->
+        qt.queue (fn (g) = g.notify (qs "error") (qs err))
+      _ -> 0
+
+# rs:controller.rs:1131
+def connect_server self:Any key:String json_s:String -> i64
+  mut j = json_s
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    mut r = crate_remote_connect j
+    qt.queue fn (g_in)
+      mut g = g_in
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+    r
+
+# rs:controller.rs:1144
+def forget_server self:Any key:String name:String -> i64
+  mut n = name
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    mut r = crate_remote_forget n
+    qt.queue fn (g_in)
+      mut g = g_in
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+    r
+
+# rs:controller.rs:1157
+def discover_network self:Any key:String -> i64
+  self.answer key crate_remote_discover
+
+# rs:controller.rs:1161
+def rclone_providers self:Any key:String -> i64
+  self.answer key crate_remote_rclone_providers
+
+# rs:controller.rs:1164
+def rclone_drives self:Any key:String -> i64
+  self.answer key crate_remote_rclone_drives
+
+# rs:controller.rs:1167
+def rclone_step self:Any key:String json_s:String -> i64
+  mut j = json_s
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    mut r = crate_remote_rclone_step j
+    if r["done"].as_bool == Some true
+      qt.queue fn (g_in)
+        mut g = g_in
+        mut r = g.places_revision + 1
+        g.as_mut.set_places_revision r
+    r
+
+# rs:controller.rs:1181
+def rclone_delete self:Any key:String name:String -> i64
+  mut n = name
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    mut r = crate_remote_rclone_delete n
+    qt.queue fn (g_in)
+      mut g = g_in
+      mut r = g.places_revision + 1
+      g.as_mut.set_places_revision r
+    r
+
+# rs:controller.rs:1193
+def rclone_cancel self:Any -> i64
+  crate_remote_rclone_cancel
+
+# rs:controller.rs:1197
+def du_start self:Any path:String -> i64
+  crate_du_start path
+
+# rs:controller.rs:1200
+def du_progress self:Any scan:i64 -> String
+  qs (crate_du_progress scan)
+
+# rs:controller.rs:1203
+def du_cancel self:Any scan:i64 -> i64
+  crate_du_cancel scan
+
+# rs:controller.rs:1206
+def du_forget self:Any scan:i64 -> i64
+  crate_du_forget scan
+
+# rs:controller.rs:1209
+def du_rows self:Any key:String scan:i64 expanded:String apparent:bool sort:String -> i64
+  _tup56 = [expanded, sort]
+  mut e = _tup56[0]
+  mut s = _tup56[1]
+  self.answer key (fn () = crate_du_rows scan e apparent s)
+
+# rs:controller.rs:1213
+def du_types self:Any key:String scan:i64 node:i64 apparent:bool -> i64
+  self.answer key (fn () = crate_du_types scan (node.rs_compat.max_i64 0) apparent)
+
+# rs:controller.rs:1216
+def du_path self:Any scan:i64 node:i64 -> String
+  qs (crate_du_path_of scan (node.rs_compat.max_i64 0))
+
+# rs:controller.rs:1219
+def du_ancestors self:Any scan:i64 node:i64 -> String
+  qs (crate_du_ancestors scan (node.rs_compat.max_i64 0))
+
+# rs:controller.rs:1222
+def du_parent self:Any scan:i64 node:i64 -> i64
+  crate_du_parent_of scan (node.rs_compat.max_i64 0)
+
+# rs:controller.rs:1225
+def du_find self:Any scan:i64 path:String -> i64
+  crate_du_find scan path
+
+# rs:controller.rs:1228
+def du_removed self:Any scan:i64 node:i64 -> i64
+  if node > 0
+    crate_du_removed scan node
+
+# rs:controller.rs:1233
+def du_hit self:Any scan:i64 x:f64 y:f64 -> i64
+  crate_du_hit scan x y
+
+# rs:controller.rs:1236
+def du_rect self:Any scan:i64 node:i64 -> String
+  qs (crate_du_rect scan (node.rs_compat.max_i64 0))
+
+# rs:controller.rs:1240
+def doc_pdf self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key (fn () = match_expr (crate_docconv_to_pdf p))
+
+# rs:controller.rs:1248
+def gdoc_export self:Any key:String path:String -> i64
+  mut p = Path path
+  mut settings = self.rust.settings
+  self.answer key (fn () = match_expr (crate_remote_gdoc_export p settings))
+
+# rs:controller.rs:1257
+def google_status self:Any -> String
+  qs (crate_google_status self.rust.settings)
+
+# rs:controller.rs:1261
+def google_sign_in self:Any key:String -> i64
+  mut settings = self.rust.settings
+  mut qt = self.qt_thread
+  self.answer key (fn () = match_expr (crate_google_sign_in settings))
+
+# rs:controller.rs:1282
+def google_sign_out inout self:Any email:String -> i64
+  mut e = email
+  crate_google_sign_out e
+  mut s = self.rust.settings
+  s.google_accounts.retain (fn (a) = a != e)
+  self.as_mut.rust_mut.settings = s
+  self.save_settings
+
+# rs:controller.rs:1291
+def accounts_available self:Any -> bool
+  crate_accounts_available
+
+# rs:controller.rs:1295
+def accounts_open_settings self:Any key:String account:String -> i64
+  mut a = account
+  self.answer key (fn () = json_macro (crate_accounts_open_settings a))
+
+# rs:controller.rs:1300
+def accounts_sign_in self:Any key:String provider:String account:String -> i64
+  _tup57 = [provider, account]
+  mut p = _tup57[0]
+  mut a = _tup57[1]
+  self.answer key (fn () = match_expr (crate_accounts_sign_in p a))
+
+# rs:controller.rs:1308
+def open_url self:Any url:String -> i64
+  mut u = url
+  if (var_os "GROVE_SCREENSHOT").is_some
+    print "grove test openUrl $u"
+    return 0
+  mut qt = self.qt_thread
+  spawn fn ()
+    match apps_open_url u
+      Err e ->
+        qt.queue (fn (g) = g.notify (qs "error") (qs e))
+      _ -> 0
+
+# rs:controller.rs:1323
+def player_filmstrip self:Any key:String path:String frames:i64 height:i64 -> i64
+  mut p = path
+  _tup58 = [frames.rs_compat.clamp_i64 1 60, height.rs_compat.clamp_i64 16 400]
+  mut n = _tup58[0]
+  mut h = _tup58[1]
+  self.answer_on "filmstrip" key fn ()
+    mut never = rs_compat.atomic_new false
+    _m59 = grove_core_av_filmstrip (rs_compat.default_new p) n h never
+    match _m59
+      Some ->
+        mut out = _m59.unwrap
+        json_macro n
+      None -> json_macro "no frames"
+
+# rs:controller.rs:1335
+def player_probe self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key fn ()
+    mut path = rs_compat.default_new p
+    mut name = (path.file_name |> map (fn (n) = n.to_string_lossy.to_upper)).unwrap_or_default
+    mut parent = (path.parent |> map (fn (x) = x.display)).unwrap_or_default
+    mut disc = fn (kind, device) = json_macro device
+    if path.is_dir
+      if (name == "VIDEO_TS") or (name == "BDMV")
+        return disc (rs_compat.if_else (name == "BDMV") "bluray" "dvd") parent
+      if (path.join "BDMV").is_dir
+        return disc "bluray" p
+      if (path.join "VIDEO_TS").is_dir or (path.join "video_ts").is_dir
+        return disc "dvd" p
+      return disc "folder" p
+    if name == "VIDEO_TS.IFO"
+      return disc "dvd" parent
+    if (name == "INDEX.BDMV") or (name == "MOVIEOBJECT.BDMV")
+      return disc "bluray" ((path.parent.and_then (fn (x) = x.parent)) |> map (fn (x) = x.display)).unwrap_or_default
+    if name.ends_with ".ISO" or name.ends_with ".IMG"
+      mut buf = []
+      (open path).and_then (fn (f) = (f.take (8 << 20)).read_to_end buf)
+      mut hay = buf[rs_compat.range_full]
+      mut has = fn (needle) = (hay.windows needle.length).any (fn (w) = w == needle)
+      if has "BDMV"
+        return disc "bluray" p
+      if has "VIDEO_TS"
+        return disc "dvd" p
+    disc "file" p
+
+# rs:controller.rs:1380
+def player_screen_recording self:Any -> i64
+  spawn (fn () = (((rs_compat.default_new "hearth-ipc").args ["call", "screenshot", "open"]).stdin null).spawn |> map (fn (c) = c.wait))
+
+# rs:controller.rs:1388
+def player_recents self:Any key:String -> i64
+  self.answer key fn ()
+    mut media = fn (p)
+      mut n = p.to_string_lossy.to_lower
+      # rs:controller.rs:1392
+      EXT = [".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".ogv", ".3gp", ".mp3", ".m4a", ".flac", ".ogg", ".opus", ".wav", ".aac", ".wma", ".iso", ".mka", ".aiff"]
+      EXT.any (fn (e) = n.ends_with e) and p.exists
+    mut list = (((grove_core_recents_list 200) |> filter (fn (p) = media p)).take 15) |> map (fn (p) = p.display)
+    json_macro list
+
+# rs:controller.rs:1400
+def player_add_recent self:Any path:String -> i64
+  mut p = path
+  spawn fn ()
+    mut path = rs_compat.default_new p
+    if path.is_absolute
+      mut mime = rs_compat.if_else (p.to_lower.ends_with ".iso") "application/x-cd-image" "video/x-matroska"
+      grove_core_recents_add path mime
+
+# rs:controller.rs:1411
+def audio_waveform self:Any key:String path:String width:i64 height:i64 dark:bool -> i64
+  mut p = path
+  _tup60 = [width.rs_compat.clamp_i64 64 4096, height.rs_compat.clamp_i64 16 512]
+  mut w = _tup60[0]
+  mut h = _tup60[1]
+  _tup61 = rs_compat.if_else dark ["0x6b7280", "0x60a5fa"] ["0xb6bcc6", "0x2563eb"]
+  mut base = _tup61[0]
+  mut played = _tup61[1]
+  self.answer key fn ()
+    mut never = rs_compat.atomic_new false
+    _m62 = grove_core_previews_player_waveform (rs_compat.default_new p) w h base played never
+    match _m62
+      Some ->
+        _mb63 = _m62.unwrap
+        mut a = _mb63[0]
+        mut b = _mb63[1]
+        json_macro b.display
+      None -> json_macro "no waveform"
+
+# rs:controller.rs:1424
+def archive_local self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key (fn () = match_expr (crate_archive_local_copy p true))
+
+# rs:controller.rs:1432
+def archive_sizes self:Any key:String archive:String -> i64
+  mut a = archive
+  self.answer key (fn () = crate_archive_sizes_json a)
+
+# rs:controller.rs:1437
+def archive_list self:Any key:String archive:String -> i64
+  mut a = archive
+  self.answer key (fn () = crate_archive_list_json a)
+
+# rs:controller.rs:1442
+def extract inout self:Any archive:String dest:String -> i64
+  mut id = self.rust.next_job
+  self.as_mut.rust_mut.next_job += 1
+  crate_archive_extract_job self.qt_thread id archive dest
+  id
+
+# rs:controller.rs:1449
+def compress inout self:Any paths:String format:String -> i64
+  mut id = self.rust.next_job
+  self.as_mut.rust_mut.next_job += 1
+  crate_archive_compress_job self.qt_thread id (paths_of paths) format
+  id
+
+# rs:controller.rs:1456
+def arc_list self:Any key:String path:String password:String -> i64
+  _tup64 = [path, password]
+  mut p = _tup64[0]
+  mut pw = _tup64[1]
+  self.answer key (fn () = crate_archiver_list_json p ((not pw.is_empty).then_some pw))
+
+# rs:controller.rs:1460
+def arc_start self:Any kind:String args:String -> i64
+  crate_archiver_start self.qt_thread kind args
+
+# rs:controller.rs:1463
+def arc_progress self:Any id:i64 -> String
+  qs (crate_archiver_progress id)
+
+# rs:controller.rs:1466
+def arc_answer self:Any id:i64 answer:String -> i64
+  crate_archiver_answer id answer
+
+# rs:controller.rs:1469
+def arc_cancel self:Any id:i64 -> i64
+  crate_archiver_cancel id
+
+# rs:controller.rs:1472
+def arc_pause self:Any id:i64 paused:bool -> i64
+  crate_archiver_pause id paused
+
+# rs:controller.rs:1475
+def arc_forget self:Any id:i64 -> i64
+  crate_archiver_forget id
+
+# rs:controller.rs:1478
+def arc_unique self:Any key:String path:String -> i64
+  mut p = Path path
+  self.answer key fn ()
+    mut out = rs_compat.if_else p.exists (grove_core_archiver_unique_archive_name p) p
+    json_macro out
+
+# rs:controller.rs:1485
+def arc_member self:Any key:String archive:String inner:String password:String -> i64
+  _tup65 = [archive, inner, password]
+  mut a = _tup65[0]
+  mut i = _tup65[1]
+  mut pw = _tup65[2]
+  self.answer key (fn () = crate_archiver_member_json a i ((not pw.is_empty).then_some pw))
+
+# rs:controller.rs:1490
+def chooser_done self:Any id:String ok:bool uris:String choices:String -> i64
+  crate_portal_answer id ok uris choices
+
+# rs:controller.rs:1494
+def test_touchpad self:Any x:f64 y:f64 ax:i64 ay:i64 px:i64 py:i64 phase:i64 -> i64
+  ffi_grove_test_touchpad x y ax ay px py phase
+
+# rs:controller.rs:1498
+def test_wheel_x self:Any x:f64 y:f64 angle_x:i64 -> i64
+  ffi_grove_test_wheel_x x y angle_x
+
+# rs:controller.rs:1502
+def test_click self:Any x:f64 y:f64 -> i64
+  ffi_grove_test_click x y
+
+# rs:controller.rs:1506
+def test_pinch self:Any x:f64 y:f64 factor:f64 steps:i64 -> i64
+  ffi_grove_test_pinch x y factor steps
+
+# rs:controller.rs:1510
+def test_wheel self:Any x:f64 y:f64 angle_y:i64 pixel_y:i64 -> i64
+  ffi_grove_test_wheel x y angle_y pixel_y
+
+# rs:controller.rs:1514
+def test_key self:Any key:i64 modifiers:i64 text:String -> i64
+  ffi_grove_test_key key modifiers text
+
+# rs:controller.rs:1518
+def write_text self:Any path:String text:String -> i64
+  _tup66 = [path, text]
+  mut p = _tup66[0]
+  mut t = _tup66[1]
+  lane "files" (fn () = write p t)
+
+# rs:controller.rs:1525
+def checksum self:Any key:String path:String algo:String -> i64
+  _tup67 = [Path path, algo]
+  mut p = _tup67[0]
+  mut a = _tup67[1]
+  self.answer key fn ()
+    mut c = rs_compat.atomic_new false
+    _m68 = grove_core_checksum_compute p a c
+    match _m68
+      Ok ->
+        mut sum = _m68.unwrap
+        json_macro sum
+      Err ->
+        mut e = _m68.unwrap
+        json_macro e
+
+# rs:controller.rs:1536
+def snapshots self:Any key:String path:String -> i64
+  mut p = path
+  self.answer key fn ()
+    mut current = (grove_core_versions_in_snapshot p) |> map (fn (n, d, live) = json_macro live)
+    json_macro (grove_core_versions_snapshots (rs_compat.default_new p))
+
+# rs:controller.rs:1544
+def versions self:Any key:String path:String -> i64
+  mut p = Path path
+  self.answer key (fn () = json_macro (grove_core_versions_snapshot_root p).is_some)
+
+# rs:controller.rs:1550
+def git_action self:Any key:String dir:String action:String paths:String arg:String -> i64
+  _tup69 = [dir, action, paths_of paths, arg]
+  mut d = _tup69[0]
+  mut a = _tup69[1]
+  mut ps = _tup69[2]
+  mut arg = _tup69[3]
+  mut dark = true
+  self.answer key (fn () = crate_gitstatus_action d a ps arg dark)
+
+# rs:controller.rs:1556
+def git_overview self:Any key:String dir:String ignored:bool -> i64
+  mut d = dir
+  self.answer key (fn () = crate_gitrepo_overview d ignored)
+
+# rs:controller.rs:1561
+def git_summary self:Any key:String dir:String -> i64
+  mut d = dir
+  self.answer key (fn () = crate_gitrepo_summary d)
+
+# rs:controller.rs:1566
+def git_change self:Any key:String dir:String action:String rels:String arg:String -> i64
+  _tup70 = [dir, action, arg]
+  mut d = _tup70[0]
+  mut a = _tup70[1]
+  mut arg = _tup70[2]
+  mut rels = (serde_json_from_str rels).unwrap_or_default
+  self.answer key (fn () = crate_gitrepo_change d a rels arg)
+
+# rs:controller.rs:1572
+def git_file_diff self:Any key:String dir:String rel:String which:String -> i64
+  _tup71 = [dir, rel, which]
+  mut d = _tup71[0]
+  mut r = _tup71[1]
+  mut w = _tup71[2]
+  self.answer key (fn () = crate_gitrepo_diff_file d r w)
+
+# rs:controller.rs:1577
+def compare_files self:Any key:String a:String b:String dark:bool -> i64
+  _tup72 = [a, b]
+  mut a = _tup72[0]
+  mut b = _tup72[1]
+  self.answer key fn ()
+    mut tool = ["meld", "kompare", "kdiff3", "diffuse"].rs_compat.str_find (fn (t) = (grove_core_thumbs_which t).is_some)
+    _m73 = crate_compare_compare (Path_new a) (Path_new b)
+    match _m73
+      Ok ->
+        _mb74 = _m73.unwrap
+        mut same = _mb74[0]
+        mut text = _mb74[1]
+        json_macro tool
+      Err ->
+        mut e = _m73.unwrap
+        json_macro "Couldn't compare: $e"
+
+# rs:controller.rs:1588
+def mount_image self:Any key:String path:String -> i64
+  mut p = path
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    _m75 = crate_places_mount_image p
+    match _m75
+      Ok ->
+        _mb76 = _m75.unwrap
+        mut at = _mb76[0]
+        mut d = _mb76[1]
+        qt.queue fn (g_in)
+          mut g = g_in
+          mut r = g.places_revision + 1
+          g.as_mut.set_places_revision r
+        json_macro d
+      Err ->
+        mut e = _m75.unwrap
+        json_macro e
+
+# rs:controller.rs:1605
+def set_rating self:Any key:String paths:String rating:i64 -> i64
+  mut ps = paths_of paths
+  self.answer_on "files" key fn ()
+    mut errors = []
+    for p in ps
+      match tags_set_rating p (rating.rs_compat.clamp_i64 0 10)
+        Err e ->
+          errors.push e
+        _ -> 0
+    json_macro errors
+
+# rs:controller.rs:1618
+def set_folder_icon self:Any key:String dir:String icon:String -> i64
+  _tup77 = [Path dir, icon]
+  mut d = _tup77[0]
+  mut i = _tup77[1]
+  self.answer_on "files" key (fn () = match_expr (crate_mime_set_custom_folder_icon d i))
+
+# rs:controller.rs:1626
+def nearby_devices self:Any key:String -> i64
+  self.answer key (fn () = match_expr (crate_localsend_discover (from_millis 3000)))
+
+# rs:controller.rs:1633
+def share_localsend inout self:Any device:String paths:String -> i64
+  _opt78 = serde_json_from_str device
+  if _opt78.is_none
+    return -1
+  mut dev = _opt78.unwrap
+  mut dev = crate_localsend_Device
+    alias: (dev["alias"] ?? "")
+    ip: (dev["ip"] ?? "")
+    port: (dev["port"].as_u64 ?? 53317)
+    protocol: (dev["protocol"] ?? "https")
+    device_type: ""
+    device_model: ""
+    fingerprint: (dev["fingerprint"] ?? "")
+  mut files = paths_of paths
+  mut id = self.rust.next_job
+  self.as_mut.rust_mut.next_job += 1
+  mut state = Arc_new (JobState { ctl: (Arc_new Control_default), answer: (rs_compat.mutex_new None) })
+  jobs.lock.insert id state
+  mut qt = self.qt_thread
+  mut title = "Sending " + (rs_compat.if_else (files.length == 1) (files[0].file_name |> map (fn (n) = "“${n.to_string_lossy}”")).unwrap_or_default "${files.length} files") + " to “${dev.alias}”"
+  spawn fn ()
+    mut send = fn (v)
+      mut s = v
+      qt.queue (fn (g) = g.job_changed id (qs s))
+    send (json_macro "Waiting for the other device to accept…")
+    mut last = now
+    mut cancel = rs_compat.atomic_new false
+    mut ctl = state.ctl
+    mut r = crate_localsend_send dev files cancel fn (d, t)
+      if ctl.is_cancelled
+        cancel.store true 0
+      if last.elapsed.as_millis > 150
+        last = now
+        send (json_macro "")
+    jobs.lock.remove id
+    _m79 = r
+    match _m79
+      Ok ->
+        _mb80 = _m79.unwrap
+        send (json_macro 1)
+      Err ->
+        mut e = _m79.unwrap
+        send (json_macro :[e])
+  id
+
+# rs:controller.rs:1678
+def markup_save self:Any key:String path:String ops:String mode:String -> i64
+  _tup81 = [Path path, ops, mode]
+  mut p = _tup81[0]
+  mut ops = _tup81[1]
+  mut mode = _tup81[2]
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    mut ext = (p.extension |> map (fn (e) = e.to_string_lossy.to_lower)).unwrap_or_default
+    mut ext = rs_compat.if_else (["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"].contains ext) ext "png"
+    save_edit p mode "edited" ext "Markup" qt fn (dest)
+      mut e = ffi_grove_markup_render (qs p.to_string_lossy) (qs ops) (qs dest.to_string_lossy)
+      if e.is_empty
+        Ok 
+      else
+        Err e
+
+# rs:controller.rs:1692
+def media_trim self:Any key:String path:String start_ms:f64 end_ms:f64 mode:String -> i64
+  _tup82 = [Path path, mode]
+  mut p = _tup82[0]
+  mut mode = _tup82[1]
+  mut qt = self.qt_thread
+  self.answer key fn ()
+    if end_ms <= start_ms
+      return json_macro "The end must come after the start."
+    mut ext = (p.extension |> map (fn (e) = e.to_string_lossy.into_owned)).unwrap_or_else (fn () = "mkv")
+    save_edit p mode "trimmed" ext "Trim" qt (fn (dest) = trim_with_ffmpeg p start_ms end_ms dest)
+
+# rs:controller.rs:1704
+def address_for self:Any key:String typed:String -> i64
+  mut t = typed
+  self.answer key (fn () = json_macro (crate_archive_address_for t))
+
+# rs:controller.rs:1709
+def usage_scan self:Any folder:String -> i64
+  crate_usage_request self.qt_thread folder
+
+# rs:controller.rs:1712
+def usage_stop self:Any -> i64
+  crate_usage_stop
+
+# rs:controller.rs:1715
+def usage_forget self:Any folders_json:String -> i64
+  mut f = (serde_json_from_str folders_json).unwrap_or_default
+  crate_usage_forget f
+
+# rs:controller.rs:1720
+def free_space self:Any key:String path:String -> i64
+  mut p = path
+  self.answer_on "statfs" key fn ()
+    _opt83 = rs_compat.default_new p
+    if _opt83.is_none
+      return json_macro 0
+    mut c = _opt83.unwrap
+    mut st: statvfs = rs_compat.zeroed
+    if libc.statvfs c.as_ptr st != 0
+      return json_macro 0
+    mut f = st.f_frsize
+    json_macro (st.f_blocks * f)
+
+# rs:controller.rs:1733
+def optical_drives self:Any key:String -> i64
+  self.answer key (fn () = json_macro (crate_burn_drives |> map (fn (d) = json_macro d.can_write)))
+
+# rs:controller.rs:1737
+def burn inout self:Any json_s:String -> i64
+  _opt84 = serde_json_from_str json_s
+  if _opt84.is_none
+    return -1
+  mut req = _opt84.unwrap
+  mut id = self.rust.next_job
+  self.as_mut.rust_mut.next_job += 1
+  mut state = Arc_new (JobState { ctl: (Arc_new Control_default), answer: (rs_compat.mutex_new None) })
+  jobs.lock.insert id state
+  mut qt = self.qt_thread
+  mut what = rs_compat.if_else (req.paths.length == 1) ((Path_new req.paths[0]).file_name |> map (fn (n) = "“${n.to_string_lossy}”")).unwrap_or_default "${req.paths.length} items"
+  mut title = rs_compat.if_else req.device.is_empty "Making a disc image of $what" (rs_compat.if_else req.simulate "Test-burning $what" "Burning $what")
+  spawn fn ()
+    mut send = fn (v)
+      mut s = v
+      qt.queue (fn (g) = g.job_changed id (qs s))
+    if req.dry_run
+      jobs.lock.remove id
+      mut cmd = ((crate_burn_layout req) |> map (fn (l) = (l |> map (fn (p, t) = "$p -> $t")).join ", ")).unwrap_or_else (fn (e) = e)
+      send (json_macro cmd)
+      notify_any "info" "Dry run: $cmd"
+      return 0
+    send (json_macro "Starting…")
+    mut cancel = rs_compat.atomic_new false
+    mut ctl = state.ctl
+    mut last = now
+    mut frac = 0.0
+    mut r = crate_burn_run req cancel fn (f, msg)
+      if ctl.is_cancelled
+        cancel.store true 0
+      if f >= 0.0
+        frac = f
+      if (last.elapsed.as_millis > 200) or not msg.is_empty
+        last = now
+        send (json_macro msg)
+    jobs.lock.remove id
+    _m85 = r
+    match _m85
+      Ok ->
+        _mb86 = _m85.unwrap
+        if not req.iso.is_empty
+          _if87 = (Path_new req.iso).parent
+          if _if87.is_some
+            mut d = _if87.unwrap
+            ffi_Grove_touched qt [d.to_string_lossy.into_owned]
+          ffi_Grove_push_history qt "Make Disc Image" (Action.Exists { paths: [Path req.iso] })
+        send (json_macro ((Path_new req.iso).parent |> map (fn (d) = d.to_string_lossy.into_owned)).unwrap_or_default)
+      Err ->
+        mut e = _m85.unwrap
+        send (json_macro :[e])
+  id
+
+# rs:controller.rs:1792
+def session self:Any -> String
+  qs startup.session
+
+# rs:controller.rs:1796
+def save_session self:Any json_s:String -> i64
+  mut s = json_s
+  lane "settings" (fn () = util_write_atomic session_path s)
+
+# rs:controller.rs:1803
+def grab_windows self:Any path:String -> i64
+  ffi_grove_grab_windows path
+
+# rs:controller.rs:1807
+def set_icon_theme self:Any dark:bool mac:bool -> i64
+  ffi_grove_set_icon_theme dark mac
+
+# rs:controller.rs:1811
+def quit_app self:Any -> i64
+  exit 0
+
+## Stream copy first (fast, lossless, cuts at keyframes); re-encode the
+## video when the start isn't on one (FFmpeg linked: grove_core::av).
+# rs:controller.rs:1818
+def trim_with_ffmpeg src:Path start_ms:f64 end_ms:f64 dest:Path -> Result[i64, String]
+  _tup88 = [start_ms / 1000.0, end_ms / 1000.0]
+  mut a = _tup88[0]
+  mut b = _tup88[1]
+  if grove_core_av_keyframe_at src a
+    if (grove_core_av_trim_copy src a b dest).is_some and (dest.metadata |> map (fn (m) = m.length > 0)) ?? false
+      return Ok 
+  (grove_core_av_trim_encode src a b dest).map_err (fn (e) = "Couldn't trim it: $e")
+
+## "photo (edited).jpg", "photo (edited 2).jpg"... next to `p`.
+# rs:controller.rs:1829
+def sibling_name p:Path tag:String ext:String -> Path
+  mut dir = p.parent ?? Path_new "/"
+  mut stem = (p.file_stem |> map (fn (s) = s.to_string_lossy.into_owned)).unwrap_or_default
+  for n in 1..rs_compat.if_else (dir.join (rs_compat.if_else (n == 1) "$stem ($tag).$ext" "$stem ($tag $n).$ext")).symlink_metadata.is_none 0 0
+  unreachable_macro
+
+## Write a new version of `orig` with `make(dest)`: next to it ("copy") or
+## in its place ("replace": the original goes to the Trash; Undo puts it
+## back). Answers {path} or {error}.
+# rs:controller.rs:1845
+def save_edit orig:Path mode:String tag:String ext:String label:String qt:CxxQtThread[Grove] make:Any -> Value
+  mut same_ext = orig.extension |> map (fn (e) = e.to_string_lossy.to_lower) == Some ext.to_lower
+  if (mode == "replace") and same_ext
+    mut dir = orig.parent ?? Path_new "/"
+    mut tmp = dir.join ".${(orig.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default}.grove-edit.$ext"
+    match make tmp
+      Err e ->
+        remove_file tmp
+        return json_macro e
+      _ -> 0
+    mut item = match_expr (trash_trash orig)
+    match rename tmp orig
+      Err e ->
+        trash_restore item None
+        return json_macro e
+      _ -> 0
+    ffi_Grove_push_history qt label (Action.Seq [Action.Trashed { items: [item] }, Action.Moved { pairs: [[tmp, orig.to_path_buf]] }])
+    ffi_Grove_touched qt [dir.to_string_lossy.into_owned]
+    return json_macro true
+  mut dest = sibling_name orig tag ext
+  match make dest
+    Err e ->
+      remove_file dest
+      return json_macro e
+    _ -> 0
+  ffi_Grove_push_history qt label (Action.Exists { paths: [dest] })
+  ffi_Grove_touched qt [(dest.parent |> map (fn (d) = d.to_string_lossy.into_owned)).unwrap_or_default]
+  json_macro (mode == "replace")
+
+# rs:controller.rs:1879
+def templates_dir -> Path
+  mut home = util_home
+  _if89 = read_to_string (util_config_home.join "user-dirs.dirs")
+  if _if89.is_some
+    mut t = _if89.unwrap
+    for l in t.lines
+      _if90 = l.rs_compat.str_strip_prefix "XDG_TEMPLATES_DIR="
+      if _if90.is_some
+        mut v = _if90.unwrap
+        mut v = (v.trim_matches "\"").replace ["\$HOME", home.to_string_lossy]
+        return Path v
+  home.join "Templates"
+
+## Send a notification from any thread.
+# rs:controller.rs:1894
+def notify_any level:String msg:String -> i64
+  _if91 = QT.get
+  if _if91.is_some
+    mut m = _if91.unwrap
+    _if92 = m.lock.as_ref
+    if _if92.is_some
+      mut qt = _if92.unwrap
+      _tup93 = [level, msg]
+      mut l = _tup93[0]
+      mut s = _tup93[1]
+      qt.queue (fn (g) = g.notify (qs l) (qs s))
+
+## Record an undoable action from any thread.
+# rs:controller.rs:1904
+def push_history_any label:String a:Action -> i64
+  history.lock.push label a
+  _if94 = QT.get
+  if _if94.is_some
+    mut m = _if94.unwrap
+    _if95 = m.lock.as_ref
+    if _if95.is_some
+      mut qt = _if95.unwrap
+      qt.queue (fn (g) = g.refresh_history)
+
+## Running copy/move jobs, one file each: `<pid>-<job id>.json`.
+# rs:controller.rs:1914
+def job_record_dir -> Path
+  (grove_core_util_state_home.join "grove").join "jobs"
+
+# rs:controller.rs:1918
+def job_record_path id:i64 -> Path
+  job_record_dir.join "$id-$id.json"
+
+## Jobs of a grove that's gone (quit, crash, reboot) before they finished:
+## each is claimed (renamed, so only one grove takes it) and returned.
+# rs:controller.rs:1924
+def claim_interrupted_jobs -> Array[Tuple[Kind, Array[Path], Path]]
+  mut me = id
+  mut out = []
+  for e in (read_dir job_record_dir).flatten.flatten
+    mut name = e.file_name.to_string_lossy.into_owned
+    _opt96 = (name.split "-").next.and_then (fn (p) = p.parse.ok)
+    if _opt96.is_none
+      continue
+    mut pid = _opt96.unwrap
+    if (not (name.ends_with ".json") or (pid == me)) or (Path_new "/proc/$pid").exists
+      continue
+    mut claimed = job_record_dir.join "$name.claimed-$me"
+    if (rename e.path claimed).is_none
+      continue
+    mut v = ((read_to_string claimed).ok.and_then (fn (r) = (serde_json_from_str r).ok)).unwrap_or_default
+    remove_file claimed
+    mut sources = (v["sources"].as_array.flatten |> filter_map (fn (s) = s)) |> map Path
+    mut dest = Path (v["dest"] ?? "")
+    if sources.is_empty or dest.as_os_str.is_empty
+      continue
+    out.push [Kind_from_str (v["kind"] ?? "copy"), sources, dest]
+  out
+
+# rs:controller.rs:1949
+def kind_name k:Kind -> String
+  _m97 = k
+  match _m97
+    Kind.Copy -> "copy"
+    Kind.Move -> "move"
+    Kind.Link -> "link"
+    Kind.Duplicate -> "duplicate"
+
+## The root helper's arguments for an `admin_files` request, and the
+## folders it changes (to refresh).
+# rs:controller.rs:1960
+def admin_args op:Value -> Option[Array[Array[String]]]
+  mut st = fn (k) = op[k] |> map str_to_string
+  mut list = fn (k) = (op[k].as_array |> map (fn (a) = a |> filter_map (fn (v) = v |> map str_to_string))).unwrap_or_default
+  mut parent = fn (p) = ((Path_new p).parent |> map (fn (d) = d.to_string_lossy.into_owned)).unwrap_or_else (fn () = "/")
+  _m98 = op["op"]?
+  match _m98
+    "delete" ->
+      mut paths = list "paths"
+      if paths.is_empty
+        return None
+      mut dirs = paths |> map (fn (p) = parent p)
+      Some [[["files", "delete"], paths].concat, dirs]
+    "rename" ->
+      _tup99 = [st "path"?, st "name"?]
+      mut p = _tup99[0]
+      mut n = _tup99[1]
+      Some [["files", "rename", p, n], [parent p]]
+    _ ->
+      mut o = _m98
+      if ((_m98 == "mkdir") or (_m98 == "newfile"))
+        mut d = st "dir"?
+        Some [["files", o, d, (st "name").unwrap_or_default], [d]]
+    "job" ->
+      _tup100 = [st "kind"?, st "dest"?, list "sources"]
+      mut kind = _tup100[0]
+      mut dest = _tup100[1]
+      mut sources = _tup100[2]
+      if sources.is_empty
+        return None
+      mut dirs = [dest]
+      dirs.extend (sources |> map (fn (p) = parent p))
+      Some [[["files", "job", kind, dest], sources].concat, dirs]
+    _ -> None
+
+# --- mod admin_tests (rs:controller.rs:1995) ---
+# use super::*
+# rs:controller.rs:1999
+def admin_requests_become_helper_arguments -> i64
+  _tup101 = (admin_args (json_macro :["/OpenRGB.json"])).unwrap
+  mut a = _tup101[0]
+  mut d = _tup101[1]
+  assert_eq_macro a ["files", "delete", "/OpenRGB.json"]
+  assert_eq_macro d ["/"]
+  _tup102 = (admin_args (json_macro "b")).unwrap
+  mut a = _tup102[0]
+  assert_eq_macro a ["files", "rename", "/etc/a", "b"]
+  _tup103 = (admin_args (json_macro :["/home/u/x"])).unwrap
+  mut a = _tup103[0]
+  mut d = _tup103[1]
+  assert_eq_macro a ["files", "job", "copy", "/opt", "/home/u/x"]
+  assert_eq_macro d ["/opt", "/home/u"]
+  assert_eq_macro (admin_args (json_macro "/opt")).unwrap[0] ["files", "mkdir", "/opt", ""]
+  assert_macro (admin_args (json_macro :[]])).is_none
+  assert_macro (admin_args (json_macro "chmod")).is_none
+

@@ -1,0 +1,95 @@
+## Auto-ported from SubvolumeSheet.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml:SubvolumeSheet.qml:8 (Sheet)
+ui.Sheet
+  id = ss
+  mut app: Any = None
+  mut win: Any = None
+  mut mode: String = "snapshot"
+  mut path: String = ""
+  mut facts: Any = ({ }
+  mut busy: bool = false
+  name: String = path.substring(path.lastIndexOf("/") + 1)
+  kindText: String = (facts.kind or "Subvolume").toLowerCase()
+  sourceName: String = facts.source ? facts.source.substring(facts.source.lastIndexOf("/") + 1) : ""
+  title = mode == = "snapshot" ? "Take a Snapshot of “" + name + "”" : mode == = "restore" ?(sourceName ? "Restore “" + sourceName + "” from this snapshot?" : "Restore from “" + name + "”") : facts.snapper ? "“" + name +
+  ” is snapper's snapshot = "Delete the " + kindText + " “" + name + "” permanently?"
+  message = mode == = "snapshot" ?
+  A snapshot is an instant copy of the subvolume as it is now. It takes no extra room at first: only later changes use space. = mode == = "restore" ?(busy ? "" : sourceName ? "“" + sourceName + "” will be put back exactly as it was in “" + name + "”. Nothing is lost: what's in it now is kept beside it as “" +(facts.asideName or "") + "”; delete that once you're sure. Programs with files open in it keep using the set-aside copy until they reopen them." : "Grove can't find the subvolume this snapshot was taken of (it looks beside the snapshot and in the folder holding it). To get files back, open the snapshot and copy them out.") : facts.snapper ?
+  Snapper made this snapshot and removes it on its own schedule. Grove leaves snapper's snapshots alone; use snapper to delete it. = "Everything inside it will be deleted at once. It won't go to the Trash, and this can't be undone." +(facts.info and !facts.info.snapshot ? " Snapshots taken of it are kept." : "")
+  # qml:SubvolumeSheet.qml:35
+  def snapshot p:Any -> Any
+    { begin("snapshot", p) }
+  # qml:SubvolumeSheet.qml:36
+  def remove p:Any -> Any
+    { begin("delete", p) }
+  # qml:SubvolumeSheet.qml:37
+  def restore p:Any -> Any
+    { begin("restore", p) }
+  # qml:SubvolumeSheet.qml:38
+  def begin m:Any p:Any -> Any
+    { mode = m path = p facts =({ }) busy = true Async.call(app.grove, k => app.grove.subvolInfo(k, p), r => { ss.busy = false if(!r.subvol) { ss.close(); win.toast("error", "“" + ss.name + "” isn't a btrfs subvolume."); return } ss.facts = r nameField.text = r.snapshotName or "" placeField.text = r.place or "" }) open() }
+  # qml:SubvolumeSheet.qml:53 (Row)
+  ui.Row
+    visible = ss.mode == = "snapshot"
+    width = parent.width
+    spacing = 8
+    # qml:SubvolumeSheet.qml:57 (GLabel)
+    ui.GLabel
+      text = "Name:"
+      width = 80
+      anchors.verticalCenter = parent.verticalCenter
+      color = Theme.fgSecondary
+    # qml:SubvolumeSheet.qml:58 (GField)
+    ui.GField
+      id = nameField
+      width = parent.width - 88
+      placeholderText = "Snapshot name"
+      tip = "The new snapshot's folder name (the date and time by default)"
+  # qml:SubvolumeSheet.qml:60 (Row)
+  ui.Row
+    visible = ss.mode == = "snapshot"
+    width = parent.width
+    spacing = 8
+    # qml:SubvolumeSheet.qml:64 (GLabel)
+    ui.GLabel
+      text = "Put it in:"
+      width = 80
+      anchors.verticalCenter = parent.verticalCenter
+      color = Theme.fgSecondary
+    # qml:SubvolumeSheet.qml:65 (GField)
+    ui.GField
+      id = placeField
+      width = parent.width - 88
+      tip = "The folder the snapshot goes in. It has to be on the same btrfs disk (beside the subvolume by default, or inside it when the folder above can't be written to)"
+  # qml:SubvolumeSheet.qml:67 (GCheck)
+  ui.GCheck
+    id = roBox
+    visible = ss.mode == = "snapshot"
+    text = "Read-only (recommended)"
+    checked = true
+    tip = "A read-only snapshot can't be changed by accident, so it stays exactly as the subvolume is now. Untick it for a copy you can work in"
+  # qml:SubvolumeSheet.qml:74 (GLabel)
+  ui.GLabel
+    visible = ss.mode == = "delete" and !ss.facts.snapper and !!ss.facts.needsRoot
+    width = parent.width
+    wrapMode = Text.Wrap
+    elide = Text.ElideNone
+    color = Theme.fgSecondary
+    text = "Your password will be asked for. This disk only lets an administrator delete subvolumes that still hold files (it isn't mounted with the user_subvol_rm_allowed option), so Grove asks the system for permission and deletes just this one."
+  buttons = [PushButton { text :(ss.facts.snapper and ss.mode == = "delete") or(ss.mode == = "restore" and !ss.busy and !ss.facts.source) ? "OK" : "Cancel"; tip : "Close without changing anything"; onClicked : ss.close() }
+  # qml:SubvolumeSheet.qml:85 (PushButton)
+  ui.PushButton
+    visible = !(ss.mode == = "delete" and ss.facts.snapper) and !(ss.mode == = "restore" and !ss.busy and !ss.facts.source)
+    text = ss.mode == = "snapshot" ? "Take Snapshot" : ss.mode == = "restore" ? "Restore" : "Delete"
+    primary = true
+    destructive = ss.mode == = "delete"
+    enabled = !ss.busy and !!ss.facts.subvol and(ss.mode != = "snapshot" or nameField.text.trim() != = "")
+    tip = ss.mode == = "snapshot" ? "Make the snapshot now" : ss.mode == = "restore" ? "Swap in the snapshot's contents (the current ones are kept aside)" : "Delete the " + ss.kindText + " and everything in it"
+    onClicked = ss.go()
+  # qml:SubvolumeSheet.qml:95
+  def go -> Any
+    { const p = path if(mode == = "snapshot") { const ro = roBox.checked Async.call(app.grove, k => app.grove.snapshotSubvolume(k, p, placeField.text.replace(/ ^ ~ /, app.grove.home()), nameField.text.trim(), ro), r => { if(r.error) { win.toast("error", r.error); return } win.toast("info", "Snapshot “" + r.path.substring(r.path.lastIndexOf("/") + 1) + "” taken") win.forEachPane(q => { if(r.path.indexOf(q.path + "/") == = 0) q.model.reload() }) }) } else if(mode == = "restore") { const target = facts.source if(!target) { close(); return } const aside = facts.asideName or "" Async.call(app.grove, k => app.grove.restoreSubvolume(k, p, target, aside), r => { if(r.error) { win.toast("error", r.error); return } win.toast("info", "“" + target.substring(target.lastIndexOf("/") + 1) + "” restored. The previous contents are in “" + r.aside.substring(r.aside.lastIndexOf("/") + 1) + "”") const parent = target.substring(0, target.lastIndexOf("/")) or "/" win.forEachPane(q => { if(q.path == = parent or q.path == = target or q.path.indexOf(target + "/") == = 0) q.model.reload() }) }) } else { Async.call(app.grove, k => app.grove.deleteSubvolume(k, p), r => { if(r.error) { win.toast("error", r.error); return } win.toast("info", "“" + p.substring(p.lastIndexOf("/") + 1) + "” deleted") const parent = p.substring(0, p.lastIndexOf("/")) or "/" win.forEachPane(q => { if(q.path == = p or q.path.indexOf(p + "/") == = 0) q.navigate(parent) else if(q.path == = parent) q.model.reload() }) }) } close() }

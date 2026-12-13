@@ -1,0 +1,349 @@
+## File operations, Undo, freedesktop Trash, Batch Rename, Checksums, Desktop Apps, Diff, Git & Btrfs
+import env
+import fs
+import process
+import string
+import core_fs
+
+struct UndoEntry
+  kind: String
+  src: String
+  dst: String
+  trash_name: String
+
+struct DesktopApp
+  name: String
+  exec_cmd: String
+  icon: String
+  desktop_file: String
+
+struct GitStatusInfo
+  is_repo: bool
+  branch: String
+  changed_count: i64
+  lines: Array[String]
+
+struct BatchRenamePreview
+  old_name: String
+  new_name: String
+  full_path: String
+
+def grove_mkdir dir:String name:String -> String
+  if name.trim.is_empty
+    return "Empty folder name"
+  target = "$dir/${name.trim}"
+  if fs.path_exists target
+    return "Already exists: ${name.trim}"
+  r = fs.mkdir_p target
+  if r.is_err
+    return "Failed to create folder: ${r.error.message}"
+  ""
+
+def grove_new_file dir:String name:String -> String
+  if name.trim.is_empty
+    return "Empty file name"
+  target = "$dir/${name.trim}"
+  if fs.path_exists target
+    return "Already exists: ${name.trim}"
+  r = fs.write_text target ""
+  if r.is_err
+    return "Failed to create file: ${r.error.message}"
+  ""
+
+def grove_rename_item path:String new_name:String -> String
+  if new_name.trim.is_empty
+    return "Empty name"
+  parent = core_fs.grove_parent_dir path
+  mut dst = "$parent/${new_name.trim}"
+  if parent == "/"
+    dst = "/${new_name.trim}"
+  if fs.path_exists dst
+    return "Destination already exists: ${new_name.trim}"
+  r = fs.move_path path dst
+  if r.is_err
+    return "Rename failed: ${r.error.message}"
+  ""
+
+def grove_duplicate_item path:String -> String
+  parent = core_fs.grove_parent_dir path
+  nm = core_fs.grove_basename path
+  mut dst = "$parent/$nm copy"
+  if parent == "/"
+    dst = "/$nm copy"
+  mut idx: i64 = 2
+  while fs.path_exists dst
+    dst = "$parent/$nm copy $idx"
+    idx += 1
+  if core_fs.grove_is_dir path
+    r = fs.copy_tree path dst
+    if r.is_err
+      return "Duplicate failed: ${r.error.message}"
+  else
+    r = fs.copy_file path dst
+    if r.is_err
+      return "Duplicate failed: ${r.error.message}"
+  ""
+
+def grove_copy_items srcs:Array[String] dest_dir:String -> String
+  for s in srcs
+    nm = core_fs.grove_basename s
+    dst = "$dest_dir/$nm"
+    if core_fs.grove_is_dir s
+      r = fs.copy_tree s dst
+      if r.is_err
+        return "Copy failed for $nm: ${r.error.message}"
+    else
+      r = fs.copy_file s dst
+      if r.is_err
+        return "Copy failed for $nm: ${r.error.message}"
+  ""
+
+def grove_move_items srcs:Array[String] dest_dir:String -> String
+  for s in srcs
+    nm = core_fs.grove_basename s
+    dst = "$dest_dir/$nm"
+    r = fs.move_path s dst
+    if r.is_err
+      return "Move failed for $nm: ${r.error.message}"
+  ""
+
+def grove_link_items srcs:Array[String] dest_dir:String -> String
+  for s in srcs
+    nm = core_fs.grove_basename s
+    dst = "$dest_dir/$nm"
+    r = fs.symlink s dst
+    if r.is_err
+      return "Alias failed for $nm: ${r.error.message}"
+  ""
+
+def grove_trash_item path:String -> String
+  tdir = core_fs.grove_trash_dir
+  files_dir = "$tdir/files"
+  info_dir = "$tdir/info"
+  _ = fs.mkdir_p files_dir
+  _ = fs.mkdir_p info_dir
+  base = core_fs.grove_basename path
+  mut tname = base
+  mut n: i64 = 1
+  while fs.path_exists "$files_dir/$tname"
+    tname = "${base}.${n}"
+    n += 1
+  info_txt = "[Trash Info]\nPath=${path}\nDeletionDate=2026-12-12T12:00:00\n"
+  _ = fs.write_text "$info_dir/${tname}.trashinfo" info_txt
+  r = fs.move_path path "$files_dir/$tname"
+  if r.is_err
+    return "Trash failed: ${r.error.message}"
+  ""
+
+def grove_restore_trash_item name:String -> String
+  tdir = core_fs.grove_trash_dir
+  src = "$tdir/files/$name"
+  info_p = "$tdir/info/${name}.trashinfo"
+  mut orig_p = ""
+  if fs.path_exists info_p
+    raw = (fs.read_text info_p) ?? ""
+    for ln in raw.lines
+      if ln.starts_with "Path="
+        orig_p = core_fs.grove_path_from_uri ("file://" <> ln[5:])
+        break
+  if orig_p.is_empty
+    home = (env.get_env "HOME") ?? "/home/ben"
+    orig_p = "$home/$name"
+  parent = core_fs.grove_parent_dir orig_p
+  if not parent.is_empty
+    _ = fs.mkdir_p parent
+  r = fs.move_path src orig_p
+  if r.is_err
+    return "Restore failed: ${r.error.message}"
+  _ = fs.remove_file info_p
+  ""
+
+def grove_empty_trash -> String
+  tdir = core_fs.grove_trash_dir
+  files_dir = "$tdir/files"
+  info_dir = "$tdir/info"
+  if fs.path_exists files_dir
+    for nm in (fs.list_dir files_dir)
+      if nm.is_empty or nm == "." or nm == ".."
+        continue
+      fp = "$files_dir/$nm"
+      if core_fs.grove_is_dir fp
+        _ = fs.remove_tree fp
+      else
+        _ = fs.remove_file fp
+  if fs.path_exists info_dir
+    for nm in (fs.list_dir info_dir)
+      if not nm.is_empty and nm != "." and nm != ".."
+        _ = fs.remove_file "$info_dir/$nm"
+  ""
+
+def grove_batch_rename_preview paths:Array[String] find_txt:String rep_txt:String prefix:String suffix:String case_mode:String -> Array[BatchRenamePreview]
+  mut out: Array[BatchRenamePreview] = []
+  mut idx: i64 = 1
+  for p in paths
+    old_nm = core_fs.grove_basename p
+    mut new_nm = old_nm
+    if not find_txt.is_empty
+      new_nm = string.replace_all new_nm [find_txt, rep_txt]
+    if not prefix.is_empty
+      new_nm = prefix <> new_nm
+    if not suffix.is_empty
+      new_nm = new_nm <> suffix
+    if case_mode == "lower"
+      new_nm = new_nm.to_ascii_lower
+    elif case_mode == "upper"
+      new_nm = core_fs.grove_to_upper new_nm
+    elif case_mode == "number"
+      new_nm = "${idx}_${new_nm}"
+    out.push (BatchRenamePreview { old_name: old_nm, new_name: new_nm, full_path: p })
+    idx += 1
+  out
+
+def grove_batch_rename_apply previews:Array[BatchRenamePreview] -> String
+  for pr in previews
+    if pr.new_name != pr.old_name and not pr.new_name.is_empty
+      err = grove_rename_item pr.full_path pr.new_name
+      if not err.is_empty
+        return err
+  ""
+
+def grove_checksum path:String algo:String -> String
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return ""
+  mut cmd = "sha256sum"
+  if algo == "md5"
+    cmd = "md5sum"
+  elif algo == "sha1"
+    cmd = "sha1sum"
+  elif algo == "sha512"
+    cmd = "sha512sum"
+  if (process.which cmd).is_empty
+    return ""
+  r = process.run_cmd cmd [path]
+  if r.is_err
+    return ""
+  parts = (r ?? "").trim.split " "
+  if parts.length >= 1
+    return parts[0]
+  ""
+
+def grove_apps_for_file path:String -> Array[DesktopApp]
+  mut out: Array[DesktopApp] = []
+  home = (env.get_env "HOME") ?? "/home/ben"
+  dirs = ["$home/.local/share/applications", "/run/current-system/sw/share/applications", "/usr/share/applications"]
+  mut seen: Array[String] = []
+  for d in dirs
+    if not (fs.path_exists d)
+      continue
+    for fnm in (fs.list_dir d)
+      if not (fnm.ends_with ".desktop")
+        continue
+      fp = "$d/$fnm"
+      raw = (fs.read_text fp) ?? ""
+      if raw.is_empty or (raw.contains "NoDisplay=true")
+        continue
+      mut nm = ""
+      mut ex = ""
+      mut ic = "application-x-executable"
+      for ln in raw.lines
+        if nm.is_empty and (ln.starts_with "Name=")
+          nm = ln[5:].trim
+        elif ex.is_empty and (ln.starts_with "Exec=")
+          ex = ln[5:].trim
+        elif ln.starts_with "Icon="
+          ic = ln[5:].trim
+      if not nm.is_empty and not ex.is_empty and not (seen.contains nm)
+        seen.push nm
+        out.push (DesktopApp { name: nm, exec_cmd: ex, icon: ic, desktop_file: fp })
+        if out.length >= 16
+          return out
+  out
+
+def grove_diff_files path_a:String path_b:String -> String
+  if (not (fs.path_exists path_a)) or (not (fs.path_exists path_b))
+    return "Select two files to compare."
+  r = process.run_sh "diff -u '${string.replace_all path_a ["'", "'\\''"]}' '${string.replace_all path_b ["'", "'\\''"]}' 2>&1 || true"
+  if r.is_err
+    return "diff unavailable"
+  out_diff = (r ?? "").trim
+  if out_diff.is_empty
+    return "Files are identical."
+  out_diff
+
+def grove_git_info dir:String -> GitStatusInfo
+  if (process.which "git").is_empty or not (fs.path_exists dir)
+    return GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
+  rb = process.run_cmd "git" ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"]
+  if rb.is_err
+    return GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
+  branch = (rb ?? "").trim
+  rs = process.run_cmd "git" ["-C", dir, "status", "--porcelain"]
+  mut lines: Array[String] = []
+  if not rs.is_err
+    for ln in (rs ?? "").lines
+      if not ln.trim.is_empty
+        lines.push ln
+  GitStatusInfo { is_repo: true, branch: branch, changed_count: lines.length, lines: lines }
+
+def grove_git_action dir:String op:String msg:String -> String
+  if (process.which "git").is_empty
+    return "git not found"
+  if op == "add"
+    r = process.run_cmd "git" ["-C", dir, "add", "-A"]
+    if r.is_err
+      return r.error.message
+    return "Staged all changes"
+  if op == "commit"
+    mut cm = msg.trim
+    if cm.is_empty
+      cm = "Update from Grove"
+    r = process.run_cmd "git" ["-C", dir, "commit", "-m", cm]
+    if r.is_err
+      return r.error.message
+    return "Committed: $cm"
+  if op == "pull"
+    r = process.run_cmd "git" ["-C", dir, "pull"]
+    if r.is_err
+      return r.error.message
+    return "Pulled latest changes"
+  if op == "push"
+    r = process.run_cmd "git" ["-C", dir, "push"]
+    if r.is_err
+      return r.error.message
+    return "Pushed changes"
+  ""
+
+def grove_btrfs_subvols dir:String -> Array[String]
+  mut out: Array[String] = []
+  if not (process.which "btrfs").is_empty
+    r = process.run_cmd "btrfs" ["subvolume", "list", dir]
+    if not r.is_err
+      for ln in (r ?? "").lines
+        if not ln.trim.is_empty
+          out.push ln.trim
+  if out.is_empty
+    r2 = process.run_cmd "findmnt" ["-T", dir, "-o", "SOURCE,FSTYPE,TARGET,OPTIONS", "-n"]
+    r2_txt = (r2 ?? "").trim
+    if not r2.is_err and not r2_txt.is_empty
+      out.push r2_txt
+  out
+
+def grove_root_helper_run args:Array[String] -> i64
+  if args.length < 2
+    print "grove --root-helper <chmod|mkdir|rm> ..."
+    return 1
+  op = args[0]
+  if op == "mkdir"
+    r = fs.mkdir_p args[1]
+    if r.is_err
+      print r.error.message
+      return 1
+    return 0
+  if op == "chmod" and args.length >= 3
+    mode = string.parse_i64 args[1] 644
+    r = fs.chmod args[2] mode
+    if r.is_err
+      print r.error.message
+      return 1
+    return 0
+  0

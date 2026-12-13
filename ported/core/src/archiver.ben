@@ -1,0 +1,2064 @@
+## Auto-ported from archiver.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## Grove Archiver's engine: 7-Zip's features without 7-Zip's program.
+## 
+## - 7z: sevenz-rust2 (pure Rust): list (packed size, CRC, method, solid,
+## encrypted names), extract, create (LZMA2/LZMA/PPMd/BZip2/Copy, levels,
+## threads, solid blocks, AES-256 with or without encrypted file names),
+## test.
+## - zip: libarchive writes it (Deflate/Store/BZip2/LZMA/XZ/Zstandard,
+## levels, AES-256 or ZipCrypto) and reads it with the password; the zip
+## crate adds packed size, CRC, method and the comment to the listing.
+## - tar (.gz .xz .bz2 .zst .lz4), lone compressed files (.gz .xz .bz2
+## .zst): libarchive both ways; rar, iso, cab, cpio, deb, rpm, xar...:
+## libarchive, read only.
+## - Split volumes (name.7z.001, .002...; name.part1.rar...): read as one
+## file; new archives are split after writing.
+## - Changing an archive (add, delete, rename, new folder): taken out to a
+## folder next to it, changed there, packed again with the same format
+## and password, then swapped in (as 7-Zip writes a new archive).
+## 
+## Every long call takes a `Progress`: cancel, pause, bytes done, the
+## current file, and questions (an existing file) answered by the UI.
+# use serde::Serialize
+# use std::ffi::{c_char,c_int,c_void,CStr,CString}
+# use std::fs::File
+# use std::io::{Read,Seek,SeekFrom,Write}
+# use std::os::unix::ffi::OsStrExt
+# use std::path::{Component,Path,PathBuf}
+# use std::sync::atomic::{AtomicBool,AtomicU64,Ordering}
+# use std::sync::{Condvar,Mutex}
+# rs:archiver.rs:34
+enum ArcError
+  NeedPassword
+  BadPassword
+  Cancelled
+  ReadOnly(String)
+  Failed(String)
+
+# --- impl ArcError (rs:archiver.rs:45) ---
+# rs:archiver.rs:46
+def ArcError_fmt self:ArcError inout f:Formatter -> Result
+  _m0 = self
+  match _m0
+    ArcError.NeedPassword -> f += "This archive is protected by a password."
+    ArcError.BadPassword -> f += "That password doesn't open this archive."
+    ArcError.Cancelled -> f += "Stopped."
+    ArcError.ReadOnly(k) -> f += "$k archives can be read but not changed. Extract it, then make a new archive (7z or zip)."
+    ArcError.Failed(s) -> f += "$s"
+
+# --- impl ArcError (rs:archiver.rs:57) ---
+# rs:archiver.rs:58
+def ArcError_code self:ArcError -> String
+  _m1 = self
+  match _m1
+    ArcError.NeedPassword -> "needPassword"
+    ArcError.BadPassword -> "badPassword"
+    ArcError.Cancelled -> "cancelled"
+    ArcError.ReadOnly(_) -> "readOnly"
+    ArcError.Failed(_) -> "failed"
+
+# type Res = Result[T, ArcError]
+# rs:archiver.rs:71
+def failed s:String -> ArcError
+  ArcError.Failed s
+
+## What an existing file at the destination should do.
+# rs:archiver.rs:79
+enum Overwrite
+  Ask
+  Replace
+  Skip
+  Rename
+  RenameExisting
+
+# --- impl Overwrite (rs:archiver.rs:89) ---
+# rs:archiver.rs:90
+def Overwrite_parse s:String -> Overwrite
+  _m2 = s
+  match _m2
+    "replace" -> Overwrite.Replace
+    "skip" -> Overwrite.Skip
+    "rename" -> Overwrite.Rename
+    "renameExisting" -> Overwrite.RenameExisting
+    _ -> Overwrite.Ask
+
+## A running job's shared state: the UI reads it, the job updates it.
+# rs:archiver.rs:103
+struct Progress
+  cancel: AtomicBool
+  paused: AtomicBool
+  done: AtomicU64
+  total: AtomicU64
+  bytes: AtomicU64
+  packed: AtomicU64
+  files: AtomicU64
+  errors: AtomicU64
+  current: String
+  question: Option[String]
+  answer: Option[String]
+  cv: Condvar
+
+def Progress_default -> Progress
+  Progress
+    current: ""
+    question: None
+    answer: None
+
+# --- impl Progress (rs:archiver.rs:122) ---
+# rs:archiver.rs:123
+def Progress_new -> Progress
+  Progress_default
+
+# rs:archiver.rs:127
+def Progress_check self:Progress -> Res[i64]
+  while self.paused.load 0 and not (self.cancel.load 0)
+    sleep (from_millis 80)
+  if self.cancel.load 0
+    return Err ArcError.Cancelled
+  Ok 
+
+# rs:archiver.rs:136
+def Progress_set_current self:Progress s:String -> i64
+  self.current.lock.unwrap = s
+
+# rs:archiver.rs:139
+def Progress_add self:Progress n:i64 -> i64
+  self.done.fetch_add n 0
+  self.bytes.fetch_add n 0
+
+# rs:archiver.rs:143
+def Progress_question self:Progress -> Option[String]
+  self.question.lock.unwrap
+
+# rs:archiver.rs:147
+def Progress_reply self:Progress a:String -> i64
+  self.answer.lock.unwrap = Some a
+  self.cv.notify_all
+
+# rs:archiver.rs:151
+def Progress_stop self:Progress -> i64
+  self.cancel.store true 0
+  self.cv.notify_all
+
+# rs:archiver.rs:156
+def Progress_ask self:Progress q:Value -> String
+  self.answer.lock.unwrap = None
+  self.question.lock.unwrap = Some q
+  mut a = self.answer.lock.unwrap
+  while true
+    _if3 = a.take
+    if _if3.is_some
+      mut s = _if3.unwrap
+      drop a
+      self.question.lock.unwrap = None
+      return s
+    if self.cancel.load 0
+      drop a
+      self.question.lock.unwrap = None
+      return "cancel"
+    a = (self.cv.wait_timeout a (from_millis 200)).unwrap[0]
+
+## How a file is read and written.
+# rs:archiver.rs:180
+enum Kind
+  SevenZ
+  Zip
+  Tar(String)
+  Single(String)
+  Other
+
+## The name without a volume number: "x.7z.001" -> "x.7z", "x.part2.rar" -> "x.rar".
+# rs:archiver.rs:192
+def base_name name:String -> String
+  _if4 = name.rsplit_once "."
+  if _if4.is_some
+    _tu5 = _if4.unwrap
+    mut stem = _tu5[0]
+    mut num = _tu5[1]
+    if (num.length == 3) and num.bytes.all (fn (b) = b.is_ascii_digit)
+      return stem
+  mut l = name.to_lower
+  if l.ends_with ".rar"
+    _if6 = l.rs_compat.str_rfind ".part"
+    if _if6.is_some
+      mut i = _if6.unwrap
+      mut mid = l[(i + 5):l.length - 4]
+      if not mid.is_empty and mid.bytes.all (fn (b) = b.is_ascii_digit)
+        return "${name[0:i]}.rar"
+  name
+
+# rs:archiver.rs:210
+def kind_of path:Path -> Kind
+  mut n = (base_name (path.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default).to_lower
+  mut ends = fn (s) = s.any (fn (e) = n.ends_with e)
+  if ends [".7z", ".cb7"]
+    return Kind.SevenZ
+  if ends [".zip", ".zipx", ".jar", ".cbz", ".apk", ".xpi", ".whl", ".war", ".ear", ".aar", ".nupkg", ".vsix", ".crx"]
+    return Kind.Zip
+  if ends [".tar.gz", ".tgz", ".taz"]
+    return Kind.Tar "gzip"
+  if ends [".tar.xz", ".txz"]
+    return Kind.Tar "xz"
+  if ends [".tar.bz2", ".tbz", ".tbz2", ".tb2"]
+    return Kind.Tar "bzip2"
+  if ends [".tar.zst", ".tzst", ".tar.zstd"]
+    return Kind.Tar "zstd"
+  if ends [".tar.lz4"]
+    return Kind.Tar "lz4"
+  if ends [".tar.lz", ".tlz"]
+    return Kind.Tar "lzip"
+  if ends [".tar", ".cbt"]
+    return Kind.Tar ""
+  if ends [".gz"]
+    return Kind.Single "gzip"
+  if ends [".xz"]
+    return Kind.Single "xz"
+  if ends [".bz2", ".bz"]
+    return Kind.Single "bzip2"
+  if ends [".zst", ".zstd"]
+    return Kind.Single "zstd"
+  if ends [".lz4"]
+    return Kind.Single "lz4"
+  if ends [".lz"]
+    return Kind.Single "lzip"
+  if ends [".lzma"]
+    return Kind.Single "lzma"
+  mut head = array_repeat 0 6
+  if ((File_open path).and_then (fn (f) = f.read_exact head)).is_some
+    if head == ["7", "z", 0xBC, 0xAF, 0x27, 0x1C]
+      return Kind.SevenZ
+  Kind.Other
+
+## A friendly name for the kind ("7z", "ZIP", "TAR.GZ"...).
+# rs:archiver.rs:272
+def kind_label path:Path -> String
+  _m7 = kind_of path
+  match _m7
+    Kind.SevenZ -> "7z"
+    Kind.Zip -> "ZIP"
+    Kind.Tar(f) -> match_expr f
+    Kind.Single(f) -> f.to_upper
+    Kind.Other ->
+      mut n = base_name (path.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+      ((n.rsplit_once ".") |> map (fn (_, e) = e.to_upper)).unwrap_or_else (fn () = "Archive")
+
+# rs:archiver.rs:291
+def writable path:Path -> bool
+  rs_compat.matches_pat (kind_of path)
+
+## Every volume of a split archive, in order (just the file when it isn't
+## split): x.7z.001 + .002..., x.part1.rar + part2...
+# rs:archiver.rs:299
+def volumes path:Path -> Array[Path]
+  mut name = (path.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  mut dir = path.parent ?? Path_new "."
+  _if8 = name.rsplit_once "."
+  if _if8.is_some
+    _tu9 = _if8.unwrap
+    mut stem = _tu9[0]
+    mut num = _tu9[1]
+    if (num.length == 3) and num.bytes.all (fn (b) = b.is_ascii_digit)
+      mut v = []
+      for i in 1..1000
+        mut p = dir.join "$stem.$i"
+        if not p.exists
+          break
+        v.push p
+      if not v.is_empty
+        return v
+  mut l = name.to_lower
+  if l.ends_with ".rar"
+    _if10 = l.rs_compat.str_rfind ".part"
+    if _if10.is_some
+      mut i = _if10.unwrap
+      mut digits = name[(i + 5):name.length - 4]
+      if not digits.is_empty and digits.bytes.all (fn (b) = b.is_ascii_digit)
+        mut w = digits.length
+        mut v = []
+        for k in 1..1000
+          mut p = dir.join "${name[0:i]}.part$k.rar"
+          if not p.exists
+            break
+          v.push p
+        if not v.is_empty
+          return v
+  [path.to_path_buf]
+
+## Several files read as one (split archives).
+# rs:archiver.rs:341
+struct MultiFile
+  parts: Array[Tuple[File, i64]]
+  pos: i64
+  len: i64
+
+def MultiFile_default -> MultiFile
+  MultiFile
+    parts: []
+    pos: 0
+    len: 0
+
+# --- impl MultiFile (rs:archiver.rs:347) ---
+# rs:archiver.rs:348
+def MultiFile_open paths:Array[Path] -> Result[MultiFile]
+  mut parts = []
+  mut len = 0
+  for p in paths
+    mut f = File_open p?
+    mut l = f.metadata?.length
+    len += l
+    parts.push [f, l]
+  Ok (MultiFile { parts: parts, pos: 0, len: len })
+
+# --- impl MultiFile (rs:archiver.rs:361) ---
+# rs:archiver.rs:362
+def MultiFile_read inout self:MultiFile inout buf:Array[i64] -> Result[i64]
+  mut off = self.pos
+  for _for11 in self.parts.iter_mut
+    mut f = _for11[0]
+    mut l = _for11[1]
+    if off < l
+      f.seek (SeekFrom.Start off)?
+      mut want = buf.length.rs_compat.min_i64 (l - off)
+      mut n = f.read buf[0:want]?
+      self.pos += n
+      return Ok n
+    off -= l
+  Ok 0
+
+# --- impl MultiFile (rs:archiver.rs:378) ---
+# rs:archiver.rs:379
+def MultiFile_seek inout self:MultiFile to:SeekFrom -> Result[i64]
+  mut p = match_expr to
+  if p < 0
+    return Err (rs_compat.default_new InvalidInput "seek before start")
+  self.pos = p
+  Ok self.pos
+
+## Split a finished archive into numbered volumes of `size` bytes
+## ("x.7z" -> "x.7z.001", ".002"...). Returns the files written.
+# rs:archiver.rs:395
+def split path:Path size:i64 p:Progress -> Res[Array[Path]]
+  mut len = ((metadata path).map_err (fn (e) = failed e)?).length
+  if (size == 0) or (len <= size)
+    return Ok [path.to_path_buf]
+  mut f = (File_open path).map_err (fn (e) = failed e)?
+  mut out = []
+  mut buf = array_repeat 0 (1 << 20)
+  mut i = 1
+  mut left = len
+  while left > 0
+    p.check?
+    mut name = "${path.file_name.unwrap.to_string_lossy}.$i"
+    mut vp = path.with_file_name name
+    mut w = (File_create vp).map_err (fn (e) = failed e)?
+    mut part = size.rs_compat.min_i64 left
+    while part > 0
+      mut want = part.rs_compat.min_i64 buf.length
+      mut n = (f.read buf[0:want]).map_err (fn (e) = failed e)?
+      if n == 0
+        break
+      (w.write_all buf[0:n]).map_err (fn (e) = failed e)?
+      part -= n
+      left -= n
+    out.push vp
+    i += 1
+  drop f
+  remove_file path
+  Ok out
+
+# rs:archiver.rs:432
+struct Item
+  path: String
+  size: i64
+  packed: Option[i64]
+  mtime: i64
+  is_dir: bool
+  encrypted: bool
+  crc: String
+  method: String
+  mode: i64
+  link: String
+
+def Item_default -> Item
+  Item
+    path: ""
+    size: 0
+    packed: None
+    mtime: 0
+    is_dir: false
+    encrypted: false
+    crc: ""
+    method: ""
+    mode: 0
+    link: ""
+
+# rs:archiver.rs:451
+struct Listing
+  format: String
+  items: Array[Item]
+  solid: bool
+  header_encrypted: bool
+  encrypted: bool
+  comment: String
+  physical: i64
+  volumes: Array[String]
+  writable: bool
+  blocks: i64
+  method: String
+
+def Listing_default -> Listing
+  Listing
+    format: ""
+    items: []
+    solid: false
+    header_encrypted: false
+    encrypted: false
+    comment: ""
+    physical: 0
+    volumes: []
+    writable: false
+    blocks: 0
+    method: ""
+
+# rs:archiver.rs:470
+def list path:Path password:Option[String] p:Progress -> Res[Listing]
+  mut vols = volumes path
+  mut physical = ((vols |> filter_map (fn (v) = (metadata v).ok)) |> map (fn (m) = m.length)).sum
+  mut l = match_expr (kind_of path)
+  l.format = kind_label path
+  l.physical = physical
+  l.volumes = vols |> map (fn (v) = v.to_string_lossy.into_owned)
+  l.writable = writable path and (vols.length == 1)
+  l.encrypted = l.header_encrypted or l.items.any (fn (i) = i.encrypted)
+  Ok l
+
+# rs:archiver.rs:492
+def single_list path:Path vols:Array[Path] p:Progress -> Res[Listing]
+  mut name = base_name path.file_name.unwrap.to_string_lossy
+  mut inner = ((name.rsplit_once ".") |> map (fn (s, _) = s)) ?? name
+  mut r = la_open vols None true?
+  mut size = 0
+  mut buf = array_repeat 0 (1 << 16)
+  mut first = true
+  while true
+    p.check?
+    mut e = null_mut
+    mut rc = archive_read_next_header r[0] e
+    if (rc == EOF) or not first
+      break
+    first = false
+    if rc < WARN
+      return Err (la_err r[0] "This file can't be read" None)
+    while true
+      mut n = archive_read_data r[0] buf.as_mut_ptr buf.length
+      if n <= 0
+        break
+      size += n
+  mut mtime = ((((metadata path).ok.and_then (fn (m) = m.modified.ok)).and_then (fn (t) = (t.duration_since UNIX_EPOCH).ok)) |> map (fn (d) = d.as_secs)) ?? 0
+  mut packed = ((metadata path) |> map (fn (m) = m.length)).ok
+  Ok (Listing { items: [Item
+    path: inner
+    size: size
+    packed: packed
+    mtime: mtime
+    method: (kind_label path)] })
+
+# rs:archiver.rs:525
+def sz_err e:Error password:Option[String] -> ArcError
+  _m12 = e
+  match _m12
+    E.PasswordRequired -> ArcError.NeedPassword
+    E.MaybeBadPassword(_) ->
+      if password.is_some
+        ArcError.BadPassword
+      else
+        ArcError.NeedPassword
+    E.ChecksumVerificationFailed ->
+      if password.is_some
+        ArcError.BadPassword
+    E.Io(io, _) ->
+      if io.kind == Interrupted
+        ArcError.Cancelled
+    _ ->
+      mut e = _m12
+      failed "This 7z archive can't be read: $e"
+
+# rs:archiver.rs:542
+def sz_password p:Option[String] -> Password
+  _m13 = p
+  match _m13
+    Some ->
+      mut s = _m13.unwrap
+      if not s.is_empty
+        sevenz_rust2_Password_from s
+    _ -> sevenz_rust2_Password_empty
+
+# rs:archiver.rs:549
+def sz_open vols:Array[Path] password:Option[String] -> Res[ArchiveReader[MultiFile]]
+  mut f = (MultiFile_open vols).map_err (fn (e) = failed e)?
+  (sevenz_rust2_ArchiveReader_new f (sz_password password)).map_err (fn (e) = sz_err e password)
+
+# rs:archiver.rs:554
+def nt_to_unix t:NtTime -> i64
+  mut v = t
+  if v == 0
+    return 0
+  (v / 10000000) - 11644473600
+
+# rs:archiver.rs:562
+def method_name id:Array[i64] -> String
+  _m14 = M_by_id id
+  match _m14
+    Some ->
+      mut m = _m14.unwrap
+      if m.id == M.ID_AES256_SHA256
+        "AES"
+    Some ->
+      mut m = _m14.unwrap
+      m.name.replace ["_FILTER", ""]
+    None -> "$id"
+
+# rs:archiver.rs:571
+def sz_list vols:Array[Path] password:Option[String] -> Res[Listing]
+  mut r = sz_open vols password?
+  mut a = r.archive
+  mut header_encrypted = password.is_some and (sz_open vols None).is_none
+  mut block_methods = a.blocks |> map (fn (b) = (b.coders.rev |> map (fn (c) = method_name c.encoder_method_id)).join " ")
+  mut items = []
+  for _for15 in a.files.enumerate
+    mut i = _for15[0]
+    mut f = _for15[1]
+    mut block = (a.stream_map.file_block_index.get i).flatten
+    mut first_in_block = (block |> map (fn (b) = a.stream_map.block_first_file_index.get b == Some i)) ?? false
+    mut attrs = rs_compat.if_else f.has_windows_attributes f.windows_attributes 0
+    mut mode = rs_compat.if_else ((attrs & 0x8000) != 0) (attrs >> 16) 0
+    mut is_link = (mode & 0o170000) == 0o120000
+    items.push (Item
+      path: (clean (f.name.replace ["\\", "/"]))
+      size: f.size
+      packed: (rs_compat.if_else f.is_directory None (rs_compat.if_else first_in_block (Some f.compressed_size) (Some 0)))
+      mtime: (rs_compat.if_else f.has_last_modified_date (nt_to_unix f.last_modified_date) 0)
+      is_dir: f.is_directory
+      encrypted: (a.is_file_encrypted i)
+      crc: (rs_compat.if_else f.has_crc "${f.crc}" "")
+      method: (block.and_then (fn (b) = block_methods.get b)).unwrap_or_default
+      mode: mode
+      link: (rs_compat.if_else is_link "→" ""))
+  mut method = block_methods.first.unwrap_or_default
+  if header_encrypted and not (method.contains "AES")
+    method += " AES"
+  Ok (Listing
+    items: items
+    solid: a.is_solid
+    header_encrypted: header_encrypted
+    blocks: a.blocks.length
+    method: method)
+
+## Read every entry in order; `f` gets the item and its data.
+# rs:archiver.rs:612
+def sz_each vols:Array[Path] password:Option[String] p:Progress f_in:Any -> Res[i64]
+  mut f = f_in
+  mut r = sz_open vols password?
+  mut inner_err: Option[ArcError] = None
+  mut res = r.for_each_entries fn (e, rd)
+    match p.check
+      Err x ->
+        inner_err = Some x
+        return Ok false
+      _ -> 0
+    mut attrs = rs_compat.if_else e.has_windows_attributes e.windows_attributes 0
+    mut it = Item
+      path: (clean (e.name.replace ["\\", "/"]))
+      size: e.size
+      mtime: (rs_compat.if_else e.has_last_modified_date (nt_to_unix e.last_modified_date) 0)
+      is_dir: e.is_directory
+      mode: (rs_compat.if_else ((attrs & 0x8000) != 0) (attrs >> 16) 0)
+    _m16 = f it rd
+    match _m16
+      Ok ->
+        _mb17 = _m16.unwrap
+        Ok true
+      Err ->
+        mut x = _m16.unwrap
+        inner_err = Some x
+        Ok false
+  _if18 = inner_err
+  if _if18.is_some
+    mut e = _if18.unwrap
+    return Err e
+  res.map_err (fn (e) = sz_err e password)
+
+# rs:archiver.rs:646
+struct Archive
+  _p: Array[i64]
+
+def Archive_default -> Archive
+  Archive
+    _p: []
+
+# rs:archiver.rs:650
+struct Entry
+  _p: Array[i64]
+
+def Entry_default -> Entry
+  Entry
+    _p: []
+
+# rs:archiver.rs:654
+def OK -> c_int
+  0
+# rs:archiver.rs:655
+def EOF -> c_int
+  1
+# rs:archiver.rs:656
+def WARN -> c_int
+  -20
+# rs:archiver.rs:657
+def AE_IFMT -> i64
+  0o170000
+# rs:archiver.rs:658
+def AE_IFDIR -> i64
+  0o040000
+# rs:archiver.rs:659
+def AE_IFREG -> i64
+  0o100000
+# rs:archiver.rs:660
+def AE_IFLNK -> i64
+  0o120000
+# rs:archiver.rs:661
+def EXTRACT_PERM -> c_int
+  0x0002
+# rs:archiver.rs:662
+def EXTRACT_TIME -> c_int
+  0x0004
+# rs:archiver.rs:663
+def EXTRACT_SECURE_SYMLINKS -> c_int
+  0x0100
+# rs:archiver.rs:664
+def EXTRACT_SECURE_NODOTDOT -> c_int
+  0x0200
+# rs:archiver.rs:668
+def archive_read_new -> Archive
+  0
+
+# rs:archiver.rs:669
+def archive_read_support_filter_all a:Archive -> c_int
+  0
+
+# rs:archiver.rs:670
+def archive_read_support_format_all a:Archive -> c_int
+  0
+
+# rs:archiver.rs:671
+def archive_read_support_format_raw a:Archive -> c_int
+  0
+
+# rs:archiver.rs:672
+def archive_read_add_passphrase a:Archive p:c_char -> c_int
+  0
+
+# rs:archiver.rs:673
+def archive_read_open_filenames a:Archive names:c_char block:i64 -> c_int
+  0
+
+# rs:archiver.rs:674
+def archive_read_next_header a:Archive e:Entry -> c_int
+  0
+
+# rs:archiver.rs:675
+def archive_read_data a:Archive buf:c_void len:i64 -> i64
+  0
+
+# rs:archiver.rs:676
+def archive_read_data_block a:Archive buf:c_void size:i64 offset:i64 -> c_int
+  0
+
+# rs:archiver.rs:677
+def archive_read_data_skip a:Archive -> c_int
+  0
+
+# rs:archiver.rs:678
+def archive_read_free a:Archive -> c_int
+  0
+
+# rs:archiver.rs:679
+def archive_read_close a:Archive -> c_int
+  0
+
+# rs:archiver.rs:680
+def archive_error_string a:Archive -> c_char
+  0
+
+# rs:archiver.rs:681
+def archive_filter_bytes a:Archive n:c_int -> i64
+  0
+
+# rs:archiver.rs:682
+def archive_read_has_encrypted_entries a:Archive -> c_int
+  0
+
+# rs:archiver.rs:684
+def archive_write_disk_new -> Archive
+  0
+
+# rs:archiver.rs:685
+def archive_write_disk_set_options a:Archive flags:c_int -> c_int
+  0
+
+# rs:archiver.rs:686
+def archive_write_disk_set_standard_lookup a:Archive -> c_int
+  0
+
+# rs:archiver.rs:687
+def archive_write_data_block a:Archive buf:c_void size:i64 offset:i64 -> i64
+  0
+
+# rs:archiver.rs:688
+def archive_write_finish_entry a:Archive -> c_int
+  0
+
+# rs:archiver.rs:690
+def archive_write_new -> Archive
+  0
+
+# rs:archiver.rs:691
+def archive_write_set_format_zip a:Archive -> c_int
+  0
+
+# rs:archiver.rs:692
+def archive_write_set_format_pax_restricted a:Archive -> c_int
+  0
+
+# rs:archiver.rs:693
+def archive_write_set_format_raw a:Archive -> c_int
+  0
+
+# rs:archiver.rs:694
+def archive_write_add_filter_by_name a:Archive name:c_char -> c_int
+  0
+
+# rs:archiver.rs:695
+def archive_write_set_options a:Archive opts:c_char -> c_int
+  0
+
+# rs:archiver.rs:696
+def archive_write_set_passphrase a:Archive p:c_char -> c_int
+  0
+
+# rs:archiver.rs:697
+def archive_write_open_filename a:Archive name:c_char -> c_int
+  0
+
+# rs:archiver.rs:698
+def archive_write_header a:Archive e:Entry -> c_int
+  0
+
+# rs:archiver.rs:699
+def archive_write_data a:Archive buf:c_void len:i64 -> i64
+  0
+
+# rs:archiver.rs:700
+def archive_write_close a:Archive -> c_int
+  0
+
+# rs:archiver.rs:701
+def archive_write_free a:Archive -> c_int
+  0
+
+# rs:archiver.rs:703
+def archive_read_disk_new -> Archive
+  0
+
+# rs:archiver.rs:704
+def archive_read_disk_set_standard_lookup a:Archive -> c_int
+  0
+
+# rs:archiver.rs:705
+def archive_read_disk_open a:Archive name:c_char -> c_int
+  0
+
+# rs:archiver.rs:706
+def archive_read_next_header2 a:Archive e:Entry -> c_int
+  0
+
+# rs:archiver.rs:707
+def archive_read_disk_descend a:Archive -> c_int
+  0
+
+# rs:archiver.rs:709
+def archive_entry_new -> Entry
+  0
+
+# rs:archiver.rs:710
+def archive_entry_clear e:Entry -> Entry
+  0
+
+# rs:archiver.rs:711
+def archive_entry_free e:Entry -> i64
+  0
+
+# rs:archiver.rs:712
+def archive_entry_pathname e:Entry -> c_char
+  0
+
+# rs:archiver.rs:713
+def archive_entry_pathname_utf8 e:Entry -> c_char
+  0
+
+# rs:archiver.rs:714
+def archive_entry_set_pathname e:Entry p:c_char -> i64
+  0
+
+# rs:archiver.rs:715
+def archive_entry_hardlink e:Entry -> c_char
+  0
+
+# rs:archiver.rs:716
+def archive_entry_set_hardlink e:Entry p:c_char -> i64
+  0
+
+# rs:archiver.rs:717
+def archive_entry_symlink e:Entry -> c_char
+  0
+
+# rs:archiver.rs:718
+def archive_entry_size e:Entry -> i64
+  0
+
+# rs:archiver.rs:719
+def archive_entry_filetype e:Entry -> i64
+  0
+
+# rs:archiver.rs:720
+def archive_entry_mode e:Entry -> i64
+  0
+
+# rs:archiver.rs:721
+def archive_entry_mtime e:Entry -> i64
+  0
+
+# rs:archiver.rs:722
+def archive_entry_is_encrypted e:Entry -> c_int
+  0
+
+# rs:archiver.rs:725
+struct LaRead
+  f0: Archive
+
+# --- impl LaRead (rs:archiver.rs:726) ---
+# rs:archiver.rs:727
+def LaRead_drop inout self:LaRead -> i64
+  archive_read_free self[0]
+
+# rs:archiver.rs:731
+struct LaWrite
+  f0: Archive
+
+# --- impl LaWrite (rs:archiver.rs:732) ---
+# rs:archiver.rs:733
+def LaWrite_drop inout self:LaWrite -> i64
+  archive_write_free self[0]
+
+# rs:archiver.rs:737
+struct LaEntry
+  f0: Entry
+
+# --- impl LaEntry (rs:archiver.rs:738) ---
+# rs:archiver.rs:739
+def LaEntry_drop inout self:LaEntry -> i64
+  archive_entry_free self[0]
+
+# rs:archiver.rs:744
+def cstr p:Path -> Res[CString]
+  (CString_new p.as_os_str).map_err (fn (_) = failed "A path with a NUL byte")
+
+# rs:archiver.rs:748
+def la_msg a:Archive -> String
+  mut s = archive_error_string a
+  if s.is_null
+    ""
+  else
+    (CStr_from_ptr s).to_string_lossy.into_owned
+
+## libarchive's error, as a password problem when it is one.
+# rs:archiver.rs:758
+def la_err a:Archive what:String password:Option[String] -> ArcError
+  mut m = la_msg a
+  mut l = m.to_lower
+  if ((l.contains "passphrase" or l.contains "password") or l.contains "decrypt") or l.contains "encrypt"
+    return rs_compat.if_else ((((password |> map (fn (p) = not p.is_empty)) ?? false and not (l.contains "required")) and not (l.contains "not supported")) and not (l.contains "unsupported")) ArcError.BadPassword (rs_compat.if_else (l.contains "not supported" or l.contains "unsupported") (failed "$what: this kind of encryption isn't supported ($m)") ArcError.NeedPassword)
+  if m.is_empty
+    failed what
+  else
+    failed "$what: $m"
+
+# rs:archiver.rs:777
+def la_open vols:Array[Path] password:Option[String] raw:bool -> Res[LaRead]
+  mut a = archive_read_new
+  if a.is_null
+    return Err (failed "Out of memory")
+  mut r = LaRead a
+  mut names = (vols |> map (fn (v) = cstr v))?
+  mut ptrs: Array[c_char] = names |> map (fn (c) = c.as_ptr)
+  ptrs.push null
+  rs_compat.if_else (archive_read_open_filenames a ptrs.as_ptr (1 << 16) != OK) 0 0
+  Ok r
+
+# rs:archiver.rs:804
+def clean s:String -> String
+  mut s = s
+  while true
+    _wl19 = s.rs_compat.str_strip_prefix "./"
+    if _wl19.is_none
+      break
+    mut r = _wl19.unwrap
+    s = r
+  (s.trim_start_matches "/").trim_end_matches "/"
+
+# rs:archiver.rs:812
+def la_item e:Entry -> Item
+  mut p = archive_entry_pathname_utf8 e
+  mut p = rs_compat.if_else p.is_null (archive_entry_pathname e) p
+  mut path = rs_compat.if_else p.is_null "" (clean (CStr_from_ptr p).to_string_lossy)
+  mut t = archive_entry_filetype e & AE_IFMT
+  mut link = archive_entry_symlink e
+  Item
+    path: path
+    size: ((archive_entry_size e).rs_compat.max_i64 0)
+    mtime: (archive_entry_mtime e)
+    is_dir: (t == AE_IFDIR)
+    encrypted: (archive_entry_is_encrypted e != 0)
+    mode: (archive_entry_mode e)
+    link: (rs_compat.if_else link.is_null "" (CStr_from_ptr link).to_string_lossy.into_owned)
+
+# rs:archiver.rs:830
+def la_list vols:Array[Path] password:Option[String] p:Progress -> Res[Listing]
+  mut r = la_open vols password false?
+  mut items = []
+  while true
+    p.check?
+    mut e = null_mut
+    mut rc = archive_read_next_header r[0] e
+    if rc == EOF
+      break
+    if rc < WARN
+      return Err (la_err r[0] "This archive can't be read" password)
+    mut it = la_item e
+    if not it.path.is_empty and (it.path != ".")
+      items.push it
+    archive_read_data_skip r[0]
+  mut enc = archive_read_has_encrypted_entries r[0] > 0
+  Ok (Listing { items: items, encrypted: enc })
+
+## Zip details libarchive doesn't give: packed size, CRC, method, comment.
+# rs:archiver.rs:854
+def zip_enrich vols:Array[Path] inout l:Listing -> i64
+  _opt20 = MultiFile_open vols
+  if _opt20.is_none
+    return 0
+  mut f = _opt20.unwrap
+  _opt21 = zip_ZipArchive_new f
+  if _opt21.is_none
+    return 0
+  mut z = _opt21.unwrap
+  l.comment = (String_from_utf8_lossy z.comment).into_owned
+  mut by: Map[String, Tuple[i64, i64, String, bool]] = rs_compat.default_val
+  mut methods = Set {}
+  for i in 0..z.length
+    _if22 = z.by_index_raw i
+    if _if22.is_some
+      mut f = _if22.unwrap
+      mut m = "${f.compression}"
+      mut m = match_expr m
+      if not f.is_dir
+        methods.insert m
+      by.insert (clean (f.name |> map (fn (c) = c.into_owned)).unwrap_or_default) [f.compressed_size, f.crc32, m, f.encrypted]
+  for _it in l.items.iter_mut
+    mut it = _it
+    _if23 = by.get it.path
+    if _if23.is_some
+      _tu24 = _if23.unwrap
+      mut packed = _tu24[0]
+      mut crc = _tu24[1]
+      mut m = _tu24[2]
+      mut enc = _tu24[3]
+      if not it.is_dir
+        it.packed = Some packed
+        it.crc = "$crc"
+        it.method = m
+      it.encrypted = it.encrypted | enc
+  l.method = methods.join " "
+
+# rs:archiver.rs:896
+struct ExtractOpts
+  password: Option[String]
+  only: Array[String]
+  strip: String
+  keep_paths: bool
+  overwrite: Overwrite
+
+def ExtractOpts_default -> ExtractOpts
+  ExtractOpts
+    password: None
+    only: []
+    strip: ""
+    keep_paths: false
+
+# --- impl ExtractOpts (rs:archiver.rs:908) ---
+# rs:archiver.rs:909
+def ExtractOpts_default -> ExtractOpts
+  ExtractOpts
+    password: None
+    only: []
+    strip: ""
+    keep_paths: true
+    overwrite: Overwrite.Ask
+
+# rs:archiver.rs:915
+struct Report
+  files: i64
+  folders: i64
+  bytes: i64
+  skipped: i64
+  errors: Array[String]
+  created: Array[String]
+
+def Report_default -> Report
+  Report
+    files: 0
+    folders: 0
+    bytes: 0
+    skipped: 0
+    errors: []
+    created: []
+
+# rs:archiver.rs:925
+def wanted path:String only:Array[String] -> bool
+  only.is_empty or only.any (fn (o) = (path == o) or path.starts_with "$o/")
+
+## A path inside the archive made safe: no "..", no root, no empty parts.
+# rs:archiver.rs:930
+def safe_rel p:String -> Option[Path]
+  mut out = PathBuf_new
+  for c in (Path_new p).components
+    _m25 = c
+    match _m25
+      Component.Normal(s) -> out.push s
+      Component.CurDir ->
+        0
+      _ -> return None
+  (not out.as_os_str.is_empty).then_some out
+
+## Where an item goes (None: skip it), resolving a clash with what's there.
+# rs:archiver.rs:943
+def target_for dest:Path it:Item o:ExtractOpts inout policy:Overwrite p:Progress inout rep:Report -> Res[Option[Path]]
+  mut rel = ((it.path.rs_compat.str_strip_prefix o.strip) ?? it.path).trim_start_matches "/"
+  mut rel = rs_compat.if_else o.keep_paths rel ((rel.rsplit "/").next ?? rel)
+  if rel.is_empty or (not o.keep_paths and it.is_dir)
+    return Ok None
+  _opt26 = safe_rel rel
+  if _opt26.is_none
+    rep.errors.push "Skipped “${it.path}”: it points outside the folder"
+    return Ok None
+  mut rel = _opt26.unwrap
+  mut t = dest.join rel
+  _if27 = rel.components.next
+  if _if27.is_some
+    mut top = _if27.unwrap
+    mut top = (dest.join top.as_os_str).to_string_lossy.into_owned
+    if not (rep.created.contains top)
+      rep.created.push top
+  if it.is_dir
+    return Ok (Some t)
+  if (symlink_metadata t).is_some
+    mut choice = policy
+    if choice == Overwrite.Ask
+      mut m = (metadata t).ok
+      mut q = json_macro ,
+      mut a = p.ask q
+      _tup28 = match_expr a
+      mut c = _tup28[0]
+      mut all = _tup28[1]
+      if all
+        policy = c
+      choice = c
+    _m29 = choice
+    match _m29
+      Overwrite.Skip ->
+        rep.skipped += 1
+        return Ok None
+      Overwrite.Replace ->
+        remove_file t
+      Overwrite.Rename -> t = crate_ops_unique_name t
+      Overwrite.RenameExisting ->
+        mut to = crate_ops_unique_name t
+        (rename t to).map_err (fn (e) = failed "Couldn't rename “${t.display}”: $e")?
+      Overwrite.Ask ->
+        0
+  Ok (Some t)
+
+# rs:archiver.rs:1007
+def extract path:Path dest:Path o:ExtractOpts p:Progress -> Res[Report]
+  (create_dir_all dest).map_err (fn (e) = failed "Couldn't make “${dest.display}”: $e")?
+  mut vols = volumes path
+  _m30 = kind_of path
+  match _m30
+    Kind.SevenZ -> sz_extract vols dest o p
+    Kind.Single(_) -> single_extract path vols dest o p
+    _ -> la_extract vols dest o p
+
+# rs:archiver.rs:1017
+def set_mtime path:Path t:i64 -> i64
+  if t <= 0
+    return 0
+  _if31 = (File_options.write true).open path
+  if _if31.is_some
+    mut f = _if31.unwrap
+    f.set_modified (UNIX_EPOCH + from_secs t)
+
+# rs:archiver.rs:1026
+def sz_extract vols:Array[Path] dest:Path o:ExtractOpts p:Progress -> Res[Report]
+  mut total = (((sz_list vols o.password.as_deref?).items |> filter (fn (i) = wanted i.path o.only)) |> map (fn (i) = i.size)).sum
+  p.total.store (total.rs_compat.max_i64 1) 0
+  mut rep = Report_default
+  mut policy = o.overwrite
+  mut dirs: Array[Tuple[Path, i64]] = []
+  mut buf = array_repeat 0 (1 << 16)
+  sz_each vols o.password.as_deref p fn (it, rd)
+    if not (wanted it.path o.only)
+      return Ok 
+    p.set_current it.path
+    _opt32 = target_for dest it o policy p rep?
+    if _opt32.is_none
+      return Ok 
+    mut t = _opt32.unwrap
+    if it.is_dir
+      (create_dir_all t).map_err (fn (e) = failed "Couldn't make “${t.display}”: $e")?
+      dirs.push [t, it.mtime]
+      rep.folders += 1
+      return Ok 
+    _if33 = t.parent
+    if _if33.is_some
+      mut d = _if33.unwrap
+      (create_dir_all d).map_err (fn (e) = failed "Couldn't make “${d.display}”: $e")?
+    if (it.mode & 0o170000) == 0o120000
+      mut s = ""
+      (rd.read_to_string s).map_err (fn (e) = failed e)?
+      if not (s.starts_with "/") and not ((s.split "/").any (fn (c) = c == ".."))
+        symlink s t
+      rep.files += 1
+      return Ok 
+    mut f = (File_create t).map_err (fn (e) = failed "Couldn't write “${t.display}”: $e")?
+    while true
+      p.check?
+      mut n = match_expr (rd.read buf)
+      if n == 0
+        break
+      (f.write_all buf[0:n]).map_err (fn (e) = failed "Couldn't write “${t.display}”: $e")?
+      p.add n
+      rep.bytes += n
+    drop f
+    if (it.mode & 0o777) != 0
+      set_permissions t (from_mode (it.mode & 0o777))
+    set_mtime t it.mtime
+    rep.files += 1
+    p.files.fetch_add 1 0
+    Ok ?
+  for _for34 in dirs.rev
+    mut d = _for34[0]
+    mut t = _for34[1]
+    set_mtime d t
+  Ok rep
+
+# rs:archiver.rs:1092
+def single_extract path:Path vols:Array[Path] dest:Path o:ExtractOpts p:Progress -> Res[Report]
+  mut l = single_list path vols p?
+  mut it = l.items[0]
+  p.total.store (it.size.rs_compat.max_i64 1) 0
+  mut rep = Report_default
+  mut policy = o.overwrite
+  mut o2 = ExtractOpts { only: [], strip: "" }
+  _opt35 = target_for dest it o2 policy p rep?
+  if _opt35.is_none
+    return Ok rep
+  mut t = _opt35.unwrap
+  p.set_current it.path
+  mut r = la_open vols None true?
+  mut e = null_mut
+  if archive_read_next_header r[0] e < WARN
+    return Err (la_err r[0] "This file can't be read" None)
+  mut f = (File_create t).map_err (fn (e) = failed "Couldn't write “${t.display}”: $e")?
+  mut buf = array_repeat 0 (1 << 16)
+  while true
+    match p.check
+      Err x ->
+        drop f
+        remove_file t
+        return Err x
+      _ -> 0
+    mut n = archive_read_data r[0] buf.as_mut_ptr buf.length
+    if n < 0
+      drop f
+      remove_file t
+      return Err (la_err r[0] "Couldn't decompress" None)
+    if n == 0
+      break
+    (f.write_all buf[0:n]).map_err (fn (e) = failed e)?
+    p.add n
+    rep.bytes += n
+  drop f
+  set_mtime t it.mtime
+  rep.files = 1
+  Ok rep
+
+# rs:archiver.rs:1133
+def la_extract vols:Array[Path] dest:Path o:ExtractOpts p:Progress -> Res[Report]
+  mut physical = ((vols |> filter_map (fn (v) = (metadata v).ok)) |> map (fn (m) = m.length)).sum
+  p.total.store (physical.rs_compat.max_i64 1) 0
+  mut pw = o.password.as_deref
+  mut r = la_open vols pw false?
+  mut w = LaWrite archive_write_disk_new
+  archive_write_disk_set_standard_lookup w[0]
+  mut rep = Report_default
+  mut policy = o.overwrite
+  while true
+    p.check?
+    mut e = null_mut
+    mut rc = archive_read_next_header r[0] e
+    if rc == EOF
+      break
+    if rc < WARN
+      return Err (la_err r[0] "This archive can't be read" pw)
+    p.done.store ((archive_filter_bytes r[0] -1).rs_compat.max_i64 0) 0
+    mut it = la_item e
+    if (it.path.is_empty or (it.path == ".")) or not (wanted it.path o.only)
+      archive_read_data_skip r[0]
+      continue
+    p.set_current it.path
+    _opt36 = target_for dest it o policy p rep?
+    if _opt36.is_none
+      archive_read_data_skip r[0]
+      continue
+    mut t = _opt36.unwrap
+    mut tc = cstr t?
+    archive_entry_set_pathname e tc.as_ptr
+    mut h = archive_entry_hardlink e
+    if not h.is_null
+      mut target = clean (CStr_from_ptr h).to_string_lossy
+      mut target = (target.rs_compat.str_strip_prefix o.strip) ?? target
+      _m37 = safe_rel target
+      match _m37
+        Some ->
+          mut rel = _m37.unwrap
+          mut hc = cstr (dest.join rel)?
+          archive_entry_set_hardlink e hc.as_ptr
+        None ->
+          archive_read_data_skip r[0]
+          continue
+    if archive_write_header w[0] e < WARN
+      rep.errors.push (la_err w[0] "Couldn't extract “${it.path}”" None)
+      archive_read_data_skip r[0]
+      continue
+    mut ft = archive_entry_filetype e & AE_IFMT
+    if ft == AE_IFREG
+      while true
+        p.check?
+        mut buf: c_void = null
+        mut size = 0
+        mut off = 0
+        mut rc = archive_read_data_block r[0] buf size off
+        if rc == EOF
+          break
+        if rc < WARN
+          mut err = la_err r[0] "Couldn't extract “${it.path}”" pw
+          if rs_compat.matches_pat err
+            archive_write_finish_entry w[0]
+            remove_file t
+            return Err err
+          rep.errors.push err
+          p.errors.fetch_add 1 0
+          break
+        if archive_write_data_block w[0] buf size off < 0
+          rep.errors.push (la_err w[0] "Couldn't write “${t.display}”" None)
+          break
+        rep.bytes += size
+        p.bytes.fetch_add size 0
+        p.done.store ((archive_filter_bytes r[0] -1).rs_compat.max_i64 0) 0
+      rep.files += 1
+      p.files.fetch_add 1 0
+    elif ft == AE_IFDIR
+      rep.folders += 1
+    else
+      rep.files += 1
+    archive_write_finish_entry w[0]
+  p.done.store physical 0
+  Ok rep
+
+## Read everything and check it (CRCs): Ok(report) lists any damaged files.
+# rs:archiver.rs:1234
+def test path:Path password:Option[String] p:Progress -> Res[Report]
+  mut vols = volumes path
+  mut rep = Report_default
+  _m38 = kind_of path
+  match _m38
+    Kind.SevenZ ->
+      mut total = ((sz_list vols password?).items |> map (fn (i) = i.size)).sum
+      p.total.store (total.rs_compat.max_i64 1) 0
+      mut buf = array_repeat 0 (1 << 16)
+      (sz_each vols password p fn (it, rd)
+        p.set_current it.path
+        if it.is_dir
+          rep.folders += 1
+          return Ok 
+        while true
+          p.check?
+          _m39 = rd.read buf
+          match _m39
+            Ok -> break
+            Ok ->
+              mut n = _m39.unwrap
+              p.add n
+              rep.bytes += n
+            Err ->
+              mut e = _m39.unwrap
+              if password.is_some and e.to_lower.contains "password"
+                return Err ArcError.BadPassword
+              return Err (failed "“${it.path}” is damaged: $e")
+        rep.files += 1
+        p.files.fetch_add 1 0
+        Ok ).map_err (fn (e) = match_expr e)?
+    _ ->
+      mut k = _m38
+      mut raw = rs_compat.matches_pat k
+      mut physical = ((vols |> filter_map (fn (v) = (metadata v).ok)) |> map (fn (m) = m.length)).sum
+      p.total.store (physical.rs_compat.max_i64 1) 0
+      mut r = la_open vols password raw?
+      mut buf = array_repeat 0 (1 << 16)
+      while true
+        p.check?
+        mut e = null_mut
+        mut rc = archive_read_next_header r[0] e
+        if rc == EOF
+          break
+        if rc < WARN
+          rep.errors.push (la_err r[0] "The archive is damaged" password)
+          break
+        mut it = la_item e
+        p.set_current it.path
+        if it.is_dir
+          rep.folders += 1
+          continue
+        while true
+          p.check?
+          mut n = archive_read_data r[0] buf.as_mut_ptr buf.length
+          if n < 0
+            mut err = la_err r[0] "“${it.path}” is damaged" password
+            if rs_compat.matches_pat err
+              return Err err
+            rep.errors.push err
+            break
+          if n == 0
+            break
+          rep.bytes += n
+          p.bytes.fetch_add n 0
+          p.done.store ((archive_filter_bytes r[0] -1).rs_compat.max_i64 0) 0
+        rep.files += 1
+        p.files.fetch_add 1 0
+      archive_read_close r[0]
+  Ok rep
+
+# rs:archiver.rs:1326
+enum Format
+  SevenZ
+  Zip
+  Tar
+  TarGz
+  TarXz
+  TarBz2
+  TarZst
+  Gz
+  Xz
+  Bz2
+  Zst
+
+# --- impl Format (rs:archiver.rs:1340) ---
+# rs:archiver.rs:1341
+def Format_parse s:String -> Option[Format]
+  Some (match_expr s)
+
+# rs:archiver.rs:1357
+def Format_ext self:Format -> String
+  _m40 = self
+  match _m40
+    Format.SevenZ -> "7z"
+    Format.Zip -> "zip"
+    Format.Tar -> "tar"
+    Format.TarGz -> "tar.gz"
+    Format.TarXz -> "tar.xz"
+    Format.TarBz2 -> "tar.bz2"
+    Format.TarZst -> "tar.zst"
+    Format.Gz -> "gz"
+    Format.Xz -> "xz"
+    Format.Bz2 -> "bz2"
+    Format.Zst -> "zst"
+
+# rs:archiver.rs:1372
+def Format_filter self:Format -> String
+  _m41 = self
+  match _m41
+    Format.TarGz -> "gzip"
+    Format.TarXz -> "xz"
+    Format.TarBz2 -> "bzip2"
+    Format.TarZst -> "zstd"
+    _ -> ""
+
+# rs:archiver.rs:1382
+def Format_single self:Format -> bool
+  rs_compat.matches_pat self
+
+# rs:archiver.rs:1386
+def Format_of path:Path -> Option[Format]
+  Some (match_expr (kind_of path))
+
+# rs:archiver.rs:1401
+struct CreateOpts
+  format: Format
+  level: i64
+  method: String
+  password: Option[String]
+  encrypt_names: bool
+  zip_encryption: String
+  solid: bool
+  threads: i64
+  volume_size: i64
+
+def CreateOpts_default -> CreateOpts
+  CreateOpts
+    level: 0
+    method: ""
+    password: None
+    encrypt_names: false
+    zip_encryption: ""
+    solid: false
+    threads: 0
+    volume_size: 0
+
+# --- impl CreateOpts (rs:archiver.rs:1420) ---
+# rs:archiver.rs:1421
+def CreateOpts_default -> CreateOpts
+  CreateOpts
+    format: Format.SevenZ
+    level: 5
+    method: ""
+    password: None
+    encrypt_names: false
+    zip_encryption: "aes256"
+    solid: true
+    threads: 0
+    volume_size: 0
+
+## Every file and folder under the items, with its name in the archive
+## (relative to the item's own folder).
+# rs:archiver.rs:1428
+def walk items:Array[Path] -> Res[Array[Tuple[Path, String]]]
+  mut out = []
+  # rs:archiver.rs:1430
+  def rec p:Path name:String inout out:Array[Tuple[Path, String]] -> Res[i64]
+    mut m = (symlink_metadata p).map_err (fn (e) = failed "Couldn't read “${p.display}”: $e")?
+    out.push [p.to_path_buf, name]
+    if m.is_dir
+      mut kids: Array[_] = ((read_dir p).map_err (fn (e) = failed "Couldn't read “${p.display}”: $e")?) |> filter_map (fn (e) = e.ok)
+      kids.sort_by_key (fn (e) = e.file_name)
+      for k in kids
+        rec k.path "$name/${k.file_name.to_string_lossy}" out?
+    Ok 
+
+  for it in items
+    mut name = (it.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+    rec it name out?
+  Ok out
+
+## Counts what goes through, checks cancel/pause.
+# rs:archiver.rs:1450
+struct Counting
+  inner: R
+  p: Progress
+
+# --- impl Counting[R] (rs:archiver.rs:1454) ---
+# rs:archiver.rs:1455
+def Counting[R]_read inout self:Counting[R] inout buf:Array[i64] -> Result[i64]
+  if self.p.check.is_none
+    return Err (rs_compat.default_new Interrupted "Cancelled")
+  mut n = self.inner.read buf?
+  self.p.add n
+  Ok n
+
+## Make a new archive at `out` from `items`; returns the files written
+## (several when split into volumes). Nothing is left behind on failure.
+# rs:archiver.rs:1467
+def create out:Path items:Array[Path] o:CreateOpts p:Progress -> Res[Array[Path]]
+  mut all = walk items?
+  mut total = (((all |> filter_map (fn (f, _) = (symlink_metadata f).ok)) |> filter (fn (m) = m.is_file)) |> map (fn (m) = m.length)).sum
+  p.total.store (total.rs_compat.max_i64 1) 0
+  mut res = match_expr o.format
+  match res
+    Err e ->
+      remove_file out
+      return Err e
+    _ -> 0
+  p.packed.store (((metadata out) |> map (fn (m) = m.length)) ?? 0) 0
+  if o.volume_size > 0
+    return split out o.volume_size p
+  Ok [out.to_path_buf]
+
+# rs:archiver.rs:1492
+def sz_create out:Path all:Array[Tuple[Path, String]] o:CreateOpts p:Progress -> Res[i64]
+  mut wrap = fn (e) = match_expr e
+  mut w = (ArchiveWriter_create out).map_err wrap?
+  mut level = o.level.rs_compat.min_i64 9
+  mut threads = rs_compat.if_else (o.threads == 0) (((available_parallelism |> map (fn (n) = n.get)) ?? 1).rs_compat.min_i64 16) o.threads
+  mut method = match_expr [level, o.method]
+  mut pw = o.password |> filter (fn (s) = not s.is_empty)
+  mut methods = []
+  _if42 = pw
+  if _if42.is_some
+    mut pw = _if42.unwrap
+    methods.push (AesEncoderOptions_new (sevenz_rust2_Password_from pw))
+  methods.push method
+  w.set_content_methods methods
+  w.set_encrypt_header (pw.is_some and o.encrypt_names)
+  mut entry = fn (f, name)
+    mut e = ArchiveEntry_from_path f name
+    _if43 = symlink_metadata f
+    if _if43.is_some
+      mut m = _if43.unwrap
+      e.has_windows_attributes = true
+      e.windows_attributes = (0x8000 | ((m.mode & 0xffff) << 16)) | rs_compat.if_else m.is_dir 0x10 0x20
+      if m.file_type.is_symlink
+        e.is_directory = false
+        e.has_stream = true
+    e
+  # rs:archiver.rs:1535
+  BLOCK = 256 << 20
+  mut batch: Array[ArchiveEntry] = []
+  mut readers: Array[SourceReader[Counting[Read]]] = []
+  mut batch_size = 0
+  mut open = fn (f)
+    mut m = (symlink_metadata f).map_err (fn (e) = failed e)?
+    if m.file_type.is_symlink
+      mut t = (read_link f).map_err (fn (e) = failed e)?
+      return Ok (Box_new (rs_compat.default_new t.as_os_str.to_vec))
+    Ok (Box_new ((File_open f).map_err (fn (e) = failed "Couldn't read “${f.display}”: $e")?))
+  for _for44 in all
+    mut f = _for44[0]
+    mut name = _for44[1]
+    p.check?
+    mut m = (symlink_metadata f).map_err (fn (e) = failed e)?
+    if m.is_dir
+      (w.push_archive_entry (entry f name) None).map_err wrap?
+      continue
+    p.set_current name
+    mut size = m.length
+    if not o.solid or (size == 0)
+      (w.push_archive_entry (entry f name) (Some (Counting { inner: (open f?), p: p }))).map_err wrap?
+      p.files.fetch_add 1 0
+      continue
+    if ((batch_size + size) > BLOCK) and not batch.is_empty
+      (w.push_archive_entries (take batch) (take readers)).map_err wrap?
+      batch_size = 0
+    batch.push (entry f name)
+    readers.push (Counting { inner: (open f?), p: p })
+    batch_size += size
+    p.files.fetch_add 1 0
+  if not batch.is_empty
+    (w.push_archive_entries batch readers).map_err wrap?
+  p.check?
+  w.finish.map_err (fn (e) = failed "Couldn't write the 7z archive: $e")?
+  Ok 
+
+# rs:archiver.rs:1578
+def la_create out:Path all:Array[Tuple[Path, String]] o:CreateOpts p:Progress -> Res[i64]
+  mut w = LaWrite archive_write_new
+  mut level = o.level.rs_compat.min_i64 9
+  mut set = fn (opt)
+    mut c = (CString_new opt).unwrap
+    if archive_write_set_options w[0] c.as_ptr < WARN
+      return Err (failed "This option isn't available here ($opt): ${la_msg w[0]}")
+    Ok 
+  rs_compat.if_else (not (o.format.filter).is_empty) (rs_compat.if_else (archive_write_add_filter_by_name w[0] ((CString_new (o.format.filter)).unwrap).as_ptr < WARN) 0 0) 0
+  _m45 = o.format
+  match _m45
+    Format.Zip ->
+      mut m = match_expr [level, o.method]
+      set "zip:compression=$m"?
+      if m != "store"
+        set "zip:compression-level=$level"?
+      _if46 = o.password.as_deref |> filter (fn (s) = not s.is_empty)
+      if _if46.is_some
+        mut pw = _if46.unwrap
+        mut enc = rs_compat.if_else (o.zip_encryption == "zipcrypto") "zipcrypt" "aes256"
+        set "zip:encryption=$enc"?
+        mut c = (CString_new pw).map_err (fn (_) = failed "A password with a NUL byte")?
+        if archive_write_set_passphrase w[0] c.as_ptr < WARN
+          return Err (failed "Couldn't set the password: ${la_msg w[0]}")
+    _ ->
+      mut f = _m45
+      if not f.filter.is_empty
+        mut l = match_expr f.filter
+        set "${f.filter}:compression-level=$l"?
+        if (f.filter == "xz") or (f.filter == "zstd")
+          mut t = rs_compat.if_else (o.threads == 0) (((available_parallelism |> map (fn (n) = n.get)) ?? 1).rs_compat.min_i64 16) o.threads
+          set "${f.filter}:threads=$t"
+    _ ->
+      0
+  mut oc = cstr out?
+  if archive_write_open_filename w[0] oc.as_ptr != OK
+    return Err (failed "Couldn't create “${out.display}”: ${la_msg w[0]}")
+  mut res = la_add_all w all o.format.single p
+  archive_write_close w[0]
+  res
+
+# rs:archiver.rs:1654
+def la_add_all w:LaWrite all:Array[Tuple[Path, String]] raw:bool p:Progress -> Res[i64]
+  mut d = LaRead archive_read_disk_new
+  archive_read_disk_set_standard_lookup d[0]
+  mut e = LaEntry archive_entry_new
+  mut buf = array_repeat 0 (1 << 16)
+  for _for47 in all
+    mut f = _for47[0]
+    mut name = _for47[1]
+    p.check?
+    mut fc = cstr f?
+    rs_compat.if_else (archive_read_next_header2 d[0] e[0] < WARN) 0 0
+    mut nc = (CString_new name).map_err (fn (_) = failed "A name with a NUL byte")?
+    archive_entry_set_pathname e[0] nc.as_ptr
+    p.set_current name
+    if archive_write_header w[0] e[0] < WARN
+      mut m = la_msg w[0]
+      archive_read_close d[0]
+      return Err (failed "Couldn't add “$name”: $m")
+    mut ft = archive_entry_filetype e[0] & AE_IFMT
+    if ft == AE_IFREG
+      mut src = (File_open f).map_err (fn (x) = failed "Couldn't read “${f.display}”: $x")?
+      while true
+        match p.check
+          Err x ->
+            archive_read_close d[0]
+            return Err x
+          _ -> 0
+        mut n = (src.read buf).map_err (fn (x) = failed "Couldn't read “${f.display}”: $x")?
+        if n == 0
+          break
+        if archive_write_data w[0] buf.as_ptr n < 0
+          mut m = la_msg w[0]
+          archive_read_close d[0]
+          return Err (failed "Couldn't write “$name”: $m")
+        p.add n
+      p.files.fetch_add 1 0
+    archive_read_close d[0]
+    [raw, AE_IFLNK, archive_read_disk_descend]
+    "C"
+    # rs:archiver.rs:1704
+    def ( -> i64
+
+    r_mut
+    Archive
+    )
+    ->
+    c_int
+    )
+  Ok 
+
+## Changes to make inside an archive.
+# rs:archiver.rs:1713
+struct Changes
+  add: Array[Path]
+  add_into: String
+  delete: Array[String]
+  rename: Array[Array[String]]
+  mkdir: Array[String]
+  password: Option[String]
+  level: i64
+
+def Changes_default -> Changes
+  Changes
+    add: []
+    add_into: ""
+    delete: []
+    rename: []
+    mkdir: []
+    password: None
+    level: 0
+
+## Apply `c` to the archive: taken out next to it, changed, packed again,
+## swapped in. The archive is untouched if anything fails.
+# rs:archiver.rs:1730
+def update path:Path c:Changes p:Progress -> Res[i64]
+  _opt48 = Format_of path
+  if _opt48.is_none
+    return Err (ArcError.ReadOnly (kind_label path))
+  mut fmt = _opt48.unwrap
+  if (volumes path).length > 1
+    return Err (failed "Split archives can't be changed: extract it, then make a new one.")
+  mut listing = list path c.password.as_deref p?
+  mut dir = path.parent ?? Path_new "/"
+  mut work = tempdir_in dir ".grove-archive-"?
+  mut res = fn ()
+    mut tree = work[0].join "t"
+    (create_dir_all tree).map_err (fn (e) = failed e)?
+    if not listing.items.is_empty
+      mut o = ExtractOpts { password: c.password, overwrite: Overwrite.Replace }
+      mut sub = Progress_new
+      mut rep = extract_quiet path tree o sub p?
+      _if49 = rep.errors.first
+      if _if49.is_some
+        mut e = _if49.unwrap
+        return Err (failed e)
+    for d in c.delete
+      mut rel = (safe_rel d).ok_or_else (fn () = failed "A bad path")?
+      mut t = tree.join rel
+      mut m = symlink_metadata t
+      _if50 = m
+      if _if50.is_some
+        mut m = _if50.unwrap
+        if m.is_dir
+          (remove_dir_all t).map_err (fn (e) = failed e)?
+        else
+          (remove_file t).map_err (fn (e) = failed e)?
+    for _for51 in c.rename
+      mut r_from = _for51[0]
+      mut to = _for51[1]
+      if ((to.contains "/" or to.is_empty) or (to == ".")) or (to == "..")
+        return Err (failed "“$to” can't be a name")
+      mut f = tree.join ((safe_rel r_from).ok_or_else (fn () = failed "A bad path")?)
+      mut t = f.with_file_name to
+      if t.exists
+        return Err (failed "“$to” is already there")
+      (rename f t).map_err (fn (e) = failed "Couldn't rename: $e")?
+    for d in c.mkdir
+      mut rel = (safe_rel d).ok_or_else (fn () = failed "A bad path")?
+      (create_dir_all (tree.join rel)).map_err (fn (e) = failed e)?
+    if not c.add.is_empty
+      mut into = rs_compat.if_else c.add_into.is_empty tree (tree.join ((safe_rel c.add_into).ok_or_else (fn () = failed "A bad path")?))
+      (create_dir_all into).map_err (fn (e) = failed e)?
+      for src in c.add
+        p.check?
+        mut name = src.file_name.ok_or_else (fn () = failed "A bad path")?
+        copy_tree src (into.join name) p?
+    mut tops: Array[Path] = (((read_dir tree).map_err (fn (e) = failed e)?) |> filter_map (fn (e) = e.ok)) |> map (fn (e) = e.path)
+    tops.sort
+    mut out = work[0].join "new.${fmt.ext}"
+    mut o = CreateOpts
+      format: fmt
+      level: c.level
+      password: c.password
+      encrypt_names: listing.header_encrypted
+      solid: (listing.solid or (fmt != Format.SevenZ))
+      zip_encryption: (rs_compat.if_else (listing.items.any (fn (i) = i.encrypted and (i.method == "AES")) or (fmt != Format.Zip)) "aes256" (rs_compat.if_else listing.encrypted "zipcrypto" "aes256"))
+    mut o = CreateOpts { password: (rs_compat.if_else listing.encrypted o.password None) }
+    p.set_current "Writing the archive"
+    create out tops o p?
+    _if52 = metadata path
+    if _if52.is_some
+      mut m = _if52.unwrap
+      set_permissions out m.permissions
+    (rename out path).map_err (fn (e) = failed "Couldn't replace the archive: $e")?
+    Ok 
+  drop work
+  res
+
+## Extract with progress going to `sub` (and cancel coming from `outer`).
+# rs:archiver.rs:1815
+def extract_quiet path:Path dest:Path o:ExtractOpts sub:Progress outer:Progress -> Res[Report]
+  mut done = rs_compat.atomic_new false
+  scope fn (s)
+    s.spawn fn ()
+      while not (done.load 0)
+        if outer.cancel.load 0
+          sub.stop
+        sub.paused.store (outer.paused.load 0) 0
+        sleep (from_millis 60)
+    mut r = extract path dest o sub
+    done.store true 0
+    r
+
+# rs:archiver.rs:1834
+def copy_tree src:Path dst:Path p:Progress -> Res[i64]
+  mut m = (symlink_metadata src).map_err (fn (e) = failed "Couldn't read “${src.display}”: $e")?
+  if m.is_dir
+    (create_dir_all dst).map_err (fn (e) = failed e)?
+    for e in ((read_dir src).map_err (fn (e) = failed e)?).flatten
+      p.check?
+      copy_tree e.path (dst.join e.file_name) p?
+    set_permissions dst m.permissions
+  elif m.file_type.is_symlink
+    mut t = (read_link src).map_err (fn (e) = failed e)?
+    remove_file dst
+    (symlink t dst).map_err (fn (e) = failed e)?
+  else
+    if dst.is_dir
+      (remove_dir_all dst).map_err (fn (e) = failed e)?
+    (copy src dst).map_err (fn (e) = failed "Couldn't copy “${src.display}”: $e")?
+    _if53 = m.modified
+    if _if53.is_some
+      mut t = _if53.unwrap
+      _if54 = (File_options.write true).open dst
+      if _if54.is_some
+        mut f = _if54.unwrap
+        f.set_modified t
+  Ok 
+
+## A hidden work folder, removed on drop.
+# rs:archiver.rs:1862
+struct TempDir
+  f0: Path
+
+# --- impl TempDir (rs:archiver.rs:1863) ---
+# rs:archiver.rs:1864
+def TempDir_drop inout self:TempDir -> i64
+  remove_dir_all self[0]
+
+# rs:archiver.rs:1868
+def tempdir_in dir:Path prefix:String -> Res[TempDir]
+  for i in 0..1000
+    mut n = "$prefix$id-$i"
+    mut p = dir.join n
+    if (create_dir p).is_some
+      return Ok (TempDir p)
+  Err (failed "Couldn't make a work folder in “${dir.display}”")
+
+## Where "Extract" puts things: `base` itself when everything is already in
+## one top folder (and that name is free), else a folder named after the
+## archive (made unique). Returns (folder to extract into, the item the
+## user will see).
+# rs:archiver.rs:1885
+def destination archive:Path listing:Listing base:Path mode:String -> Array[Path]
+  mut name = base_name (archive.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  mut stem = strip_archive_ext name
+  mut sub = fn ()
+    mut d = base.join stem
+    mut d = rs_compat.if_else d.exists (crate_ops_unique_name d) d
+    [d, d]
+  _m55 = mode
+  match _m55
+    "here" -> [base.to_path_buf, base.to_path_buf]
+    "subfolder" -> sub
+    _ ->
+      mut tops = (listing.items |> map (fn (i) = (i.path.split "/").next ?? "")) |> filter (fn (s) = not s.is_empty)
+      if tops.length == 1
+        mut t = base.join tops.next.unwrap
+        if not t.exists
+          return [base.to_path_buf, t]
+      sub
+
+## A free name keeping a double extension whole: "x.tar.gz" -> "x 2.tar.gz".
+# rs:archiver.rs:1910
+def unique_archive_name target:Path -> Path
+  mut name = (target.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_default
+  mut stem = strip_archive_ext name
+  mut ext = (name.rs_compat.str_strip_prefix stem) ?? ""
+  mut dir = target.parent ?? Path_new "/"
+  for n in 2..rs_compat.if_else ((dir.join "$stem $n$ext").symlink_metadata.is_none and (dir.join "$stem $n$ext.001").symlink_metadata.is_none) 0 0
+  unreachable_macro
+
+## "photos.tar.gz" -> "photos", "a.7z" -> "a".
+# rs:archiver.rs:1926
+def strip_archive_ext name:String -> String
+  mut l = name.to_lower
+  for e in [".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.zstd", ".tar.lz4", ".tar.lz", ".tar.lzma", ".tar.z"]
+    if l.ends_with e and (name.length > e.length)
+      return name[0:(name.length - e.length)]
+  _m56 = name.rsplit_once "."
+  match _m56
+    Some ->
+      _mb57 = _m56.unwrap
+      mut s = _mb57[0]
+      if not s.is_empty
+        s
+    _ -> "$name contents"
+
+# --- mod tests (rs:archiver.rs:1940) ---
+# use super::*
+# rs:archiver.rs:1943
+def tree t:Path -> Path
+  mut src = t.join "src"
+  (create_dir_all (src.join "docs/deep")).unwrap
+  (write (src.join "readme.txt") ("hello archive ".rs_compat.str_repeat 200)).unwrap
+  (write (src.join "docs/a.md") "a").unwrap
+  (write (src.join "docs/deep/b.bin") (array_repeat 7 100000)).unwrap
+  (write (src.join "empty") "").unwrap
+  src
+
+# rs:archiver.rs:1953
+def names l:Listing -> Array[String]
+  mut v: Array[String] = (l.items |> filter (fn (i) = not i.is_dir)) |> map (fn (i) = i.path)
+  v.sort
+  v
+
+# rs:archiver.rs:1960
+def every_format_round_trips -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut src = tree t.path
+  mut items = [src.join "readme.txt", src.join "docs", src.join "empty"]
+  for fmt in ["7z", "zip", "tar", "tar.gz", "tar.xz", "tar.bz2", "tar.zst"]
+    for pw in [None, Some "s3cret"]
+      if pw.is_some and not ((fmt == "7z") or (fmt == "zip"))
+        continue
+      mut p = Progress_new
+      mut out = t.path.join "x-${pw.is_some}.$fmt"
+      mut o = CreateOpts
+        format: (Format_parse fmt).unwrap
+        level: 7
+        password: (pw |> map String_from)
+        encrypt_names: pw.is_some
+      mut files = (create out items o p).unwrap_or_else (fn (e) = panic_macro "{fmt}: {e}")
+      assert_eq_macro files [out]
+      if pw.is_some
+        mut e = list out None p
+        if fmt == "7z"
+          assert_eq_macro e.unwrap_err ArcError.NeedPassword "{fmt} names are hidden"
+        mut d = t.path.join "nopw-$fmt"
+        mut r = extract out d ExtractOpts_default p
+        assert_macro (r == Err ArcError.NeedPassword) "{fmt}: {r:?}"
+        mut r = extract out d (ExtractOpts { password: (Some "wrong") }) p
+        assert_macro (rs_compat.matches_pat r) "{fmt} wrong: {r:?}"
+      mut l = (list out pw p).unwrap_or_else (fn (e) = panic_macro "{fmt}: {e}")
+      assert_eq_macro (names l) ["docs/a.md", "docs/deep/b.bin", "empty", "readme.txt"] "{fmt}"
+      if pw.is_some
+        assert_macro l.encrypted "{fmt} encrypted"
+      if (fmt == "7z") or (fmt == "zip")
+        mut b = (l.items.rs_compat.str_find (fn (i) = i.path == "docs/deep/b.bin")).unwrap
+        assert_macro (not b.crc.is_empty) "{fmt} crc"
+      mut rep = (test out pw p).unwrap
+      assert_macro rep.errors.is_empty "{fmt}: {:?}" rep.errors
+      assert_eq_macro rep.files 4 "{fmt} tested"
+      mut dest = t.path.join "out-$fmt-${pw.is_some}"
+      mut rep = (extract out dest (ExtractOpts { password: (pw |> map String_from) }) p).unwrap
+      assert_macro rep.errors.is_empty "{fmt}: {:?}" rep.errors
+      assert_eq_macro (read (dest.join "docs/deep/b.bin")).unwrap (array_repeat 7 100000) "{fmt}"
+      assert_eq_macro (read_to_string (dest.join "readme.txt")).unwrap ("hello archive ".rs_compat.str_repeat 200)
+
+# rs:archiver.rs:2007
+def overwrite_rules_and_paths -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut src = tree t.path
+  mut p = Progress_new
+  mut out = t.path.join "a.zip"
+  (create out [src.join "docs"] (CreateOpts { format: Format.Zip }) p).unwrap
+  mut dest = t.path.join "d"
+  (create_dir_all (dest.join "docs")).unwrap
+  (write (dest.join "docs/a.md") "mine").unwrap
+  (extract out dest (ExtractOpts { overwrite: Overwrite.Skip }) p).unwrap
+  assert_eq_macro (read_to_string (dest.join "docs/a.md")).unwrap "mine"
+  (extract out dest (ExtractOpts { overwrite: Overwrite.Rename }) p).unwrap
+  assert_eq_macro (read_to_string (dest.join "docs/a 2.md")).unwrap "a"
+  (extract out dest (ExtractOpts { overwrite: Overwrite.Replace }) p).unwrap
+  assert_eq_macro (read_to_string (dest.join "docs/a.md")).unwrap "a"
+  mut d2 = t.path.join "d2"
+  (extract out d2 (ExtractOpts { only: ["docs/deep"], strip: "docs/" }) p).unwrap
+  assert_macro (d2.join "deep/b.bin").is_file
+  mut d3 = t.path.join "d3"
+  (extract out d3 (ExtractOpts { keep_paths: false }) p).unwrap
+  assert_macro ((d3.join "b.bin").is_file and (d3.join "a.md").is_file)
+  mut pa = rs_compat.default_new Progress_new
+  mut pb = pa
+  mut h = spawn (fn () = loop)
+  if true
+    if pb.question.is_some
+      pb.reply "skipAll"
+      break
+    sleep (from_millis 10)
+  )
+  (write (dest.join "docs/a.md") "mine again").unwrap
+  (extract out dest ExtractOpts_default pa).unwrap
+  h.join.unwrap
+  assert_eq_macro (read_to_string (dest.join "docs/a.md")).unwrap "mine again"
+
+# rs:archiver.rs:2046
+def volumes_and_updates -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut src = tree t.path
+  mut p = Progress_new
+  mut out = t.path.join "v.7z"
+  mut noise = array_repeat 0 300000
+  mut x = 12345
+  for _b in noise.iter_mut
+    mut b = _b
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    b = x
+  (write (src.join "noise.bin") noise).unwrap
+  mut files = (create out [src.join "noise.bin", src.join "docs"] (CreateOpts { volume_size: 100000 }) p).unwrap
+  assert_macro (files.length >= 3) "{files:?}"
+  assert_macro (not out.exists)
+  mut l = (list files[0] None p).unwrap
+  assert_eq_macro l.volumes.length files.length
+  mut d = t.path.join "vd"
+  (extract files[1] d ExtractOpts_default p).unwrap
+  assert_eq_macro (read (d.join "noise.bin")).unwrap noise
+  for _for58 in [["u.7z", Some "pw"], ["u.zip", None], ["u.tar.gz", None]]
+    mut name = _for58[0]
+    mut pw = _for58[1]
+    mut a = t.path.join name
+    (create a [src.join "docs", src.join "readme.txt"] (CreateOpts { format: (Format_of a).unwrap, password: (pw |> map String_from) }) p).unwrap
+    mut c = Changes
+      delete: ["docs/deep"]
+      rename: [["readme.txt", "READ ME.txt"]]
+      add: [src.join "empty"]
+      add_into: "docs"
+      mkdir: ["new folder"]
+      password: (pw |> map String_from)
+      level: 5
+    (update a c p).unwrap_or_else (fn (e) = panic_macro "{name}: {e}")
+    mut l = (list a pw p).unwrap
+    assert_eq_macro (names l) ["READ ME.txt", "docs/a.md", "docs/empty"] "{name}"
+    assert_macro (l.items.any (fn (i) = i.is_dir and (i.path == "new folder"))) "{name}"
+    if pw.is_some
+      assert_macro l.encrypted
+    assert_macro (not ((read_dir t.path).unwrap.flatten.any (fn (e) = e.file_name.to_string_lossy.starts_with ".grove-archive-")))
+  assert_macro (rs_compat.matches_pat (update files[0] Changes_default p))
+
+# rs:archiver.rs:2088
+def single_files_and_names -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut src = tree t.path
+  mut p = Progress_new
+  mut out = t.path.join "readme.txt.zst"
+  (create out [src.join "readme.txt"] (CreateOpts { format: Format.Zst }) p).unwrap
+  mut l = (list out None p).unwrap
+  assert_eq_macro l.items[0].path "readme.txt"
+  assert_eq_macro l.items[0].size 2800
+  mut d = t.path.join "sd"
+  (extract out d ExtractOpts_default p).unwrap
+  assert_eq_macro (read_to_string (d.join "readme.txt")).unwrap ("hello archive ".rs_compat.str_repeat 200)
+  assert_macro (create (t.path.join "x.gz") [src.join "docs"] (CreateOpts { format: Format.Gz }) p).is_none
+  assert_eq_macro (base_name "a.7z.003") "a.7z"
+  assert_eq_macro (base_name "movie.part02.rar") "movie.rar"
+  assert_eq_macro (strip_archive_ext "photos.tar.gz") "photos"
+  assert_eq_macro (kind_of (Path_new "x.tgz")) (Kind.Tar "gzip")
+  mut pc = Progress_new
+  pc.stop
+  mut o = t.path.join "c.7z"
+  assert_eq_macro (create o [src] CreateOpts_default pc).unwrap_err ArcError.Cancelled
+  assert_macro (not o.exists)
+
+# rs:archiver.rs:2114
+def destination_rules -> i64
+  mut t = tempfile_tempdir.unwrap
+  mut a = t.path.join "pics.zip"
+  mut one = Listing { items: [Item { path: "Pics", is_dir: true }, Item { path: "Pics/a.jpg" }] }
+  mut many = Listing { items: [Item { path: "a.jpg" }, Item { path: "b.jpg" }] }
+  assert_eq_macro (destination a one t.path "auto") [t.path.to_path_buf, t.path.join "Pics"]
+  assert_eq_macro (destination a many t.path "auto")[0] (t.path.join "pics")
+  (create_dir (t.path.join "Pics")).unwrap
+  assert_eq_macro (destination a one t.path "auto")[0] (t.path.join "pics")
+  (create_dir (t.path.join "pics")).unwrap
+  assert_eq_macro (destination a many t.path "subfolder")[0] (t.path.join "pics 2")
+

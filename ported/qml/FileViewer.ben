@@ -1,0 +1,303 @@
+## Auto-ported from FileViewer.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtMultimedia
+# qml:FileViewer.qml:11 (Item)
+ui.Box
+  id = fv
+  mut app: Any = None
+  mut item: Any = null
+  mut active: bool = true
+  mut slim: bool = false
+  mut pv: Any = ({ }
+  mut path: String = ""
+  mut converting: bool = false
+  mut hexAsked: bool = false
+  mut textAsked: bool = false
+  onPvChanged = { hexAsked = false; textAsked = false; if(pendingView) Qt.callLater(applyPending) }
+  rich: bool = ["code", "markdown", "html", "office", "table", "pdf", "media", "image"].indexOf(pv.kind) >= 0 or hexAsked or textAsked or !!pv.convert
+  thumbSrc: String = item and item.thumb and path ? "image://thumb/" + encodeURIComponent(path) + "?m=" +(item.mtime or 0) : ""
+  onItemChanged = Qt.callLater(load)
+  mut pendingView: Any = null
+  mut pendingPos: i64 = - 1
+  # qml:FileViewer.qml:33
+  def viewState -> Any
+    { if(!item or !item.path) return null const s = { path : item.path } if(docView.visible) s.doc = docView.viewState() if(pdfLoader.item and pdfLoader.item.viewState) s.pdf = pdfLoader.item.viewState() if(pv.kind == = "media" and player.position > 0) s.pos = player.position return s }
+  # qml:FileViewer.qml:41
+  def restoreView s:Any -> Any
+    { pendingView = s; Qt.callLater(applyPending) }
+  # qml:FileViewer.qml:42
+  def applyPending -> Any
+    { const s = pendingView if(!s or !item or item.path != = s.path or !pv.kind) return if(s.doc and docView.visible) docView.restoreView(s.doc) if(s.pdf and pdfLoader.item and pdfLoader.item.restoreView) pdfLoader.item.restoreView(s.pdf) if(s.pos and pv.kind == = "media") pendingPos = s.pos pendingView = null }
+  onActiveChanged = { if(!active) player.stop(); Qt.callLater(load) }
+  mut life: Any = ({ alive : true }
+  Component.onDestruction = life.alive = false
+  mut loadedKey: String = ""
+  # qml:FileViewer.qml:58
+  def load -> Any
+    { const life = fv.life const key = active and item and item.path ? item.path + "|" +(item.mtime or 0) + "|" +(item.size or 0) : "" if(key != = "" and key == = loadedKey) return loadedKey = key player.stop() gdoc = null; gdocError = ""; gdocLoading = false converting = false if(!active or !item or !item.path or item.isDir) { pv = { }; path = ""; return } const want = item.path if(want.indexOf("archive://") == = 0) { Async.call(app.grove, k => app.grove.archiveLocal(k, want), r => { if(!life.alive or !fv.item or fv.item.path != = want or !r.path) return fv.show(r.path, want) }) } else if(want.indexOf("/") == = 0) show(want, want) }
+  mut gdoc: Any = null
+  # qml:FileViewer.qml:79 (Connections)
+  ui.Connections
+    target = fv.app
+    # qml:FileViewer.qml:81
+    def onGoogleSignInsChanged -> Any
+      { if(fv.gdoc and fv.gdocError != = "") { fv.loadedKey = ""; fv.load() } }
+  mut gdocError: String = ""
+  mut gdocSignIn: Any = null
+  mut gdocLoading: bool = false
+  # qml:FileViewer.qml:88
+  def show local:Any want:Any -> Any
+    { const life = fv.life Async.call(app.grove, k => app.grove.preview(k, local, Theme.dark), r => { if(!life.alive or !fv.item or fv.item.path != = want) return if(r.kind == = "gdoc") { fv.gdoc = r fv.gdocError = "" fv.gdocSignIn = null fv.path = local fv.pv = r if(r.canExport) { fv.gdocLoading = true Async.call(app.grove, k => app.grove.gdocExport(k, local), e => { if(!life.alive or !fv.item or fv.item.path != = want) return fv.gdocLoading = false if(e.path) fv.showExported(e.path, want) else { fv.gdocError = e.error or ""; fv.gdocSignIn = e.service ? e : null } }) } return } if(local == = want) fv.gdoc = null fv.path = local fv.pv = r if(r.convert) { fv.converting = true Async.call(app.grove, k => app.grove.docPdf(k, local), d => { if(!life.alive or !fv.item or fv.item.path != = want) return fv.converting = false if(d.kind == = "pdf" and d.paged) fv.pv = Object.assign({ }, d, { kindText : r.kindText }) }) } }) }
+  # qml:FileViewer.qml:124
+  def showExported local:Any want:Any -> Any
+    { const life = fv.life Async.call(app.grove, k => app.grove.preview(k, local, Theme.dark), r => { if(!life.alive or !fv.item or fv.item.path != = want) return fv.path = local fv.pv = r }) }
+  # qml:FileViewer.qml:134 (Column)
+  ui.Column
+    anchors.bottom = parent.bottom
+    anchors.bottomMargin = 12
+    anchors.horizontalCenter = parent.horizontalCenter
+    spacing = 8
+    z = 3
+    visible = !!fv.gdoc and fv.pv.kind == = "gdoc"
+    width = Math.min(parent.width - 24, 420)
+    # qml:FileViewer.qml:142 (GLabel)
+    ui.GLabel
+      width = parent.width
+      horizontalAlignment = Text.AlignHCenter
+      wrapMode = Text.Wrap
+      color = Theme.fgSecondary
+      font.pixelSize = Theme.small
+      text = fv.gdocLoading ? "Getting it from Google Drive…" : fv.gdocError != = "" ? fv.gdocError : fv.gdoc ?(fv.gdoc.app + " — it lives online" +(fv.gdoc.email ? " (" + fv.gdoc.email + ")" : "")) : ""
+    # qml:FileViewer.qml:150 (Row)
+    ui.Row
+      anchors.horizontalCenter = parent.horizontalCenter
+      spacing = 6
+      # qml:FileViewer.qml:153 (PushButton)
+      ui.PushButton
+        text = fv.gdoc ? "Open in " + fv.gdoc.app : ""
+        tip = "Open it in your web browser"
+        onClicked = fv.app.grove.openUrl(fv.gdoc.url)
+      # qml:FileViewer.qml:154 (PushButton)
+      ui.PushButton
+        visible = !!fv.gdocSignIn and(fv.gdocSignIn.reason == = "signedout" or fv.gdocSignIn.reason == = "notallowed")
+        text = "Sign In Again"
+        tip = "Sign in to this Google account again in the browser (and allow reading your files): the document then shows here"
+        onClicked = if(fv.app.activeWindow) fv.app.activeWindow.accountSignInAgain(fv.gdocSignIn.account)
+      # qml:FileViewer.qml:160 (PushButton)
+      ui.PushButton
+        visible = !!fv.gdocSignIn and fv.gdocSignIn.reason != = "failed"
+        text = "Open Settings"
+        tip = "Your accounts are in hearth's Settings › Accounts, for all your apps"
+        onClicked = if(fv.app.activeWindow) fv.app.activeWindow.openAccounts(fv.gdocSignIn.account or "setup:google",() => fv.app.activeWindow.googleSheetStart())
+      # qml:FileViewer.qml:166 (PushButton)
+      ui.PushButton
+        visible = !fv.gdocSignIn and fv.gdocError.indexOf("Sign in") == = 0
+        text = "Sign in with Google…"
+        tip = "Sign in to your Google account in the browser: Google documents then show here"
+        onClicked = if(fv.app.activeWindow) fv.app.activeWindow.googleSignIn()
+  # qml:FileViewer.qml:175 (PushButton)
+  ui.PushButton
+    z = 3
+    visible = !!fv.gdoc and fv.pv.kind != = "gdoc" and !!fv.pv.kind
+    anchors.right = parent.right
+    anchors.bottom = parent.bottom
+    anchors.margins = 10
+    text = fv.gdoc ? "Open in " + fv.gdoc.app : ""
+    tip = "This is a copy exported from Google Drive; open the document itself in your browser"
+    onClicked = fv.app.grove.openUrl(fv.gdoc.url)
+  # qml:FileViewer.qml:187 (SwapImage)
+  ui.SwapImage
+    id = thumb
+    anchors.fill = parent
+    visible = !fv.rich or fv.pv.kind == = "media" and !fv.pv.video or !!fv.pv.convert
+    sourceSize = Qt.size(Math.ceil(Math.min(width, 1024) * Screen.devicePixelRatio), Math.ceil(Math.min(height, 1024) * Screen.devicePixelRatio))
+    source = visible and fv.pv.kind != = "image" ? fv.thumbSrc : ""
+    anchors.bottomMargin = fv.pv.kind == = "media" ?(fv.pv.video ? 40 : 40 + Math.min(56, fv.height * 0.22) + 8) : 0
+  # qml:FileViewer.qml:195 (GIcon)
+  ui.GIcon
+    below: i64 = fv.pv.kind == = "gdoc" ? 110 : 0
+    anchors.centerIn = parent
+    anchors.verticalCenterOffset = - below / 2
+    size = Math.max(32, Math.min(parent.width, parent.height - below - 16, 256))
+    name = fv.item ?(fv.item.icon or fv.item.iconName or "") : ""
+    visible = thumb.visible and thumb.status != = Image.Ready and thumb.status != = Image.Loading and fv.pv.kind != = "image"
+  # qml:FileViewer.qml:204 (PreviewSpinner)
+  ui.PreviewSpinner
+    image = thumb
+    size = 18
+    anchors.centerIn = parent
+  # qml:FileViewer.qml:205 (Row)
+  ui.Row
+    visible = fv.converting
+    anchors.bottom = parent.bottom
+    anchors.horizontalCenter = parent.horizontalCenter
+    spacing = 6
+    # qml:FileViewer.qml:210 (PreviewSpinner)
+    ui.PreviewSpinner
+      pending = parent.visible
+      delay = 0
+      size = 12
+      backdrop = false
+      anchors.verticalCenter = parent.verticalCenter
+    # qml:FileViewer.qml:211 (GLabel)
+    ui.GLabel
+      text = "Getting every page ready…"
+      color = Theme.fgSecondary
+      font.pixelSize = Theme.small
+  # qml:FileViewer.qml:215
+  def testZoom z:Any -> Any
+    { picZoom.zoomAt(picZoom.width / 2, picZoom.height / 2, z) }
+  # qml:FileViewer.qml:218 (ZoomView)
+  ui.ZoomView
+    id = picZoom
+    anchors.fill = parent
+    visible = fv.pv.kind == = "image"
+    key = visible ? fv.path : ""
+    actualZoom = pic.paintedWidth > 0 and fv.pv.width > 0 ? fv.pv.width / pic.paintedWidth : 2
+    # qml:FileViewer.qml:224 (SwapImage)
+    ui.SwapImage
+      id = pic
+      anchors.fill = parent
+      source = picZoom.visible ? "file://" + encodeURI(fv.pv.src or fv.path).replace(/ # / g, "%23") : ""
+      wantZoom: i64 = picZoom.zoom > 1.5 ? Math.min(4, Math.pow(2, Math.ceil(Math.log(picZoom.zoom) / Math.LN2))) : 1
+      sourceSize = Qt.size(Math.ceil(Math.min(width * wantZoom, 8192) * Screen.devicePixelRatio), 0)
+  # qml:FileViewer.qml:232 (PreviewSpinner)
+  ui.PreviewSpinner
+    image = pic
+    size = 18
+    anchors.centerIn = parent
+  # qml:FileViewer.qml:234 (DocView)
+  ui.DocView
+    id = docView
+    anchors.fill = parent
+    visible = fv.pv.kind == = "code" or fv.pv.kind == = "markdown" or fv.pv.kind == = "html" or(fv.pv.kind == = "office" and !!fv.pv.hasText) or(fv.pv.kind == = "other" and fv.textAsked)
+    active = visible and fv.active
+    slim = fv.slim
+    path = visible ? fv.path : ""
+    mode = fv.pv.kind == = "markdown" ? "markdown" : fv.pv.kind == = "html" ? "html" : fv.pv.kind == = "office" ? "office" : "code"
+  # qml:FileViewer.qml:243 (Row)
+  ui.Row
+    visible = fv.pv.kind == = "other" and !fv.hexAsked and !fv.textAsked and !!fv.item and !fv.item.isDir
+    anchors.bottom = parent.bottom
+    anchors.horizontalCenter = parent.horizontalCenter
+    spacing = 6
+    z = 2
+    # qml:FileViewer.qml:249 (PushButton)
+    ui.PushButton
+      text = "View as Text"
+      tip = "Read it as text (logs and data files grove didn't recognise)"
+      onClicked = fv.textAsked = true
+    # qml:FileViewer.qml:250 (PushButton)
+    ui.PushButton
+      text = "View as Hex"
+      tip = "Show the file's bytes in hex"
+      onClicked = fv.hexAsked = true
+  # qml:FileViewer.qml:252 (HexView)
+  ui.HexView
+    anchors.fill = parent
+    visible = fv.pv.kind == = "other" and fv.hexAsked
+    active = visible and fv.active
+    path = visible ? fv.path : ""
+  # qml:FileViewer.qml:258 (DataTable)
+  ui.DataTable
+    anchors.fill = parent
+    visible = fv.pv.kind == = "table"
+    active = visible and fv.active
+    path = visible ? fv.path : ""
+    app = fv.app
+  # qml:FileViewer.qml:265 (Loader)
+  ui.Loader
+    id = pdfLoader
+    anchors.fill = parent
+    active = fv.pv.kind == = "pdf" and !!fv.pv.paged and fv.active
+    onLoaded = if(fv.pendingView) Qt.callLater(fv.applyPending)
+    sourceComponent:
+      # qml:FileViewer.qml:270 (PdfPages)
+      ui.PdfPages
+        src = fv.pv.src or ""
+        pages = fv.pv.pages or 0
+        sizes = fv.pv.sizes or[]
+        mtime = fv.item ? fv.item.mtime or 0 : 0
+  # qml:FileViewer.qml:274 (MediaDevices)
+  ui.MediaDevices
+    id = outputs
+  # qml:FileViewer.qml:275 (MediaPlayer)
+  ui.MediaPlayer
+    id = player
+    source = (fv.pv.kind == = "media" and fv.active) or fsWin.visible ? "file://" + encodeURI(fv.path).replace(/ # / g, "%23") : ""
+    videoOutput = video
+    audioOutput:
+      # qml:FileViewer.qml:282 (AudioOutput)
+      ui.AudioOutput
+        device = outputs.defaultAudioOutput
+    onSourceChanged = if(source != "" and fv.pv.video) { play(); pause() }
+    onMediaStatusChanged = if(fv.pendingPos >= 0 and(mediaStatus == = MediaPlayer.LoadedMedia or mediaStatus == = MediaPlayer.BufferedMedia)) { position = fv.pendingPos; fv.pendingPos = - 1 }
+  # qml:FileViewer.qml:288 (VideoOutput)
+  ui.VideoOutput
+    id = video
+    anchors.fill = parent
+    anchors.bottomMargin = 40
+    visible = fv.pv.kind == = "media" and !!fv.pv.video
+  # qml:FileViewer.qml:290 (Waveform)
+  ui.Waveform
+    visible = fv.pv.kind == = "media" and !fv.pv.video
+    anchors.bottom = parent.bottom
+    anchors.bottomMargin = 40
+    width = parent.width
+    height = Math.min(56, parent.height * 0.22)
+    app = fv.app
+    player = player
+    duration = Math.max(player.duration, 1000 *(fv.pv.seconds or 0))
+    path = visible ? fv.path : ""
+  # qml:FileViewer.qml:301 (Row)
+  ui.Row
+    visible = fv.pv.kind == = "media"
+    anchors.bottom = parent.bottom
+    anchors.horizontalCenter = parent.horizontalCenter
+    spacing = 6
+    height = 34
+    # qml:FileViewer.qml:307 (GButton)
+    ui.GButton
+      iconName = player.playbackState == = MediaPlayer.PlayingState ? "media-playback-pause" : "media-playback-start"
+      tip = "Play / pause"
+      anchors.verticalCenter = parent.verticalCenter
+      onClicked = player.playbackState == = MediaPlayer.PlayingState ? player.pause() : player.play()
+    # qml:FileViewer.qml:310 (Slider)
+    ui.Slider
+      width = Math.max(60, fv.width - 140)
+      anchors.verticalCenter = parent.verticalCenter
+      from = 0
+      to = Math.max(1, player.duration, 1000 *(fv.pv.seconds or 0))
+      value = player.position
+      onMoved = player.position = value
+    # qml:FileViewer.qml:317 (GLabel)
+    ui.GLabel
+      anchors.verticalCenter = parent.verticalCenter
+      text = fmt(player.position) + " / " + fmt(Math.max(player.duration, 1000 *(fv.pv.seconds or 0)))
+      color = Theme.fgSecondary
+      font.pixelSize = Theme.small
+      # qml:FileViewer.qml:322
+      def fmt ms:Any -> Any
+        { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" +("0" +(s % 60)).slice(- 2) }
+    # qml:FileViewer.qml:324 (GButton)
+    ui.GButton
+      visible = !!fv.pv.video
+      iconName = "view-fullscreen"
+      tip = "Full screen (double-click the video)"
+      anchors.verticalCenter = parent.verticalCenter
+      onClicked = fv.fullScreen()
+  # qml:FileViewer.qml:326 (VideoFullScreen)
+  ui.VideoFullScreen
+    id = fsWin
+  # qml:FileViewer.qml:327
+  def fullScreen -> Any
+    { fsWin.open(player, video); if(player.playbackState != = MediaPlayer.PlayingState) player.play() }
+  # qml:FileViewer.qml:328 (MouseArea)
+  ui.MouseArea
+    anchors.fill = video
+    visible = video.visible
+    onDoubleClicked = fv.fullScreen()
+    onClicked = player.playbackState == = MediaPlayer.PlayingState ? player.pause() : player.play()

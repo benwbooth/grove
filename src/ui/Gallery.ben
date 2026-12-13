@@ -1,0 +1,88 @@
+## Gallery — large item preview hero + horizontal filmstrip at the bottom
+import ui
+import controller
+import core_fs
+import ui_theme
+
+def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_path:String th:GroveTheme -> i64
+  wrap = ui.ui_column t 8 12 0 1
+
+  hero = ui.ui_card t 18 10 0 1 12
+  ui.ui_set_bg t hero th.card_bg
+  ui.ui_set_border t hero th.card_border
+  mut target_name = ctl.listing.title
+  mut target_kind = "${lst.folder_count} folders, ${lst.file_count} files"
+  mut target_path = ctl.current_path
+  if not sel_path.is_empty
+    target_name = core_fs.grove_basename sel_path
+    target_path = sel_path
+    target_kind = ctl.preview_info.kind
+  hero_top = ui.ui_row t 10 0 28 0
+  ttl = ui.ui_label t target_name 0 24 1
+  ui.ui_set_font t ttl 18 true
+  ui.ui_set_fg t ttl th.fg
+  sub = ui.ui_label t target_kind 180 22 0
+  ui.ui_set_font t sub 12 false
+  ui.ui_set_fg t sub th.fg_muted
+  ui.ui_set_align t sub 2
+  ui.ui_append t hero_top ttl
+  ui.ui_append t hero_top sub
+  ui.ui_append t hero hero_top
+  ui.ui_append t hero (ui.ui_divider t false)
+
+  if not ctl.preview_lines.is_empty
+    mut li: i64 = 0
+    for ln in ctl.preview_lines
+      if li >= 12
+        break
+      ll = ui.ui_label t ln 0 18 0
+      ui.ui_set_font t ll 12 false
+      ui.ui_set_fg t ll th.fg_muted
+      ui.ui_append t hero ll
+      li += 1
+  else
+    center_lbl = ui.ui_label t target_path 0 24 1
+    ui.ui_set_align t center_lbl 1
+    ui.ui_set_fg t center_lbl th.fg_muted
+    ui.ui_append t hero center_lbl
+
+  act_row = ui.ui_row t 8 0 30 0
+  ui.ui_append t act_row (ui.ui_spacer t 1)
+  ql_btn = ui.ui_pill_button t "Quick Look" 104 28 true true "sheet:quicklook"
+  info_btn = ui.ui_pill_button t "Get Info" 90 28 false true "sheet:info"
+  ui.ui_append t act_row ql_btn
+  ui.ui_append t act_row info_btn
+  ui.ui_append t hero act_row
+  ui.ui_append t wrap hero
+
+  strip = ui.ui_row t 8 6 76 0
+  ui.ui_set_bg t strip th.header_bg
+  ui.ui_set_radius t strip 10
+  mut fi: i64 = 0
+  for e in lst.entries
+    if fi >= 8
+      break
+    is_sel = e.full_path == sel_path
+    cell = ui.ui_column t 4 6 96 0
+    ui.ui_set_radius t cell 8
+    ui.ui_set_action t cell ("sel:" <> e.full_path)
+    if is_sel
+      ui.ui_set_bg t cell th.accent
+    else
+      ui.ui_set_bg t cell th.pill_bg
+    mut ispec = "@icon:document-open-folder-symbolic"
+    if not e.is_dir
+      ispec = "@icon:document-open-symbolic"
+    ico = ui.ui_label t ispec 24 24 0
+    ui.ui_set_align t ico 1
+    ui.ui_set_fg t ico th.fg
+    nm = ui.ui_label t e.name 0 18 0
+    ui.ui_set_font t nm 11 is_sel
+    ui.ui_set_align t nm 1
+    ui.ui_set_fg t nm th.fg
+    ui.ui_append t cell ico
+    ui.ui_append t cell nm
+    ui.ui_append t strip cell
+    fi += 1
+  ui.ui_append t wrap strip
+  wrap
