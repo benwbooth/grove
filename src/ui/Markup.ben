@@ -25,15 +25,32 @@ def grove_markup_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   tools = ui.ui_row t 6 4 34 0
   ui.ui_set_bg t tools th.pill_bg
   ui.ui_set_radius t tools 10
-  ui.ui_append t tools (ui.ui_pill_button t "Pen" 64 26 (ctl.markup_tool == "pen") true "markup:tool:pen")
-  ui.ui_append t tools (ui.ui_pill_button t "Highlight" 82 26 (ctl.markup_tool == "highlight") true "markup:tool:highlight")
-  ui.ui_append t tools (ui.ui_pill_button t "Shapes" 74 26 (ctl.markup_tool == "shapes") true "markup:tool:shapes")
-  ui.ui_append t tools (ui.ui_pill_button t "Text" 60 26 (ctl.markup_tool == "text") true "markup:tool:text")
-  ui.ui_append t tools (ui.ui_pill_button t "Crop" 60 26 (ctl.markup_tool == "crop") true "markup:tool:crop")
   ui.ui_append t tools (ui.ui_pill_button t "Rotate 90°" 86 26 (ctl.markup_tool == "rotate") true "markup:rotate_cw")
+  ui.ui_append t tools (ui.ui_pill_button t "Rotate -90°" 90 26 (ctl.markup_tool == "rotate_ccw") true "markup:rotate_ccw")
+  ui.ui_append t tools (ui.ui_pill_button t "Flip H" 62 26 (ctl.markup_tool == "flip") true "markup:flip_h")
+  ui.ui_append t tools (ui.ui_pill_button t "Crop 80%" 78 26 (ctl.markup_tool == "crop") true "markup:crop_center")
+  ui.ui_append t tools (ui.ui_pill_button t "Highlight" 82 26 (ctl.markup_tool == "highlight") true "markup:tool:highlight")
   ui.ui_append t card tools
 
-  desc = ui.ui_wrap_label t "Active tool: ${ctl.markup_tool}. Target: ${ctl.preview_info.full_path}. Rotate 90° applies live (original saved to Trash for Undo)." 0 0
+  if ctl.preview_info.preview_kind == "image" and not ctl.preview_info.full_path.is_empty
+    img_n = ui.ui_add_node t "image" ctl.preview_info.full_path fixed_w=496 fixed_h=200 flex=0 padding=0 spacing=0 radius=8
+    ui.ui_append t card img_n
+
+  ann_row = ui.ui_row t 8 0 28 0
+  albl = ui.ui_label t "Text:" 42 20 0
+  ui.ui_set_font t albl 12 true
+  ui.ui_set_fg t albl th.fg_muted
+  atf = ui.ui_textfield t ctl.markup_text "Annotation text…" (ctl.text_focus == "markup_text") "focus:markup_text"
+  mut atn = t.nodes[atf]
+  atn.fixed_h = 26
+  atn.flex = 1
+  t.nodes.set atf atn
+  ui.ui_append t ann_row albl
+  ui.ui_append t ann_row atf
+  ui.ui_append t ann_row (ui.ui_pill_button t "Stamp Text" 92 26 false true "markup:annotate")
+  ui.ui_append t card ann_row
+
+  desc = ui.ui_wrap_label t "Tool: ${ctl.markup_tool} • Target: ${ctl.preview_info.full_path}. Every edit backs up the original to Trash for Undo." 0 0
   ui.ui_set_fg t desc th.fg_muted
   ui.ui_append t card desc
 

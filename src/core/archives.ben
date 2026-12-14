@@ -95,13 +95,34 @@ def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResul
   if srcs.is_empty
     return ArchiveResult { ok: false, message: "No source paths specified", entries: [] }
   ext = core_fs.grove_ext (core_fs.grove_basename out_archive)
-  if ext == "zip" and not (process.which "zip").is_empty
-    mut args: Array[String] = ["-rq", out_archive]
-    for s in srcs
-      args.push s
-    r = process.run_cmd "zip" args
-    if not r.is_err
-      return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+  if ext == "zip"
+    if not (process.which "zip").is_empty
+      mut args: Array[String] = ["-rq", out_archive]
+      for s in srcs
+        args.push s
+      r = process.run_cmd "zip" args
+      if not r.is_err
+        return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+    if not (process.which "bsdtar").is_empty
+      mut args: Array[String] = ["-a", "-cf", out_archive]
+      for s in srcs
+        parent = core_fs.grove_parent_dir s
+        nm = core_fs.grove_basename s
+        if not parent.is_empty
+          args.push "-C"
+          args.push parent
+        args.push nm
+      r = process.run_cmd "bsdtar" args
+      if not r.is_err
+        return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+    if not (process.which "7z").is_empty
+      mut args: Array[String] = ["a", "-tzip", out_archive]
+      for s in srcs
+        args.push s
+      r = process.run_cmd "7z" args
+      if not r.is_err
+        return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+    return ArchiveResult { ok: false, message: "Cannot create .zip (install zip, bsdtar, or 7z; or use .tar.gz)", entries: [] }
   if not (process.which "tar").is_empty
     mut args: Array[String] = ["-czf", out_archive]
     if ext == "tar"

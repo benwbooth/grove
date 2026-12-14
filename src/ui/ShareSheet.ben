@@ -22,13 +22,44 @@ def grove_share_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_append t card hdr
   ui.ui_append t card (ui.ui_divider t false)
 
-  desc = ui.ui_wrap_label t "Looking for nearby LocalSend receivers on your local network for ${ctl.selected_paths.length} selected item(s)." 0 0
+  desc = ui.ui_wrap_label t "Send ${ctl.selected_paths.length} selected item(s) to a nearby LocalSend receiver (HTTP/HTTPS port 53317)." 0 0
   ui.ui_set_fg t desc th.fg_muted
   ui.ui_append t card desc
 
+  trow = ui.ui_row t 8 0 28 0
+  tlbl = ui.ui_label t "Receiver:" 68 20 0
+  ui.ui_set_font t tlbl 12 true
+  ui.ui_set_fg t tlbl th.fg_muted
+  ttf = ui.ui_textfield t ctl.share_target "192.168.1.50:53317" (ctl.text_focus == "share_target") "focus:share_target"
+  mut ttn = t.nodes[ttf]
+  ttn.fixed_h = 26
+  ttn.flex = 1
+  t.nodes.set ttf ttn
+  ui.ui_append t trow tlbl
+  ui.ui_append t trow ttf
+  ui.ui_append t card trow
+
+  if not ctl.share_devices.is_empty
+    mut di: i64 = 0
+    for dev in ctl.share_devices
+      if di >= 4
+        break
+      drow = ui.ui_row t 8 5 26 0
+      ui.ui_set_bg t drow th.pill_bg
+      ui.ui_set_radius t drow 6
+      ui.ui_set_action t drow "share:pick:$di"
+      dl = ui.ui_label t dev 0 18 1
+      ui.ui_set_font t dl 12 false
+      ui.ui_set_fg t dl th.fg
+      ui.ui_append t drow dl
+      ui.ui_append t card drow
+      di += 1
+
   ftr = ui.ui_row t 8 0 30 0
+  ui.ui_append t ftr (ui.ui_pill_button t "Scan Network" 110 28 false true "share:scan")
   ui.ui_append t ftr (ui.ui_spacer t 1)
-  ui.ui_append t ftr (ui.ui_pill_button t "Close" 80 28 true true "sheet:close")
+  ui.ui_append t ftr (ui.ui_pill_button t "Send" 76 28 true true "share:send")
+  ui.ui_append t ftr (ui.ui_pill_button t "Close" 76 28 false true "sheet:close")
   ui.ui_append t card ftr
   ui.ui_append t bd card
   bd

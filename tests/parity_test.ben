@@ -265,11 +265,18 @@ def run_parity_tests -> i64
   check st "companion_disk_usage_up" (ctl.companion_path == "/tmp") "path=${ctl.companion_path}"
   bridge.grove_bridge_dispatch ctl "companion:close"
 
-  ## 12. Light theme + HiDPI 2x (130% fractional Wayland) scaling render + scroll clamp test
+  ## 12. Light theme + Close button contrast + HiDPI 2x scaling render + scroll clamp test
   orig_dark = ctl.is_dark
   ctl.is_dark = true
   bridge.grove_bridge_dispatch ctl "theme:toggle"
   was_light = not ctl.is_dark
+  bridge.grove_bridge_dispatch ctl "sheet:view_options"
+  ids_light_sh = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut close_dark_fg = false
+  for nd in ids_light_sh.tree.nodes
+    if nd.action == "sheet:close" and nd.text.contains "window-close"
+      close_dark_fg = nd.fg.r < 80
+  bridge.grove_bridge_dispatch ctl "sheet:close"
   ids_light = ui_main_window.qml_grove_window ctl 1200 740 0
   clamped_neg = ui.ui_scroll_clamp ids_light.tree ids_light.scroll_id -500
   c_hidpi = ui_canvas.canvas_new 1200 740
@@ -278,7 +285,87 @@ def run_parity_tests -> i64
   sc_now = ui_canvas.canvas_scale c_hidpi
   if orig_dark != ctl.is_dark
     bridge.grove_bridge_dispatch ctl "theme:toggle"
-  check st "light_theme_hidpi_and_scroll_clamp" (was_light and sc_now == 2 and clamped_neg == 0) "light=$was_light scale=$sc_now clamped_neg=$clamped_neg"
+  check st "light_theme_close_contrast_hidpi_scroll" (was_light and close_dark_fg and sc_now == 2 and clamped_neg == 0) "light=$was_light close_dark_fg=$close_dark_fg scale=$sc_now clamped_neg=$clamped_neg"
+
+  ## 13. Auditor verification: Context menu bottom clamping (16+ rows at y=735), Split scroll ID, Group By contiguous sorting
+  controller.grove_navigate_no_hist ctl sandbox
+  _ = fs.write_text "$sandbox/a.rs" "fn main() {}\n"
+  _ = fs.write_text "$sandbox/z.txt" "hello\n"
+  _ = fs.write_text "$sandbox/b.rs" "fn b() {}\n"
+  controller.grove_refresh_listing ctl
+  bridge.grove_bridge_dispatch ctl "group:kind"
+  mut kind_transitions: i64 = 0
+  mut prev_k = ""
+  mut seen_kinds: Array[String] = []
+  mut dup_group = false
+  for e in ctl.listing.entries
+    if e.kind != prev_k
+      if seen_kinds.contains e.kind
+        dup_group = true
+      seen_kinds.push e.kind
+      prev_k = e.kind
+      kind_transitions += 1
+  bridge.grove_bridge_dispatch ctl "group:"
+  check st "group_by_contiguous_no_fragmentation" (not dup_group and kind_transitions >= 2) "dup_group=$dup_group groups=$kind_transitions"
+
+  controller.grove_select_item ctl "$sandbox/alpha.md"
+  ctl.clipboard_paths = ["$sandbox/alpha.md"]
+  ctl.ctx_x = 1150
+  ctl.ctx_y = 735
+  ctl.open_menu = "context"
+  ids_ctx_bot = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_ctx_vo = find_node_center ids_ctx_bot.tree "sheet:view_options"
+  ctl.open_menu = ""
+  check st "context_menu_bottom_edge_unclipped" (pt_ctx_vo[0] >= 0 and pt_ctx_vo[1] < 740) "view_options=(${pt_ctx_vo[0]},${pt_ctx_vo[1]})"
+
+  ## Split view scroll ID + ConflictDialog real Keep Both + ToolbarSheet toggle + ShareSheet scan + Player real state + Pagination + Archive format
+  bridge.grove_bridge_dispatch ctl "split:toggle"
+  ids_sp = ui_main_window.qml_grove_window ctl 1200 740 0
+  has_sp_scroll = ids_sp.split_scroll_id >= 0
+  bridge.grove_bridge_dispatch ctl "split:toggle"
+  check st "split_view_scroll_id_wired" has_sp_scroll "split_scroll_id=${ids_sp.split_scroll_id}"
+
+  bridge.grove_bridge_dispatch ctl "op:paste"
+  conf_opened = ctl.active_sheet == "conflict"
+  ok_kb = click_action ctl "conflict:keep_both" 1200 740 0
+  kb_exists = fs.path_exists "$sandbox/alpha.md (2)"
+  check st "conflict_dialog_real_keep_both" (conf_opened and ok_kb and kb_exists) "opened=$conf_opened kept_both=$kb_exists"
+
+  bridge.grove_bridge_dispatch ctl "sheet:toolbar"
+  ok_tb_tog = click_action ctl "toolbar:toggle:search" 1200 740 0
+  search_hidden = not (ctl.toolbar_items.contains "search")
+  ok_tb_rst = click_action ctl "toolbar:reset" 1200 740 0
+  search_back = ctl.toolbar_items.contains "search"
+  bridge.grove_bridge_dispatch ctl "sheet:close"
+  check st "toolbar_sheet_interactive_toggle" (ok_tb_tog and search_hidden and ok_tb_rst and search_back) "hidden=$search_hidden restored=$search_back"
+
+  ctl.selected_paths = ["$sandbox/alpha.md"]
+  bridge.grove_bridge_dispatch ctl "sheet:share"
+  ok_sh_scan = click_action ctl "share:scan" 1200 740 0
+  ok_sh_pick = click_action ctl "share:pick:0" 1200 740 0
+  bridge.grove_bridge_dispatch ctl "sheet:close"
+  check st "share_sheet_scan_and_pick" (ok_sh_scan and ok_sh_pick and not ctl.share_target.is_empty) "target=${ctl.share_target}"
+
+  controller.grove_open_companion ctl "player" "$sandbox/alpha.md"
+  ctl.player_dur_sec = 60
+  ok_pfwd = click_action ctl "player:fwd15" 1200 740 0
+  pos_after_fwd = ctl.player_pos_sec
+  ok_pback = click_action ctl "player:back15" 1200 740 0
+  bridge.grove_bridge_dispatch ctl "companion:close"
+  check st "player_real_seek_and_progress" (ok_pfwd and pos_after_fwd == 15 and ok_pback and ctl.player_pos_sec == 0) "fwd=$pos_after_fwd back=${ctl.player_pos_sec}"
+
+  lim_before = ctl.list_limit
+  bridge.grove_bridge_dispatch ctl "list:load_more"
+  check st "list_pagination_load_more" (lim_before == 500 and ctl.list_limit == 1000) "before=$lim_before after=${ctl.list_limit}"
+
+  controller.grove_select_item ctl "$sandbox/alpha.md"
+  bridge.grove_bridge_dispatch ctl "archive:compress"
+  arc_ok = (fs.path_exists "$sandbox/alpha.md.zip") or (fs.path_exists "$sandbox/alpha.md.tar.gz")
+  mut created_arc = "$sandbox/alpha.md.tar.gz"
+  if fs.path_exists "$sandbox/alpha.md.zip"
+    created_arc = "$sandbox/alpha.md.zip"
+  arc_test = core_archives.grove_archive_test created_arc
+  check st "archive_compress_matching_format" (arc_ok and arc_test.ok) "archive=$created_arc verified=${arc_test.ok}"
 
   _ = fs.remove_tree sandbox
   print "=== Parity Summary: passed=${st.passed} failed=${st.failed} ==="

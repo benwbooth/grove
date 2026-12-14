@@ -46,18 +46,45 @@ def grove_player_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_append t stage (ui.ui_spacer t 1)
   ui.ui_append t wrap stage
 
-  bar = ui.ui_row t 10 10 48 0
+  bar = ui.ui_row t 8 10 48 0
   ui.ui_set_bg t bar th.glass_bg
   ui.ui_set_border t bar th.glass_border
   ui.ui_set_radius t bar 16
-  ui.ui_append t bar (ui.ui_pill_button t "−15s" 0 28 false true "player:back15")
-  ui.ui_append t bar (ui.ui_pill_button t "Play / Pause" 0 28 true true "player:toggle")
-  ui.ui_append t bar (ui.ui_pill_button t "+15s" 0 28 false true "player:fwd15")
-  prog = ui.ui_progress t 35 6
+  mut play_lbl = "Play"
+  if ctl.player_playing
+    play_lbl = "Pause"
+  mut pct: i64 = 0
+  if ctl.player_dur_sec > 0
+    pct = (ctl.player_pos_sec * 100) / ctl.player_dur_sec
+    if pct < 0
+      pct = 0
+    if pct > 100
+      pct = 100
+  pos_m = ctl.player_pos_sec / 60
+  pos_s = ctl.player_pos_sec % 60
+  dur_m = ctl.player_dur_sec / 60
+  dur_s = ctl.player_dur_sec % 60
+  mut ps_s = "$pos_s"
+  if pos_s < 10
+    ps_s = "0$pos_s"
+  mut ds_s = "$dur_s"
+  if dur_s < 10
+    ds_s = "0$dur_s"
+  ui.ui_append t bar (ui.ui_pill_button t "−15s" 52 28 false true "player:back15")
+  ui.ui_append t bar (ui.ui_pill_button t play_lbl 72 28 true true "player:toggle")
+  ui.ui_append t bar (ui.ui_pill_button t "+15s" 52 28 false true "player:fwd15")
+  tlbl = ui.ui_label t "$pos_m:$ps_s / $dur_m:$ds_s" 86 20 0
+  ui.ui_set_font t tlbl 11 false
+  ui.ui_set_fg t tlbl th.fg_muted
+  ui.ui_set_align t tlbl 1
+  ui.ui_append t bar tlbl
+  prog = ui.ui_progress t pct 6
   mut pn = t.nodes[prog]
   pn.flex = 1
   t.nodes.set prog pn
   ui.ui_append t bar prog
-  ui.ui_append t bar (ui.ui_pill_button t "Trim" 0 28 false true "player:trim")
+  ui.ui_append t bar (ui.ui_pill_button t "In" 38 28 false true "player:set_in")
+  ui.ui_append t bar (ui.ui_pill_button t "Out" 44 28 false true "player:set_out")
+  ui.ui_append t bar (ui.ui_pill_button t "Trim" 58 28 false true "player:trim")
   ui.ui_append t wrap bar
   wrap

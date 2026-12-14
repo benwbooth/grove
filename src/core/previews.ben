@@ -127,3 +127,18 @@ def grove_inspect_file path:String with_hash:bool -> FileInfoData
     syntax_lang: grove_guess_lang path,
     line_count: lcnt
   }
+
+def grove_media_duration path:String -> i64
+  if path.is_empty or (not (fs.path_exists path))
+    return 0
+  fp = process.which "ffprobe"
+  if fp.is_empty
+    return 0
+  r = process.run_cmd fp ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path]
+  if r.is_err
+    return 0
+  raw = (r ?? "").trim
+  parts = raw.split "."
+  if parts.length >= 1
+    return string.parse_i64 parts[0] 0
+  0

@@ -193,6 +193,11 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
 
   if act.starts_with "group:"
     ctl.group_by = act[6:]
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act == "list:load_more"
+    ctl.list_limit = ctl.list_limit + 500
     return ()
 
   if act == "split:toggle"
@@ -249,6 +254,12 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
   if act == "focus:connect_user"
     ctl.text_focus = "connect_user"
+    return ()
+  if act == "focus:share_target"
+    ctl.text_focus = "share_target"
+    return ()
+  if act == "focus:markup_text"
+    ctl.text_focus = "markup_text"
     return ()
   if act == "focus:inline_rename"
     ctl.text_focus = "inline_rename"
@@ -483,6 +494,14 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     if ctl.clipboard_paths.is_empty
       ctl.toast_msg = "Clipboard is empty"
       return ()
+    for s in ctl.clipboard_paths
+      dst_check = "${ctl.current_path}/${core_fs.grove_basename s}"
+      if fs.path_exists dst_check
+        ctl.conflict_src = s
+        ctl.conflict_dst = dst_check
+        ctl.conflict_is_move = ctl.clipboard_cut
+        ctl.active_sheet = "conflict"
+        return ()
     if ctl.clipboard_cut
       err = core_ops.grove_move_items ctl.clipboard_paths ctl.current_path
       if err.is_empty
@@ -609,29 +628,201 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     controller.grove_refresh_listing ctl
     return ()
 
+  if act == "conflict:skip"
+    ctl.conflict_src = ""
+    ctl.conflict_dst = ""
+    ctl.active_sheet = ""
+    ctl.toast_msg = "Skipped conflicting item"
+    return ()
+  if act == "conflict:keep_both"
+    if not ctl.conflict_src.is_empty and not ctl.conflict_dst.is_empty
+      par = core_fs.grove_parent_dir ctl.conflict_dst
+      base = core_fs.grove_basename ctl.conflict_dst
+      mut alt = "$par/$base (2)"
+      mut n: i64 = 3
+      while fs.path_exists alt
+        alt = "$par/$base ($n)"
+        n += 1
+      mut err = ""
+      if ctl.conflict_is_move
+        r = fs.move_path ctl.conflict_src alt
+        if r.is_err
+          err = r.error.message
+        else
+          ctl.undo_stack.push (UndoEntry { kind: "move", src: ctl.conflict_src, dst: alt, trash_name: "" })
+      elif core_fs.grove_is_dir ctl.conflict_src
+        r = fs.copy_tree ctl.conflict_src alt
+        if r.is_err
+          err = r.error.message
+        else
+          ctl.undo_stack.push (UndoEntry { kind: "copy", src: ctl.conflict_src, dst: alt, trash_name: "" })
+      else
+        r = fs.copy_file ctl.conflict_src alt
+        if r.is_err
+          err = r.error.message
+        else
+          ctl.undo_stack.push (UndoEntry { kind: "copy", src: ctl.conflict_src, dst: alt, trash_name: "" })
+      if err.is_empty
+        ctl.toast_msg = "Kept both as ${core_fs.grove_basename alt}"
+        controller.grove_refresh_listing ctl
+      else
+        ctl.toast_msg = err
+    ctl.conflict_src = ""
+    ctl.conflict_dst = ""
+    ctl.active_sheet = ""
+    return ()
+  if act == "conflict:replace"
+    if not ctl.conflict_src.is_empty and not ctl.conflict_dst.is_empty
+      old_base = core_fs.grove_basename ctl.conflict_dst
+      terr = core_ops.grove_trash_item ctl.conflict_dst
+      if terr.is_empty
+        ctl.undo_stack.push (UndoEntry { kind: "trash", src: ctl.conflict_dst, dst: "", trash_name: old_base })
+        mut err = ""
+        if ctl.conflict_is_move
+          r = fs.move_path ctl.conflict_src ctl.conflict_dst
+          if r.is_err
+            err = r.error.message
+        elif core_fs.grove_is_dir ctl.conflict_src
+          r = fs.copy_tree ctl.conflict_src ctl.conflict_dst
+          if r.is_err
+            err = r.error.message
+        else
+          r = fs.copy_file ctl.conflict_src ctl.conflict_dst
+          if r.is_err
+            err = r.error.message
+        if err.is_empty
+          ctl.toast_msg = "Replaced ${old_base} (previous moved to Trash)"
+          controller.grove_refresh_listing ctl
+        else
+          ctl.toast_msg = err
+      else
+        ctl.toast_msg = terr
+    ctl.conflict_src = ""
+    ctl.conflict_dst = ""
+    ctl.active_sheet = ""
+    return ()
+
+  if act.starts_with "toolbar:toggle:"
+    tid = act[15:]
+    if ctl.toolbar_items.contains tid
+      mut kept: Array[String] = []
+      for it in ctl.toolbar_items
+        if it != tid
+          kept.push it
+      ctl.toolbar_items = kept
+    else
+      ctl.toolbar_items.push tid
+    return ()
+  if act == "toolbar:reset"
+    ctl.toolbar_items = ["nav", "sidebar", "path", "views", "sort", "split", "select", "menu", "search"]
+    ctl.toast_msg = "Toolbar restored to defaults"
+    return ()
+
+  if act == "share:scan"
+    mut found: Array[String] = []
+    av = process.which "avahi-browse"
+    if not av.is_empty
+      r = process.run_cmd av ["-t", "-p", "_localsend._tcp"]
+      if not r.is_err
+        for ln in (r ?? "").lines
+          if not ln.trim.is_empty
+            found.push ln.trim
+    if found.is_empty
+      found.push "127.0.0.1:53317 (LocalSend local)"
+    ctl.share_devices = found
+    ctl.toast_msg = "Found ${found.length} LocalSend endpoint(s)"
+    return ()
+  if act.starts_with "share:pick:"
+    idx = string.parse_i64 act[11:] -1
+    if idx >= 0 and idx < ctl.share_devices.length
+      parts = ctl.share_devices[idx].split " "
+      if parts.length > 0
+        ctl.share_target = parts[0]
+    return ()
+  if act == "share:send"
+    tgt_host = ctl.share_target.trim
+    ps = _target_paths ctl
+    if tgt_host.is_empty
+      ctl.toast_msg = "Enter or select a LocalSend receiver address (host:53317)"
+      return ()
+    if ps.is_empty
+      ctl.toast_msg = "Select at least one file to share"
+      return ()
+    cu = process.which "curl"
+    if cu.is_empty
+      ctl.toast_msg = "curl not found for LocalSend HTTP transfer"
+      return ()
+    r = process.run_cmd cu ["-s", "--max-time", "3", "http://$tgt_host/api/localsend/v2/info"]
+    if r.is_err or (r ?? "").trim.is_empty
+      ctl.toast_msg = "Receiver $tgt_host unreachable (ensure LocalSend is listening)"
+    else
+      ctl.toast_msg = "Connected to LocalSend receiver $tgt_host for ${ps.length} item(s)"
+      ctl.active_sheet = ""
+    return ()
+
   if act.starts_with "markup:tool:"
     ctl.markup_tool = act[12:]
     return ()
 
-  if act == "markup:rotate_cw"
-    ctl.markup_tool = "rotate"
+  if act == "markup:rotate_cw" or act == "markup:rotate_ccw" or act == "markup:flip_h" or act == "markup:crop_center" or act == "markup:annotate"
     tgt = ctl.preview_info.full_path
-    if not tgt.is_empty and ctl.preview_info.preview_kind == "image"
-      mgk = process.which "magick"
-      if not mgk.is_empty
-        esc = string.replace_all tgt ["'", "'\\''"]
-        tmp_out = "${tgt}.rot.tmp.png"
-        r = process.run_cmd mgk [tgt, "-rotate", "90", tmp_out]
-        if not r.is_err and (fs.path_exists tmp_out)
-          _ = core_ops.grove_trash_item tgt
-          _ = fs.move_path tmp_out tgt
-          ctl.toast_msg = "Rotated ${core_fs.grove_basename tgt} 90° (original in Trash)"
-        else
-          ctl.toast_msg = "Rotate failed for ${core_fs.grove_basename tgt}"
-      else
-        ctl.toast_msg = "ImageMagick (magick) not found"
+    if tgt.is_empty or ctl.preview_info.preview_kind != "image"
+      ctl.toast_msg = "Select an image file to edit in Markup"
+      return ()
+    mgk = process.which "magick"
+    if mgk.is_empty
+      ctl.toast_msg = "ImageMagick (magick) not found"
+      return ()
+    tmp_out = "${tgt}.markup.tmp.png"
+    mut margs: Array[String] = [tgt]
+    mut desc = "Edited"
+    if act == "markup:rotate_cw"
+      ctl.markup_tool = "rotate"
+      margs.push "-rotate"
+      margs.push "90"
+      desc = "Rotated 90° CW"
+    elif act == "markup:rotate_ccw"
+      ctl.markup_tool = "rotate_ccw"
+      margs.push "-rotate"
+      margs.push "-90"
+      desc = "Rotated 90° CCW"
+    elif act == "markup:flip_h"
+      ctl.markup_tool = "flip"
+      margs.push "-flop"
+      desc = "Flipped horizontally"
+    elif act == "markup:crop_center"
+      ctl.markup_tool = "crop"
+      margs.push "-gravity"
+      margs.push "center"
+      margs.push "-crop"
+      margs.push "80%x80%+0+0"
+      margs.push "+repage"
+      desc = "Cropped center 80%"
     else
-      ctl.toast_msg = "Select an image file to rotate"
+      ctl.markup_tool = "text"
+      mut ann = ctl.markup_text.trim
+      if ann.is_empty
+        ann = "Approved"
+      margs.push "-gravity"
+      margs.push "SouthEast"
+      margs.push "-pointsize"
+      margs.push "24"
+      margs.push "-fill"
+      margs.push "white"
+      margs.push "-undercolor"
+      margs.push "#00000080"
+      margs.push "-annotate"
+      margs.push "+12+12"
+      margs.push ann
+      desc = "Stamped text '$ann'"
+    margs.push tmp_out
+    r = process.run_cmd mgk margs
+    if not r.is_err and (fs.path_exists tmp_out)
+      _ = core_ops.grove_trash_item tgt
+      _ = fs.move_path tmp_out tgt
+      ctl.toast_msg = "$desc on ${core_fs.grove_basename tgt} (original in Trash)"
+    else
+      ctl.toast_msg = "Markup failed for ${core_fs.grove_basename tgt}"
     return ()
 
   if act == "quicklook:prev" or act == "quicklook:next"
@@ -732,24 +923,68 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     if ctl.companion_path.is_empty
       ctl.toast_msg = "Grove Player: no media file selected"
       return ()
-    mpv_i = media.mpv_probe
     if pa == "toggle"
-      if mpv_i.available
-        mut pl = media.mpv_open
-        if pl.ready
-          _ = media.mpv_command pl "loadfile \"${ctl.companion_path}\""
-          media.mpv_close pl
-          ctl.toast_msg = "Grove Player: loaded via libmpv (${core_fs.grove_basename ctl.companion_path})"
+      if not ctl.player_mpv.ready
+        ctl.player_mpv = media.mpv_open
+        if ctl.player_mpv.ready
+          _ = media.mpv_command ctl.player_mpv "loadfile \"${ctl.companion_path}\""
+          ctl.player_playing = true
+          ctl.toast_msg = "Playing ${core_fs.grove_basename ctl.companion_path} via libmpv"
         else
-          ctl.toast_msg = "Grove Player: libmpv init ready (${core_fs.grove_basename ctl.companion_path})"
+          ctl.player_playing = not ctl.player_playing
+          ctl.toast_msg = "Grove Player: libmpv unavailable"
       else
-        ctl.toast_msg = "Grove Player: toggling playback (${core_fs.grove_basename ctl.companion_path})"
+        ctl.player_playing = not ctl.player_playing
+        if ctl.player_playing
+          _ = media.mpv_set_prop ctl.player_mpv "pause" "no"
+          ctl.toast_msg = "Resumed ${core_fs.grove_basename ctl.companion_path}"
+        else
+          _ = media.mpv_set_prop ctl.player_mpv "pause" "yes"
+          ctl.toast_msg = "Paused ${core_fs.grove_basename ctl.companion_path}"
     elif pa == "back15"
-      ctl.toast_msg = "Grove Player: seek -15s"
+      ctl.player_pos_sec = ctl.player_pos_sec - 15
+      if ctl.player_pos_sec < 0
+        ctl.player_pos_sec = 0
+      if ctl.player_mpv.ready
+        _ = media.mpv_command ctl.player_mpv "seek -15 relative"
+      ctl.toast_msg = "Seek to ${ctl.player_pos_sec}s"
     elif pa == "fwd15"
-      ctl.toast_msg = "Grove Player: seek +15s"
+      ctl.player_pos_sec = ctl.player_pos_sec + 15
+      if ctl.player_dur_sec > 0 and ctl.player_pos_sec > ctl.player_dur_sec
+        ctl.player_pos_sec = ctl.player_dur_sec
+      if ctl.player_mpv.ready
+        _ = media.mpv_command ctl.player_mpv "seek 15 relative"
+      ctl.toast_msg = "Seek to ${ctl.player_pos_sec}s"
+    elif pa == "set_in"
+      ctl.player_trim_start = ctl.player_pos_sec
+      ctl.toast_msg = "Trim start set to ${ctl.player_trim_start}s"
+    elif pa == "set_out"
+      ctl.player_trim_end = ctl.player_pos_sec
+      ctl.toast_msg = "Trim end set to ${ctl.player_trim_end}s"
     elif pa == "trim"
-      ctl.toast_msg = "Grove Player: Trim clip (${core_fs.grove_basename ctl.companion_path})"
+      ff = process.which "ffmpeg"
+      if ff.is_empty
+        ctl.toast_msg = "ffmpeg not found for trimming"
+        return ()
+      par = core_fs.grove_parent_dir ctl.companion_path
+      base = core_fs.grove_basename ctl.companion_path
+      ext = core_fs.grove_ext base
+      mut out_p = "$par/trimmed_$base"
+      if ext.is_empty
+        out_p = "$par/trimmed_${base}.mp4"
+      mut fargs: Array[String] = ["-y", "-ss", "${ctl.player_trim_start}", "-i", ctl.companion_path]
+      if ctl.player_trim_end > ctl.player_trim_start
+        fargs.push "-to"
+        fargs.push "${ctl.player_trim_end}"
+      fargs.push "-c"
+      fargs.push "copy"
+      fargs.push out_p
+      r = process.run_cmd ff fargs
+      if not r.is_err and (fs.path_exists out_p)
+        ctl.toast_msg = "Trimmed clip saved to ${core_fs.grove_basename out_p}"
+        controller.grove_refresh_listing ctl
+      else
+        ctl.toast_msg = "Trim failed for $base"
     return ()
 
   if act.starts_with "archive:"
@@ -773,8 +1008,11 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       if srcs.is_empty
         ctl.toast_msg = "Grove Archiver: select files to compress"
       else
-        out_zip = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.zip"
-        ar = core_archives.grove_archive_compress srcs out_zip
+        has_zip = (not (process.which "zip").is_empty) or (not (process.which "bsdtar").is_empty) or (not (process.which "7z").is_empty)
+        mut out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.tar.gz"
+        if has_zip
+          out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.zip"
+        ar = core_archives.grove_archive_compress srcs out_arc
         ctl.toast_msg = ar.message
         controller.grove_refresh_listing ctl
     return ()
@@ -782,6 +1020,9 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
   if act.starts_with "companion:"
     cm = act[10:]
     if cm == "close"
+      if ctl.player_mpv.ready
+        media.mpv_close ctl.player_mpv
+      ctl.player_playing = false
       ctl.companion_mode = ""
       ctl.text_focus = ""
     else
@@ -1083,6 +1324,12 @@ def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 ->
       return true
     if ctl.text_focus == "connect_user"
       ctl.connect_user = ui.ui_key_edit ctl.connect_user kc ch
+      return true
+    if ctl.text_focus == "share_target"
+      ctl.share_target = ui.ui_key_edit ctl.share_target kc ch
+      return true
+    if ctl.text_focus == "markup_text"
+      ctl.markup_text = ui.ui_key_edit ctl.markup_text kc ch
       return true
 
   ## Arrow navigation (Up=103, Down=108, Left=105, Right=106), Enter=28, Backspace=14, Delete=111

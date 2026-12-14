@@ -44,9 +44,11 @@ struct GroveIds
   scroll_id: i64
   sidebar_scroll_id: i64
   col2_scroll_id: i64
+  col3_scroll_id: i64
+  split_scroll_id: i64
   sheet_scroll_id: i64
 
-def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64 w:i64 act_pfx:String th:GroveTheme -> i64
+def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64 w:i64 act_pfx:String limit:i64 th:GroveTheme -> i64
   sv = ui.ui_scroll t scroll_y 8 2 0
   mut n = t.nodes[sv]
   n.fixed_w = w
@@ -54,7 +56,7 @@ def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64
 
   mut idx: i64 = 0
   for e in lst.entries
-    if idx >= 120
+    if idx >= limit
       break
     is_sel = e.full_path == sel_path
     row = ui.ui_row t 7 5 23 0
@@ -91,6 +93,10 @@ def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64
       ui.ui_append t row chev
     ui.ui_append t sv row
     idx += 1
+  if lst.entries.length > limit
+    rem = lst.entries.length - limit
+    more_b = ui.ui_pill_button t "Show more ($rem remaining)…" 0 24 false true "list:load_more"
+    ui.ui_append t sv more_b
   sv
 
 def _toolbar_icon_btn inout t:UiTree icon_spec:String active:bool enabled:bool action:String th:GroveTheme -> i64
@@ -138,34 +144,39 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_append t nav_pill b_bk
   ui.ui_append t nav_pill b_fw
   ui.ui_append t nav_pill b_up
-  ui.ui_append t hdr nav_pill
+  if ctl.toolbar_items.contains "nav"
+    ui.ui_append t hdr nav_pill
 
-  ui.ui_append t hdr (_toolbar_icon_btn t "@icon:sidebar" false true "sidebar:toggle" th)
+  if ctl.toolbar_items.contains "sidebar"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:sidebar" false true "sidebar:toggle" th)
 
-  if ctl.path_editing
-    ptf = ui.ui_textfield t ctl.path_edit_text "Enter folder path…" true "focus:path"
-    mut ptn = t.nodes[ptf]
-    ptn.fixed_h = 28
-    ptn.flex = 1
-    ptn.radius = 14
-    t.nodes.set ptf ptn
-    ui.ui_append t hdr ptf
+  if ctl.toolbar_items.contains "path"
+    if ctl.path_editing
+      ptf = ui.ui_textfield t ctl.path_edit_text "Enter folder path…" true "focus:path"
+      mut ptn = t.nodes[ptf]
+      ptn.fixed_h = 28
+      ptn.flex = 1
+      ptn.radius = 14
+      t.nodes.set ptf ptn
+      ui.ui_append t hdr ptf
+    else
+      path_pill = ui.ui_row t 6 7 28 1
+      ui.ui_set_bg t path_pill th.pill_bg
+      ui.ui_set_radius t path_pill 14
+      ui.ui_set_action t path_pill "focus:path"
+      pico = ui.ui_label t "@icon:document-open-folder-symbolic" 15 15 0
+      ui.ui_set_fg t pico th.folder_blue
+      mut ptitle = ctl.listing.title
+      if ptitle.is_empty
+        ptitle = ctl.current_path
+      plbl = ui.ui_label t ptitle 0 18 1
+      ui.ui_set_font t plbl 13 true
+      ui.ui_set_fg t plbl th.fg
+      ui.ui_append t path_pill pico
+      ui.ui_append t path_pill plbl
+      ui.ui_append t hdr path_pill
   else
-    path_pill = ui.ui_row t 6 7 28 1
-    ui.ui_set_bg t path_pill th.pill_bg
-    ui.ui_set_radius t path_pill 14
-    ui.ui_set_action t path_pill "focus:path"
-    pico = ui.ui_label t "@icon:document-open-folder-symbolic" 15 15 0
-    ui.ui_set_fg t pico th.folder_blue
-    mut ptitle = ctl.listing.title
-    if ptitle.is_empty
-      ptitle = ctl.current_path
-    plbl = ui.ui_label t ptitle 0 18 1
-    ui.ui_set_font t plbl 13 true
-    ui.ui_set_fg t plbl th.fg
-    ui.ui_append t path_pill pico
-    ui.ui_append t path_pill plbl
-    ui.ui_append t hdr path_pill
+    ui.ui_append t hdr (ui.ui_spacer t 1)
 
   vseg = ui.ui_row t 2 3 28 0
   ui.ui_set_bg t vseg th.pill_bg
@@ -214,35 +225,47 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_append t vseg v2
   ui.ui_append t vseg v3
   ui.ui_append t vseg v4
-  ui.ui_append t hdr vseg
+  if ctl.toolbar_items.contains "views"
+    ui.ui_append t hdr vseg
 
-  ui.ui_append t hdr (_toolbar_icon_btn t "@icon:view-sort-ascending-symbolic|view-sort-symbolic" (ctl.open_menu == "sort") true "menu:sort" th)
-  ui.ui_append t hdr (_toolbar_icon_btn t "@icon:view-split-left-right-symbolic|view-dual-symbolic" ctl.split_open true "split:toggle" th)
-  ui.ui_append t hdr (_toolbar_icon_btn t "@icon:checkbox-checked-symbolic" ctl.selection_mode true "selection:toggle" th)
-  ui.ui_append t hdr (_toolbar_icon_btn t "@icon:menu" (ctl.open_menu == "app") true "menu:app" th)
+  if ctl.toolbar_items.contains "sort"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:view-sort-ascending-symbolic|view-sort-symbolic" (ctl.open_menu == "sort") true "menu:sort" th)
+  if ctl.toolbar_items.contains "split"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:view-split-left-right-symbolic|view-dual-symbolic" ctl.split_open true "split:toggle" th)
+  if ctl.toolbar_items.contains "select"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:checkbox-checked-symbolic" ctl.selection_mode true "selection:toggle" th)
+  if ctl.toolbar_items.contains "new_folder"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:folder-new-symbolic" false true "op:new_folder" th)
+  if ctl.toolbar_items.contains "info"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:document-properties-symbolic|dialog-information-symbolic" ctl.info_panel_open true "panel:info" th)
+  if ctl.toolbar_items.contains "terminal"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:utilities-terminal-symbolic" ctl.terminal_panel_open true "panel:terminal" th)
+  if ctl.toolbar_items.contains "menu"
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:menu" (ctl.open_menu == "app") true "menu:app" th)
 
-  srch_pill = ui.ui_row t 6 7 28 0
-  mut spn = t.nodes[srch_pill]
-  spn.fixed_w = 156
-  t.nodes.set srch_pill spn
-  ui.ui_set_bg t srch_pill th.pill_bg
-  ui.ui_set_radius t srch_pill 14
-  ui.ui_set_action t srch_pill "focus:search"
-  if ctl.text_focus == "search"
-    ui.ui_set_border t srch_pill th.accent
-  sico = ui.ui_label t "@icon:edit-find-symbolic" 14 14 0
-  ui.ui_set_fg t sico th.fg_dim
-  mut sl_txt = "Search"
-  mut sl_fg = th.fg_dim
-  if not ctl.search_query.is_empty
-    sl_txt = ctl.search_query
-    sl_fg = th.fg
-  slbl = ui.ui_label t sl_txt 0 18 1
-  ui.ui_set_font t slbl 13 false
-  ui.ui_set_fg t slbl sl_fg
-  ui.ui_append t srch_pill sico
-  ui.ui_append t srch_pill slbl
-  ui.ui_append t hdr srch_pill
+  if ctl.toolbar_items.contains "search"
+    srch_pill = ui.ui_row t 6 7 28 0
+    mut spn = t.nodes[srch_pill]
+    spn.fixed_w = 156
+    t.nodes.set srch_pill spn
+    ui.ui_set_bg t srch_pill th.pill_bg
+    ui.ui_set_radius t srch_pill 14
+    ui.ui_set_action t srch_pill "focus:search"
+    if ctl.text_focus == "search"
+      ui.ui_set_border t srch_pill th.accent
+    sico = ui.ui_label t "@icon:edit-find-symbolic" 14 14 0
+    ui.ui_set_fg t sico th.fg_dim
+    mut sl_txt = "Search"
+    mut sl_fg = th.fg_dim
+    if not ctl.search_query.is_empty
+      sl_txt = ctl.search_query
+      sl_fg = th.fg
+    slbl = ui.ui_label t sl_txt 0 18 1
+    ui.ui_set_font t slbl 13 false
+    ui.ui_set_fg t slbl sl_fg
+    ui.ui_append t srch_pill sico
+    ui.ui_append t srch_pill slbl
+    ui.ui_append t hdr srch_pill
 
   chrome = ui.ui_chrome_buttons t
   ui.ui_append t hdr chrome
@@ -327,12 +350,18 @@ def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 t
     pw = 228
     px = ctl.ctx_x
     py = ctl.ctx_y
+    mut est_rows: i64 = 3
+    if not ctl.selected_path.is_empty
+      est_rows = est_rows + 13
+    if not ctl.clipboard_paths.is_empty
+      est_rows = est_rows + 1
+    est_h = est_rows * 24 + 26
     if px + pw > win_w - 12
       px = win_w - pw - 12
     if px < 8
       px = 8
-    if py > win_h - 360
-      py = win_h - 360
+    if py + est_h > win_h - 8
+      py = win_h - est_h - 8
     if py < 48
       py = 48
   pop = ui.ui_add_node t "popup" "" fixed_w=pw fixed_h=0 flex=0 padding=px spacing=py radius=0
@@ -444,6 +473,8 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
   mut main_scroll: i64 = -1
   mut sb_scroll: i64 = -1
   mut c2_scroll: i64 = -1
+  mut c3_scroll: i64 = -1
+  mut sp_scroll: i64 = -1
   mut sh_scroll: i64 = -1
 
   if ctl.companion_mode == "preview"
@@ -523,21 +554,22 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t pane_wrap gv
     else
       cols = ui.ui_row t 0 0 0 1
-      c1_sv = grove_column_list t ctl.listing ctl.selected_path scroll_y 260 "sel:" th
+      c1_sv = grove_column_list t ctl.listing ctl.selected_path scroll_y 260 "sel:" ctl.list_limit th
       main_scroll = c1_sv
       ui.ui_append t cols c1_sv
       d1 = ui.ui_divider t true
       ui.ui_set_bg t d1 th.divider
       ui.ui_append t cols d1
       if ctl.has_col2
-        c2_sv = grove_column_list t ctl.col2_listing ctl.col3_selected ctl.col2_scroll_y 260 "sel2:" th
+        c2_sv = grove_column_list t ctl.col2_listing ctl.col3_selected ctl.col2_scroll_y 260 "sel2:" ctl.list_limit th
         c2_scroll = c2_sv
         ui.ui_append t cols c2_sv
         d2 = ui.ui_divider t true
         ui.ui_set_bg t d2 th.divider
         ui.ui_append t cols d2
       if ctl.has_col3
-        c3_sv = grove_column_list t ctl.col3_listing "" 0 240 "sel2:" th
+        c3_sv = grove_column_list t ctl.col3_listing "" ctl.col3_scroll_y 240 "sel2:" ctl.list_limit th
+        c3_scroll = c3_sv
         ui.ui_append t cols c3_sv
         d3 = ui.ui_divider t true
         ui.ui_set_bg t d3 th.divider
@@ -561,7 +593,8 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t sp_hdr (ui.ui_pill_button t "Copy ⇄" 62 22 false true "split:copy_to_other")
       ui.ui_append t sp_hdr (ui.ui_pill_button t "Move ⇄" 62 22 false true "split:move_to_other")
       ui.ui_append t sp_col sp_hdr
-      sp_sv = grove_column_list t ctl.split_listing ctl.split_selected ctl.split_scroll_y 260 "split_sel:" th
+      sp_sv = grove_column_list t ctl.split_listing ctl.split_selected ctl.split_scroll_y 260 "split_sel:" ctl.list_limit th
+      sp_scroll = sp_sv
       mut spn = t.nodes[sp_sv]
       spn.flex = 1
       t.nodes.set sp_sv spn
@@ -619,10 +652,10 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
   if not ctl.active_sheet.is_empty or not ctl.companion_mode.is_empty
     mut ni = t.nodes.length - 1
     while ni >= 0
-      if t.nodes[ni].kind == "scroll" and ni != main_scroll and ni != sb_scroll and ni != c2_scroll
+      if t.nodes[ni].kind == "scroll" and ni != main_scroll and ni != sb_scroll and ni != c2_scroll and ni != c3_scroll and ni != sp_scroll
         sh_scroll = ni
         break
       ni -= 1
 
   ui.ui_layout t root 0 0 win_w win_h
-  GroveIds { tree: t, scroll_id: main_scroll, sidebar_scroll_id: sb_scroll, col2_scroll_id: c2_scroll, sheet_scroll_id: sh_scroll }
+  GroveIds { tree: t, scroll_id: main_scroll, sidebar_scroll_id: sb_scroll, col2_scroll_id: c2_scroll, col3_scroll_id: c3_scroll, split_scroll_id: sp_scroll, sheet_scroll_id: sh_scroll }
