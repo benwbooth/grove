@@ -509,6 +509,16 @@ def run_parity_tests -> i64
           _ = ffi.call1 fn_ds s2
   check st "ffi_libcairo_markup_annotate_and_rotate" (badge_dark_px > 50 and badge_white_px > 20 and rot_w == 100 and rot_h == 200) "dark_px=$badge_dark_px white_px=$badge_white_px rotated=${rot_w}x${rot_h}"
 
+  ## (k) Avahi D-Bus private connection FD leak check (repeated share:scan must not grow /proc/self/fd)
+  bridge.grove_bridge_dispatch ctl "share:scan"
+  fds_before = (fs.list_dir "/proc/self/fd").length
+  mut si_scan: i64 = 0
+  while si_scan < 5
+    bridge.grove_bridge_dispatch ctl "share:scan"
+    si_scan += 1
+  fds_after = (fs.list_dir "/proc/self/fd").length
+  check st "avahi_dbus_no_fd_leak" (fds_after <= fds_before + 1) "fds_before=$fds_before fds_after=$fds_after"
+
   _ = fs.remove_tree sandbox
   print "=== Parity Summary: passed=${st.passed} failed=${st.failed} ==="
   if st.failed > 0

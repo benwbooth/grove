@@ -114,7 +114,69 @@ def _alloc_cstr s:String -> i64
       ffi.write_u8 ptr s.length 0
   ptr
 
-def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:String timeout_ms:i64 -> i64
+struct RawBuf
+  ptr: i64
+  len: i64
+
+def _build_multipart_torrent item:String fname:String bnd:String -> RawBuf
+  prefix = "--$bnd\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"$fname\"\r\nContent-Type: application/x-bittorrent\r\n\r\n"
+  suffix = "\r\n--$bnd--\r\n"
+  mut out = RawBuf { ptr: 0, len: -1 }
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_fstat = ffi.dlsym libc "fstat"
+    fn_lseek = ffi.dlsym libc "lseek"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open == 0 or fn_read == 0 or fn_close == 0
+      return out
+    fd = _sext32 (ffi.call3 fn_open (ffi.cstr item) 0 0)
+    if fd < 0
+      return out
+    mut fsize: i64 = -1
+    if fn_fstat != 0
+      st = ffi.alloc 256
+      if st != 0
+        ffi.memset st 0 256
+        rc_st = _sext32 (ffi.call2 fn_fstat fd st)
+        if rc_st == 0
+          ## x86_64 Linux struct stat: st_size (off_t, 8 bytes) is at offset 48
+          fsize = ffi.read_i64 st 48
+        ffi.free st
+    if fsize < 0 and fn_lseek != 0
+      ## Fallback: SEEK_END=2, then SEEK_SET=0
+      fsize = ffi.call3 fn_lseek fd 0 2
+      _ = ffi.call3 fn_lseek fd 0 0
+    if fsize < 0 or fsize > 67108864
+      _ = ffi.call1 fn_close fd
+      return out
+    total_cap = prefix.length + fsize + suffix.length
+    buf = ffi.alloc (total_cap + 1)
+    if buf == 0
+      _ = ffi.call1 fn_close fd
+      return out
+    mut pi: i64 = 0
+    while pi < prefix.length
+      ffi.write_u8 buf pi (str_byte_at prefix pi)
+      pi += 1
+    mut got: i64 = 0
+    while got < fsize
+      n = ffi.call3 fn_read fd (buf + prefix.length + got) (fsize - got)
+      if n <= 0
+        break
+      got += n
+    _ = ffi.call1 fn_close fd
+    mut si: i64 = 0
+    while si < suffix.length
+      ffi.write_u8 buf (prefix.length + got + si) (str_byte_at suffix si)
+      si += 1
+    actual_len = prefix.length + got + suffix.length
+    ffi.write_u8 buf actual_len 0
+    out = RawBuf { ptr: buf, len: actual_len }
+  out
+
+def _curl_post_raw_on_handle lc:i64 eh:i64 url:String body_ptr:i64 body_len:i64 content_type:String timeout_ms:i64 -> i64
   mut status: i64 = -1
   unsafe
     libc = ffi.dlopen ""
@@ -150,9 +212,8 @@ def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:Strin
       _ = ffi.call3 fn_setopt eh 155 timeout_ms
     ## CURLOPT_POST (47)=1, CURLOPT_POSTFIELDS (10015), CURLOPT_POSTFIELDSIZE (60)
     _ = ffi.call3 fn_setopt eh 47 1
-    body_buf = _alloc_cstr body
-    _ = ffi.call3 fn_setopt eh 10015 body_buf
-    _ = ffi.call3 fn_setopt eh 60 body.length
+    _ = ffi.call3 fn_setopt eh 10015 body_ptr
+    _ = ffi.call3 fn_setopt eh 60 body_len
     mut slist: i64 = 0
     if fn_slist_append != 0 and (not content_type.is_empty)
       slist = ffi.call2 fn_slist_append slist (ffi.cstr "Content-Type: $content_type")
@@ -170,14 +231,21 @@ def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:Strin
       _ = ffi.call3 fn_setopt eh 10023 0
       if fn_slist_free != 0
         _ = ffi.call1 fn_slist_free slist
-    if body_buf != 0
-      ffi.free body_buf
     _ = ffi.call1 fn_fclose fp
     buf_ptr = ffi.read_i64 ptr_slot 0
     if buf_ptr != 0 and fn_free != 0
       _ = ffi.call1 fn_free buf_ptr
     ffi.free ptr_slot
     ffi.free len_slot
+  status
+
+def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:String timeout_ms:i64 -> i64
+  mut status: i64 = -1
+  unsafe
+    body_buf = _alloc_cstr body
+    if body_buf != 0
+      status = _curl_post_raw_on_handle lc eh url body_buf body.length content_type timeout_ms
+      ffi.free body_buf
   status
 
 def _upload_one cfg:TorrentConfig item:String -> String
@@ -188,52 +256,62 @@ def _upload_one cfg:TorrentConfig item:String -> String
   mut is_mag = item.starts_with "magnet:"
   if (not is_mag) and (not (fs.path_exists item))
     return "Upload failed: file not found: $item"
-  mut post_body = ""
+  mut post_ptr: i64 = 0
+  mut post_len: i64 = 0
   mut post_ct = ""
   if is_mag
     post_body = "urls=${_url_encode item}"
+    post_ptr = _alloc_cstr post_body
+    post_len = post_body.length
     post_ct = "application/x-www-form-urlencoded"
   else
-    raw = (fs.read_text item) ?? ""
     fname = fs.basename item
     bnd = "----GroveTorrentBoundary7MA4YWxk"
-    post_body = "--$bnd\r\n"
-    post_body += "Content-Disposition: form-data; name=\"torrents\"; filename=\"$fname\"\r\n"
-    post_body += "Content-Type: application/x-bittorrent\r\n\r\n"
-    post_body += raw
-    post_body += "\r\n--$bnd--\r\n"
+    mbuf = _build_multipart_torrent item fname bnd
+    if mbuf.ptr == 0 or mbuf.len < 0
+      return "Upload failed: could not read $item"
+    post_ptr = mbuf.ptr
+    post_len = mbuf.len
     post_ct = "multipart/form-data; boundary=$bnd"
 
   mut status: i64 = -1
   mut login_failed = false
+  mut err_msg = ""
   unsafe
     mut lc = ffi.dlopen "libcurl.so.4"
     if lc == 0
       lc = ffi.dlopen "libcurl.so"
     if lc == 0
-      return "Upload failed: libcurl.so.4 not available"
-    fn_ginit = ffi.dlsym lc "curl_global_init"
-    fn_init = ffi.dlsym lc "curl_easy_init"
-    fn_setopt = ffi.dlsym lc "curl_easy_setopt"
-    fn_cleanup = ffi.dlsym lc "curl_easy_cleanup"
-    if fn_init == 0 or fn_setopt == 0 or fn_cleanup == 0
-      return "Upload failed: missing libcurl symbols"
-    if fn_ginit != 0
-      _ = ffi.call1 fn_ginit 3
-    eh = ffi.call0 fn_init
-    if eh == 0
-      return "Upload failed: curl_easy_init failed"
-    ## Enable libcurl in-memory cookie engine (CURLOPT_COOKIEFILE = 10031, "" = memory-only)
-    ## so Set-Cookie: SID=... from /api/v2/auth/login is automatically sent on /api/v2/torrents/add!
-    _ = ffi.call3 fn_setopt eh 10031 (ffi.cstr "")
-    if not pass.is_empty
-      login_body = "username=${_url_encode cfg.username}&password=${_url_encode pass}"
-      lstat = _curl_post_on_handle lc eh "${cfg.url}/api/v2/auth/login" login_body "application/x-www-form-urlencoded" 5000
-      if lstat < 200 or lstat >= 300
-        login_failed = true
-    if not login_failed
-      status = _curl_post_on_handle lc eh "${cfg.url}/api/v2/torrents/add" post_body post_ct 15000
-    _ = ffi.call1 fn_cleanup eh
+      err_msg = "Upload failed: libcurl.so.4 not available"
+    else
+      fn_ginit = ffi.dlsym lc "curl_global_init"
+      fn_init = ffi.dlsym lc "curl_easy_init"
+      fn_setopt = ffi.dlsym lc "curl_easy_setopt"
+      fn_cleanup = ffi.dlsym lc "curl_easy_cleanup"
+      if fn_init == 0 or fn_setopt == 0 or fn_cleanup == 0
+        err_msg = "Upload failed: missing libcurl symbols"
+      else
+        if fn_ginit != 0
+          _ = ffi.call1 fn_ginit 3
+        eh = ffi.call0 fn_init
+        if eh == 0
+          err_msg = "Upload failed: curl_easy_init failed"
+        else
+          ## Enable libcurl in-memory cookie engine (CURLOPT_COOKIEFILE = 10031, "" = memory-only)
+          ## so Set-Cookie: SID=... from /api/v2/auth/login is automatically sent on /api/v2/torrents/add!
+          _ = ffi.call3 fn_setopt eh 10031 (ffi.cstr "")
+          if not pass.is_empty
+            login_body = "username=${_url_encode cfg.username}&password=${_url_encode pass}"
+            lstat = _curl_post_on_handle lc eh "${cfg.url}/api/v2/auth/login" login_body "application/x-www-form-urlencoded" 5000
+            if lstat < 200 or lstat >= 300
+              login_failed = true
+          if not login_failed
+            status = _curl_post_raw_on_handle lc eh "${cfg.url}/api/v2/torrents/add" post_ptr post_len post_ct 15000
+          _ = ffi.call1 fn_cleanup eh
+    if post_ptr != 0
+      ffi.free post_ptr
+  if not err_msg.is_empty
+    return err_msg
   if login_failed
     return "Upload failed: authentication failed for ${cfg.url}"
   if status < 200 or status >= 300

@@ -235,7 +235,14 @@ def _wl_own_selection sock_path:String text:String serve_loop:bool -> bool
       ok = true
 
       if serve_loop
-        ## Serve source(6).send(op=0, mime, fd) until source(6).cancelled(op=1) or 120s idle
+        ## Source(6) event opcodes:
+        ## - zwlr/ext_data_control_source_v1 (mgr_is_ctrl): send=0, cancelled=1
+        ## - standard wl_data_source (!mgr_is_ctrl): target=0, send=1, cancelled=2
+        mut send_op: i64 = 1
+        mut cancel_op: i64 = 2
+        if mgr_is_ctrl
+          send_op = 0
+          cancel_op = 1
         mut alive = true
         mut ticks: i64 = 0
         while alive and ticks < 240
@@ -277,11 +284,11 @@ def _wl_own_selection sock_path:String text:String serve_loop:bool -> bool
             sz = (w1 >> 16) & 65535
             if sz < 8 or off + sz > n
               break
-            if oid == 6 and op == 0 and recv_fd >= 0
+            if oid == 6 and op == send_op and recv_fd >= 0
               _ = ffi.call3 fn_write recv_fd (ffi.cstr text) text.length
               _ = ffi.call1 fn_close recv_fd
               recv_fd = -1
-            elif oid == 6 and op == 1
+            elif oid == 6 and op == cancel_op
               alive = false
             off += sz
           if recv_fd >= 0
@@ -406,8 +413,12 @@ def _avahi_discover_localsend -> Array[String]
     if db == 0
       return found
     mut fn_bus = ffi.dlsym db "dbus_bus_get_private"
+    mut is_private = true
     if fn_bus == 0
       fn_bus = ffi.dlsym db "dbus_bus_get"
+      is_private = false
+    fn_conn_close = ffi.dlsym db "dbus_connection_close"
+    fn_conn_unref = ffi.dlsym db "dbus_connection_unref"
     fn_new = ffi.dlsym db "dbus_message_new_method_call"
     fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
     fn_app_init = ffi.dlsym db "dbus_message_iter_init_append"
@@ -528,6 +539,10 @@ def _avahi_discover_localsend -> Array[String]
               _ = ffi.call1 fn_unref fmsg
         ffi.free iter
         ffi.free vbuf
+      if is_private and fn_conn_close != 0
+        _ = ffi.call1 fn_conn_close conn
+      if fn_conn_unref != 0
+        _ = ffi.call1 fn_conn_unref conn
     ffi.free err
   found
 
