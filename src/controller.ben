@@ -39,7 +39,10 @@ struct GroveController
   split_path: String
   split_listing: DirListing
   split_selected: String
+  split_scroll_y: i64
   active_pane: i64
+  clipboard_paths: Array[String]
+  clipboard_cut: bool
   view_mode: String
   sort_key: String
   descending: bool
@@ -84,6 +87,21 @@ struct GroveController
   rename_find: String
   rename_replace: String
   rename_case: String
+  inline_rename_path: String
+  inline_rename_text: String
+  markup_tool: String
+  git_commit_msg: String
+  connect_name: String
+  connect_kind: String
+  connect_url: String
+  connect_user: String
+  ctx_x: i64
+  ctx_y: i64
+  ctx_path: String
+  sidebar_scroll_y: i64
+  col2_scroll_y: i64
+  sheet_scroll_y: i64
+  chooser_result: String
   toast_msg: String
   undo_stack: Array[UndoEntry]
   hovered_action: String
@@ -142,7 +160,10 @@ def grove_controller_new -> GroveController
     split_path: home,
     split_listing: _empty_listing,
     split_selected: "",
+    split_scroll_y: 0,
     active_pane: 0,
+    clipboard_paths: [],
+    clipboard_cut: false,
     view_mode: init_view,
     sort_key: st.sort_key,
     descending: false,
@@ -187,6 +208,21 @@ def grove_controller_new -> GroveController
     rename_find: "",
     rename_replace: "",
     rename_case: "",
+    inline_rename_path: "",
+    inline_rename_text: "",
+    markup_tool: "pen",
+    git_commit_msg: "",
+    connect_name: "",
+    connect_kind: "sftp",
+    connect_url: "",
+    connect_user: usr,
+    ctx_x: 0,
+    ctx_y: 0,
+    ctx_path: "",
+    sidebar_scroll_y: 0,
+    col2_scroll_y: 0,
+    sheet_scroll_y: 0,
+    chooser_result: "",
     toast_msg: "",
     undo_stack: [],
     hovered_action: "",
@@ -227,6 +263,8 @@ def grove_refresh_listing inout ctl:GroveController -> ()
       raw_lst.file_count = files
     ctl.listing = raw_lst
   ctl.trash_count = core_fs.grove_trash_count
+  if ctl.split_open and not ctl.split_path.is_empty
+    ctl.split_listing = core_fs.grove_read_dir_opts ctl.split_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
   _sync_active_tab ctl
   ()
 
@@ -244,6 +282,9 @@ def grove_navigate_no_hist inout ctl:GroveController path:String -> ()
     ctl.has_col2 = false
     ctl.has_col3 = false
     ctl.col3_selected = ""
+    ctl.col2_scroll_y = 0
+    ctl.inline_rename_path = ""
+    ctl.inline_rename_text = ""
     grove_refresh_listing ctl
   ()
 
@@ -305,9 +346,29 @@ def grove_select_col2_item inout ctl:GroveController p:String -> ()
       ctl.preview_lines = []
   ()
 
+def grove_select_split_item inout ctl:GroveController p:String -> ()
+  ctl.split_selected = p
+  ctl.active_pane = 1
+  if not (core_fs.grove_is_dir p)
+    ctl.preview_info = core_previews.grove_inspect_file p false
+    if ctl.preview_info.preview_kind == "text" or ctl.preview_info.preview_kind == "markdown"
+      ctl.preview_lines = core_previews.grove_read_text_lines p 40
+    else
+      ctl.preview_lines = []
+  ()
+
+def grove_navigate_split inout ctl:GroveController path:String -> ()
+  if core_fs.grove_is_dir path
+    ctl.split_path = path
+    ctl.split_selected = ""
+    ctl.split_scroll_y = 0
+    ctl.split_listing = core_fs.grove_read_dir_opts path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
+  ()
+
 def grove_open_companion inout ctl:GroveController mode:String path:String -> ()
   ctl.companion_mode = mode
   ctl.companion_path = path
+  ctl.sheet_scroll_y = 0
   if mode == "archiver" and not path.is_empty and not (core_fs.grove_is_dir path)
     ar = core_archives.grove_archive_list path
     ctl.archive_entries = ar.entries

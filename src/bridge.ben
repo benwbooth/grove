@@ -36,6 +36,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
   if act == "sheet:close"
     ctl.active_sheet = ""
+    ctl.text_focus = ""
     return ()
   if act == "window:close"
     ctl.should_quit = true
@@ -81,10 +82,71 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
 
   if act.starts_with "sel:"
+    ctl.active_pane = 0
     controller.grove_select_item ctl act[4:]
     return ()
   if act.starts_with "sel2:"
+    ctl.active_pane = 0
     controller.grove_select_col2_item ctl act[5:]
+    return ()
+  if act.starts_with "split_sel:"
+    controller.grove_select_split_item ctl act[10:]
+    return ()
+  if act.starts_with "split_open:"
+    p = act[11:]
+    if core_fs.grove_is_dir p
+      controller.grove_navigate_split ctl p
+    elif core_archives.grove_is_archive_path p
+      controller.grove_open_companion ctl "archiver" p
+    else
+      controller.grove_select_split_item ctl p
+      ctl.active_sheet = "quicklook"
+      ctl.preview_info = core_previews.grove_inspect_file p true
+      ctl.preview_lines = core_previews.grove_read_text_lines p 80
+    return ()
+  if act == "split:up"
+    par = core_fs.grove_parent_dir ctl.split_path
+    if not par.is_empty
+      controller.grove_navigate_split ctl par
+    return ()
+  if act == "split:copy_to_other"
+    if ctl.split_open
+      mut srcs: Array[String] = []
+      mut dest = ctl.split_path
+      if ctl.active_pane == 1 and not ctl.split_selected.is_empty
+        srcs = [ctl.split_selected]
+        dest = ctl.current_path
+      else
+        srcs = _target_paths ctl
+      if not srcs.is_empty and not dest.is_empty
+        err = core_ops.grove_copy_items srcs dest
+        if err.is_empty
+          ctl.toast_msg = "Copied ${srcs.length} item(s) to ${core_fs.grove_basename dest}"
+          controller.grove_refresh_listing ctl
+        else
+          ctl.toast_msg = err
+    return ()
+  if act == "split:move_to_other"
+    if ctl.split_open
+      mut srcs: Array[String] = []
+      mut dest = ctl.split_path
+      if ctl.active_pane == 1 and not ctl.split_selected.is_empty
+        srcs = [ctl.split_selected]
+        dest = ctl.current_path
+      else
+        srcs = _target_paths ctl
+      if not srcs.is_empty and not dest.is_empty
+        err = core_ops.grove_move_items srcs dest
+        if err.is_empty
+          for s in srcs
+            ctl.undo_stack.push (UndoEntry { kind: "move", src: s, dst: "$dest/${core_fs.grove_basename s}", trash_name: "" })
+          ctl.toast_msg = "Moved ${srcs.length} item(s) to ${core_fs.grove_basename dest}"
+          ctl.selected_path = ""
+          ctl.selected_paths = []
+          ctl.split_selected = ""
+          controller.grove_refresh_listing ctl
+        else
+          ctl.toast_msg = err
     return ()
   if act.starts_with "open:"
     p = act[5:]
@@ -121,7 +183,11 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     elif sk == "folders_first"
       ctl.folders_first = not ctl.folders_first
     else
-      ctl.sort_key = sk
+      if ctl.sort_key == sk
+        ctl.descending = not ctl.descending
+      else
+        ctl.sort_key = sk
+        ctl.descending = false
     controller.grove_refresh_listing ctl
     return ()
 
@@ -162,6 +228,30 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
   if act == "focus:filter"
     ctl.text_focus = "filter"
+    return ()
+  if act == "focus:terminal"
+    ctl.text_focus = "terminal"
+    return ()
+  if act == "focus:rename_find"
+    ctl.text_focus = "rename_find"
+    return ()
+  if act == "focus:rename_replace"
+    ctl.text_focus = "rename_replace"
+    return ()
+  if act == "focus:git_commit"
+    ctl.text_focus = "git_commit"
+    return ()
+  if act == "focus:connect_name"
+    ctl.text_focus = "connect_name"
+    return ()
+  if act == "focus:connect_url"
+    ctl.text_focus = "connect_url"
+    return ()
+  if act == "focus:connect_user"
+    ctl.text_focus = "connect_user"
+    return ()
+  if act == "focus:inline_rename"
+    ctl.text_focus = "inline_rename"
     return ()
   if act == "focus:path"
     ctl.path_editing = not ctl.path_editing
@@ -247,6 +337,8 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     ctl.terminal_panel_open = not ctl.terminal_panel_open
     if ctl.terminal_panel_open
       ctl.text_focus = "terminal"
+    elif ctl.text_focus == "terminal"
+      ctl.text_focus = ""
     return ()
 
   if act == "zoom:in"
@@ -265,20 +357,73 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
 
   if act == "op:new_folder"
-    err = core_ops.grove_mkdir ctl.current_path "New Folder"
+    mut fname = "New Folder"
+    mut fi: i64 = 2
+    while fs.path_exists "${ctl.current_path}/$fname"
+      fname = "New Folder $fi"
+      fi += 1
+    err = core_ops.grove_mkdir ctl.current_path fname
     if err.is_empty
-      ctl.toast_msg = "Created New Folder"
+      created = "${ctl.current_path}/$fname"
+      ctl.undo_stack.push (UndoEntry { kind: "mkdir", src: created, dst: "", trash_name: "" })
+      ctl.toast_msg = "Created $fname"
       controller.grove_refresh_listing ctl
+      ctl.selected_path = created
+      ctl.selected_paths = [created]
     else
       ctl.toast_msg = err
     return ()
   if act == "op:new_file"
-    err = core_ops.grove_new_file ctl.current_path "untitled.txt"
+    mut fname = "untitled.txt"
+    mut fi: i64 = 2
+    while fs.path_exists "${ctl.current_path}/$fname"
+      fname = "untitled_${fi}.txt"
+      fi += 1
+    err = core_ops.grove_new_file ctl.current_path fname
     if err.is_empty
-      ctl.toast_msg = "Created untitled.txt"
+      created = "${ctl.current_path}/$fname"
+      ctl.undo_stack.push (UndoEntry { kind: "new_file", src: created, dst: "", trash_name: "" })
+      ctl.toast_msg = "Created $fname"
       controller.grove_refresh_listing ctl
+      ctl.selected_path = created
+      ctl.selected_paths = [created]
     else
       ctl.toast_msg = err
+    return ()
+  if act == "op:rename"
+    tgt = _target_one ctl
+    if not tgt.is_empty and tgt != ctl.current_path
+      ctl.inline_rename_path = tgt
+      ctl.inline_rename_text = core_fs.grove_basename tgt
+      ctl.text_focus = "inline_rename"
+    return ()
+  if act == "op:rename_cancel"
+    ctl.inline_rename_path = ""
+    ctl.inline_rename_text = ""
+    if ctl.text_focus == "inline_rename"
+      ctl.text_focus = ""
+    return ()
+  if act == "op:rename_commit"
+    if not ctl.inline_rename_path.is_empty
+      old_p = ctl.inline_rename_path
+      new_nm = ctl.inline_rename_text.trim
+      ctl.inline_rename_path = ""
+      ctl.inline_rename_text = ""
+      ctl.text_focus = ""
+      if not new_nm.is_empty and new_nm != (core_fs.grove_basename old_p)
+        err = core_ops.grove_rename_item old_p new_nm
+        if err.is_empty
+          par = core_fs.grove_parent_dir old_p
+          mut new_p = "$par/$new_nm"
+          if par == "/"
+            new_p = "/$new_nm"
+          ctl.undo_stack.push (UndoEntry { kind: "rename", src: old_p, dst: new_p, trash_name: "" })
+          ctl.toast_msg = "Renamed to $new_nm"
+          controller.grove_refresh_listing ctl
+          ctl.selected_path = new_p
+          ctl.selected_paths = [new_p]
+        else
+          ctl.toast_msg = err
     return ()
   if act == "op:duplicate"
     tgt = _target_one ctl
@@ -294,21 +439,132 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     ps = _target_paths ctl
     if not ps.is_empty
       for p in ps
-        _ = core_ops.grove_trash_item p
+        base_nm = core_fs.grove_basename p
+        err = core_ops.grove_trash_item p
+        if err.is_empty
+          ctl.undo_stack.push (UndoEntry { kind: "trash", src: p, dst: "", trash_name: base_nm })
       ctl.toast_msg = "Moved ${ps.length} item(s) to Trash"
       ctl.selected_path = ""
       ctl.selected_paths = []
       controller.grove_refresh_listing ctl
+    return ()
+  if act == "op:restore_trash"
+    if not ctl.selected_path.is_empty
+      nm = core_fs.grove_basename ctl.selected_path
+      err = core_ops.grove_restore_trash_item nm
+      if err.is_empty
+        ctl.toast_msg = "Put back $nm"
+        ctl.selected_path = ""
+        ctl.selected_paths = []
+        controller.grove_refresh_listing ctl
+      else
+        ctl.toast_msg = err
     return ()
   if act == "op:empty_trash"
     _ = core_ops.grove_empty_trash
     ctl.toast_msg = "Trash emptied"
     controller.grove_refresh_listing ctl
     return ()
+  if act == "op:copy"
+    ps = _target_paths ctl
+    if not ps.is_empty
+      ctl.clipboard_paths = ps
+      ctl.clipboard_cut = false
+      ctl.toast_msg = "Copied ${ps.length} item(s)"
+    return ()
+  if act == "op:cut"
+    ps = _target_paths ctl
+    if not ps.is_empty
+      ctl.clipboard_paths = ps
+      ctl.clipboard_cut = true
+      ctl.toast_msg = "Cut ${ps.length} item(s)"
+    return ()
+  if act == "op:paste"
+    if ctl.clipboard_paths.is_empty
+      ctl.toast_msg = "Clipboard is empty"
+      return ()
+    if ctl.clipboard_cut
+      err = core_ops.grove_move_items ctl.clipboard_paths ctl.current_path
+      if err.is_empty
+        for s in ctl.clipboard_paths
+          ctl.undo_stack.push (UndoEntry { kind: "move", src: s, dst: "${ctl.current_path}/${core_fs.grove_basename s}", trash_name: "" })
+        ctl.toast_msg = "Moved ${ctl.clipboard_paths.length} item(s)"
+        ctl.clipboard_paths = []
+        ctl.clipboard_cut = false
+        controller.grove_refresh_listing ctl
+      else
+        ctl.toast_msg = err
+    else
+      err = core_ops.grove_copy_items ctl.clipboard_paths ctl.current_path
+      if err.is_empty
+        for s in ctl.clipboard_paths
+          ctl.undo_stack.push (UndoEntry { kind: "copy", src: s, dst: "${ctl.current_path}/${core_fs.grove_basename s}", trash_name: "" })
+        ctl.toast_msg = "Pasted ${ctl.clipboard_paths.length} item(s)"
+        controller.grove_refresh_listing ctl
+      else
+        ctl.toast_msg = err
+    return ()
+  if act == "op:copy_path"
+    tgt = _target_one ctl
+    if not tgt.is_empty
+      wlcp = process.which "wl-copy"
+      if not wlcp.is_empty
+        esc = string.replace_all tgt ["'", "'\\''"]
+        _ = process.run_sh "printf '%s' '$esc' | wl-copy >/dev/null 2>&1"
+      ctl.toast_msg = "Copied path: $tgt"
+    return ()
+  if act == "op:select_all"
+    mut all_p: Array[String] = []
+    for e in ctl.listing.entries
+      all_p.push e.full_path
+    ctl.selected_paths = all_p
+    if all_p.length > 0
+      ctl.selected_path = all_p[0]
+      ctl.selection_mode = true
+    return ()
+  if act == "op:undo"
+    if ctl.undo_stack.is_empty
+      ctl.toast_msg = "Nothing to undo"
+      return ()
+    u = ctl.undo_stack[ctl.undo_stack.length - 1]
+    ctl.undo_stack.pop
+    if u.kind == "rename" and not u.dst.is_empty
+      err = core_ops.grove_rename_item u.dst (core_fs.grove_basename u.src)
+      if err.is_empty
+        ctl.toast_msg = "Undid rename"
+      else
+        ctl.toast_msg = err
+    elif u.kind == "trash" and not u.trash_name.is_empty
+      err = core_ops.grove_restore_trash_item u.trash_name
+      if err.is_empty
+        ctl.toast_msg = "Restored ${u.trash_name} from Trash"
+      else
+        ctl.toast_msg = err
+    elif u.kind == "mkdir" and (fs.path_exists u.src)
+      _ = fs.remove_tree u.src
+      ctl.toast_msg = "Undid New Folder"
+    elif u.kind == "new_file" and (fs.path_exists u.src)
+      _ = fs.remove_file u.src
+      ctl.toast_msg = "Undid New File"
+    elif u.kind == "move" and not u.dst.is_empty and (fs.path_exists u.dst)
+      r = fs.move_path u.dst u.src
+      if not r.is_err
+        ctl.toast_msg = "Undid move"
+      else
+        ctl.toast_msg = r.error.message
+    elif u.kind == "copy" and not u.dst.is_empty and (fs.path_exists u.dst)
+      if core_fs.grove_is_dir u.dst
+        _ = fs.remove_tree u.dst
+      else
+        _ = fs.remove_file u.dst
+      ctl.toast_msg = "Undid paste"
+    controller.grove_refresh_listing ctl
+    return ()
 
   if act.starts_with "sheet:"
     sh = act[6:]
     ctl.active_sheet = sh
+    ctl.sheet_scroll_y = 0
     tgt = _target_one ctl
     if sh == "quicklook" or sh == "info" or sh == "markup"
       ctl.preview_info = core_previews.grove_inspect_file tgt true
@@ -319,6 +575,9 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       ctl.git_info = core_ops.grove_git_info ctl.current_path
     elif sh == "subvolume" or sh == "versions"
       ctl.subvols = core_ops.grove_btrfs_subvols ctl.current_path
+    elif sh == "batch_rename"
+      if ctl.selected_paths.is_empty and not ctl.selected_path.is_empty
+        ctl.selected_paths = [ctl.selected_path]
     elif sh == "diff"
       ps = _target_paths ctl
       if ps.length >= 2
@@ -327,12 +586,144 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
         ctl.diff_text = "Select 2 files in Selection Mode to compare with diff -u."
     return ()
 
+  if act.starts_with "open_with:"
+    idx = string.parse_i64 act[10:] -1
+    if idx >= 0 and idx < ctl.apps_list.length
+      app = ctl.apps_list[idx]
+      tgt = _target_one ctl
+      mut cmd = string.replace_all app.exec_cmd ["%U", "", "%u", "", "%F", "", "%f", "", "%i", "", "%c", "", "%k", ""]
+      cmd = cmd.trim
+      esc_tgt = string.replace_all tgt ["'", "'\\''"]
+      _ = process.run_sh "($cmd '$esc_tgt' >/dev/null 2>&1 &)"
+      ctl.toast_msg = "Opened ${core_fs.grove_basename tgt} with ${app.name}"
+      ctl.active_sheet = ""
+    return ()
+
+  if act == "burn:create_iso"
+    mut srcs = _target_paths ctl
+    if srcs.is_empty
+      srcs = [ctl.current_path]
+    out_iso = "${ctl.current_path}/${ctl.listing.title}.iso"
+    ctl.toast_msg = core_archives.grove_burn_iso srcs out_iso ctl.listing.title
+    ctl.active_sheet = ""
+    controller.grove_refresh_listing ctl
+    return ()
+
+  if act.starts_with "markup:tool:"
+    ctl.markup_tool = act[12:]
+    return ()
+
+  if act == "markup:rotate_cw"
+    ctl.markup_tool = "rotate"
+    tgt = ctl.preview_info.full_path
+    if not tgt.is_empty and ctl.preview_info.preview_kind == "image"
+      mgk = process.which "magick"
+      if not mgk.is_empty
+        esc = string.replace_all tgt ["'", "'\\''"]
+        tmp_out = "${tgt}.rot.tmp.png"
+        r = process.run_cmd mgk [tgt, "-rotate", "90", tmp_out]
+        if not r.is_err and (fs.path_exists tmp_out)
+          _ = core_ops.grove_trash_item tgt
+          _ = fs.move_path tmp_out tgt
+          ctl.toast_msg = "Rotated ${core_fs.grove_basename tgt} 90° (original in Trash)"
+        else
+          ctl.toast_msg = "Rotate failed for ${core_fs.grove_basename tgt}"
+      else
+        ctl.toast_msg = "ImageMagick (magick) not found"
+    else
+      ctl.toast_msg = "Select an image file to rotate"
+    return ()
+
+  if act == "quicklook:prev" or act == "quicklook:next"
+    n = ctl.listing.entries.length
+    if n > 0
+      mut cur_idx: i64 = 0
+      mut i: i64 = 0
+      while i < n
+        if ctl.listing.entries[i].full_path == ctl.selected_path
+          cur_idx = i
+          break
+        i += 1
+      if act == "quicklook:prev"
+        cur_idx = (cur_idx - 1 + n) % n
+      else
+        cur_idx = (cur_idx + 1) % n
+      np = ctl.listing.entries[cur_idx].full_path
+      controller.grove_select_item ctl np
+      ctl.preview_info = core_previews.grove_inspect_file np true
+      ctl.preview_lines = core_previews.grove_read_text_lines np 80
+      ctl.sheet_scroll_y = 0
+    return ()
+
+  if act.starts_with "connect:kind:"
+    ctl.connect_kind = act[13:]
+    return ()
+  if act.starts_with "connect:select:"
+    idx = string.parse_i64 act[15:] -1
+    if idx >= 0 and idx < ctl.servers.length
+      srv = ctl.servers[idx]
+      ctl.connect_name = srv.name
+      ctl.connect_kind = srv.kind
+      ctl.connect_url = srv.url
+      ctl.connect_user = srv.user
+      ctl.active_sheet = "connect"
+    return ()
+  if act == "connect:save"
+    nm = ctl.connect_name.trim
+    url = ctl.connect_url.trim
+    if url.is_empty
+      ctl.toast_msg = "Enter a server address (e.g. sftp://host/path)"
+      return ()
+    mut save_nm = nm
+    if save_nm.is_empty
+      save_nm = url
+    _ = core_settings.grove_save_server save_nm ctl.connect_kind url ctl.connect_user.trim
+    ctl.servers = core_settings.grove_load_servers
+    ctl.toast_msg = "Saved server $save_nm (${ctl.connect_kind})"
+    ctl.active_sheet = ""
+    ctl.text_focus = ""
+    return ()
+
+  if act == "chooser:accept"
+    ctl.chooser_result = _target_one ctl
+    print ctl.chooser_result
+    ctl.should_quit = true
+    return ()
+  if act == "chooser:cancel"
+    ctl.chooser_result = ""
+    ctl.should_quit = true
+    return ()
+
+  if act.starts_with "du:open:"
+    p = act[8:]
+    if core_fs.grove_is_dir p
+      ctl.companion_path = p
+      ctl.du_items = core_disks.grove_disk_usage p
+      ctl.sheet_scroll_y = 0
+    return ()
+  if act == "du:up"
+    par = core_fs.grove_parent_dir ctl.companion_path
+    if not par.is_empty
+      ctl.companion_path = par
+      ctl.du_items = core_disks.grove_disk_usage par
+      ctl.sheet_scroll_y = 0
+    return ()
+
   if act == "git:stage"
     ctl.toast_msg = core_ops.grove_git_action ctl.current_path "add" ""
     ctl.git_info = core_ops.grove_git_info ctl.current_path
     return ()
+  if act == "git:commit"
+    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "commit" ctl.git_commit_msg
+    ctl.git_commit_msg = ""
+    ctl.git_info = core_ops.grove_git_info ctl.current_path
+    return ()
   if act == "git:pull"
     ctl.toast_msg = core_ops.grove_git_action ctl.current_path "pull" ""
+    ctl.git_info = core_ops.grove_git_info ctl.current_path
+    return ()
+  if act == "git:push"
+    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "push" ""
     ctl.git_info = core_ops.grove_git_info ctl.current_path
     return ()
 
@@ -392,6 +783,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     cm = act[10:]
     if cm == "close"
       ctl.companion_mode = ""
+      ctl.text_focus = ""
     else
       controller.grove_open_companion ctl cm (_target_one ctl)
     return ()
@@ -447,14 +839,51 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
   ()
 
-def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
+def _move_selection inout ctl:GroveController delta:i64 -> bool
+  n = ctl.listing.entries.length
+  if n == 0
+    return false
+  mut cur_idx: i64 = -1
+  mut i: i64 = 0
+  while i < n
+    if ctl.listing.entries[i].full_path == ctl.selected_path
+      cur_idx = i
+      break
+    i += 1
+  mut nxt: i64 = 0
+  if cur_idx < 0
+    if delta < 0
+      nxt = n - 1
+    else
+      nxt = 0
+  else
+    nxt = cur_idx + delta
+    if nxt < 0
+      nxt = 0
+    if nxt >= n
+      nxt = n - 1
+  controller.grove_select_item ctl ctl.listing.entries[nxt].full_path
+  if ctl.active_sheet == "quicklook"
+    ctl.preview_info = core_previews.grove_inspect_file ctl.selected_path true
+    ctl.preview_lines = core_previews.grove_read_text_lines ctl.selected_path 80
+    ctl.sheet_scroll_y = 0
+  true
+
+def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 -> bool
+  ctrl = (mods & 4) != 0
+  shift = (mods & 1) != 0
+
   ## Esc
   if kc == 1
     if not ctl.open_menu.is_empty
       ctl.open_menu = ""
       return true
+    if not ctl.inline_rename_path.is_empty
+      grove_bridge_dispatch ctl "op:rename_cancel"
+      return true
     if not ctl.active_sheet.is_empty
       ctl.active_sheet = ""
+      ctl.text_focus = ""
       return true
     if not ctl.companion_mode.is_empty
       ctl.companion_mode = ""
@@ -463,11 +892,117 @@ def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
       ctl.selection_mode = false
       ctl.selected_paths = []
       return true
+    if ctl.filter_open
+      grove_bridge_dispatch ctl "filter:toggle"
+      return true
     if ctl.path_editing
       ctl.path_editing = false
       ctl.text_focus = ""
       return true
+    if not ctl.text_focus.is_empty
+      ctl.text_focus = ""
+      return true
     return false
+
+  ## Global Ctrl shortcuts (work even when text not focused or override nicely)
+  if ctrl
+    ## Ctrl+H (35): hidden files
+    if kc == 35
+      grove_bridge_dispatch ctl "hidden:toggle"
+      return true
+    ## Ctrl+I (23): Filter bar (or Get Info with Shift)
+    if kc == 23
+      if shift
+        grove_bridge_dispatch ctl "sheet:info"
+      else
+        grove_bridge_dispatch ctl "filter:toggle"
+      return true
+    ## Ctrl+F (33): Focus Search
+    if kc == 33
+      grove_bridge_dispatch ctl "focus:search"
+      return true
+    ## Ctrl+L (38): Focus Path bar
+    if kc == 38
+      grove_bridge_dispatch ctl "focus:path"
+      return true
+    ## Ctrl+T (20): New Tab
+    if kc == 20
+      grove_bridge_dispatch ctl "tab:new"
+      return true
+    ## Ctrl+W (17): Close Tab
+    if kc == 17
+      if ctl.tabs.length > 1
+        grove_bridge_dispatch ctl "tab:close:${ctl.active_tab}"
+      else
+        ctl.should_quit = true
+      return true
+    ## Ctrl+Shift+N (49): New Folder
+    if kc == 49
+      grove_bridge_dispatch ctl "op:new_folder"
+      return true
+    ## Ctrl+Shift+S (31): Selection Mode
+    if kc == 31 and shift
+      grove_bridge_dispatch ctl "selection:toggle"
+      return true
+    ## Ctrl+J (36): View Options
+    if kc == 36
+      grove_bridge_dispatch ctl "sheet:view_options"
+      return true
+    ## Ctrl+, (51): Settings
+    if kc == 51
+      grove_bridge_dispatch ctl "sheet:settings"
+      return true
+    ## Ctrl+Z (44): Undo
+    if kc == 44
+      grove_bridge_dispatch ctl "op:undo"
+      return true
+    ## Ctrl+D (32): Duplicate
+    if kc == 32
+      grove_bridge_dispatch ctl "op:duplicate"
+      return true
+    ## Ctrl+A (30): Select All
+    if kc == 30 and ctl.text_focus.is_empty
+      grove_bridge_dispatch ctl "op:select_all"
+      return true
+    ## Ctrl+C (46): Copy / Ctrl+Shift+C: Copy Path
+    if kc == 46 and ctl.text_focus.is_empty
+      if shift
+        grove_bridge_dispatch ctl "op:copy_path"
+      else
+        grove_bridge_dispatch ctl "op:copy"
+      return true
+    ## Ctrl+X (45): Cut
+    if kc == 45 and ctl.text_focus.is_empty
+      grove_bridge_dispatch ctl "op:cut"
+      return true
+    ## Ctrl+V (47): Paste
+    if kc == 47 and ctl.text_focus.is_empty
+      grove_bridge_dispatch ctl "op:paste"
+      return true
+    ## Ctrl+1/2/3/4 (2/3/4/5): View modes
+    if kc == 2
+      grove_bridge_dispatch ctl "view:icons"
+      return true
+    if kc == 3
+      grove_bridge_dispatch ctl "view:list"
+      return true
+    if kc == 4
+      grove_bridge_dispatch ctl "view:columns"
+      return true
+    if kc == 5
+      grove_bridge_dispatch ctl "view:gallery"
+      return true
+    ## Ctrl+= (13) / Ctrl+- (12): Zoom
+    if kc == 13
+      grove_bridge_dispatch ctl "zoom:in"
+      return true
+    if kc == 12
+      grove_bridge_dispatch ctl "zoom:out"
+      return true
+    ## Ctrl+Q (16): Quit
+    if kc == 16
+      ctl.should_quit = true
+      return true
 
   ## Text input when focused
   if not ctl.text_focus.is_empty
@@ -482,17 +1017,36 @@ def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
         ctl.path_editing = false
         ctl.text_focus = ""
         controller.grove_navigate ctl ctl.path_edit_text
+      elif ctl.text_focus == "inline_rename"
+        grove_bridge_dispatch ctl "op:rename_commit"
+      elif ctl.text_focus == "git_commit"
+        grove_bridge_dispatch ctl "git:commit"
+      elif ctl.text_focus == "connect_name" or ctl.text_focus == "connect_url" or ctl.text_focus == "connect_user"
+        grove_bridge_dispatch ctl "connect:save"
       elif ctl.text_focus == "terminal"
         cmd = ctl.terminal_input.trim
         ctl.terminal_input = ""
         if not cmd.is_empty
-          r = process.run_sh "cd '${string.replace_all ctl.current_path ["'", "'\\''"]}' && $cmd 2>&1"
-          ctl.terminal_output.push "$ $cmd"
-          if r.is_err
-            ctl.terminal_output.push r.error.message
+          if cmd.starts_with "cd "
+            mut dir_arg = cmd[3:].trim
+            if dir_arg == "~" or dir_arg.is_empty
+              dir_arg = ctl.home
+            elif not (dir_arg.starts_with "/")
+              dir_arg = "${ctl.current_path}/$dir_arg"
+            if core_fs.grove_is_dir dir_arg
+              controller.grove_navigate ctl dir_arg
+              ctl.terminal_output.push "$ $cmd"
+            else
+              ctl.terminal_output.push "$ $cmd"
+              ctl.terminal_output.push "cd: no such directory: $dir_arg"
           else
-            for ln in (r ?? "").lines
-              ctl.terminal_output.push ln
+            r = process.run_sh "cd '${string.replace_all ctl.current_path ["'", "'\\''"]}' && $cmd 2>&1"
+            ctl.terminal_output.push "$ $cmd"
+            if r.is_err
+              ctl.terminal_output.push r.error.message
+            else
+              for ln in (r ?? "").lines
+                ctl.terminal_output.push ln
       return true
     if ctl.text_focus == "search"
       ctl.search_query = ui.ui_key_edit ctl.search_query kc ch
@@ -509,10 +1063,60 @@ def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
     if ctl.text_focus == "terminal"
       ctl.terminal_input = ui.ui_key_edit ctl.terminal_input kc ch
       return true
+    if ctl.text_focus == "inline_rename"
+      ctl.inline_rename_text = ui.ui_key_edit ctl.inline_rename_text kc ch
+      return true
+    if ctl.text_focus == "rename_find"
+      ctl.rename_find = ui.ui_key_edit ctl.rename_find kc ch
+      return true
+    if ctl.text_focus == "rename_replace"
+      ctl.rename_replace = ui.ui_key_edit ctl.rename_replace kc ch
+      return true
+    if ctl.text_focus == "git_commit"
+      ctl.git_commit_msg = ui.ui_key_edit ctl.git_commit_msg kc ch
+      return true
+    if ctl.text_focus == "connect_name"
+      ctl.connect_name = ui.ui_key_edit ctl.connect_name kc ch
+      return true
+    if ctl.text_focus == "connect_url"
+      ctl.connect_url = ui.ui_key_edit ctl.connect_url kc ch
+      return true
+    if ctl.text_focus == "connect_user"
+      ctl.connect_user = ui.ui_key_edit ctl.connect_user kc ch
+      return true
 
-  ## F1 Help, F3 Split, F4 Terminal, F11 Info, Space QuickLook
+  ## Arrow navigation (Up=103, Down=108, Left=105, Right=106), Enter=28, Backspace=14, Delete=111
+  if kc == 103
+    return _move_selection ctl -1
+  if kc == 108
+    return _move_selection ctl 1
+  if kc == 105 or kc == 14
+    if ctl.active_sheet == "quicklook"
+      grove_bridge_dispatch ctl "quicklook:prev"
+      return true
+    grove_bridge_dispatch ctl "nav:up"
+    return true
+  if kc == 106
+    if ctl.active_sheet == "quicklook"
+      grove_bridge_dispatch ctl "quicklook:next"
+      return true
+    if not ctl.selected_path.is_empty and (core_fs.grove_is_dir ctl.selected_path)
+      controller.grove_navigate ctl ctl.selected_path
+      return true
+    return false
+  if kc == 28 and not ctl.selected_path.is_empty
+    grove_bridge_dispatch ctl ("open:" <> ctl.selected_path)
+    return true
+  if kc == 111 and not ctl.selected_path.is_empty
+    grove_bridge_dispatch ctl "op:trash"
+    return true
+
+  ## F1 Help, F2 Rename, F3 Split, F4 Terminal, F5 Refresh, F11 Info, Space QuickLook
   if kc == 59
     grove_bridge_dispatch ctl "sheet:help"
+    return true
+  if kc == 60
+    grove_bridge_dispatch ctl "op:rename"
     return true
   if kc == 61
     grove_bridge_dispatch ctl "split:toggle"
@@ -520,10 +1124,26 @@ def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
   if kc == 62
     grove_bridge_dispatch ctl "panel:terminal"
     return true
+  if kc == 63
+    if shift and ctl.split_open
+      grove_bridge_dispatch ctl "split:copy_to_other"
+      return true
+    controller.grove_refresh_listing ctl
+    ctl.toast_msg = "Refreshed"
+    return true
+  if kc == 64 and shift and ctl.split_open
+    grove_bridge_dispatch ctl "split:move_to_other"
+    return true
   if kc == 87
     grove_bridge_dispatch ctl "panel:info"
     return true
   if kc == 57 and not ctl.selected_path.is_empty
-    grove_bridge_dispatch ctl "sheet:quicklook"
+    if ctl.active_sheet == "quicklook"
+      ctl.active_sheet = ""
+    else
+      grove_bridge_dispatch ctl "sheet:quicklook"
     return true
   false
+
+def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
+  grove_handle_key_mods ctl kc ch 0

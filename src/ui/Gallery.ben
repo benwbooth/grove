@@ -30,7 +30,10 @@ def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_pat
   ui.ui_append t hero hero_top
   ui.ui_append t hero (ui.ui_divider t false)
 
-  if not ctl.preview_lines.is_empty
+  if ctl.preview_info.preview_kind == "image" and not target_path.is_empty
+    img_n = ui.ui_add_node t "image" target_path fixed_w=540 fixed_h=300 flex=0 padding=0 spacing=0 radius=8
+    ui.ui_append t hero img_n
+  elif not ctl.preview_lines.is_empty
     mut li: i64 = 0
     for ln in ctl.preview_lines
       if li >= 12
@@ -47,6 +50,8 @@ def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_pat
     ui.ui_append t hero center_lbl
 
   act_row = ui.ui_row t 8 0 30 0
+  ui.ui_append t act_row (ui.ui_pill_button t "‹ Prev" 68 28 false true "quicklook:prev")
+  ui.ui_append t act_row (ui.ui_pill_button t "Next ›" 68 28 false true "quicklook:next")
   ui.ui_append t act_row (ui.ui_spacer t 1)
   ql_btn = ui.ui_pill_button t "Quick Look" 104 28 true true "sheet:quicklook"
   info_btn = ui.ui_pill_button t "Get Info" 90 28 false true "sheet:info"
@@ -58,8 +63,24 @@ def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_pat
   strip = ui.ui_row t 8 6 76 0
   ui.ui_set_bg t strip th.header_bg
   ui.ui_set_radius t strip 10
-  mut fi: i64 = 0
+  mut start_i: i64 = 0
+  mut sel_i: i64 = 0
+  mut si_k: i64 = 0
   for e in lst.entries
+    if e.full_path == sel_path
+      sel_i = si_k
+      break
+    si_k += 1
+  if sel_i >= 4
+    start_i = sel_i - 4
+  if start_i + 8 > lst.entries.length and lst.entries.length > 8
+    start_i = lst.entries.length - 8
+  mut fi: i64 = 0
+  mut idx_g: i64 = 0
+  for e in lst.entries
+    if idx_g < start_i
+      idx_g += 1
+      continue
     if fi >= 8
       break
     is_sel = e.full_path == sel_path
@@ -75,14 +96,21 @@ def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_pat
       ispec = "@icon:document-open-symbolic"
     ico = ui.ui_label t ispec 24 24 0
     ui.ui_set_align t ico 1
-    ui.ui_set_fg t ico th.fg
+    if is_sel
+      ui.ui_set_fg t ico (Color { r: 255, g: 255, b: 255, a: 255 })
+    else
+      ui.ui_set_fg t ico th.fg
     nm = ui.ui_label t e.name 0 18 0
     ui.ui_set_font t nm 11 is_sel
     ui.ui_set_align t nm 1
-    ui.ui_set_fg t nm th.fg
+    if is_sel
+      ui.ui_set_fg t nm (Color { r: 255, g: 255, b: 255, a: 255 })
+    else
+      ui.ui_set_fg t nm th.fg
     ui.ui_append t cell ico
     ui.ui_append t cell nm
     ui.ui_append t strip cell
     fi += 1
+    idx_g += 1
   ui.ui_append t wrap strip
   wrap

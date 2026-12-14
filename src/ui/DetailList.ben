@@ -11,17 +11,32 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
   ui.ui_set_bg t hdr th.header_bg
   if ctl.selection_mode
     ui.ui_append t hdr (ui.ui_label t "" 24 18 0)
-  h_name = ui.ui_pill_button t "Name" 0 22 (ctl.sort_key == "name") true "sort:name"
+  mut arrow = " ▲"
+  if ctl.descending
+    arrow = " ▼"
+  mut nm_hdr = "Name"
+  if ctl.sort_key == "name"
+    nm_hdr = "Name$arrow"
+  mut sz_hdr = "Size"
+  if ctl.sort_key == "size"
+    sz_hdr = "Size$arrow"
+  mut kd_hdr = "Kind"
+  if ctl.sort_key == "kind"
+    kd_hdr = "Kind$arrow"
+  h_name = ui.ui_pill_button t nm_hdr 0 22 (ctl.sort_key == "name") true "sort:name"
   ui.ui_set_bg t h_name ui.color_none
+  ui.ui_set_fg t h_name th.fg
   ui.ui_set_align t h_name 0
   mut hn = t.nodes[h_name]
   hn.flex = 1
   t.nodes.set h_name hn
-  h_size = ui.ui_pill_button t "Size" 90 22 (ctl.sort_key == "size") true "sort:size"
+  h_size = ui.ui_pill_button t sz_hdr 90 22 (ctl.sort_key == "size") true "sort:size"
   ui.ui_set_bg t h_size ui.color_none
+  ui.ui_set_fg t h_size th.fg
   ui.ui_set_align t h_size 2
-  h_kind = ui.ui_pill_button t "Kind" 130 22 (ctl.sort_key == "kind") true "sort:kind"
+  h_kind = ui.ui_pill_button t kd_hdr 130 22 (ctl.sort_key == "kind") true "sort:kind"
   ui.ui_set_bg t h_kind ui.color_none
+  ui.ui_set_fg t h_kind th.fg
   ui.ui_set_align t h_kind 0
   ui.ui_append t hdr h_name
   ui.ui_append t hdr h_size
@@ -33,9 +48,27 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
 
   sv = ui.ui_scroll t scroll_y 4 2 1
   mut idx: i64 = 0
+  mut last_grp = ""
   for e in lst.entries
     if idx >= 120
       break
+    if not ctl.group_by.is_empty
+      mut grp = e.kind
+      if ctl.group_by == "size"
+        if e.is_dir
+          grp = "Folders"
+        elif e.size >= 1048576
+          grp = "Large (1 MB+)"
+        elif e.size >= 10240
+          grp = "Medium (10 KB+)"
+        else
+          grp = "Small (< 10 KB)"
+      if grp != last_grp
+        last_grp = grp
+        gh = ui.ui_label t grp 0 20 0
+        ui.ui_set_font t gh 11 true
+        ui.ui_set_fg t gh th.fg_dim
+        ui.ui_append t sv gh
     is_sel = (e.full_path == sel_path) or (ctl.selected_paths.contains e.full_path)
     row = ui.ui_row t 8 6 28 0
     ui.ui_set_radius t row 6
@@ -43,7 +76,7 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
     if is_sel
       ui.ui_set_bg t row th.accent
     elif idx % 2 == 1
-      ui.ui_set_bg t row (Color { r: 33, g: 34, b: 37, a: 255 })
+      ui.ui_set_bg t row th.row_alt
 
     if ctl.selection_mode
       chk = ui.ui_checkbox t "" is_sel ("sel:" <> e.full_path)
@@ -54,6 +87,8 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
     if not e.is_dir
       ico_spec = "@icon:document-open-symbolic"
       ico_fg = th.fg_muted
+    if is_sel
+      ico_fg = Color { r: 255, g: 255, b: 255, a: 255 }
     ico = ui.ui_label t ico_spec 16 16 0
     ui.ui_set_fg t ico ico_fg
     ui.ui_append t row ico

@@ -1,0 +1,106 @@
+## ConnectServer — Connect to SFTP / SMB / WebDAV remote server sheet
+import ui
+import controller
+import ui_theme
+
+def grove_connect_server_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+  bd = ui.ui_sheet_backdrop t
+  card = ui.ui_card t 20 10 0 0 14
+  mut cn = t.nodes[card]
+  cn.fixed_w = 480
+  t.nodes.set card cn
+  ui.ui_set_bg t card th.glass_bg
+  ui.ui_set_border t card th.glass_border
+
+  hdr = ui.ui_row t 8 0 28 0
+  ttl = ui.ui_label t "Connect to Server" 0 24 1
+  ui.ui_set_font t ttl 16 true
+  ui.ui_set_fg t ttl th.fg
+  xb = ui_theme.grove_close_btn t "sheet:close"
+  ui.ui_append t hdr ttl
+  ui.ui_append t hdr xb
+  ui.ui_append t card hdr
+  ui.ui_append t card (ui.ui_divider t false)
+
+  proto_row = ui.ui_row t 6 0 28 0
+  plbl = ui.ui_label t "Protocol:" 68 20 0
+  ui.ui_set_font t plbl 12 true
+  ui.ui_set_fg t plbl th.fg_muted
+  ui.ui_append t proto_row plbl
+  ui.ui_append t proto_row (ui.ui_pill_button t "SFTP" 64 26 (ctl.connect_kind == "sftp") true "connect:kind:sftp")
+  ui.ui_append t proto_row (ui.ui_pill_button t "SMB" 64 26 (ctl.connect_kind == "smb") true "connect:kind:smb")
+  ui.ui_append t proto_row (ui.ui_pill_button t "WebDAV" 76 26 (ctl.connect_kind == "webdav") true "connect:kind:webdav")
+  ui.ui_append t card proto_row
+
+  name_row = ui.ui_row t 8 0 28 0
+  nlbl = ui.ui_label t "Name:" 68 20 0
+  ui.ui_set_font t nlbl 12 true
+  ui.ui_set_fg t nlbl th.fg_muted
+  ntf = ui.ui_textfield t ctl.connect_name "Home NAS" (ctl.text_focus == "connect_name") "focus:connect_name"
+  mut ntn = t.nodes[ntf]
+  ntn.fixed_h = 26
+  ntn.flex = 1
+  t.nodes.set ntf ntn
+  ui.ui_append t name_row nlbl
+  ui.ui_append t name_row ntf
+  ui.ui_append t card name_row
+
+  url_row = ui.ui_row t 8 0 28 0
+  ulbl = ui.ui_label t "Address:" 68 20 0
+  ui.ui_set_font t ulbl 12 true
+  ui.ui_set_fg t ulbl th.fg_muted
+  utf = ui.ui_textfield t ctl.connect_url "sftp://host/path or smb://host/share" (ctl.text_focus == "connect_url") "focus:connect_url"
+  mut utn = t.nodes[utf]
+  utn.fixed_h = 26
+  utn.flex = 1
+  t.nodes.set utf utn
+  ui.ui_append t url_row ulbl
+  ui.ui_append t url_row utf
+  ui.ui_append t card url_row
+
+  usr_row = ui.ui_row t 8 0 28 0
+  uslbl = ui.ui_label t "User:" 68 20 0
+  ui.ui_set_font t uslbl 12 true
+  ui.ui_set_fg t uslbl th.fg_muted
+  ustf = ui.ui_textfield t ctl.connect_user "username" (ctl.text_focus == "connect_user") "focus:connect_user"
+  mut ustn = t.nodes[ustf]
+  ustn.fixed_h = 26
+  ustn.flex = 1
+  t.nodes.set ustf ustn
+  ui.ui_append t usr_row uslbl
+  ui.ui_append t usr_row ustf
+  ui.ui_append t card usr_row
+
+  if not ctl.servers.is_empty
+    ui.ui_append t card (ui.ui_divider t false)
+    slbl = ui.ui_label t "Saved Servers" 0 18 0
+    ui.ui_set_font t slbl 11 true
+    ui.ui_set_fg t slbl th.fg_dim
+    ui.ui_append t card slbl
+    mut si: i64 = 0
+    for srv in ctl.servers
+      if si >= 5
+        break
+      srow = ui.ui_row t 8 5 26 0
+      ui.ui_set_bg t srow th.pill_bg
+      ui.ui_set_radius t srow 6
+      ui.ui_set_action t srow "connect:select:$si"
+      sn = ui.ui_label t "${srv.name} (${srv.kind})" 0 18 1
+      ui.ui_set_font t sn 12 false
+      ui.ui_set_fg t sn th.fg
+      su = ui.ui_label t srv.url 180 18 0
+      ui.ui_set_font t su 11 false
+      ui.ui_set_fg t su th.fg_muted
+      ui.ui_set_align t su 2
+      ui.ui_append t srow sn
+      ui.ui_append t srow su
+      ui.ui_append t card srow
+      si += 1
+
+  ftr = ui.ui_row t 8 0 30 0
+  ui.ui_append t ftr (ui.ui_spacer t 1)
+  ui.ui_append t ftr (ui.ui_pill_button t "Cancel" 80 28 false true "sheet:close")
+  ui.ui_append t ftr (ui.ui_pill_button t "Save & Connect" 130 28 true true "connect:save")
+  ui.ui_append t card ftr
+  ui.ui_append t bd card
+  bd

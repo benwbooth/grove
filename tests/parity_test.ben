@@ -1,0 +1,289 @@
+## Comprehensive Pure-BenLang Interactive Parity Test Suite for Grove
+## Tests real UI layout, hit-testing, click dispatch, keyboard+modifier dispatch,
+## scroll clamping, HiDPI 130% render, file operations + undo, archives, and all sheets.
+import env
+import fs
+import process
+import string
+import ui
+import ui_canvas
+import controller
+import bridge
+import core_fs
+import core_ops
+import core_archives
+import core_search
+import core_settings
+import core_disks
+import ui_main_window
+
+struct TestState
+  passed: i64
+  failed: i64
+
+def check inout st:TestState name:String ok:bool detail:String -> ()
+  if ok
+    st.passed += 1
+    print "  [PASS] $name — $detail"
+  else
+    st.failed += 1
+    print "  [FAIL] $name — $detail"
+  ()
+
+def find_node_center tree:UiTree action:String -> Array[i64]
+  mut i = tree.nodes.length - 1
+  while i >= 0
+    if tree.nodes[i].action == action
+      r = tree.nodes[i].rect
+      if r.w > 0 and r.h > 0
+        return [r.x + r.w / 2, r.y + r.h / 2]
+    i -= 1
+  [-1, -1]
+
+def click_action inout ctl:GroveController action:String win_w:i64 win_h:i64 scroll_y:i64 -> bool
+  ids = ui_main_window.qml_grove_window ctl win_w win_h scroll_y
+  pt = find_node_center ids.tree action
+  if pt[0] < 0
+    return false
+  hit = ui.ui_hit_test ids.tree pt[0] pt[1]
+  if hit != action
+    return false
+  bridge.grove_bridge_dispatch ctl hit
+  true
+
+def run_parity_tests -> i64
+  mut st = TestState { passed: 0, failed: 0 }
+  print "=== Grove Pure-BenLang Interactive Parity Test Suite ==="
+
+  ## Create isolated sandbox dir for destructive file op tests
+  sandbox = "/tmp/grove_parity_sandbox"
+  _ = fs.remove_tree sandbox
+  _ = fs.mkdir_p "$sandbox/sub_a"
+  _ = fs.mkdir_p "$sandbox/sub_b"
+  _ = fs.write_text "$sandbox/alpha.txt" "hello grove alpha\nline 2\nline 3\n"
+  _ = fs.write_text "$sandbox/beta.txt" "hello grove beta\nchanged line\n"
+  _ = fs.write_text "$sandbox/.hidden_file" "secret\n"
+
+  mut ctl = controller.grove_controller_new
+  controller.grove_navigate_no_hist ctl sandbox
+  check st "sandbox_listing" (ctl.listing.folder_count == 2 and ctl.listing.file_count == 2) "folders=${ctl.listing.folder_count} files=${ctl.listing.file_count}"
+
+  ## 1. Toolbar click hit-testing across all 4 view modes
+  ok_icons = click_action ctl "view:icons" 1200 740 0
+  check st "click_view_icons" (ok_icons and ctl.view_mode == "icons") "mode=${ctl.view_mode}"
+
+  ok_list = click_action ctl "view:list" 1200 740 0
+  check st "click_view_list" (ok_list and ctl.view_mode == "list") "mode=${ctl.view_mode}"
+
+  ## Sort column click toggles sort key and then toggles descending on second click
+  ok_sort1 = click_action ctl "sort:size" 1200 740 0
+  desc_before = ctl.descending
+  ok_sort2 = click_action ctl "sort:size" 1200 740 0
+  check st "list_sort_toggle_desc" (ok_sort1 and ok_sort2 and ctl.sort_key == "size" and ctl.descending != desc_before) "sort=${ctl.sort_key} desc=${ctl.descending}"
+  bridge.grove_bridge_dispatch ctl "sort:name"
+
+  ok_gal = click_action ctl "view:gallery" 1200 740 0
+  check st "click_view_gallery" (ok_gal and ctl.view_mode == "gallery") "mode=${ctl.view_mode}"
+
+  ok_col = click_action ctl "view:columns" 1200 740 0
+  check st "click_view_columns" (ok_col and ctl.view_mode == "columns") "mode=${ctl.view_mode}"
+
+  ## 2. Menus: App menu (including bottom items!) & Sort menu (with Group By) & Right-click Context menu
+  ok_appm = click_action ctl "menu:app" 1200 740 0
+  ids_am = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_vo = find_node_center ids_am.tree "sheet:view_options"
+  pt_hlp = find_node_center ids_am.tree "sheet:help"
+  check st "app_menu_open_and_unclipped" (ok_appm and ctl.open_menu == "app" and pt_vo[0] >= 0 and pt_hlp[0] >= 0 and pt_hlp[1] < 740) "view_options=(${pt_vo[0]},${pt_vo[1]}) help=(${pt_hlp[0]},${pt_hlp[1]})"
+  ok_vo = click_action ctl "sheet:view_options" 1200 740 0
+  check st "view_options_sheet_open" (ok_vo and ctl.active_sheet == "view_options") "sheet=${ctl.active_sheet}"
+  ok_close_vo = click_action ctl "sheet:close" 1200 740 0
+  check st "view_options_sheet_close" (ok_close_vo and ctl.active_sheet.is_empty) "closed"
+
+  ## Sort menu + Group By Kind in list view
+  bridge.grove_bridge_dispatch ctl "view:list"
+  ok_sm = click_action ctl "menu:sort" 1200 740 0
+  ok_grp = click_action ctl "group:kind" 1200 740 0
+  check st "sort_menu_group_by_kind" (ok_sm and ok_grp and ctl.group_by == "kind") "group=${ctl.group_by}"
+  bridge.grove_bridge_dispatch ctl "group:"
+  bridge.grove_bridge_dispatch ctl "view:columns"
+
+  ## Right-click context menu
+  controller.grove_select_item ctl "$sandbox/alpha.txt"
+  ctl.ctx_x = 340
+  ctl.ctx_y = 220
+  ctl.open_menu = "context"
+  ids_ctx = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_ctx_ql = find_node_center ids_ctx.tree "sheet:quicklook"
+  pt_ctx_ren = find_node_center ids_ctx.tree "op:rename"
+  check st "context_menu_items" (pt_ctx_ql[0] >= 0 and pt_ctx_ren[0] >= 0) "QuickLook=(${pt_ctx_ql[0]},${pt_ctx_ql[1]}) Rename=(${pt_ctx_ren[0]},${pt_ctx_ren[1]})"
+  ctl.open_menu = ""
+
+  ## 3. Keyboard navigation & Ctrl shortcuts
+  ## Ctrl+H toggles hidden files
+  _ = bridge.grove_handle_key_mods ctl 35 "h" 4
+  check st "ctrl_h_show_hidden" (ctl.show_hidden and ctl.listing.file_count == 3) "hidden=${ctl.show_hidden} files=${ctl.listing.file_count}"
+  _ = bridge.grove_handle_key_mods ctl 35 "h" 4
+  check st "ctrl_h_hide_hidden" ((not ctl.show_hidden) and ctl.listing.file_count == 2) "hidden=${ctl.show_hidden} files=${ctl.listing.file_count}"
+
+  ## Arrow Down / Up selection + Right to enter folder + Backspace to go up
+  ctl.selected_path = ""
+  _ = bridge.grove_handle_key_mods ctl 108 "" 0
+  first_sel = ctl.selected_path
+  _ = bridge.grove_handle_key_mods ctl 108 "" 0
+  second_sel = ctl.selected_path
+  _ = bridge.grove_handle_key_mods ctl 103 "" 0
+  back_first = ctl.selected_path
+  check st "arrow_key_selection" ((not first_sel.is_empty) and second_sel != first_sel and back_first == first_sel) "first=$first_sel second=$second_sel"
+
+  ## Enter / Right on folder navigates into sub_a, Left navigates back up
+  _ = bridge.grove_handle_key_mods ctl 106 "" 0
+  entered_sub = ctl.current_path
+  _ = bridge.grove_handle_key_mods ctl 105 "" 0
+  check st "arrow_enter_and_up" (entered_sub == "$sandbox/sub_a" and ctl.current_path == sandbox) "entered=$entered_sub back=${ctl.current_path}"
+
+  ## 4. File operations + Undo: New Folder -> Undo, Inline Rename (F2) -> Undo, Trash -> Put Back
+  _ = bridge.grove_handle_key_mods ctl 49 "N" 5
+  nf_exists = fs.path_exists "$sandbox/New Folder"
+  _ = bridge.grove_handle_key_mods ctl 44 "z" 4
+  nf_undone = not (fs.path_exists "$sandbox/New Folder")
+  check st "new_folder_and_undo" (nf_exists and nf_undone) "created=$nf_exists undone=$nf_undone"
+
+  controller.grove_select_item ctl "$sandbox/alpha.txt"
+  _ = bridge.grove_handle_key_mods ctl 60 "" 0
+  ctl.inline_rename_text = "alpha_renamed.txt"
+  _ = bridge.grove_handle_key_mods ctl 28 "" 0
+  ren_ok = (fs.path_exists "$sandbox/alpha_renamed.txt") and (not (fs.path_exists "$sandbox/alpha.txt"))
+  _ = bridge.grove_handle_key_mods ctl 44 "z" 4
+  ren_undone = (fs.path_exists "$sandbox/alpha.txt") and (not (fs.path_exists "$sandbox/alpha_renamed.txt"))
+  check st "f2_inline_rename_and_undo" (ren_ok and ren_undone) "renamed=$ren_ok undone=$ren_undone"
+
+  ## Trash & Undo Restore
+  controller.grove_select_item ctl "$sandbox/beta.txt"
+  _ = bridge.grove_handle_key_mods ctl 111 "" 0
+  trashed = not (fs.path_exists "$sandbox/beta.txt")
+  _ = bridge.grove_handle_key_mods ctl 44 "z" 4
+  restored = fs.path_exists "$sandbox/beta.txt"
+  check st "delete_to_trash_and_undo" (trashed and restored) "trashed=$trashed restored=$restored"
+
+  ## Copy (Ctrl+C) + Paste (Ctrl+V) into sub_a + Undo
+  controller.grove_select_item ctl "$sandbox/alpha.txt"
+  _ = bridge.grove_handle_key_mods ctl 46 "c" 4
+  controller.grove_navigate ctl "$sandbox/sub_a"
+  _ = bridge.grove_handle_key_mods ctl 47 "v" 4
+  pasted_ok = fs.path_exists "$sandbox/sub_a/alpha.txt"
+  _ = bridge.grove_handle_key_mods ctl 44 "z" 4
+  pasted_undone = not (fs.path_exists "$sandbox/sub_a/alpha.txt")
+  controller.grove_navigate_no_hist ctl sandbox
+  check st "clipboard_copy_paste_undo" (pasted_ok and pasted_undone) "pasted=$pasted_ok undone=$pasted_undone"
+
+  ## 5. Tabs (Ctrl+T / Ctrl+W) & Split View (F3) & Filter Bar (Ctrl+I)
+  _ = bridge.grove_handle_key_mods ctl 20 "t" 4
+  tabs_after_new = ctl.tabs.length
+  _ = bridge.grove_handle_key_mods ctl 17 "w" 4
+  check st "tabs_ctrl_t_ctrl_w" (tabs_after_new == 2 and ctl.tabs.length == 1) "new=$tabs_after_new closed=${ctl.tabs.length}"
+
+  _ = bridge.grove_handle_key_mods ctl 61 "" 0
+  split_on = ctl.split_open
+  controller.grove_navigate_split ctl "$sandbox/sub_b"
+  controller.grove_select_item ctl "$sandbox/alpha.txt"
+  ok_sp_cp = click_action ctl "split:copy_to_other" 1200 740 0
+  sp_copied = fs.path_exists "$sandbox/sub_b/alpha.txt"
+  _ = fs.remove_file "$sandbox/sub_b/alpha.txt"
+  _ = bridge.grove_handle_key_mods ctl 61 "" 0
+  check st "f3_split_view_and_copy_to_other" (split_on and ok_sp_cp and sp_copied and not ctl.split_open) "copied_to_split=$sp_copied"
+
+  _ = bridge.grove_handle_key_mods ctl 23 "i" 4
+  ctl.filter_text = "alpha*"
+  controller.grove_refresh_listing ctl
+  filt_cnt = ctl.listing.entries.length
+  _ = bridge.grove_handle_key_mods ctl 1 "" 0
+  check st "ctrl_i_wildcard_filter" (filt_cnt == 1 and not ctl.filter_open and ctl.listing.entries.length == 4) "filtered=$filt_cnt restored=${ctl.listing.entries.length}"
+
+  ## 6. Terminal Panel (F4) + focus + real command execution
+  _ = bridge.grove_handle_key_mods ctl 62 "" 0
+  ok_tf = click_action ctl "focus:terminal" 1200 740 0
+  ctl.terminal_input = "echo grove_term_verified"
+  _ = bridge.grove_handle_key_mods ctl 28 "" 0
+  mut found_term_out = false
+  for ln in ctl.terminal_output
+    if ln.contains "grove_term_verified"
+      found_term_out = true
+  check st "terminal_panel_exec" (ok_tf and found_term_out) "output_lines=${ctl.terminal_output.length}"
+  _ = bridge.grove_handle_key_mods ctl 62 "" 0
+
+  ## 7. ConnectServer Sheet (was missing before!)
+  ok_conn = click_action ctl "sheet:connect" 1200 740 0
+  ids_conn = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_save = find_node_center ids_conn.tree "connect:save"
+  pt_close = find_node_center ids_conn.tree "sheet:close"
+  check st "connect_server_sheet" (ok_conn and ctl.active_sheet == "connect" and pt_save[0] >= 0 and pt_close[0] >= 0) "save=(${pt_save[0]},${pt_save[1]}) close=(${pt_close[0]},${pt_close[1]})"
+  bridge.grove_bridge_dispatch ctl "sheet:close"
+
+  ## 8. QuickLook (Space) + Prev/Next + Markup tool selection
+  controller.grove_select_item ctl "$sandbox/alpha.txt"
+  _ = bridge.grove_handle_key_mods ctl 57 " " 0
+  ql_open = ctl.active_sheet == "quicklook" and not ctl.preview_lines.is_empty
+  ok_qnext = click_action ctl "quicklook:next" 1200 740 0
+  ql_moved = ctl.selected_path != "$sandbox/alpha.txt"
+  ok_mk = click_action ctl "sheet:markup" 1200 740 0
+  ok_mk_hl = click_action ctl "markup:tool:highlight" 1200 740 0
+  check st "quicklook_and_markup" (ql_open and ok_qnext and ql_moved and ok_mk and ok_mk_hl and ctl.markup_tool == "highlight") "next=${ctl.selected_path} tool=${ctl.markup_tool}"
+  bridge.grove_bridge_dispatch ctl "sheet:close"
+
+  ## 9. Batch Rename interactive Find/Replace + Apply
+  ctl.selected_paths = ["$sandbox/alpha.txt", "$sandbox/beta.txt"]
+  bridge.grove_bridge_dispatch ctl "sheet:batch_rename"
+  ok_rf = click_action ctl "focus:rename_find" 1200 740 0
+  ctl.rename_find = ".txt"
+  ctl.rename_replace = ".md"
+  ok_ba = click_action ctl "batch_rename:apply" 1200 740 0
+  br_ok = (fs.path_exists "$sandbox/alpha.md") and (fs.path_exists "$sandbox/beta.md")
+  check st "batch_rename_find_replace" (ok_rf and ok_ba and br_ok) "renamed to .md"
+
+  ## 10. GitWindow on /home/ben/src/grove
+  controller.grove_navigate_no_hist ctl "/home/ben/src/grove"
+  bridge.grove_bridge_dispatch ctl "sheet:git"
+  ids_git = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_gc = find_node_center ids_git.tree "git:commit"
+  pt_gp = find_node_center ids_git.tree "git:push"
+  check st "git_window_controls" (ctl.git_info.is_repo and ctl.git_info.branch == "benlang" and pt_gc[0] >= 0 and pt_gp[0] >= 0) "branch=${ctl.git_info.branch}"
+  bridge.grove_bridge_dispatch ctl "sheet:close"
+
+  ## 11. Companion modes: Archiver, Disk Utility, Disk Usage drill-down
+  arc_path = "$sandbox/test.tar.gz"
+  ar_c = core_archives.grove_archive_compress ["$sandbox/alpha.md"] arc_path
+  controller.grove_open_companion ctl "archiver" arc_path
+  ids_arc = ui_main_window.qml_grove_window ctl 1200 740 0
+  check st "companion_archiver" (ar_c.ok and ctl.archive_entries.length > 0 and ids_arc.sheet_scroll_id >= 0) "entries=${ctl.archive_entries.length}"
+
+  controller.grove_open_companion ctl "disk_utility" ""
+  ids_du = ui_main_window.qml_grove_window ctl 1200 740 0
+  check st "companion_disk_utility" (ids_du.sheet_scroll_id >= 0) "disks=${ctl.disks.length}"
+
+  controller.grove_open_companion ctl "disk_usage" sandbox
+  bridge.grove_bridge_dispatch ctl "du:up"
+  check st "companion_disk_usage_up" (ctl.companion_path == "/tmp") "path=${ctl.companion_path}"
+  bridge.grove_bridge_dispatch ctl "companion:close"
+
+  ## 12. Light theme + HiDPI 2x (130% fractional Wayland) scaling render + scroll clamp test
+  orig_dark = ctl.is_dark
+  ctl.is_dark = true
+  bridge.grove_bridge_dispatch ctl "theme:toggle"
+  was_light = not ctl.is_dark
+  ids_light = ui_main_window.qml_grove_window ctl 1200 740 0
+  clamped_neg = ui.ui_scroll_clamp ids_light.tree ids_light.scroll_id -500
+  c_hidpi = ui_canvas.canvas_new 1200 740
+  ui_canvas.canvas_resize c_hidpi 1200 740 2
+  ui.ui_render_tree_hovered c_hidpi ids_light.tree ""
+  sc_now = ui_canvas.canvas_scale c_hidpi
+  if orig_dark != ctl.is_dark
+    bridge.grove_bridge_dispatch ctl "theme:toggle"
+  check st "light_theme_hidpi_and_scroll_clamp" (was_light and sc_now == 2 and clamped_neg == 0) "light=$was_light scale=$sc_now clamped_neg=$clamped_neg"
+
+  _ = fs.remove_tree sandbox
+  print "=== Parity Summary: passed=${st.passed} failed=${st.failed} ==="
+  if st.failed > 0
+    return 1
+  0
+
+exit run_parity_tests
