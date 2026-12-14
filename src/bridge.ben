@@ -36,96 +36,617 @@ def _read_cstr ptr:i64 max_len:i64 -> String
       i += 1
   out
 
-## Native Wayland display/data-device clipboard hook + in-process clipboard (zero wl-copy CLI)
+def _wl_put_u32 buf:i64 off:i64 v:i64 -> ()
+  unsafe
+    ffi.write_u8 buf off (v & 255)
+    ffi.write_u8 buf (off + 1) ((v >> 8) & 255)
+    ffi.write_u8 buf (off + 2) ((v >> 16) & 255)
+    ffi.write_u8 buf (off + 3) ((v >> 24) & 255)
+  ()
+
+def _wl_get_u32 buf:i64 off:i64 -> i64
+  mut v: i64 = 0
+  unsafe
+    b0 = ffi.read_u8 buf off
+    b1 = ffi.read_u8 buf (off + 1)
+    b2 = ffi.read_u8 buf (off + 2)
+    b3 = ffi.read_u8 buf (off + 3)
+    v = b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+  v
+
+def _wl_send_msg fd:i64 fn_send:i64 obj:i64 op:i64 words:Array[i64] -> ()
+  nbytes = (2 + words.length) * 4
+  unsafe
+    buf = ffi.alloc nbytes
+    if buf != 0
+      _wl_put_u32 buf 0 obj
+      _wl_put_u32 buf 4 (op + nbytes * 65536)
+      mut i: i64 = 0
+      while i < words.length
+        _wl_put_u32 buf ((2 + i) * 4) words[i]
+        i += 1
+      _ = ffi.call4 fn_send fd buf nbytes 0
+      ffi.free buf
+  ()
+
+def _wl_append_str inout words:Array[i64] s:String -> ()
+  slen = s.length + 1
+  words.push slen
+  wc = (slen + 3) / 4
+  mut i: i64 = 0
+  while i < wc
+    mut w: i64 = 0
+    mut b: i64 = 0
+    while b < 4
+      idx = i * 4 + b
+      mut ch: i64 = 0
+      if idx < s.length
+        ch = str_byte_at s idx
+      if b == 0
+        w = w + ch
+      elif b == 1
+        w = w + ch * 256
+      elif b == 2
+        w = w + ch * 65536
+      else
+        w = w + ch * 16777216
+      b += 1
+    words.push w
+    i += 1
+  ()
+
+## Native Wayland clipboard selection owner via zwlr_data_control_manager_v1 / ext_data_control_manager_v1 / wl_data_device_manager
+def _wl_own_selection sock_path:String text:String serve_loop:bool -> bool
+  mut ok = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_socket = ffi.dlsym libc "socket"
+    fn_connect = ffi.dlsym libc "connect"
+    fn_send = ffi.dlsym libc "send"
+    fn_recvmsg = ffi.dlsym libc "recvmsg"
+    fn_poll = ffi.dlsym libc "poll"
+    fn_write = ffi.dlsym libc "write"
+    fn_close = ffi.dlsym libc "close"
+    if fn_socket == 0 or fn_connect == 0 or fn_send == 0 or fn_recvmsg == 0 or fn_poll == 0 or fn_write == 0 or fn_close == 0
+      return false
+    ## AF_UNIX=1, SOCK_STREAM=1
+    fd = _sext32 (ffi.call3 fn_socket 1 1 0)
+    if fd < 0
+      return false
+    sa = ffi.alloc 112
+    ffi.memset sa 0 112
+    ffi.write_u8 sa 0 1
+    ffi.write_u8 sa 1 0
+    mut si: i64 = 0
+    while si < sock_path.length and si < 107
+      ffi.write_u8 sa (2 + si) (str_byte_at sock_path si)
+      si += 1
+    rc_c = _sext32 (ffi.call3 fn_connect fd sa 110)
+    ffi.free sa
+    if rc_c != 0
+      _ = ffi.call1 fn_close fd
+      return false
+
+    ## wl_display(1).get_registry(op=1, new_id=2) + wl_display(1).sync(op=0, new_id=3)
+    _wl_send_msg fd fn_send 1 1 [2]
+    _wl_send_msg fd fn_send 1 0 [3]
+
+    mut seat_name: i64 = 0
+    mut seat_ver: i64 = 1
+    mut mgr_name: i64 = 0
+    mut mgr_iface = ""
+    mut mgr_ver: i64 = 1
+    mut mgr_is_ctrl = false
+
+    rbuf = ffi.alloc 16384
+    cbuf = ffi.alloc 256
+    iov = ffi.alloc 16
+    mh = ffi.alloc 56
+    pfd = ffi.alloc 8
+    mut synced = false
+    mut polls: i64 = 0
+    while (not synced) and polls < 20
+      ffi.write_i32 pfd 0 fd
+      ffi.write_u8 pfd 4 1
+      ffi.write_u8 pfd 5 0
+      ffi.write_u8 pfd 6 0
+      ffi.write_u8 pfd 7 0
+      pr = _sext32 (ffi.call3 fn_poll pfd 1 100)
+      if pr <= 0
+        break
+      ffi.write_i64 iov 0 rbuf
+      ffi.write_i64 iov 8 16384
+      ffi.memset mh 0 56
+      ffi.write_i64 mh 16 iov
+      ffi.write_i64 mh 24 1
+      ffi.write_i64 mh 32 cbuf
+      ffi.write_i64 mh 40 256
+      n = ffi.call3 fn_recvmsg fd mh 0
+      if n <= 0
+        break
+      mut off: i64 = 0
+      while off + 8 <= n
+        oid = _wl_get_u32 rbuf off
+        w1 = _wl_get_u32 rbuf (off + 4)
+        op = w1 & 65535
+        sz = (w1 >> 16) & 65535
+        if sz < 8 or off + sz > n
+          break
+        if oid == 3 and op == 0
+          synced = true
+        elif oid == 2 and op == 0 and sz >= 16
+          gname = _wl_get_u32 rbuf (off + 8)
+          ilen = _wl_get_u32 rbuf (off + 12)
+          if ilen > 0 and off + 16 + ilen <= off + sz
+            ifname = _read_cstr (rbuf + off + 16) (ilen - 1)
+            voff = off + 16 + ((ilen + 3) / 4) * 4
+            mut gver: i64 = 1
+            if voff + 4 <= off + sz
+              gver = _wl_get_u32 rbuf voff
+            if ifname == "wl_seat" and seat_name == 0
+              seat_name = gname
+              seat_ver = 1
+            elif ifname == "zwlr_data_control_manager_v1" or ifname == "ext_data_control_manager_v1"
+              mgr_name = gname
+              mgr_iface = ifname
+              mgr_ver = 1
+              mgr_is_ctrl = true
+            elif ifname == "wl_data_device_manager" and (not mgr_is_ctrl)
+              mgr_name = gname
+              mgr_iface = ifname
+              mgr_ver = 1
+        off += sz
+      polls += 1
+
+    if seat_name != 0 and mgr_name != 0
+      ## Bind wl_seat -> id=4
+      mut w_seat: Array[i64] = [seat_name]
+      _wl_append_str w_seat "wl_seat"
+      w_seat.push seat_ver
+      w_seat.push 4
+      _wl_send_msg fd fn_send 2 0 w_seat
+
+      ## Bind data control / data device manager -> id=5
+      mut w_mgr: Array[i64] = [mgr_name]
+      _wl_append_str w_mgr mgr_iface
+      w_mgr.push mgr_ver
+      w_mgr.push 5
+      _wl_send_msg fd fn_send 2 0 w_mgr
+
+      ## manager(5).create_data_source(op=0, new_id=6)
+      _wl_send_msg fd fn_send 5 0 [6]
+      ## source(6).offer(op=0, mime)
+      mut w_m1: Array[i64] = []
+      _wl_append_str w_m1 "text/plain;charset=utf-8"
+      _wl_send_msg fd fn_send 6 0 w_m1
+      mut w_m2: Array[i64] = []
+      _wl_append_str w_m2 "text/plain"
+      _wl_send_msg fd fn_send 6 0 w_m2
+
+      ## manager(5).get_data_device(op=1, new_id=7, seat=4)
+      _wl_send_msg fd fn_send 5 1 [7, 4]
+      ## device(7).set_selection: zwlr/ext_data_control_device_v1 op=0 (source=6), wl_data_device op=1 (source=6, serial=0)
+      if mgr_is_ctrl
+        _wl_send_msg fd fn_send 7 0 [6]
+      else
+        _wl_send_msg fd fn_send 7 1 [6, 0]
+      ## Flush roundtrip via wl_display(1).sync(op=0, new_id=8)
+      _wl_send_msg fd fn_send 1 0 [8]
+      ok = true
+
+      if serve_loop
+        ## Serve source(6).send(op=0, mime, fd) until source(6).cancelled(op=1) or 120s idle
+        mut alive = true
+        mut ticks: i64 = 0
+        while alive and ticks < 240
+          ffi.write_i32 pfd 0 fd
+          ffi.write_u8 pfd 4 1
+          ffi.write_u8 pfd 5 0
+          ffi.write_u8 pfd 6 0
+          ffi.write_u8 pfd 7 0
+          pr = _sext32 (ffi.call3 fn_poll pfd 1 500)
+          if pr < 0
+            break
+          if pr == 0
+            ticks += 1
+            continue
+          ffi.write_i64 iov 0 rbuf
+          ffi.write_i64 iov 8 16384
+          ffi.memset cbuf 0 256
+          ffi.memset mh 0 56
+          ffi.write_i64 mh 16 iov
+          ffi.write_i64 mh 24 1
+          ffi.write_i64 mh 32 cbuf
+          ffi.write_i64 mh 40 256
+          n = ffi.call3 fn_recvmsg fd mh 0
+          if n <= 0
+            break
+          ## Extract SCM_RIGHTS fd if present (cmsghdr: cmsg_len@0(8), level@8(4)=SOL_SOCKET(1), type@12(4)=SCM_RIGHTS(1), fd@16(4))
+          mut recv_fd: i64 = -1
+          clen = ffi.read_i64 mh 40
+          if clen >= 20
+            c_lvl = ffi.read_i32 cbuf 8
+            c_typ = ffi.read_i32 cbuf 12
+            if c_lvl == 1 and c_typ == 1
+              recv_fd = _sext32 (ffi.read_i32 cbuf 16)
+          mut off: i64 = 0
+          while off + 8 <= n
+            oid = _wl_get_u32 rbuf off
+            w1 = _wl_get_u32 rbuf (off + 4)
+            op = w1 & 65535
+            sz = (w1 >> 16) & 65535
+            if sz < 8 or off + sz > n
+              break
+            if oid == 6 and op == 0 and recv_fd >= 0
+              _ = ffi.call3 fn_write recv_fd (ffi.cstr text) text.length
+              _ = ffi.call1 fn_close recv_fd
+              recv_fd = -1
+            elif oid == 6 and op == 1
+              alive = false
+            off += sz
+          if recv_fd >= 0
+            _ = ffi.call1 fn_close recv_fd
+    ffi.free rbuf
+    ffi.free cbuf
+    ffi.free iov
+    ffi.free mh
+    ffi.free pfd
+    _ = ffi.call1 fn_close fd
+  ok
+
+## Native Wayland system clipboard (zwlr_data_control_device_v1 / wl_data_device set_selection) + in-process clipboard (zero wl-copy CLI)
 def _clipboard_set_native inout ctl:GroveController text:String -> bool
   ctl.clipboard_text = text
-  ## Also persist to $XDG_RUNTIME_DIR/grove-clipboard.txt for cross-window paste
   rt = (env.get_env "XDG_RUNTIME_DIR") ?? ""
   if not rt.is_empty
     _ = fs.write_text "$rt/grove-clipboard.txt" text
-  ## Probe native Wayland display when WAYLAND_DISPLAY is active
   wdisp = (env.get_env "WAYLAND_DISPLAY") ?? ""
-  if not wdisp.is_empty
-    unsafe
-      mut wlib = ffi.dlopen "libwayland-client.so.0"
-      if wlib == 0
-        wlib = ffi.dlopen "libwayland-client.so"
-      if wlib != 0
-        fn_conn = ffi.dlsym wlib "wl_display_connect"
-        fn_disc = ffi.dlsym wlib "wl_display_disconnect"
-        if fn_conn != 0 and fn_disc != 0
-          dpy = ffi.call1 fn_conn 0
-          if dpy != 0
-            _ = ffi.call1 fn_disc dpy
+  if (not rt.is_empty) and (not wdisp.is_empty)
+    sock = "$rt/$wdisp"
+    if fs.path_exists sock
+      no_daemon = ((env.get_env "GROVE_NO_CLIPBOARD_DAEMON") ?? "") == "1"
+      if no_daemon
+        _ = _wl_own_selection sock text false
+      else
+        unsafe
+          libc = ffi.dlopen ""
+          fn_wait = ffi.dlsym libc "waitpid"
+          fn_fork = ffi.dlsym libc "fork"
+          fn_exit = ffi.dlsym libc "_exit"
+          if fn_wait != 0
+            ## Reap any finished previous clipboard selection child (WNOHANG=1)
+            _ = ffi.call3 fn_wait -1 0 1
+          if fn_fork != 0 and fn_exit != 0
+            pid = _sext32 (ffi.call0 fn_fork)
+            if pid == 0
+              _ = _wl_own_selection sock text true
+              _ = ffi.call1 fn_exit 0
   true
 
-## Native Avahi discovery via libdbus-1.so.3 (org.freedesktop.Avahi) + libavahi-client.so.3 FFI (zero avahi-browse CLI)
+def _dbus_resolve_avahi_service db:i64 conn:i64 iface:i64 proto:i64 name:String stype:String domain:String -> String
+  mut result = ""
+  unsafe
+    fn_new = ffi.dlsym db "dbus_message_new_method_call"
+    fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
+    fn_app_init = ffi.dlsym db "dbus_message_iter_init_append"
+    fn_app_basic = ffi.dlsym db "dbus_message_iter_append_basic"
+    fn_it_init = ffi.dlsym db "dbus_message_iter_init"
+    fn_it_next = ffi.dlsym db "dbus_message_iter_next"
+    fn_it_val = ffi.dlsym db "dbus_message_iter_get_basic"
+    fn_unref = ffi.dlsym db "dbus_message_unref"
+    fn_err_init = ffi.dlsym db "dbus_error_init"
+    fn_err_free = ffi.dlsym db "dbus_error_free"
+    if fn_new == 0 or fn_call == 0 or fn_app_init == 0 or fn_app_basic == 0 or fn_it_init == 0 or fn_it_next == 0 or fn_it_val == 0
+      return ""
+    msg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr "/") (ffi.cstr "org.freedesktop.Avahi.Server") (ffi.cstr "ResolveService")
+    if msg != 0
+      iter = ffi.alloc 128
+      vbuf = ffi.alloc 16
+      err = ffi.alloc 64
+      _ = ffi.call2 fn_app_init msg iter
+      ## (i iface, i proto, s name, s type, s domain, i aprotocol=-1, u flags=0)
+      ffi.write_i32 vbuf 0 iface
+      _ = ffi.call3 fn_app_basic iter 105 vbuf
+      ffi.write_i32 vbuf 0 proto
+      _ = ffi.call3 fn_app_basic iter 105 vbuf
+      ffi.write_i64 vbuf 0 (ffi.cstr name)
+      _ = ffi.call3 fn_app_basic iter 115 vbuf
+      ffi.write_i64 vbuf 0 (ffi.cstr stype)
+      _ = ffi.call3 fn_app_basic iter 115 vbuf
+      ffi.write_i64 vbuf 0 (ffi.cstr domain)
+      _ = ffi.call3 fn_app_basic iter 115 vbuf
+      ffi.write_i32 vbuf 0 -1
+      _ = ffi.call3 fn_app_basic iter 105 vbuf
+      ffi.write_i32 vbuf 0 0
+      _ = ffi.call3 fn_app_basic iter 117 vbuf
+      ffi.memset err 0 64
+      if fn_err_init != 0
+        _ = ffi.call1 fn_err_init err
+      reply = ffi.call4 fn_call conn msg 1500 err
+      if reply != 0
+        ffi.memset iter 0 128
+        if (ffi.call2 fn_it_init reply iter) != 0
+          ## Reply args: 0:iface 1:proto 2:name 3:type 4:domain 5:host 6:aprotocol 7:address(s) 8:port(q)
+          mut idx: i64 = 0
+          mut addr = ""
+          mut port: i64 = 0
+          while idx <= 8
+            if idx == 7
+              ffi.write_i64 vbuf 0 0
+              _ = ffi.call2 fn_it_val iter vbuf
+              addr = _read_cstr (ffi.read_i64 vbuf 0) 128
+            elif idx == 8
+              ffi.write_i64 vbuf 0 0
+              _ = ffi.call2 fn_it_val iter vbuf
+              port = (ffi.read_i32 vbuf 0) & 65535
+            if idx < 8
+              if (ffi.call1 fn_it_next iter) == 0
+                break
+            idx += 1
+          if (not addr.is_empty) and port > 0
+            result = "$addr:$port ($name)"
+        if fn_unref != 0
+          _ = ffi.call1 fn_unref reply
+      if fn_err_free != 0
+        _ = ffi.call1 fn_err_free err
+      if fn_unref != 0
+        _ = ffi.call1 fn_unref msg
+      ffi.free iter
+      ffi.free vbuf
+      ffi.free err
+  result
+
+## Native Avahi _localsend._tcp LAN peer discovery via org.freedesktop.Avahi.Server.ServiceBrowserNew + ItemNew + ResolveService (zero avahi-browse CLI)
 def _avahi_discover_localsend -> Array[String]
   mut found: Array[String] = []
   unsafe
-    ## 1. Query org.freedesktop.Avahi on system D-Bus via libdbus-1.so.3
     mut db = ffi.dlopen "libdbus-1.so.3"
     if db == 0
       db = ffi.dlopen "libdbus-1.so"
-    if db != 0
+    if db == 0
+      return found
+    mut fn_bus = ffi.dlsym db "dbus_bus_get_private"
+    if fn_bus == 0
       fn_bus = ffi.dlsym db "dbus_bus_get"
-      fn_new = ffi.dlsym db "dbus_message_new_method_call"
-      fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
-      fn_iter_init = ffi.dlsym db "dbus_message_iter_init"
-      fn_iter_type = ffi.dlsym db "dbus_message_iter_get_arg_type"
-      fn_iter_val = ffi.dlsym db "dbus_message_iter_get_basic"
-      fn_unref = ffi.dlsym db "dbus_message_unref"
-      fn_err_init = ffi.dlsym db "dbus_error_init"
-      fn_err_free = ffi.dlsym db "dbus_error_free"
-      if fn_bus != 0 and fn_new != 0 and fn_call != 0
-        err = ffi.alloc 64
+    fn_new = ffi.dlsym db "dbus_message_new_method_call"
+    fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
+    fn_app_init = ffi.dlsym db "dbus_message_iter_init_append"
+    fn_app_basic = ffi.dlsym db "dbus_message_iter_append_basic"
+    fn_it_init = ffi.dlsym db "dbus_message_iter_init"
+    fn_it_next = ffi.dlsym db "dbus_message_iter_next"
+    fn_it_val = ffi.dlsym db "dbus_message_iter_get_basic"
+    fn_match = ffi.dlsym db "dbus_bus_add_match"
+    fn_rw = ffi.dlsym db "dbus_connection_read_write"
+    fn_pop = ffi.dlsym db "dbus_connection_pop_message"
+    fn_is_sig = ffi.dlsym db "dbus_message_is_signal"
+    fn_unref = ffi.dlsym db "dbus_message_unref"
+    fn_err_init = ffi.dlsym db "dbus_error_init"
+    fn_err_free = ffi.dlsym db "dbus_error_free"
+    if fn_bus == 0 or fn_new == 0 or fn_call == 0 or fn_app_init == 0 or fn_app_basic == 0 or fn_it_init == 0 or fn_it_val == 0
+      return found
+    err = ffi.alloc 64
+    ffi.memset err 0 64
+    if fn_err_init != 0
+      _ = ffi.call1 fn_err_init err
+    ## DBUS_BUS_SYSTEM = 1
+    conn = ffi.call2 fn_bus 1 err
+    if fn_err_free != 0
+      _ = ffi.call1 fn_err_free err
+    if conn != 0
+      msg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr "/") (ffi.cstr "org.freedesktop.Avahi.Server") (ffi.cstr "ServiceBrowserNew")
+      if msg != 0
+        iter = ffi.alloc 128
+        vbuf = ffi.alloc 16
+        _ = ffi.call2 fn_app_init msg iter
+        ## (i interface=-1, i protocol=-1, s type="_localsend._tcp", s domain="", u flags=0)
+        ffi.write_i32 vbuf 0 -1
+        _ = ffi.call3 fn_app_basic iter 105 vbuf
+        ffi.write_i32 vbuf 0 -1
+        _ = ffi.call3 fn_app_basic iter 105 vbuf
+        ffi.write_i64 vbuf 0 (ffi.cstr "_localsend._tcp")
+        _ = ffi.call3 fn_app_basic iter 115 vbuf
+        ffi.write_i64 vbuf 0 (ffi.cstr "")
+        _ = ffi.call3 fn_app_basic iter 115 vbuf
+        ffi.write_i32 vbuf 0 0
+        _ = ffi.call3 fn_app_basic iter 117 vbuf
         ffi.memset err 0 64
         if fn_err_init != 0
           _ = ffi.call1 fn_err_init err
-        ## DBUS_BUS_SYSTEM = 1
-        conn = ffi.call2 fn_bus 1 err
+        reply = ffi.call4 fn_call conn msg 1500 err
+        mut browser_path = ""
+        if reply != 0
+          ffi.memset iter 0 128
+          if (ffi.call2 fn_it_init reply iter) != 0
+            ffi.write_i64 vbuf 0 0
+            _ = ffi.call2 fn_it_val iter vbuf
+            browser_path = _read_cstr (ffi.read_i64 vbuf 0) 256
+          if fn_unref != 0
+            _ = ffi.call1 fn_unref reply
         if fn_err_free != 0
           _ = ffi.call1 fn_err_free err
-        if conn != 0
-          msg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr "/") (ffi.cstr "org.freedesktop.Avahi.Server") (ffi.cstr "GetHostNameFqdn")
-          if msg != 0
-            ffi.memset err 0 64
-            if fn_err_init != 0
-              _ = ffi.call1 fn_err_init err
-            reply = ffi.call4 fn_call conn msg 1200 err
-            if reply != 0
-              if fn_iter_init != 0 and fn_iter_type != 0 and fn_iter_val != 0
-                iter = ffi.alloc 128
-                val_slot = ffi.alloc 8
+        if fn_unref != 0
+          _ = ffi.call1 fn_unref msg
+
+        if (not browser_path.is_empty) and fn_match != 0 and fn_rw != 0 and fn_pop != 0 and fn_is_sig != 0
+          rule = "type='signal',interface='org.freedesktop.Avahi.ServiceBrowser',path='$browser_path'"
+          ffi.memset err 0 64
+          if fn_err_init != 0
+            _ = ffi.call1 fn_err_init err
+          _ = ffi.call3 fn_match conn (ffi.cstr rule) err
+          if fn_err_free != 0
+            _ = ffi.call1 fn_err_free err
+          mut done = false
+          mut polls: i64 = 0
+          while (not done) and polls < 8
+            _ = ffi.call2 fn_rw conn 80
+            while true
+              smsg = ffi.call1 fn_pop conn
+              if smsg == 0
+                break
+              if (ffi.call3 fn_is_sig smsg (ffi.cstr "org.freedesktop.Avahi.ServiceBrowser") (ffi.cstr "AllForNow")) != 0
+                done = true
+              elif (ffi.call3 fn_is_sig smsg (ffi.cstr "org.freedesktop.Avahi.ServiceBrowser") (ffi.cstr "ItemNew")) != 0
                 ffi.memset iter 0 128
-                ffi.write_i64 val_slot 0 0
-                if (ffi.call2 fn_iter_init reply iter) != 0
-                  ## DBUS_TYPE_STRING = 115 ('s')
-                  if ((ffi.call1 fn_iter_type iter) & 255) == 115
-                    _ = ffi.call2 fn_iter_val iter val_slot
-                    fqdn = _read_cstr (ffi.read_i64 val_slot 0) 256
-                    if not fqdn.is_empty
-                      found.push "$fqdn:53317 (Avahi mDNS)"
-                ffi.free iter
-                ffi.free val_slot
+                if (ffi.call2 fn_it_init smsg iter) != 0
+                  ## ItemNew(i iface, i proto, s name, s type, s domain, u flags)
+                  ffi.write_i64 vbuf 0 0
+                  _ = ffi.call2 fn_it_val iter vbuf
+                  s_if = _sext32 (ffi.read_i32 vbuf 0)
+                  mut s_pr: i64 = -1
+                  mut s_nm = ""
+                  mut s_ty = "_localsend._tcp"
+                  mut s_dom = "local"
+                  if (ffi.call1 fn_it_next iter) != 0
+                    _ = ffi.call2 fn_it_val iter vbuf
+                    s_pr = _sext32 (ffi.read_i32 vbuf 0)
+                  if (ffi.call1 fn_it_next iter) != 0
+                    ffi.write_i64 vbuf 0 0
+                    _ = ffi.call2 fn_it_val iter vbuf
+                    s_nm = _read_cstr (ffi.read_i64 vbuf 0) 128
+                  if (ffi.call1 fn_it_next iter) != 0
+                    ffi.write_i64 vbuf 0 0
+                    _ = ffi.call2 fn_it_val iter vbuf
+                    s_ty = _read_cstr (ffi.read_i64 vbuf 0) 128
+                  if (ffi.call1 fn_it_next iter) != 0
+                    ffi.write_i64 vbuf 0 0
+                    _ = ffi.call2 fn_it_val iter vbuf
+                    s_dom = _read_cstr (ffi.read_i64 vbuf 0) 128
+                  if not s_nm.is_empty
+                    resolved = _dbus_resolve_avahi_service db conn s_if s_pr s_nm s_ty s_dom
+                    if (not resolved.is_empty) and (not (found.contains resolved))
+                      found.push resolved
               if fn_unref != 0
-                _ = ffi.call1 fn_unref reply
-            if fn_err_free != 0
-              _ = ffi.call1 fn_err_free err
+                _ = ffi.call1 fn_unref smsg
+            polls += 1
+          ## Free the Avahi ServiceBrowser object
+          fmsg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr browser_path) (ffi.cstr "org.freedesktop.Avahi.ServiceBrowser") (ffi.cstr "Free")
+          if fmsg != 0
+            freply = ffi.call4 fn_call conn fmsg 500 0
+            if freply != 0 and fn_unref != 0
+              _ = ffi.call1 fn_unref freply
             if fn_unref != 0
-              _ = ffi.call1 fn_unref msg
-        ffi.free err
-    ## 2. Also verify libavahi-client.so.3 presence if D-Bus returned nothing
-    if found.is_empty
-      av = ffi.dlopen "libavahi-client.so.3"
-      if av != 0
-        fn_sp = ffi.dlsym av "avahi_simple_poll_new"
-        fn_sp_free = ffi.dlsym av "avahi_simple_poll_free"
-        if fn_sp != 0 and fn_sp_free != 0
-          sp = ffi.call0 fn_sp
-          if sp != 0
-            _ = ffi.call1 fn_sp_free sp
+              _ = ffi.call1 fn_unref fmsg
+        ffi.free iter
+        ffi.free vbuf
+    ffi.free err
   found
+
+## 5x7 uppercase/ASCII bitmap glyph rows (5 bits per row, 7 rows packed as 7 integers) for crisp white annotation text
+def _glyph_5x7 ch:i64 -> Array[i64]
+  mut c = ch
+  if c >= 97 and c <= 122
+    c = c - 32
+  if c == 65
+    return [14, 17, 17, 31, 17, 17, 17]
+  if c == 66
+    return [30, 17, 17, 30, 17, 17, 30]
+  if c == 67
+    return [14, 17, 16, 16, 16, 17, 14]
+  if c == 68
+    return [30, 17, 17, 17, 17, 17, 30]
+  if c == 69
+    return [31, 16, 16, 30, 16, 16, 31]
+  if c == 70
+    return [31, 16, 16, 30, 16, 16, 16]
+  if c == 71
+    return [14, 17, 16, 23, 17, 17, 14]
+  if c == 72
+    return [17, 17, 17, 31, 17, 17, 17]
+  if c == 73
+    return [14, 4, 4, 4, 4, 4, 14]
+  if c == 74
+    return [7, 2, 2, 2, 2, 18, 12]
+  if c == 75
+    return [17, 18, 20, 24, 20, 18, 17]
+  if c == 76
+    return [16, 16, 16, 16, 16, 16, 31]
+  if c == 77
+    return [17, 27, 21, 21, 17, 17, 17]
+  if c == 78
+    return [17, 25, 21, 19, 17, 17, 17]
+  if c == 79
+    return [14, 17, 17, 17, 17, 17, 14]
+  if c == 80
+    return [30, 17, 17, 30, 16, 16, 16]
+  if c == 81
+    return [14, 17, 17, 17, 21, 18, 13]
+  if c == 82
+    return [30, 17, 17, 30, 20, 18, 17]
+  if c == 83
+    return [15, 16, 16, 14, 1, 1, 30]
+  if c == 84
+    return [31, 4, 4, 4, 4, 4, 4]
+  if c == 85
+    return [17, 17, 17, 17, 17, 17, 14]
+  if c == 86
+    return [17, 17, 17, 17, 17, 10, 4]
+  if c == 87
+    return [17, 17, 17, 21, 21, 27, 17]
+  if c == 88
+    return [17, 17, 10, 4, 10, 17, 17]
+  if c == 89
+    return [17, 17, 10, 4, 4, 4, 4]
+  if c == 90
+    return [31, 1, 2, 4, 8, 16, 31]
+  if c == 48
+    return [14, 17, 19, 21, 25, 17, 14]
+  if c == 49
+    return [4, 12, 4, 4, 4, 4, 14]
+  if c == 50
+    return [14, 17, 1, 6, 8, 16, 31]
+  if c == 51
+    return [30, 1, 1, 14, 1, 1, 30]
+  if c == 52
+    return [2, 6, 10, 18, 31, 2, 2]
+  if c == 53
+    return [31, 16, 30, 1, 1, 17, 14]
+  if c == 54
+    return [14, 16, 30, 17, 17, 17, 14]
+  if c == 55
+    return [31, 1, 2, 4, 8, 8, 8]
+  if c == 56
+    return [14, 17, 17, 14, 17, 17, 14]
+  if c == 57
+    return [14, 17, 17, 15, 1, 1, 14]
+  if c == 45
+    return [0, 0, 0, 31, 0, 0, 0]
+  if c == 46
+    return [0, 0, 0, 0, 0, 12, 12]
+  if c == 33
+    return [4, 4, 4, 4, 4, 0, 4]
+  if c == 58
+    return [0, 4, 4, 0, 4, 4, 0]
+  [0, 0, 0, 0, 0, 0, 0]
+
+def _draw_bitmap_text_argb32 ddata:i64 dstride:i64 dw:i64 dh:i64 x0:i64 y0:i64 text:String scale:i64 color:i64 -> ()
+  mut cx = x0
+  mut ci: i64 = 0
+  while ci < text.length
+    ch = str_byte_at text ci
+    rows = _glyph_5x7 ch
+    mut ry: i64 = 0
+    while ry < 7
+      bits = rows[ry]
+      mut rx: i64 = 0
+      while rx < 5
+        shift = 4 - rx
+        if ((bits >> shift) & 1) != 0
+          mut sy: i64 = 0
+          while sy < scale
+            mut sx: i64 = 0
+            while sx < scale
+              px = cx + rx * scale + sx
+              py = y0 + ry * scale + sy
+              if px >= 0 and px < dw and py >= 0 and py < dh
+                unsafe
+                  ffi.write_i32 ddata (py * dstride + px * 4) color
+              sx += 1
+            sy += 1
+        rx += 1
+      ry += 1
+    cx += 6 * scale
+    ci += 1
+  ()
 
 ## Native image markup via libcairo.so.2 + libvips.so.42 FFI (zero magick CLI)
 def _markup_image_native src_path:String out_path:String act:String ann_text:String -> bool
@@ -248,7 +769,7 @@ def _markup_image_native src_path:String out_path:String act:String ann_text:Str
                         x += 1
                       y += 1
                   else
-                    ## Copy image and stamp dark semi-opaque annotation badge in bottom-right
+                    ## Copy image and stamp dark semi-opaque badge + crisp white text in bottom-right
                     mut y: i64 = 0
                     while y < sh
                       mut x: i64 = 0
@@ -257,10 +778,13 @@ def _markup_image_native src_path:String out_path:String act:String ann_text:Str
                         ffi.write_i32 ddata (y * dstride + x * 4) px
                         x += 1
                       y += 1
-                    mut bw = ann_text.length * 9 + 20
+                    mut scale: i64 = 2
+                    if dw < 120 or dh < 48
+                      scale = 1
+                    mut bw = ann_text.length * 6 * scale + 16
                     if bw > dw - 8
                       bw = dw - 8
-                    mut bh: i64 = 28
+                    mut bh = 7 * scale + 12
                     if bh > dh - 8
                       bh = dh - 8
                     if bw > 4 and bh > 4
@@ -274,21 +798,12 @@ def _markup_image_native src_path:String out_path:String act:String ann_text:Str
                           ffi.write_i32 ddata (by * dstride + bx * 4) -870836192
                           bx += 1
                         by += 1
+                      ## Crisp opaque white (0xFFFFFFFF = -1) bitmap text centered inside badge
+                      tx0 = bx0 + 8
+                      ty0 = by0 + (bh - 7 * scale) / 2
+                      _draw_bitmap_text_argb32 ddata dstride dw dh tx0 ty0 ann_text scale -1
                   if fn_dirty != 0
                     _ = ffi.call1 fn_dirty dst_surf
-                  if act == "markup:annotate"
-                    ## Also draw text via cairo_create + cairo_show_text (integer/pointer ABI only)
-                    fn_cr = ffi.dlsym lc "cairo_create"
-                    fn_cr_del = ffi.dlsym lc "cairo_destroy"
-                    fn_font = ffi.dlsym lc "cairo_select_font_face"
-                    fn_show = ffi.dlsym lc "cairo_show_text"
-                    if fn_cr != 0 and fn_cr_del != 0 and fn_show != 0
-                      cr = ffi.call1 fn_cr dst_surf
-                      if cr != 0
-                        if fn_font != 0
-                          _ = ffi.call4 fn_font cr (ffi.cstr "Sans") 0 1
-                        _ = ffi.call2 fn_show cr (ffi.cstr ann_text)
-                        _ = ffi.call1 fn_cr_del cr
                   rc_w = (ffi.call2 fn_write_png dst_surf (ffi.cstr out_path)) & 4294967295
                   ok = rc_w == 0
                 _ = ffi.call1 fn_destroy dst_surf

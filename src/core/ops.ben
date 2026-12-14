@@ -2,7 +2,6 @@
 import env
 import ffi
 import fs
-import process
 import string
 import core_fs
 
@@ -384,48 +383,389 @@ def grove_diff_files path_a:String path_b:String -> String
       emitted += 1
   out.trim
 
+def _open_libgit2 -> i64
+  unsafe
+    mut h = ffi.dlopen "libgit2.so.1.9"
+    if h == 0
+      h = ffi.dlopen "libgit2.so.1.8"
+    if h == 0
+      h = ffi.dlopen "libgit2.so"
+    if h != 0
+      fn_init = ffi.dlsym h "git_libgit2_init"
+      if fn_init != 0
+        _ = ffi.call0 fn_init
+    h
+
+def _git_sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _git_read_cstr ptr:i64 max_len:i64 -> String
+  if ptr == 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 ptr i
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
+def _git_last_err lg:i64 -> String
+  mut msg = "libgit2 error"
+  unsafe
+    fn_err = ffi.dlsym lg "git_error_last"
+    if fn_err != 0
+      ep = ffi.call0 fn_err
+      if ep != 0
+        mp = ffi.read_i64 ep 0
+        s = _git_read_cstr mp 256
+        if not s.is_empty
+          msg = s
+  msg
+
+def _git_oid_hex lg:i64 oid_ptr:i64 -> String
+  mut hex = ""
+  unsafe
+    fn_ts = ffi.dlsym lg "git_oid_tostr"
+    if fn_ts != 0
+      buf = ffi.alloc 48
+      if buf != 0
+        ffi.memset buf 0 48
+        _ = ffi.call3 fn_ts buf 41 oid_ptr
+        hex = _git_read_cstr buf 41
+        ffi.free buf
+  hex
+
 def grove_git_info dir:String -> GitStatusInfo
-  if (process.which "git").is_empty or not (fs.path_exists dir)
+  if dir.is_empty or (not (fs.path_exists dir))
     return GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
-  rb = process.run_cmd "git" ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"]
-  if rb.is_err
-    return GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
-  branch = (rb ?? "").trim
-  rs = process.run_cmd "git" ["-C", dir, "status", "--porcelain"]
+  mut is_repo = false
+  mut branch = ""
   mut lines: Array[String] = []
-  if not rs.is_err
-    for ln in (rs ?? "").lines
-      if not ln.trim.is_empty
-        lines.push ln
-  GitStatusInfo { is_repo: true, branch: branch, changed_count: lines.length, lines: lines }
+  unsafe
+    lg = _open_libgit2
+    if lg == 0
+      return GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
+    fn_open = ffi.dlsym lg "git_repository_open_ext"
+    fn_free_repo = ffi.dlsym lg "git_repository_free"
+    fn_head = ffi.dlsym lg "git_repository_head"
+    fn_shorthand = ffi.dlsym lg "git_reference_shorthand"
+    fn_free_ref = ffi.dlsym lg "git_reference_free"
+    fn_st_new = ffi.dlsym lg "git_status_list_new"
+    fn_st_cnt = ffi.dlsym lg "git_status_list_entrycount"
+    fn_st_at = ffi.dlsym lg "git_status_byindex"
+    fn_st_free = ffi.dlsym lg "git_status_list_free"
+    if fn_open == 0 or fn_free_repo == 0
+      return GitStatusInfo { is_repo: false, branch: "", changed_count: 0, lines: [] }
+    repo_slot = ffi.alloc 8
+    ffi.write_i64 repo_slot 0 0
+    rc_open = _git_sext32 (ffi.call4 fn_open repo_slot (ffi.cstr dir) 0 0)
+    if rc_open == 0
+      repo = ffi.read_i64 repo_slot 0
+      if repo != 0
+        is_repo = true
+        branch = "HEAD"
+        if fn_head != 0 and fn_shorthand != 0
+          href_slot = ffi.alloc 8
+          ffi.write_i64 href_slot 0 0
+          if _git_sext32 (ffi.call2 fn_head href_slot repo) == 0
+            href = ffi.read_i64 href_slot 0
+            if href != 0
+              bn = _git_read_cstr (ffi.call1 fn_shorthand href) 128
+              if not bn.is_empty
+                branch = bn
+              if fn_free_ref != 0
+                _ = ffi.call1 fn_free_ref href
+          ffi.free href_slot
+        if fn_st_new != 0 and fn_st_cnt != 0 and fn_st_at != 0
+          sl_slot = ffi.alloc 8
+          ffi.write_i64 sl_slot 0 0
+          if _git_sext32 (ffi.call3 fn_st_new sl_slot repo 0) == 0
+            slist = ffi.read_i64 sl_slot 0
+            if slist != 0
+              cnt = ffi.call1 fn_st_cnt slist
+              mut i: i64 = 0
+              while i < cnt and lines.length < 256
+                ent = ffi.call2 fn_st_at slist i
+                if ent != 0
+                  flags = (ffi.read_i32 ent 0) & 4294967295
+                  ## Skip ignored (1 << 14 = 16384)
+                  if (flags & 16384) == 0 and flags != 0
+                    mut xc = " "
+                    if (flags & 1) != 0
+                      xc = "A"
+                    elif (flags & 2) != 0
+                      xc = "M"
+                    elif (flags & 4) != 0
+                      xc = "D"
+                    elif (flags & 8) != 0
+                      xc = "R"
+                    mut yc = " "
+                    if (flags & 128) != 0
+                      yc = "?"
+                      if xc == " "
+                        xc = "?"
+                    elif (flags & 256) != 0
+                      yc = "M"
+                    elif (flags & 512) != 0
+                      yc = "D"
+                    elif (flags & 2048) != 0
+                      yc = "R"
+                    ## git_status_entry: head_to_index@8, index_to_workdir@16
+                    ## git_diff_delta: old_file.path@40, new_file.path@88
+                    mut p_ptr: i64 = 0
+                    d_wt = ffi.read_i64 ent 16
+                    d_idx = ffi.read_i64 ent 8
+                    if d_wt != 0
+                      p_ptr = ffi.read_i64 d_wt 88
+                      if p_ptr == 0
+                        p_ptr = ffi.read_i64 d_wt 40
+                    if p_ptr == 0 and d_idx != 0
+                      p_ptr = ffi.read_i64 d_idx 88
+                      if p_ptr == 0
+                        p_ptr = ffi.read_i64 d_idx 40
+                    fp = _git_read_cstr p_ptr 512
+                    if not fp.is_empty
+                      lines.push "${xc}${yc} $fp"
+                i += 1
+              if fn_st_free != 0
+                _ = ffi.call1 fn_st_free slist
+          ffi.free sl_slot
+        _ = ffi.call1 fn_free_repo repo
+    ffi.free repo_slot
+  GitStatusInfo { is_repo: is_repo, branch: branch, changed_count: lines.length, lines: lines }
 
 def grove_git_action dir:String op:String msg:String -> String
-  if (process.which "git").is_empty
-    return "git not found"
-  if op == "add"
-    r = process.run_cmd "git" ["-C", dir, "add", "-A"]
-    if r.is_err
-      return r.error.message
-    return "Staged all changes"
-  if op == "commit"
-    mut cm = msg.trim
-    if cm.is_empty
-      cm = "Update from Grove"
-    r = process.run_cmd "git" ["-C", dir, "commit", "-m", cm]
-    if r.is_err
-      return r.error.message
-    return "Committed: $cm"
-  if op == "pull"
-    r = process.run_cmd "git" ["-C", dir, "pull"]
-    if r.is_err
-      return r.error.message
-    return "Pulled latest changes"
-  if op == "push"
-    r = process.run_cmd "git" ["-C", dir, "push"]
-    if r.is_err
-      return r.error.message
-    return "Pushed changes"
-  ""
+  if dir.is_empty or (not (fs.path_exists dir))
+    return "Repository path not found"
+  mut res_msg = ""
+  unsafe
+    lg = _open_libgit2
+    if lg == 0
+      return "libgit2.so.1.9 not available"
+    fn_open = ffi.dlsym lg "git_repository_open_ext"
+    fn_free_repo = ffi.dlsym lg "git_repository_free"
+    if fn_open == 0 or fn_free_repo == 0
+      return "libgit2 missing repository symbols"
+    repo_slot = ffi.alloc 8
+    ffi.write_i64 repo_slot 0 0
+    if _git_sext32 (ffi.call4 fn_open repo_slot (ffi.cstr dir) 0 0) != 0
+      ffi.free repo_slot
+      return "Not a git repository"
+    repo = ffi.read_i64 repo_slot 0
+    ffi.free repo_slot
+    if repo == 0
+      return "Failed to open repository"
+
+    if op == "add"
+      fn_idx = ffi.dlsym lg "git_repository_index"
+      fn_add_all = ffi.dlsym lg "git_index_add_all"
+      fn_upd_all = ffi.dlsym lg "git_index_update_all"
+      fn_write = ffi.dlsym lg "git_index_write"
+      fn_free_idx = ffi.dlsym lg "git_index_free"
+      idx_slot = ffi.alloc 8
+      ffi.write_i64 idx_slot 0 0
+      if fn_idx != 0 and _git_sext32 (ffi.call2 fn_idx idx_slot repo) == 0
+        idx = ffi.read_i64 idx_slot 0
+        ## git_strarray { strings: ["."], count: 1 }
+        arr = ffi.alloc 16
+        str_ptr = ffi.alloc 8
+        ffi.write_i64 str_ptr 0 (ffi.cstr ".")
+        ffi.write_i64 arr 0 str_ptr
+        ffi.write_i64 arr 8 1
+        mut rc_a: i64 = 0
+        if fn_add_all != 0
+          rc_a = _git_sext32 (ffi.call5 fn_add_all idx arr 0 0 0)
+        if rc_a == 0 and fn_upd_all != 0
+          _ = ffi.call4 fn_upd_all idx arr 0 0
+        if rc_a == 0 and fn_write != 0
+          rc_a = _git_sext32 (ffi.call1 fn_write idx)
+        if rc_a == 0
+          res_msg = "Staged all changes"
+        else
+          res_msg = _git_last_err lg
+        ffi.free str_ptr
+        ffi.free arr
+        if fn_free_idx != 0
+          _ = ffi.call1 fn_free_idx idx
+      else
+        res_msg = _git_last_err lg
+      ffi.free idx_slot
+
+    elif op == "commit"
+      mut cm = msg.trim
+      if cm.is_empty
+        cm = "Update from Grove"
+      fn_idx = ffi.dlsym lg "git_repository_index"
+      fn_wtree = ffi.dlsym lg "git_index_write_tree"
+      fn_free_idx = ffi.dlsym lg "git_index_free"
+      fn_odb = ffi.dlsym lg "git_repository_odb"
+      fn_odb_w = ffi.dlsym lg "git_odb_write"
+      fn_odb_free = ffi.dlsym lg "git_odb_free"
+      fn_head = ffi.dlsym lg "git_repository_head"
+      fn_ref_tgt = ffi.dlsym lg "git_reference_target"
+      fn_ref_set = ffi.dlsym lg "git_reference_set_target"
+      fn_ref_new = ffi.dlsym lg "git_reference_create"
+      fn_ref_free = ffi.dlsym lg "git_reference_free"
+      fn_sig_def = ffi.dlsym lg "git_signature_default"
+      fn_sig_free = ffi.dlsym lg "git_signature_free"
+      libc = ffi.dlopen ""
+      fn_time = ffi.dlsym libc "time"
+      mut now_ts: i64 = 1700000000
+      if fn_time != 0
+        now_ts = ffi.call1 fn_time 0
+
+      idx_slot = ffi.alloc 8
+      ffi.write_i64 idx_slot 0 0
+      if fn_idx != 0 and fn_wtree != 0 and fn_odb != 0 and fn_odb_w != 0 and _git_sext32 (ffi.call2 fn_idx idx_slot repo) == 0
+        idx = ffi.read_i64 idx_slot 0
+        tree_oid = ffi.alloc 24
+        ffi.memset tree_oid 0 24
+        if _git_sext32 (ffi.call2 fn_wtree tree_oid idx) == 0
+          tree_hex = _git_oid_hex lg tree_oid
+          ## Resolve author name/email from git_signature_default or fallback
+          mut a_name = (env.get_env "USER") ?? "Grove"
+          mut a_email = "${a_name}@localhost"
+          if fn_sig_def != 0
+            sig_slot = ffi.alloc 8
+            ffi.write_i64 sig_slot 0 0
+            if _git_sext32 (ffi.call2 fn_sig_def sig_slot repo) == 0
+              sig = ffi.read_i64 sig_slot 0
+              if sig != 0
+                sn = _git_read_cstr (ffi.read_i64 sig 0) 128
+                se = _git_read_cstr (ffi.read_i64 sig 8) 128
+                if not sn.is_empty
+                  a_name = sn
+                if not se.is_empty
+                  a_email = se
+                if fn_sig_free != 0
+                  _ = ffi.call1 fn_sig_free sig
+            ffi.free sig_slot
+          ## Check HEAD for parent commit OID
+          mut parent_hex = ""
+          mut head_ref: i64 = 0
+          if fn_head != 0
+            href_slot = ffi.alloc 8
+            ffi.write_i64 href_slot 0 0
+            if _git_sext32 (ffi.call2 fn_head href_slot repo) == 0
+              head_ref = ffi.read_i64 href_slot 0
+              if head_ref != 0 and fn_ref_tgt != 0
+                poid = ffi.call1 fn_ref_tgt head_ref
+                if poid != 0
+                  parent_hex = _git_oid_hex lg poid
+            ffi.free href_slot
+          mut body = "tree $tree_hex\n"
+          if not parent_hex.is_empty
+            body += "parent $parent_hex\n"
+          body += "author $a_name <$a_email> $now_ts +0000\n"
+          body += "committer $a_name <$a_email> $now_ts +0000\n\n"
+          body += "$cm\n"
+          odb_slot = ffi.alloc 8
+          ffi.write_i64 odb_slot 0 0
+          if _git_sext32 (ffi.call2 fn_odb odb_slot repo) == 0
+            odb = ffi.read_i64 odb_slot 0
+            commit_oid = ffi.alloc 24
+            ffi.memset commit_oid 0 24
+            ## GIT_OBJECT_COMMIT = 1
+            if _git_sext32 (ffi.call5 fn_odb_w commit_oid odb (ffi.cstr body) body.length 1) == 0
+              mut updated = false
+              if head_ref != 0 and fn_ref_set != 0
+                out_ref = ffi.alloc 8
+                ffi.write_i64 out_ref 0 0
+                if _git_sext32 (ffi.call4 fn_ref_set out_ref head_ref commit_oid (ffi.cstr cm)) == 0
+                  updated = true
+                  nr = ffi.read_i64 out_ref 0
+                  if nr != 0 and fn_ref_free != 0
+                    _ = ffi.call1 fn_ref_free nr
+                ffi.free out_ref
+              elif fn_ref_new != 0
+                out_ref = ffi.alloc 8
+                ffi.write_i64 out_ref 0 0
+                if _git_sext32 (ffi.call6 fn_ref_new out_ref repo (ffi.cstr "refs/heads/main") commit_oid 1 (ffi.cstr cm)) == 0
+                  updated = true
+                  nr = ffi.read_i64 out_ref 0
+                  if nr != 0 and fn_ref_free != 0
+                    _ = ffi.call1 fn_ref_free nr
+                ffi.free out_ref
+              if updated
+                res_msg = "Committed: $cm"
+              else
+                res_msg = _git_last_err lg
+            else
+              res_msg = _git_last_err lg
+            ffi.free commit_oid
+            if fn_odb_free != 0
+              _ = ffi.call1 fn_odb_free odb
+          else
+            res_msg = _git_last_err lg
+          ffi.free odb_slot
+          if head_ref != 0 and fn_ref_free != 0
+            _ = ffi.call1 fn_ref_free head_ref
+        else
+          res_msg = _git_last_err lg
+        ffi.free tree_oid
+        if fn_free_idx != 0
+          _ = ffi.call1 fn_free_idx idx
+      else
+        res_msg = _git_last_err lg
+      ffi.free idx_slot
+
+    elif op == "pull" or op == "push"
+      fn_rlookup = ffi.dlsym lg "git_remote_lookup"
+      fn_rfetch = ffi.dlsym lg "git_remote_fetch"
+      fn_rpush = ffi.dlsym lg "git_remote_push"
+      fn_rfree = ffi.dlsym lg "git_remote_free"
+      fn_head = ffi.dlsym lg "git_repository_head"
+      fn_rname = ffi.dlsym lg "git_reference_name"
+      fn_ref_free = ffi.dlsym lg "git_reference_free"
+      rem_slot = ffi.alloc 8
+      ffi.write_i64 rem_slot 0 0
+      if fn_rlookup != 0 and _git_sext32 (ffi.call3 fn_rlookup rem_slot repo (ffi.cstr "origin")) == 0
+        rem = ffi.read_i64 rem_slot 0
+        if op == "pull" and fn_rfetch != 0
+          if _git_sext32 (ffi.call4 fn_rfetch rem 0 0 0) == 0
+            res_msg = "Fetched latest changes from origin"
+          else
+            res_msg = _git_last_err lg
+        elif op == "push" and fn_rpush != 0
+          mut refspec = "refs/heads/main:refs/heads/main"
+          if fn_head != 0 and fn_rname != 0
+            hs = ffi.alloc 8
+            ffi.write_i64 hs 0 0
+            if _git_sext32 (ffi.call2 fn_head hs repo) == 0
+              hr = ffi.read_i64 hs 0
+              if hr != 0
+                rn = _git_read_cstr (ffi.call1 fn_rname hr) 128
+                if not rn.is_empty
+                  refspec = "$rn:$rn"
+                if fn_ref_free != 0
+                  _ = ffi.call1 fn_ref_free hr
+            ffi.free hs
+          arr = ffi.alloc 16
+          sp = ffi.alloc 8
+          ffi.write_i64 sp 0 (ffi.cstr refspec)
+          ffi.write_i64 arr 0 sp
+          ffi.write_i64 arr 8 1
+          if _git_sext32 (ffi.call3 fn_rpush rem arr 0) == 0
+            res_msg = "Pushed changes"
+          else
+            res_msg = _git_last_err lg
+          ffi.free sp
+          ffi.free arr
+        if fn_rfree != 0
+          _ = ffi.call1 fn_rfree rem
+      else
+        res_msg = _git_last_err lg
+      ffi.free rem_slot
+
+    _ = ffi.call1 fn_free_repo repo
+  res_msg
 
 def _mountinfo_for_dir dir:String -> String
   raw = (fs.read_text "/proc/self/mountinfo") ?? ""

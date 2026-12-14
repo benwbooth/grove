@@ -2,6 +2,7 @@
 ## Tests real UI layout, hit-testing, click dispatch, keyboard+modifier dispatch,
 ## scroll clamping, HiDPI 130% render, file operations + undo, archives, and all sheets.
 import env
+import ffi
 import fs
 import process
 import string
@@ -410,10 +411,103 @@ def run_parity_tests -> i64
   iso_lst = core_archives.grove_archive_list iso_out
   check st "ffi_libarchive_extract_and_iso9660" (ext_ok and (fs.path_exists iso_out) and iso_lst.ok) "extract=$ext_ok iso_msg=$iso_msg iso_entries=${iso_lst.entries.length}"
 
-  ## (h) Native in-process clipboard (op:copy_path)
+  ## (h) Native in-process + Wayland clipboard (op:copy_path)
   controller.grove_select_item ctl "$sandbox/hello.txt"
   bridge.grove_bridge_dispatch ctl "op:copy_path"
   check st "native_clipboard_copy_path" (ctl.clipboard_text == "$sandbox/hello.txt") "clip=${ctl.clipboard_text}"
+
+  ## (i) Native libgit2 FFI: git_info + add + commit in isolated repo
+  git_sandbox = "$sandbox/git_repo"
+  _ = fs.mkdir_p git_sandbox
+  mut git_inited = false
+  unsafe
+    lg = ffi.dlopen "libgit2.so.1.9"
+    if lg != 0
+      fn_gi = ffi.dlsym lg "git_libgit2_init"
+      fn_init = ffi.dlsym lg "git_repository_init"
+      fn_free = ffi.dlsym lg "git_repository_free"
+      if fn_gi != 0
+        _ = ffi.call0 fn_gi
+      if fn_init != 0 and fn_free != 0
+        rs = ffi.alloc 8
+        ffi.write_i64 rs 0 0
+        if ((ffi.call3 fn_init rs (ffi.cstr git_sandbox) 0) & 4294967295) == 0
+          git_inited = true
+          rp = ffi.read_i64 rs 0
+          if rp != 0
+            _ = ffi.call1 fn_free rp
+        ffi.free rs
+  _ = fs.write_text "$git_sandbox/readme.txt" "hello libgit2\n"
+  gi_before = core_ops.grove_git_info git_sandbox
+  add_msg = core_ops.grove_git_action git_sandbox "add" ""
+  cmt_msg = core_ops.grove_git_action git_sandbox "commit" "Initial libgit2 commit"
+  gi_after = core_ops.grove_git_info git_sandbox
+  check st "ffi_libgit2_status_add_commit" (git_inited and gi_before.is_repo and gi_before.changed_count >= 1 and (add_msg.contains "Staged") and (cmt_msg.contains "Committed") and gi_after.changed_count == 0) "before=${gi_before.changed_count} after=${gi_after.changed_count} cmt=$cmt_msg"
+
+  ## (j) Native libcairo markup:annotate (white text inside bottom-right dark badge) + rotate_cw (200x100 -> 100x200)
+  png_path = "$sandbox/test_img.png"
+  mut badge_dark_px: i64 = 0
+  mut badge_white_px: i64 = 0
+  mut rot_w: i64 = 0
+  mut rot_h: i64 = 0
+  unsafe
+    lc = ffi.dlopen "libcairo.so.2"
+    if lc != 0
+      fn_cr = ffi.dlsym lc "cairo_image_surface_create"
+      fn_wp = ffi.dlsym lc "cairo_surface_write_to_png"
+      fn_fp = ffi.dlsym lc "cairo_image_surface_create_from_png"
+      fn_dt = ffi.dlsym lc "cairo_image_surface_get_data"
+      fn_st = ffi.dlsym lc "cairo_image_surface_get_stride"
+      fn_gw = ffi.dlsym lc "cairo_image_surface_get_width"
+      fn_gh = ffi.dlsym lc "cairo_image_surface_get_height"
+      fn_ds = ffi.dlsym lc "cairo_surface_destroy"
+      if fn_cr != 0 and fn_wp != 0 and fn_fp != 0 and fn_dt != 0 and fn_st != 0 and fn_gw != 0 and fn_gh != 0 and fn_ds != 0
+        s0 = ffi.call3 fn_cr 0 200 100
+        if s0 != 0
+          _ = ffi.call2 fn_wp s0 (ffi.cstr png_path)
+          _ = ffi.call1 fn_ds s0
+  if fs.path_exists png_path
+    ctl.preview_info = core_previews.grove_inspect_file png_path false
+    ctl.markup_text = "OK"
+    bridge.grove_bridge_dispatch ctl "markup:annotate"
+    unsafe
+      lc = ffi.dlopen "libcairo.so.2"
+      if lc != 0
+        fn_fp = ffi.dlsym lc "cairo_image_surface_create_from_png"
+        fn_dt = ffi.dlsym lc "cairo_image_surface_get_data"
+        fn_st = ffi.dlsym lc "cairo_image_surface_get_stride"
+        fn_ds = ffi.dlsym lc "cairo_surface_destroy"
+        s1 = ffi.call1 fn_fp (ffi.cstr png_path)
+        if s1 != 0
+          d1 = ffi.call1 fn_dt s1
+          st1 = ffi.call1 fn_st s1
+          ## Inspect bottom-right badge region (x: 150..192, y: 65..92)
+          mut yy: i64 = 65
+          while yy < 92
+            mut xx: i64 = 150
+            while xx < 192
+              px = ffi.read_i32 d1 (yy * st1 + xx * 4)
+              if px == -1
+                badge_white_px += 1
+              elif px != 0
+                badge_dark_px += 1
+              xx += 1
+            yy += 1
+          _ = ffi.call1 fn_ds s1
+    bridge.grove_bridge_dispatch ctl "markup:rotate_cw"
+    unsafe
+      lc = ffi.dlopen "libcairo.so.2"
+      if lc != 0
+        fn_fp = ffi.dlsym lc "cairo_image_surface_create_from_png"
+        fn_gw = ffi.dlsym lc "cairo_image_surface_get_width"
+        fn_gh = ffi.dlsym lc "cairo_image_surface_get_height"
+        fn_ds = ffi.dlsym lc "cairo_surface_destroy"
+        s2 = ffi.call1 fn_fp (ffi.cstr png_path)
+        if s2 != 0
+          rot_w = ffi.call1 fn_gw s2
+          rot_h = ffi.call1 fn_gh s2
+          _ = ffi.call1 fn_ds s2
+  check st "ffi_libcairo_markup_annotate_and_rotate" (badge_dark_px > 50 and badge_white_px > 20 and rot_w == 100 and rot_h == 200) "dark_px=$badge_dark_px white_px=$badge_white_px rotated=${rot_w}x${rot_h}"
 
   _ = fs.remove_tree sandbox
   print "=== Parity Summary: passed=${st.passed} failed=${st.failed} ==="
