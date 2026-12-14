@@ -1,6 +1,6 @@
-## Previews, syntax language guessing, text/code inspection, media metadata & Get Info
+## Previews, syntax language guessing, text/code inspection, native libavformat media metadata/trim & Get Info
+import ffi
 import fs
-import process
 import string
 import core_fs
 import core_ops
@@ -78,15 +78,92 @@ def grove_read_text_lines path:String max_lines:i64 -> Array[String]
       break
   out
 
+def _open_any names:Array[String] -> i64
+  unsafe
+    for nm in names
+      h = ffi.dlopen nm
+      if h != 0
+        return h
+  0
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _read_cstr ptr:i64 max_len:i64 -> String
+  if ptr == 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 ptr i
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
 def grove_media_summary path:String -> String
-  ffp = process.which "ffprobe"
-  if ffp.is_empty
+  if path.is_empty or (not (fs.path_exists path))
     return "Media file: ${core_fs.grove_basename path}"
-  r = process.run_cmd ffp ["-v", "error", "-show_entries", "format=duration,bit_rate:stream=codec_name,width,height", "-of", "default=noprint_wrappers=1", path]
-  txt = (r ?? "").trim
-  if r.is_err or txt.is_empty
+  mut out = ""
+  unsafe
+    avf = _open_any ["libavformat.so.62", "libavformat.so.61", "libavformat.so.60", "libavformat.so"]
+    avc = _open_any ["libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so"]
+    if avf != 0
+      fn_open = ffi.dlsym avf "avformat_open_input"
+      fn_info = ffi.dlsym avf "avformat_find_stream_info"
+      fn_close = ffi.dlsym avf "avformat_close_input"
+      mut fn_cname: i64 = 0
+      if avc != 0
+        fn_cname = ffi.dlsym avc "avcodec_get_name"
+      if fn_open != 0 and fn_close != 0
+        ctx_slot = ffi.alloc 8
+        if ctx_slot != 0
+          ffi.write_i64 ctx_slot 0 0
+          rc = _sext32 (ffi.call4 fn_open ctx_slot (ffi.cstr path) 0 0)
+          if rc == 0
+            ctx = ffi.read_i64 ctx_slot 0
+            if ctx != 0
+              if fn_info != 0
+                _ = ffi.call2 fn_info ctx 0
+              ## AVFormatContext (FFmpeg 8): nb_streams@44, streams@48, duration@104, bit_rate@112
+              dur_us = ffi.read_i64 ctx 104
+              br = ffi.read_i64 ctx 112
+              nb_st = (ffi.read_i32 ctx 44) & 4294967295
+              streams_ptr = ffi.read_i64 ctx 48
+              if dur_us > 0
+                dur_s = dur_us / 1000000
+                out += "duration=${dur_s}s\n"
+              if br > 0
+                out += "bit_rate=$br\n"
+              if streams_ptr != 0 and nb_st > 0 and nb_st <= 16
+                mut si: i64 = 0
+                while si < nb_st
+                  st_ptr = ffi.read_i64 streams_ptr (si * 8)
+                  if st_ptr != 0
+                    ## AVStream: codecpar@16; AVCodecParameters: codec_id@4, width@72, height@76
+                    cp = ffi.read_i64 st_ptr 16
+                    if cp != 0
+                      cid = (ffi.read_i32 cp 4) & 4294967295
+                      if fn_cname != 0 and cid > 0
+                        cn = _read_cstr (ffi.call1 fn_cname cid) 64
+                        if not cn.is_empty
+                          out += "codec_name=$cn\n"
+                      w = ffi.read_i32 cp 72
+                      h = ffi.read_i32 cp 76
+                      if w > 0 and h > 0
+                        out += "width=$w\nheight=$h\n"
+                  si += 1
+            _ = ffi.call1 fn_close ctx_slot
+          ffi.free ctx_slot
+  t = out.trim
+  if t.is_empty
     return "Media file: ${core_fs.grove_basename path}"
-  txt
+  t
 
 def grove_inspect_file path:String with_hash:bool -> FileInfoData
   nm = core_fs.grove_basename path
@@ -96,16 +173,12 @@ def grove_inspect_file path:String with_hash:bool -> FileInfoData
   mut owner = "ben"
   mut mod = ""
   if fs.path_exists path
-    r = process.run_cmd "stat" ["-c", "%s\t%A\t%U\t%y", path]
-    if not r.is_err
-      cols = (r ?? "").trim.split "\t"
-      if cols.length >= 4
-        sz = string.parse_i64 cols[0] 0
-        perms = cols[1]
-        owner = cols[2]
-        mod = cols[3]
-        if mod.length > 19
-          mod = mod[0:19]
+    st = core_fs.grove_stat path
+    if st.ok
+      sz = st.size
+      perms = core_fs.grove_mode_str st.mode
+      owner = core_fs.grove_uid_name st.uid
+      mod = core_fs.grove_format_mtime st.mtime
   mut hash = ""
   if with_hash and (not is_d) and sz < 50000000
     hash = core_ops.grove_checksum path "sha256"
@@ -131,14 +204,143 @@ def grove_inspect_file path:String with_hash:bool -> FileInfoData
 def grove_media_duration path:String -> i64
   if path.is_empty or (not (fs.path_exists path))
     return 0
-  fp = process.which "ffprobe"
-  if fp.is_empty
-    return 0
-  r = process.run_cmd fp ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path]
-  if r.is_err
-    return 0
-  raw = (r ?? "").trim
-  parts = raw.split "."
-  if parts.length >= 1
-    return string.parse_i64 parts[0] 0
-  0
+  mut dur_s: i64 = 0
+  unsafe
+    avf = _open_any ["libavformat.so.62", "libavformat.so.61", "libavformat.so.60", "libavformat.so"]
+    if avf != 0
+      fn_open = ffi.dlsym avf "avformat_open_input"
+      fn_info = ffi.dlsym avf "avformat_find_stream_info"
+      fn_close = ffi.dlsym avf "avformat_close_input"
+      if fn_open != 0 and fn_close != 0
+        ctx_slot = ffi.alloc 8
+        if ctx_slot != 0
+          ffi.write_i64 ctx_slot 0 0
+          rc = _sext32 (ffi.call4 fn_open ctx_slot (ffi.cstr path) 0 0)
+          if rc == 0
+            ctx = ffi.read_i64 ctx_slot 0
+            if ctx != 0
+              if fn_info != 0
+                _ = ffi.call2 fn_info ctx 0
+              dur_us = ffi.read_i64 ctx 104
+              if dur_us > 0
+                dur_s = dur_us / 1000000
+            _ = ffi.call1 fn_close ctx_slot
+          ffi.free ctx_slot
+  dur_s
+
+## Lossless stream-copy media trim via native libavformat + libavcodec FFI (zero ffmpeg CLI)
+def grove_media_trim in_path:String out_path:String start_sec:i64 end_sec:i64 -> bool
+  if in_path.is_empty or out_path.is_empty or (not (fs.path_exists in_path))
+    return false
+  mut ok = false
+  unsafe
+    avf = _open_any ["libavformat.so.62", "libavformat.so.61", "libavformat.so.60", "libavformat.so"]
+    avc = _open_any ["libavcodec.so.62", "libavcodec.so.61", "libavcodec.so.60", "libavcodec.so"]
+    if avf == 0 or avc == 0
+      return false
+    fn_open = ffi.dlsym avf "avformat_open_input"
+    fn_info = ffi.dlsym avf "avformat_find_stream_info"
+    fn_close = ffi.dlsym avf "avformat_close_input"
+    fn_alloc_out = ffi.dlsym avf "avformat_alloc_output_context2"
+    fn_free_ctx = ffi.dlsym avf "avformat_free_context"
+    fn_new_st = ffi.dlsym avf "avformat_new_stream"
+    fn_avio_open = ffi.dlsym avf "avio_open"
+    fn_avio_closep = ffi.dlsym avf "avio_closep"
+    fn_whdr = ffi.dlsym avf "avformat_write_header"
+    fn_wtrl = ffi.dlsym avf "av_write_trailer"
+    fn_seek = ffi.dlsym avf "av_seek_frame"
+    fn_read = ffi.dlsym avf "av_read_frame"
+    fn_write = ffi.dlsym avf "av_interleaved_write_frame"
+    fn_cp_copy = ffi.dlsym avc "avcodec_parameters_copy"
+    fn_pkt_alloc = ffi.dlsym avc "av_packet_alloc"
+    fn_pkt_unref = ffi.dlsym avc "av_packet_unref"
+    fn_pkt_free = ffi.dlsym avc "av_packet_free"
+    if fn_open == 0 or fn_close == 0 or fn_alloc_out == 0 or fn_new_st == 0 or fn_whdr == 0 or fn_wtrl == 0 or fn_read == 0 or fn_write == 0 or fn_cp_copy == 0 or fn_pkt_alloc == 0
+      return false
+    in_slot = ffi.alloc 8
+    out_slot = ffi.alloc 8
+    pkt_slot = ffi.alloc 8
+    ffi.write_i64 in_slot 0 0
+    ffi.write_i64 out_slot 0 0
+    ffi.write_i64 pkt_slot 0 0
+    if _sext32 (ffi.call4 fn_open in_slot (ffi.cstr in_path) 0 0) == 0
+      in_ctx = ffi.read_i64 in_slot 0
+      if in_ctx != 0
+        if fn_info != 0
+          _ = ffi.call2 fn_info in_ctx 0
+        if _sext32 (ffi.call4 fn_alloc_out out_slot 0 0 (ffi.cstr out_path)) >= 0
+          out_ctx = ffi.read_i64 out_slot 0
+          if out_ctx != 0
+            nb_st = (ffi.read_i32 in_ctx 44) & 4294967295
+            in_streams = ffi.read_i64 in_ctx 48
+            mut si: i64 = 0
+            while si < nb_st and si < 16
+              in_st = ffi.read_i64 in_streams (si * 8)
+              out_st = ffi.call2 fn_new_st out_ctx 0
+              if in_st != 0 and out_st != 0
+                in_cp = ffi.read_i64 in_st 16
+                out_cp = ffi.read_i64 out_st 16
+                if in_cp != 0 and out_cp != 0
+                  _ = ffi.call2 fn_cp_copy out_cp in_cp
+                  ffi.write_i32 out_cp 8 0
+                ## Copy time_base (num@32, den@36)
+                ffi.write_i32 out_st 32 (ffi.read_i32 in_st 32)
+                ffi.write_i32 out_st 36 (ffi.read_i32 in_st 36)
+              si += 1
+            ofmt = ffi.read_i64 out_ctx 16
+            mut nofile = false
+            if ofmt != 0
+              flags = ffi.read_i32 ofmt 44
+              if (flags & 1) != 0
+                nofile = true
+            mut io_ok = true
+            if (not nofile) and fn_avio_open != 0
+              ## AVIO_FLAG_WRITE = 2, out_ctx->pb at offset 32
+              rc_io = _sext32 (ffi.call3 fn_avio_open (out_ctx + 32) (ffi.cstr out_path) 2)
+              io_ok = rc_io >= 0
+            if io_ok and _sext32 (ffi.call2 fn_whdr out_ctx 0) >= 0
+              if start_sec > 0 and fn_seek != 0
+                _ = ffi.call4 fn_seek in_ctx -1 (start_sec * 1000000) 1
+              pkt = ffi.call0 fn_pkt_alloc
+              if pkt != 0
+                ffi.write_i64 pkt_slot 0 pkt
+                while _sext32 (ffi.call2 fn_read in_ctx pkt) >= 0
+                  sidx = ffi.read_i32 pkt 36
+                  if sidx >= 0 and sidx < nb_st
+                    in_st = ffi.read_i64 in_streams (sidx * 8)
+                    tb_num = ffi.read_i32 in_st 32
+                    tb_den = ffi.read_i32 in_st 36
+                    pts = ffi.read_i64 pkt 8
+                    dts = ffi.read_i64 pkt 16
+                    if end_sec > start_sec and tb_den > 0 and tb_num > 0 and pts > 0
+                      cur_sec = (pts * tb_num) / tb_den
+                      if cur_sec > end_sec
+                        if fn_pkt_unref != 0
+                          _ = ffi.call1 fn_pkt_unref pkt
+                        break
+                    if start_sec > 0 and tb_num > 0 and tb_den > 0
+                      shift = (start_sec * tb_den) / tb_num
+                      if pts >= shift
+                        ffi.write_i64 pkt 8 (pts - shift)
+                      elif pts >= 0
+                        ffi.write_i64 pkt 8 0
+                      if dts >= shift
+                        ffi.write_i64 pkt 16 (dts - shift)
+                      elif dts >= 0
+                        ffi.write_i64 pkt 16 0
+                    _ = ffi.call2 fn_write out_ctx pkt
+                  if fn_pkt_unref != 0
+                    _ = ffi.call1 fn_pkt_unref pkt
+                if fn_pkt_free != 0
+                  _ = ffi.call1 fn_pkt_free pkt_slot
+              _ = ffi.call1 fn_wtrl out_ctx
+              ok = true
+            if (not nofile) and fn_avio_closep != 0
+              _ = ffi.call1 fn_avio_closep (out_ctx + 32)
+            if fn_free_ctx != 0
+              _ = ffi.call1 fn_free_ctx out_ctx
+      _ = ffi.call1 fn_close in_slot
+    ffi.free in_slot
+    ffi.free out_slot
+    ffi.free pkt_slot
+  ok and (fs.path_exists out_path)

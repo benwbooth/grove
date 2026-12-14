@@ -1,7 +1,6 @@
 ## Wildcard namefilter (*, ?, [abc]), name & content search, tags, and Smart Folders
 import env
 import fs
-import process
 import string
 import core_fs
 import core_settings
@@ -163,26 +162,42 @@ def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:
       _walk_search fp query kind_filter (depth + 1) max_depth max_res out
   ()
 
-def grove_search_run root:String query:String kind_filter:String content_mode:bool max_res:i64 -> DirListing
-  mut out: Array[DirEntry] = []
-  if content_mode and not query.trim.is_empty
-    rg = process.which "rg"
-    mut r_ok = false
-    mut raw = ""
-    if not rg.is_empty
-      r = process.run_cmd rg ["-l", "--max-count=1", "--hidden", "--glob", "!.git", query.trim, root]
-      if not r.is_err
-        raw = r ?? ""
-        r_ok = true
-    if not r_ok
-      r2 = process.run_cmd "grep" ["-rlI", query.trim, root]
-      if not r2.is_err
-        raw = r2 ?? ""
-    for ln in raw.lines
-      fp = ln.trim
-      if fp.is_empty
-        continue
-      nm = core_fs.grove_basename fp
+def _file_contains_text path:String needle_low:String -> bool
+  st = core_fs.grove_lstat path
+  if (not st.ok) or st.size <= 0 or st.size > 4194304
+    return false
+  raw = (fs.read_text path) ?? ""
+  if raw.is_empty
+    return false
+  ## Quick binary check on first 512 bytes (NUL byte)
+  mut chk = raw.length
+  if chk > 512
+    chk = 512
+  mut i: i64 = 0
+  while i < chk
+    if (str_byte_at raw i) == 0
+      return false
+    i += 1
+  raw.to_ascii_lower.contains needle_low
+
+def _walk_content_search dir:String needle_low:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[DirEntry] -> ()
+  if out.length >= max_res or depth > max_depth
+    return ()
+  mut empty: Array[String] = []
+  names = (fs_list_dir dir) ?? empty
+  for nm in names
+    if out.length >= max_res
+      break
+    if nm.is_empty or nm == "." or nm == ".." or nm == ".git" or nm == "node_modules" or nm == ".ben-cache"
+      continue
+    mut fp = "$dir/$nm"
+    if dir == "/"
+      fp = "/$nm"
+    is_d = core_fs.grove_is_dir fp
+    if is_d
+      if depth < max_depth
+        _walk_content_search fp needle_low kind_filter (depth + 1) max_depth max_res out
+    else
       e = DirEntry {
         name: nm,
         full_path: fp,
@@ -196,10 +211,15 @@ def grove_search_run root:String query:String kind_filter:String content_mode:bo
         is_subvol: false,
         git_badge: ""
       }
-      if grove_kind_matches kind_filter e
+      if (grove_kind_matches kind_filter e) and (_file_contains_text fp needle_low)
         out.push e
-        if out.length >= max_res
-          break
+  ()
+
+def grove_search_run root:String query:String kind_filter:String content_mode:bool max_res:i64 -> DirListing
+  mut out: Array[DirEntry] = []
+  if content_mode and not query.trim.is_empty
+    needle_low = query.trim.to_ascii_lower
+    _walk_content_search root needle_low kind_filter 0 6 max_res out
   else
     _walk_search root query kind_filter 0 4 max_res out
 

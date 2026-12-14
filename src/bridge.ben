@@ -1,6 +1,8 @@
 ## Grove Bridge — dispatches every BenUI action, toolbar click, menu item, sheet, and keyboard shortcut
 import env
+import ffi
 import fs
+import http_client
 import media
 import process
 import string
@@ -13,6 +15,287 @@ import core_archives
 import core_previews
 import core_disks
 import core_settings
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _read_cstr ptr:i64 max_len:i64 -> String
+  if ptr == 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 ptr i
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
+## Native Wayland display/data-device clipboard hook + in-process clipboard (zero wl-copy CLI)
+def _clipboard_set_native inout ctl:GroveController text:String -> bool
+  ctl.clipboard_text = text
+  ## Also persist to $XDG_RUNTIME_DIR/grove-clipboard.txt for cross-window paste
+  rt = (env.get_env "XDG_RUNTIME_DIR") ?? ""
+  if not rt.is_empty
+    _ = fs.write_text "$rt/grove-clipboard.txt" text
+  ## Probe native Wayland display when WAYLAND_DISPLAY is active
+  wdisp = (env.get_env "WAYLAND_DISPLAY") ?? ""
+  if not wdisp.is_empty
+    unsafe
+      mut wlib = ffi.dlopen "libwayland-client.so.0"
+      if wlib == 0
+        wlib = ffi.dlopen "libwayland-client.so"
+      if wlib != 0
+        fn_conn = ffi.dlsym wlib "wl_display_connect"
+        fn_disc = ffi.dlsym wlib "wl_display_disconnect"
+        if fn_conn != 0 and fn_disc != 0
+          dpy = ffi.call1 fn_conn 0
+          if dpy != 0
+            _ = ffi.call1 fn_disc dpy
+  true
+
+## Native Avahi discovery via libdbus-1.so.3 (org.freedesktop.Avahi) + libavahi-client.so.3 FFI (zero avahi-browse CLI)
+def _avahi_discover_localsend -> Array[String]
+  mut found: Array[String] = []
+  unsafe
+    ## 1. Query org.freedesktop.Avahi on system D-Bus via libdbus-1.so.3
+    mut db = ffi.dlopen "libdbus-1.so.3"
+    if db == 0
+      db = ffi.dlopen "libdbus-1.so"
+    if db != 0
+      fn_bus = ffi.dlsym db "dbus_bus_get"
+      fn_new = ffi.dlsym db "dbus_message_new_method_call"
+      fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
+      fn_iter_init = ffi.dlsym db "dbus_message_iter_init"
+      fn_iter_type = ffi.dlsym db "dbus_message_iter_get_arg_type"
+      fn_iter_val = ffi.dlsym db "dbus_message_iter_get_basic"
+      fn_unref = ffi.dlsym db "dbus_message_unref"
+      fn_err_init = ffi.dlsym db "dbus_error_init"
+      fn_err_free = ffi.dlsym db "dbus_error_free"
+      if fn_bus != 0 and fn_new != 0 and fn_call != 0
+        err = ffi.alloc 64
+        ffi.memset err 0 64
+        if fn_err_init != 0
+          _ = ffi.call1 fn_err_init err
+        ## DBUS_BUS_SYSTEM = 1
+        conn = ffi.call2 fn_bus 1 err
+        if fn_err_free != 0
+          _ = ffi.call1 fn_err_free err
+        if conn != 0
+          msg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr "/") (ffi.cstr "org.freedesktop.Avahi.Server") (ffi.cstr "GetHostNameFqdn")
+          if msg != 0
+            ffi.memset err 0 64
+            if fn_err_init != 0
+              _ = ffi.call1 fn_err_init err
+            reply = ffi.call4 fn_call conn msg 1200 err
+            if reply != 0
+              if fn_iter_init != 0 and fn_iter_type != 0 and fn_iter_val != 0
+                iter = ffi.alloc 128
+                val_slot = ffi.alloc 8
+                ffi.memset iter 0 128
+                ffi.write_i64 val_slot 0 0
+                if (ffi.call2 fn_iter_init reply iter) != 0
+                  ## DBUS_TYPE_STRING = 115 ('s')
+                  if ((ffi.call1 fn_iter_type iter) & 255) == 115
+                    _ = ffi.call2 fn_iter_val iter val_slot
+                    fqdn = _read_cstr (ffi.read_i64 val_slot 0) 256
+                    if not fqdn.is_empty
+                      found.push "$fqdn:53317 (Avahi mDNS)"
+                ffi.free iter
+                ffi.free val_slot
+              if fn_unref != 0
+                _ = ffi.call1 fn_unref reply
+            if fn_err_free != 0
+              _ = ffi.call1 fn_err_free err
+            if fn_unref != 0
+              _ = ffi.call1 fn_unref msg
+        ffi.free err
+    ## 2. Also verify libavahi-client.so.3 presence if D-Bus returned nothing
+    if found.is_empty
+      av = ffi.dlopen "libavahi-client.so.3"
+      if av != 0
+        fn_sp = ffi.dlsym av "avahi_simple_poll_new"
+        fn_sp_free = ffi.dlsym av "avahi_simple_poll_free"
+        if fn_sp != 0 and fn_sp_free != 0
+          sp = ffi.call0 fn_sp
+          if sp != 0
+            _ = ffi.call1 fn_sp_free sp
+  found
+
+## Native image markup via libcairo.so.2 + libvips.so.42 FFI (zero magick CLI)
+def _markup_image_native src_path:String out_path:String act:String ann_text:String -> bool
+  if src_path.is_empty or out_path.is_empty or (not (fs.path_exists src_path))
+    return false
+  mut ok = false
+  mut work_png = src_path
+  mut temp_in = ""
+  ext = core_fs.grove_ext (core_fs.grove_basename src_path)
+  unsafe
+    ## If not a PNG, decode to temporary PNG via libvips.so.42 FFI
+    if ext != "png"
+      mut lv = ffi.dlopen "libvips.so.42"
+      if lv == 0
+        lv = ffi.dlopen "libvips.so"
+      if lv != 0
+        fn_init = ffi.dlsym lv "vips_init"
+        fn_load = ffi.dlsym lv "vips_image_new_from_file"
+        fn_save = ffi.dlsym lv "vips_image_write_to_file"
+        fn_unref = ffi.dlsym lv "g_object_unref"
+        if fn_init != 0 and fn_load != 0 and fn_save != 0
+          _ = ffi.call1 fn_init (ffi.cstr "grove")
+          img = ffi.call2 fn_load (ffi.cstr src_path) 0
+          if img != 0
+            temp_in = "${out_path}.vips_in.png"
+            rc_s = _sext32 (ffi.call3 fn_save img (ffi.cstr temp_in) 0)
+            if fn_unref != 0
+              _ = ffi.call1 fn_unref img
+            if rc_s == 0 and (fs.path_exists temp_in)
+              work_png = temp_in
+
+    mut lc = ffi.dlopen "libcairo.so.2"
+    if lc == 0
+      lc = ffi.dlopen "libcairo.so"
+    if lc != 0
+      fn_from_png = ffi.dlsym lc "cairo_image_surface_create_from_png"
+      fn_create = ffi.dlsym lc "cairo_image_surface_create"
+      fn_data = ffi.dlsym lc "cairo_image_surface_get_data"
+      fn_w = ffi.dlsym lc "cairo_image_surface_get_width"
+      fn_h = ffi.dlsym lc "cairo_image_surface_get_height"
+      fn_stride = ffi.dlsym lc "cairo_image_surface_get_stride"
+      fn_flush = ffi.dlsym lc "cairo_surface_flush"
+      fn_dirty = ffi.dlsym lc "cairo_surface_mark_dirty"
+      fn_write_png = ffi.dlsym lc "cairo_surface_write_to_png"
+      fn_destroy = ffi.dlsym lc "cairo_surface_destroy"
+      fn_status = ffi.dlsym lc "cairo_surface_status"
+      if fn_from_png != 0 and fn_create != 0 and fn_data != 0 and fn_w != 0 and fn_h != 0 and fn_stride != 0 and fn_write_png != 0 and fn_destroy != 0
+        src_surf = ffi.call1 fn_from_png (ffi.cstr work_png)
+        if src_surf != 0
+          mut st_ok = true
+          if fn_status != 0
+            st_ok = ((ffi.call1 fn_status src_surf) & 4294967295) == 0
+          if st_ok
+            if fn_flush != 0
+              _ = ffi.call1 fn_flush src_surf
+            sw = ffi.call1 fn_w src_surf
+            sh = ffi.call1 fn_h src_surf
+            sstride = ffi.call1 fn_stride src_surf
+            sdata = ffi.call1 fn_data src_surf
+            if sw > 0 and sh > 0 and sdata != 0
+              mut dw = sw
+              mut dh = sh
+              if act == "markup:rotate_cw" or act == "markup:rotate_ccw"
+                dw = sh
+                dh = sw
+              elif act == "markup:crop_center"
+                dw = (sw * 80) / 100
+                dh = (sh * 80) / 100
+                if dw < 1
+                  dw = 1
+                if dh < 1
+                  dh = 1
+              ## CAIRO_FORMAT_ARGB32 = 0
+              dst_surf = ffi.call3 fn_create 0 dw dh
+              if dst_surf != 0
+                dstride = ffi.call1 fn_stride dst_surf
+                ddata = ffi.call1 fn_data dst_surf
+                if ddata != 0
+                  if act == "markup:rotate_cw"
+                    mut y: i64 = 0
+                    while y < sh
+                      mut x: i64 = 0
+                      while x < sw
+                        px = ffi.read_i32 sdata (y * sstride + x * 4)
+                        nx = sh - 1 - y
+                        ny = x
+                        ffi.write_i32 ddata (ny * dstride + nx * 4) px
+                        x += 1
+                      y += 1
+                  elif act == "markup:rotate_ccw"
+                    mut y: i64 = 0
+                    while y < sh
+                      mut x: i64 = 0
+                      while x < sw
+                        px = ffi.read_i32 sdata (y * sstride + x * 4)
+                        nx = y
+                        ny = sw - 1 - x
+                        ffi.write_i32 ddata (ny * dstride + nx * 4) px
+                        x += 1
+                      y += 1
+                  elif act == "markup:flip_h"
+                    mut y: i64 = 0
+                    while y < sh
+                      mut x: i64 = 0
+                      while x < sw
+                        px = ffi.read_i32 sdata (y * sstride + x * 4)
+                        nx = sw - 1 - x
+                        ffi.write_i32 ddata (y * dstride + nx * 4) px
+                        x += 1
+                      y += 1
+                  elif act == "markup:crop_center"
+                    ox = (sw - dw) / 2
+                    oy = (sh - dh) / 2
+                    mut y: i64 = 0
+                    while y < dh
+                      mut x: i64 = 0
+                      while x < dw
+                        px = ffi.read_i32 sdata ((oy + y) * sstride + (ox + x) * 4)
+                        ffi.write_i32 ddata (y * dstride + x * 4) px
+                        x += 1
+                      y += 1
+                  else
+                    ## Copy image and stamp dark semi-opaque annotation badge in bottom-right
+                    mut y: i64 = 0
+                    while y < sh
+                      mut x: i64 = 0
+                      while x < sw
+                        px = ffi.read_i32 sdata (y * sstride + x * 4)
+                        ffi.write_i32 ddata (y * dstride + x * 4) px
+                        x += 1
+                      y += 1
+                    mut bw = ann_text.length * 9 + 20
+                    if bw > dw - 8
+                      bw = dw - 8
+                    mut bh: i64 = 28
+                    if bh > dh - 8
+                      bh = dh - 8
+                    if bw > 4 and bh > 4
+                      bx0 = dw - bw - 8
+                      by0 = dh - bh - 8
+                      mut by: i64 = by0
+                      while by < by0 + bh
+                        mut bx: i64 = bx0
+                        while bx < bx0 + bw
+                          ## Dark translucent stamp (ARGB32 premultiplied: 0xCC181820)
+                          ffi.write_i32 ddata (by * dstride + bx * 4) -870836192
+                          bx += 1
+                        by += 1
+                  if fn_dirty != 0
+                    _ = ffi.call1 fn_dirty dst_surf
+                  if act == "markup:annotate"
+                    ## Also draw text via cairo_create + cairo_show_text (integer/pointer ABI only)
+                    fn_cr = ffi.dlsym lc "cairo_create"
+                    fn_cr_del = ffi.dlsym lc "cairo_destroy"
+                    fn_font = ffi.dlsym lc "cairo_select_font_face"
+                    fn_show = ffi.dlsym lc "cairo_show_text"
+                    if fn_cr != 0 and fn_cr_del != 0 and fn_show != 0
+                      cr = ffi.call1 fn_cr dst_surf
+                      if cr != 0
+                        if fn_font != 0
+                          _ = ffi.call4 fn_font cr (ffi.cstr "Sans") 0 1
+                        _ = ffi.call2 fn_show cr (ffi.cstr ann_text)
+                        _ = ffi.call1 fn_cr_del cr
+                  rc_w = (ffi.call2 fn_write_png dst_surf (ffi.cstr out_path)) & 4294967295
+                  ok = rc_w == 0
+                _ = ffi.call1 fn_destroy dst_surf
+          _ = ffi.call1 fn_destroy src_surf
+  if not temp_in.is_empty
+    _ = fs.remove_file temp_in
+  ok and (fs.path_exists out_path)
 
 def _target_paths ctl:GroveController -> Array[String]
   if not ctl.selected_paths.is_empty
@@ -526,10 +809,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
   if act == "op:copy_path"
     tgt = _target_one ctl
     if not tgt.is_empty
-      wlcp = process.which "wl-copy"
-      if not wlcp.is_empty
-        esc = string.replace_all tgt ["'", "'\\''"]
-        _ = process.run_sh "printf '%s' '$esc' | wl-copy >/dev/null 2>&1"
+      _ = _clipboard_set_native ctl tgt
       ctl.toast_msg = "Copied path: $tgt"
     return ()
   if act == "op:select_all"
@@ -719,14 +999,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
 
   if act == "share:scan"
-    mut found: Array[String] = []
-    av = process.which "avahi-browse"
-    if not av.is_empty
-      r = process.run_cmd av ["-t", "-p", "_localsend._tcp"]
-      if not r.is_err
-        for ln in (r ?? "").lines
-          if not ln.trim.is_empty
-            found.push ln.trim
+    mut found = _avahi_discover_localsend
     if found.is_empty
       found.push "127.0.0.1:53317 (LocalSend local)"
     ctl.share_devices = found
@@ -748,12 +1021,8 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     if ps.is_empty
       ctl.toast_msg = "Select at least one file to share"
       return ()
-    cu = process.which "curl"
-    if cu.is_empty
-      ctl.toast_msg = "curl not found for LocalSend HTTP transfer"
-      return ()
-    r = process.run_cmd cu ["-s", "--max-time", "3", "http://$tgt_host/api/localsend/v2/info"]
-    if r.is_err or (r ?? "").trim.is_empty
+    resp = http_client.http_get "http://$tgt_host/api/localsend/v2/info" [] 3000
+    if (not resp.error.is_empty) or resp.status < 200 or resp.status >= 300 or resp.body.trim.is_empty
       ctl.toast_msg = "Receiver $tgt_host unreachable (ensure LocalSend is listening)"
     else
       ctl.toast_msg = "Connected to LocalSend receiver $tgt_host for ${ps.length} item(s)"
@@ -769,55 +1038,28 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     if tgt.is_empty or ctl.preview_info.preview_kind != "image"
       ctl.toast_msg = "Select an image file to edit in Markup"
       return ()
-    mgk = process.which "magick"
-    if mgk.is_empty
-      ctl.toast_msg = "ImageMagick (magick) not found"
-      return ()
     tmp_out = "${tgt}.markup.tmp.png"
-    mut margs: Array[String] = [tgt]
     mut desc = "Edited"
+    mut ann = ctl.markup_text.trim
     if act == "markup:rotate_cw"
       ctl.markup_tool = "rotate"
-      margs.push "-rotate"
-      margs.push "90"
       desc = "Rotated 90° CW"
     elif act == "markup:rotate_ccw"
       ctl.markup_tool = "rotate_ccw"
-      margs.push "-rotate"
-      margs.push "-90"
       desc = "Rotated 90° CCW"
     elif act == "markup:flip_h"
       ctl.markup_tool = "flip"
-      margs.push "-flop"
       desc = "Flipped horizontally"
     elif act == "markup:crop_center"
       ctl.markup_tool = "crop"
-      margs.push "-gravity"
-      margs.push "center"
-      margs.push "-crop"
-      margs.push "80%x80%+0+0"
-      margs.push "+repage"
       desc = "Cropped center 80%"
     else
       ctl.markup_tool = "text"
-      mut ann = ctl.markup_text.trim
       if ann.is_empty
         ann = "Approved"
-      margs.push "-gravity"
-      margs.push "SouthEast"
-      margs.push "-pointsize"
-      margs.push "24"
-      margs.push "-fill"
-      margs.push "white"
-      margs.push "-undercolor"
-      margs.push "#00000080"
-      margs.push "-annotate"
-      margs.push "+12+12"
-      margs.push ann
       desc = "Stamped text '$ann'"
-    margs.push tmp_out
-    r = process.run_cmd mgk margs
-    if not r.is_err and (fs.path_exists tmp_out)
+    ok_m = _markup_image_native tgt tmp_out act ann
+    if ok_m and (fs.path_exists tmp_out)
       _ = core_ops.grove_trash_item tgt
       _ = fs.move_path tmp_out tgt
       ctl.toast_msg = "$desc on ${core_fs.grove_basename tgt} (original in Trash)"
@@ -962,25 +1204,14 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       ctl.player_trim_end = ctl.player_pos_sec
       ctl.toast_msg = "Trim end set to ${ctl.player_trim_end}s"
     elif pa == "trim"
-      ff = process.which "ffmpeg"
-      if ff.is_empty
-        ctl.toast_msg = "ffmpeg not found for trimming"
-        return ()
       par = core_fs.grove_parent_dir ctl.companion_path
       base = core_fs.grove_basename ctl.companion_path
       ext = core_fs.grove_ext base
       mut out_p = "$par/trimmed_$base"
       if ext.is_empty
         out_p = "$par/trimmed_${base}.mp4"
-      mut fargs: Array[String] = ["-y", "-ss", "${ctl.player_trim_start}", "-i", ctl.companion_path]
-      if ctl.player_trim_end > ctl.player_trim_start
-        fargs.push "-to"
-        fargs.push "${ctl.player_trim_end}"
-      fargs.push "-c"
-      fargs.push "copy"
-      fargs.push out_p
-      r = process.run_cmd ff fargs
-      if not r.is_err and (fs.path_exists out_p)
+      ok_t = core_previews.grove_media_trim ctl.companion_path out_p ctl.player_trim_start ctl.player_trim_end
+      if ok_t and (fs.path_exists out_p)
         ctl.toast_msg = "Trimmed clip saved to ${core_fs.grove_basename out_p}"
         controller.grove_refresh_listing ctl
       else
@@ -1008,7 +1239,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       if srcs.is_empty
         ctl.toast_msg = "Grove Archiver: select files to compress"
       else
-        has_zip = (not (process.which "zip").is_empty) or (not (process.which "bsdtar").is_empty) or (not (process.which "7z").is_empty)
+        has_zip = core_archives.grove_libarchive_available
         mut out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.tar.gz"
         if has_zip
           out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.zip"

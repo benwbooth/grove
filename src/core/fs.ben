@@ -1,8 +1,16 @@
 ## Real live directory listing, sorting, mount/disk detection, free space, Recents & Trash
 import env
+import ffi
 import fs
-import process
 import string
+
+struct StatMeta
+  ok: bool
+  mode: i64
+  uid: i64
+  size: i64
+  blocks: i64
+  mtime: i64
 
 struct DirEntry
   name: String
@@ -215,26 +223,131 @@ def grove_format_size bytes:i64 -> String
 def grove_free_space path:String -> Array[i64]
   if path.is_empty or (not (path.starts_with "/")) or (not (fs.path_exists path))
     return [0, 0]
-  r = process.run_cmd "df" ["-B1", "-P", path]
-  if r.is_err
+  avail_b = fs.statvfs_free path
+  total_b = fs.statvfs_total path
+  if avail_b < 0 or total_b < 0
     return [0, 0]
-  mut line_idx: i64 = 0
-  txt = r ?? ""
-  for ln in txt.lines
-    t = ln.trim
-    if t.is_empty
-      continue
-    if line_idx == 1
-      mut cols: Array[String] = []
-      for tok in t.split " "
-        if not tok.is_empty
-          cols.push tok
-      if cols.length >= 4
-        total_b = string.parse_i64 cols[1] 0
-        avail_b = string.parse_i64 cols[3] 0
-        return [avail_b, total_b]
-    line_idx += 1
-  [0, 0]
+  [avail_b, total_b]
+
+def _stat_call path:String sym:String -> StatMeta
+  if path.is_empty
+    return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0 }
+  mut ok = false
+  mut mode: i64 = 0
+  mut uid: i64 = 0
+  mut sz: i64 = 0
+  mut blks: i64 = 0
+  mut mt: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_st = ffi.dlsym h sym
+    if fn_st != 0
+      buf = ffi.alloc 160
+      if buf != 0
+        ffi.memset buf 0 160
+        rc = (ffi.call2 fn_st (ffi.cstr path) buf) & 4294967295
+        if rc == 0
+          ok = true
+          mode = (ffi.read_i32 buf 24) & 4294967295
+          uid = (ffi.read_i32 buf 28) & 4294967295
+          sz = ffi.read_i64 buf 48
+          blks = ffi.read_i64 buf 64
+          mt = ffi.read_i64 buf 88
+        ffi.free buf
+  StatMeta { ok: ok, mode: mode, uid: uid, size: sz, blocks: blks, mtime: mt }
+
+def grove_stat path:String -> StatMeta
+  _stat_call path "stat"
+
+def grove_lstat path:String -> StatMeta
+  _stat_call path "lstat"
+
+def _bit_ch mode:i64 mask:i64 ch:String -> String
+  if (mode & mask) != 0
+    return ch
+  "-"
+
+def grove_mode_str mode:i64 -> String
+  ft = (mode >> 12) & 15
+  mut fc = "-"
+  if ft == 4
+    fc = "d"
+  elif ft == 10
+    fc = "l"
+  elif ft == 6
+    fc = "b"
+  elif ft == 2
+    fc = "c"
+  elif ft == 1
+    fc = "p"
+  elif ft == 12
+    fc = "s"
+  mut s = fc
+  s += _bit_ch mode 256 "r"
+  s += _bit_ch mode 128 "w"
+  s += _bit_ch mode 64 "x"
+  s += _bit_ch mode 32 "r"
+  s += _bit_ch mode 16 "w"
+  s += _bit_ch mode 8 "x"
+  s += _bit_ch mode 4 "r"
+  s += _bit_ch mode 2 "w"
+  s += _bit_ch mode 1 "x"
+  s
+
+def grove_uid_name uid:i64 -> String
+  mut name = "$uid"
+  unsafe
+    h = ffi.dlopen ""
+    fn_pw = ffi.dlsym h "getpwuid"
+    if fn_pw != 0
+      pw = ffi.call1 fn_pw uid
+      if pw != 0
+        np = ffi.read_i64 pw 0
+        if np != 0
+          mut tmp = ""
+          mut i: i64 = 0
+          while i < 128
+            b = ffi.read_u8 np i
+            if b == 0
+              break
+            tmp += str_from_byte b
+            i += 1
+          if not tmp.is_empty
+            name = tmp
+  name
+
+def _pad2 n:i64 -> String
+  if n < 10
+    return "0$n"
+  "$n"
+
+def grove_format_mtime sec:i64 -> String
+  if sec <= 0
+    return ""
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_lt = ffi.dlsym h "localtime_r"
+    if fn_lt != 0
+      tbuf = ffi.alloc 8
+      tmbuf = ffi.alloc 64
+      if tbuf != 0 and tmbuf != 0
+        ffi.write_i64 tbuf 0 sec
+        ffi.memset tmbuf 0 64
+        res = ffi.call2 fn_lt tbuf tmbuf
+        if res != 0
+          s_sec = ffi.read_i32 tmbuf 0
+          s_min = ffi.read_i32 tmbuf 4
+          s_hr = ffi.read_i32 tmbuf 8
+          s_day = ffi.read_i32 tmbuf 12
+          s_mon = (ffi.read_i32 tmbuf 16) + 1
+          s_yr = (ffi.read_i32 tmbuf 20) + 1900
+          out = "${s_yr}-${_pad2 s_mon}-${_pad2 s_day} ${_pad2 s_hr}:${_pad2 s_min}:${_pad2 s_sec}"
+      if tbuf != 0
+        ffi.free tbuf
+      if tmbuf != 0
+        ffi.free tmbuf
+  out
 
 def _cmp_entries a:DirEntry b:DirEntry sort_key:String descending:bool folders_first:bool -> i64
   if folders_first and a.is_dir != b.is_dir
@@ -324,17 +437,6 @@ def grove_sort_entries entries:Array[DirEntry] sort_key:String descending:bool f
     _merge_sort_rec out tmp 0 out.length sort_key descending folders_first
   out
 
-def _load_meta_map dir:String -> Array[String]
-  esc = string.replace_all dir ["'", "'\\''"]
-  r = process.run_sh "cd '$esc' 2>/dev/null && stat -c '%n\t%s\t%Y' -- * 2>/dev/null || true"
-  if r.is_err
-    return []
-  mut out: Array[String] = []
-  txt = r ?? ""
-  for ln in txt.lines
-    if not ln.is_empty
-      out.push ln
-  out
 
 def grove_trash_dir -> String
   xdg = (env.get_env "XDG_DATA_HOME") ?? ""
@@ -479,9 +581,7 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
 
   mut raw_empty: Array[String] = []
   names = (fs_list_dir real_path) ?? raw_empty
-  mut meta_lines: Array[String] = []
-  if with_stats or sort_key == "size" or sort_key == "modified"
-    meta_lines = _load_meta_map real_path
+  need_stats = with_stats or sort_key == "size" or sort_key == "modified"
 
   mut entries: Array[DirEntry] = []
   mut dirs: i64 = 0
@@ -502,15 +602,11 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
       files += 1
     mut fsz: i64 = 0
     mut fmt: i64 = 0
-    if not meta_lines.is_empty
-      pfx = "${nm}\t"
-      for ml in meta_lines
-        if ml.starts_with pfx
-          cols = ml.split "\t"
-          if cols.length >= 3
-            fsz = string.parse_i64 cols[1] 0
-            fmt = string.parse_i64 cols[2] 0
-          break
+    if need_stats
+      st = grove_lstat fp
+      if st.ok
+        fsz = st.size
+        fmt = st.mtime
     entries.push (DirEntry {
       name: nm,
       full_path: fp,

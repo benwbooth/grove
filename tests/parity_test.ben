@@ -15,6 +15,7 @@ import core_archives
 import core_search
 import core_settings
 import core_disks
+import core_previews
 import ui_main_window
 
 struct TestState
@@ -366,6 +367,53 @@ def run_parity_tests -> i64
     created_arc = "$sandbox/alpha.md.zip"
   arc_test = core_archives.grove_archive_test created_arc
   check st "archive_compress_matching_format" (arc_ok and arc_test.ok) "archive=$created_arc verified=${arc_test.ok}"
+
+  ## 14. Wave 2 Native FFI & Zero-CLI Verification Suite
+  ## (a) statvfs free/total space + libc stat/getpwuid/localtime_r inspect
+  sp_tmp = core_fs.grove_free_space "/tmp"
+  check st "ffi_statvfs_free_total" (sp_tmp[0] > 0 and sp_tmp[1] > 0) "avail=${sp_tmp[0]} total=${sp_tmp[1]}"
+  _ = fs.write_text "$sandbox/hello.txt" "hello"
+  info_h = core_previews.grove_inspect_file "$sandbox/hello.txt" true
+  check st "ffi_libc_stat_and_libcrypto_sha256" (info_h.size_bytes == 5 and info_h.sha256 == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" and not info_h.modified.is_empty and not info_h.owner.is_empty) "sz=${info_h.size_bytes} perms=${info_h.perms} owner=${info_h.owner} sha256=${info_h.sha256}"
+
+  ## (b) libcrypto MD5 & SHA-1
+  md5_h = core_ops.grove_checksum "$sandbox/hello.txt" "md5"
+  sha1_h = core_ops.grove_checksum "$sandbox/hello.txt" "sha1"
+  check st "ffi_libcrypto_md5_sha1" (md5_h == "5d41402abc4b2a76b9719d911017c592" and sha1_h == "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d") "md5=$md5_h sha1=$sha1_h"
+
+  ## (c) In-process unified diff
+  _ = fs.write_text "$sandbox/diff_a.txt" "line1\nold2\nline3\n"
+  _ = fs.write_text "$sandbox/diff_b.txt" "line1\nnew2\nline3\n"
+  df_same = core_ops.grove_diff_files "$sandbox/diff_a.txt" "$sandbox/diff_a.txt"
+  df_chg = core_ops.grove_diff_files "$sandbox/diff_a.txt" "$sandbox/diff_b.txt"
+  check st "pure_benlang_unified_diff" (df_same == "Files are identical." and (df_chg.contains "-old2") and (df_chg.contains "+new2") and (df_chg.contains "@@")) "diff_len=${df_chg.length}"
+
+  ## (d) Btrfs ioctl / /proc/self/mountinfo
+  svs = core_ops.grove_btrfs_subvols "/tmp"
+  check st "ffi_btrfs_or_mountinfo" (svs.length >= 1) "entries=${svs.length}"
+
+  ## (e) Pure-BenLang recursive content search
+  _ = fs.write_text "$sandbox/sub_a/needle_doc.txt" "unique_wave2_token_98765\n"
+  sr_res = core_search.grove_search_run sandbox "unique_wave2_token_98765" "all" true 50
+  check st "pure_benlang_content_search" (sr_res.entries.length == 1 and sr_res.entries[0].name == "needle_doc.txt") "hits=${sr_res.entries.length}"
+
+  ## (f) Disk usage in-process walk + /sys/block disks
+  du_list = core_disks.grove_disk_usage sandbox
+  check st "pure_benlang_disk_usage_walk" (du_list.length >= 3 and du_list[0].bytes > 0) "items=${du_list.length} top=${du_list[0].name}:${du_list[0].bytes}"
+
+  ## (g) libarchive extract + ISO9660 burn
+  ext_dir = "$sandbox/extracted_out"
+  ext_res = core_archives.grove_archive_extract created_arc ext_dir
+  ext_ok = ext_res.ok and (fs.path_exists "$ext_dir/alpha.md")
+  iso_out = "$sandbox/test_disc.iso"
+  iso_msg = core_archives.grove_burn_iso ["$sandbox/hello.txt"] iso_out "GROVE_TEST"
+  iso_lst = core_archives.grove_archive_list iso_out
+  check st "ffi_libarchive_extract_and_iso9660" (ext_ok and (fs.path_exists iso_out) and iso_lst.ok) "extract=$ext_ok iso_msg=$iso_msg iso_entries=${iso_lst.entries.length}"
+
+  ## (h) Native in-process clipboard (op:copy_path)
+  controller.grove_select_item ctl "$sandbox/hello.txt"
+  bridge.grove_bridge_dispatch ctl "op:copy_path"
+  check st "native_clipboard_copy_path" (ctl.clipboard_text == "$sandbox/hello.txt") "clip=${ctl.clipboard_text}"
 
   _ = fs.remove_tree sandbox
   print "=== Parity Summary: passed=${st.passed} failed=${st.failed} ==="

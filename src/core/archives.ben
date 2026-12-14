@@ -1,6 +1,6 @@
-## Archives (zip/tar/7z/rar/iso), optical disc detection, and ISO burnlib
+## Archives (zip/tar/7z/rar/iso), optical disc detection, and ISO creation via native libarchive.so.13 FFI
+import ffi
 import fs
-import process
 import string
 import core_fs
 
@@ -19,134 +19,349 @@ def grove_is_archive_path path:String -> bool
   ext = core_fs.grove_ext (core_fs.grove_basename path)
   ext == "zip" or ext == "tar" or ext == "gz" or ext == "tgz" or ext == "xz" or ext == "txz" or ext == "zst" or ext == "bz2" or ext == "7z" or ext == "rar" or ext == "iso" or ext == "cab" or ext == "deb" or ext == "rpm"
 
-def _pick_archiver -> String
-  for tool in ["bsdtar", "tar", "7z", "unzip"]
-    if not (process.which tool).is_empty
-      return tool
-  ""
+def _open_libarchive -> i64
+  unsafe
+    mut h = ffi.dlopen "libarchive.so.13"
+    if h == 0
+      h = ffi.dlopen "libarchive.so"
+    h
+
+def grove_libarchive_available -> bool
+  _open_libarchive != 0
+
+def _read_cstr ptr:i64 max_len:i64 -> String
+  if ptr == 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 ptr i
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
 
 def grove_archive_list path:String -> ArchiveResult
   if not (fs.path_exists path)
     return ArchiveResult { ok: false, message: "Archive not found: $path", entries: [] }
   mut out: Array[ArchiveEntry] = []
-  ext = core_fs.grove_ext (core_fs.grove_basename path)
-  mut raw = ""
   mut ok = false
-  if not (process.which "bsdtar").is_empty
-    r = process.run_cmd "bsdtar" ["-tvf", path]
-    if not r.is_err
-      raw = r ?? ""
-      ok = true
-  elif ext == "zip" and not (process.which "unzip").is_empty
-    r = process.run_cmd "unzip" ["-l", path]
-    if not r.is_err
-      raw = r ?? ""
-      ok = true
-  elif (ext == "7z" or ext == "rar" or ext == "iso") and not (process.which "7z").is_empty
-    r = process.run_cmd "7z" ["l", path]
-    if not r.is_err
-      raw = r ?? ""
-      ok = true
-  elif not (process.which "tar").is_empty
-    r = process.run_cmd "tar" ["-tvf", path]
-    if not r.is_err
-      raw = r ?? ""
-      ok = true
+  unsafe
+    la = _open_libarchive
+    if la == 0
+      return ArchiveResult { ok: false, message: "libarchive.so.13 not available", entries: [] }
+    fn_new = ffi.dlsym la "archive_read_new"
+    fn_filt = ffi.dlsym la "archive_read_support_filter_all"
+    fn_fmt = ffi.dlsym la "archive_read_support_format_all"
+    fn_open = ffi.dlsym la "archive_read_open_filename"
+    fn_next = ffi.dlsym la "archive_read_next_header"
+    fn_skip = ffi.dlsym la "archive_read_data_skip"
+    fn_close = ffi.dlsym la "archive_read_close"
+    fn_free = ffi.dlsym la "archive_read_free"
+    fn_name = ffi.dlsym la "archive_entry_pathname"
+    fn_size = ffi.dlsym la "archive_entry_size"
+    fn_type = ffi.dlsym la "archive_entry_filetype"
+    if fn_new == 0 or fn_filt == 0 or fn_fmt == 0 or fn_open == 0 or fn_next == 0 or fn_name == 0
+      return ArchiveResult { ok: false, message: "libarchive missing read symbols", entries: [] }
+    a = ffi.call0 fn_new
+    if a != 0
+      _ = ffi.call1 fn_filt a
+      _ = ffi.call1 fn_fmt a
+      rc_open = _sext32 (ffi.call3 fn_open a (ffi.cstr path) 10240)
+      if rc_open == 0
+        ok = true
+        ent_slot = ffi.alloc 8
+        if ent_slot != 0
+          while true
+            ffi.write_i64 ent_slot 0 0
+            rc = _sext32 (ffi.call2 fn_next a ent_slot)
+            if rc != 0
+              break
+            ent = ffi.read_i64 ent_slot 0
+            if ent != 0
+              np = ffi.call1 fn_name ent
+              nm = _read_cstr np 1024
+              mut sz: i64 = 0
+              if fn_size != 0
+                sz = ffi.call1 fn_size ent
+              mut is_d = nm.ends_with "/"
+              if fn_type != 0
+                ft = (ffi.call1 fn_type ent) & 61440
+                if ft == 16384
+                  is_d = true
+              if not nm.is_empty
+                out.push (ArchiveEntry { name: nm, size: sz, is_dir: is_d, kind: core_fs.grove_kind_label nm is_d })
+            if fn_skip != 0
+              _ = ffi.call1 fn_skip a
+          ffi.free ent_slot
+        if fn_close != 0
+          _ = ffi.call1 fn_close a
+      if fn_free != 0
+        _ = ffi.call1 fn_free a
   if not ok
     return ArchiveResult { ok: false, message: "Failed to list archive: $path", entries: [] }
-  for ln in raw.lines
-    t = ln.trim
-    if t.is_empty or (t.starts_with "Archive:") or (t.starts_with "Length") or (t.starts_with "---")
-      continue
-    parts = t.split " "
-    mut clean: Array[String] = []
-    for p in parts
-      if not p.is_empty
-        clean.push p
-    if clean.length >= 2
-      nm = clean[clean.length - 1]
-      is_d = (t.starts_with "d") or (nm.ends_with "/")
-      mut sz: i64 = 0
-      if clean.length >= 5
-        sz = string.parse_i64 clean[4] 0
-      out.push (ArchiveEntry { name: nm, size: sz, is_dir: is_d, kind: core_fs.grove_kind_label nm is_d })
   ArchiveResult { ok: true, message: "Listed ${out.length} item(s) in ${core_fs.grove_basename path}", entries: out }
+
+def _sanitize_rel p:String -> String
+  mut s = p
+  while s.starts_with "/"
+    s = s[1:]
+  while s.starts_with "./"
+    s = s[2:]
+  s = s.replace "../" ""
+  s
 
 def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
   if not (fs.path_exists archive_path)
     return ArchiveResult { ok: false, message: "Archive not found: $archive_path", entries: [] }
   _ = fs.mkdir_p dest_dir
-  ext = core_fs.grove_ext (core_fs.grove_basename archive_path)
-  if not (process.which "bsdtar").is_empty
-    r = process.run_cmd "bsdtar" ["-xf", archive_path, "-C", dest_dir]
-    if not r.is_err
-      return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
-  if ext == "zip" and not (process.which "unzip").is_empty
-    r = process.run_cmd "unzip" ["-o", archive_path, "-d", dest_dir]
-    if not r.is_err
-      return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
-  if not (process.which "tar").is_empty
-    r = process.run_cmd "tar" ["-xf", archive_path, "-C", dest_dir]
-    if not r.is_err
-      return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
+  mut ok = false
+  unsafe
+    la = _open_libarchive
+    if la == 0
+      return ArchiveResult { ok: false, message: "libarchive.so.13 not available", entries: [] }
+    fn_rnew = ffi.dlsym la "archive_read_new"
+    fn_rfilt = ffi.dlsym la "archive_read_support_filter_all"
+    fn_rfmt = ffi.dlsym la "archive_read_support_format_all"
+    fn_ropen = ffi.dlsym la "archive_read_open_filename"
+    fn_rnext = ffi.dlsym la "archive_read_next_header"
+    fn_rblk = ffi.dlsym la "archive_read_data_block"
+    fn_rclose = ffi.dlsym la "archive_read_close"
+    fn_rfree = ffi.dlsym la "archive_read_free"
+    fn_wnew = ffi.dlsym la "archive_write_disk_new"
+    fn_wopt = ffi.dlsym la "archive_write_disk_set_options"
+    fn_whdr = ffi.dlsym la "archive_write_header"
+    fn_wblk = ffi.dlsym la "archive_write_data_block"
+    fn_wfin = ffi.dlsym la "archive_write_finish_entry"
+    fn_wclose = ffi.dlsym la "archive_write_close"
+    fn_wfree = ffi.dlsym la "archive_write_free"
+    fn_name = ffi.dlsym la "archive_entry_pathname"
+    fn_setname = ffi.dlsym la "archive_entry_set_pathname"
+    fn_size = ffi.dlsym la "archive_entry_size"
+    if fn_rnew == 0 or fn_ropen == 0 or fn_rnext == 0 or fn_wnew == 0 or fn_whdr == 0 or fn_setname == 0
+      return ArchiveResult { ok: false, message: "libarchive missing extract symbols", entries: [] }
+    a = ffi.call0 fn_rnew
+    ext = ffi.call0 fn_wnew
+    if a != 0 and ext != 0
+      _ = ffi.call1 fn_rfilt a
+      _ = ffi.call1 fn_rfmt a
+      if fn_wopt != 0
+        ## ARCHIVE_EXTRACT_TIME (4) | ARCHIVE_EXTRACT_PERM (2) = 6
+        _ = ffi.call2 fn_wopt ext 6
+      rc_open = _sext32 (ffi.call3 fn_ropen a (ffi.cstr archive_path) 10240)
+      if rc_open == 0
+        ok = true
+        ent_slot = ffi.alloc 8
+        buff_slot = ffi.alloc 8
+        sz_slot = ffi.alloc 8
+        off_slot = ffi.alloc 8
+        while true
+          ffi.write_i64 ent_slot 0 0
+          rc = _sext32 (ffi.call2 fn_rnext a ent_slot)
+          if rc != 0
+            break
+          ent = ffi.read_i64 ent_slot 0
+          if ent == 0
+            continue
+          raw_nm = _read_cstr (ffi.call1 fn_name ent) 1024
+          rel = _sanitize_rel raw_nm
+          if rel.is_empty
+            continue
+          full_out = "$dest_dir/$rel"
+          _ = ffi.call2 fn_setname ent (ffi.cstr full_out)
+          rc_h = _sext32 (ffi.call2 fn_whdr ext ent)
+          if rc_h >= 0
+            mut esz: i64 = 0
+            if fn_size != 0
+              esz = ffi.call1 fn_size ent
+            if esz > 0 and fn_rblk != 0 and fn_wblk != 0
+              while true
+                ffi.write_i64 buff_slot 0 0
+                ffi.write_i64 sz_slot 0 0
+                ffi.write_i64 off_slot 0 0
+                r_b = _sext32 (ffi.call4 fn_rblk a buff_slot sz_slot off_slot)
+                if r_b != 0
+                  break
+                bp = ffi.read_i64 buff_slot 0
+                bsz = ffi.read_i64 sz_slot 0
+                boff = ffi.read_i64 off_slot 0
+                _ = ffi.call4 fn_wblk ext bp bsz boff
+          if fn_wfin != 0
+            _ = ffi.call1 fn_wfin ext
+        ffi.free ent_slot
+        ffi.free buff_slot
+        ffi.free sz_slot
+        ffi.free off_slot
+        if fn_rclose != 0
+          _ = ffi.call1 fn_rclose a
+        if fn_wclose != 0
+          _ = ffi.call1 fn_wclose ext
+    if a != 0 and fn_rfree != 0
+      _ = ffi.call1 fn_rfree a
+    if ext != 0 and fn_wfree != 0
+      _ = ffi.call1 fn_wfree ext
+  if ok
+    return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
   ArchiveResult { ok: false, message: "Failed to extract $archive_path", entries: [] }
 
-def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResult
+def _write_archive_entry la:i64 a:i64 src_path:String rel_name:String depth:i64 -> bool
+  if depth > 16 or not (fs.path_exists src_path)
+    return false
+  st = core_fs.grove_lstat src_path
+  if not st.ok
+    return false
+  is_d = core_fs.grove_is_dir src_path
+  mut ok = false
+  unsafe
+    fn_enew = ffi.dlsym la "archive_entry_new"
+    fn_efree = ffi.dlsym la "archive_entry_free"
+    fn_epath = ffi.dlsym la "archive_entry_set_pathname"
+    fn_esize = ffi.dlsym la "archive_entry_set_size"
+    fn_etype = ffi.dlsym la "archive_entry_set_filetype"
+    fn_eperm = ffi.dlsym la "archive_entry_set_perm"
+    fn_emtime = ffi.dlsym la "archive_entry_set_mtime"
+    fn_whdr = ffi.dlsym la "archive_write_header"
+    fn_wdata = ffi.dlsym la "archive_write_data"
+    if fn_enew != 0 and fn_epath != 0 and fn_esize != 0 and fn_etype != 0 and fn_eperm != 0 and fn_whdr != 0
+      ent = ffi.call0 fn_enew
+      if ent != 0
+        _ = ffi.call2 fn_epath ent (ffi.cstr rel_name)
+        mut perm = st.mode & 511
+        if perm == 0
+          if is_d
+            perm = 493
+          else
+            perm = 420
+        _ = ffi.call2 fn_eperm ent perm
+        if fn_emtime != 0
+          _ = ffi.call3 fn_emtime ent st.mtime 0
+        if is_d
+          ## AE_IFDIR = 0040000 = 16384
+          _ = ffi.call2 fn_etype ent 16384
+          _ = ffi.call2 fn_esize ent 0
+          rc_h = _sext32 (ffi.call2 fn_whdr a ent)
+          ok = rc_h == 0
+        else
+          ## AE_IFREG = 0100000 = 32768
+          _ = ffi.call2 fn_etype ent 32768
+          _ = ffi.call2 fn_esize ent st.size
+          rc_h = _sext32 (ffi.call2 fn_whdr a ent)
+          if rc_h == 0
+            ok = true
+            if st.size > 0 and fn_wdata != 0
+              libc = ffi.dlopen ""
+              fn_open = ffi.dlsym libc "open"
+              fn_read = ffi.dlsym libc "read"
+              fn_close = ffi.dlsym libc "close"
+              if fn_open != 0 and fn_read != 0 and fn_close != 0
+                fd = _sext32 (ffi.call3 fn_open (ffi.cstr src_path) 0 0)
+                if fd >= 0
+                  buf = ffi.alloc 65536
+                  if buf != 0
+                    while true
+                      n = ffi.call3 fn_read fd buf 65536
+                      if n <= 0
+                        break
+                      _ = ffi.call3 fn_wdata a buf n
+                    ffi.free buf
+                  _ = ffi.call1 fn_close fd
+        if fn_efree != 0
+          _ = ffi.call1 fn_efree ent
+  if is_d
+    mut empty: Array[String] = []
+    for nm in ((fs_list_dir src_path) ?? empty)
+      if nm.is_empty or nm == "." or nm == ".."
+        continue
+      _ = _write_archive_entry la a "$src_path/$nm" "$rel_name/$nm" (depth + 1)
+  ok
+
+def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:String -> ArchiveResult
   if srcs.is_empty
     return ArchiveResult { ok: false, message: "No source paths specified", entries: [] }
-  ext = core_fs.grove_ext (core_fs.grove_basename out_archive)
-  if ext == "zip"
-    if not (process.which "zip").is_empty
-      mut args: Array[String] = ["-rq", out_archive]
-      for s in srcs
-        args.push s
-      r = process.run_cmd "zip" args
-      if not r.is_err
-        return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
-    if not (process.which "bsdtar").is_empty
-      mut args: Array[String] = ["-a", "-cf", out_archive]
-      for s in srcs
-        parent = core_fs.grove_parent_dir s
-        nm = core_fs.grove_basename s
-        if not parent.is_empty
-          args.push "-C"
-          args.push parent
-        args.push nm
-      r = process.run_cmd "bsdtar" args
-      if not r.is_err
-        return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
-    if not (process.which "7z").is_empty
-      mut args: Array[String] = ["a", "-tzip", out_archive]
-      for s in srcs
-        args.push s
-      r = process.run_cmd "7z" args
-      if not r.is_err
-        return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
-    return ArchiveResult { ok: false, message: "Cannot create .zip (install zip, bsdtar, or 7z; or use .tar.gz)", entries: [] }
-  if not (process.which "tar").is_empty
-    mut args: Array[String] = ["-czf", out_archive]
-    if ext == "tar"
-      args = ["-cf", out_archive]
-    elif ext == "xz" or ext == "txz"
-      args = ["-cJf", out_archive]
-    for s in srcs
-      parent = core_fs.grove_parent_dir s
-      nm = core_fs.grove_basename s
-      if not parent.is_empty
-        args.push "-C"
-        args.push parent
-      args.push nm
-    r = process.run_cmd "tar" args
-    if not r.is_err
-      return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
-  if not (process.which "bsdtar").is_empty
-    mut args: Array[String] = ["-acf", out_archive]
-    for s in srcs
-      args.push s
-    r = process.run_cmd "bsdtar" args
-    if not r.is_err
-      return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+  mut ok = false
+  unsafe
+    la = _open_libarchive
+    if la == 0
+      return ArchiveResult { ok: false, message: "libarchive.so.13 not available", entries: [] }
+    fn_wnew = ffi.dlsym la "archive_write_new"
+    fn_wopen = ffi.dlsym la "archive_write_open_filename"
+    fn_wclose = ffi.dlsym la "archive_write_close"
+    fn_wfree = ffi.dlsym la "archive_write_free"
+    if fn_wnew == 0 or fn_wopen == 0
+      return ArchiveResult { ok: false, message: "libarchive missing write symbols", entries: [] }
+    a = ffi.call0 fn_wnew
+    if a != 0
+      if fmt == "zip"
+        fn_zip = ffi.dlsym la "archive_write_set_format_zip"
+        if fn_zip != 0
+          _ = ffi.call1 fn_zip a
+      elif fmt == "iso"
+        fn_iso = ffi.dlsym la "archive_write_set_format_iso9660"
+        if fn_iso != 0
+          _ = ffi.call1 fn_iso a
+        if not vol_label.is_empty
+          fn_opt = ffi.dlsym la "archive_write_set_format_option"
+          if fn_opt != 0
+            _ = ffi.call4 fn_opt a (ffi.cstr "iso9660") (ffi.cstr "volume-id") (ffi.cstr vol_label)
+      else
+        fn_pax = ffi.dlsym la "archive_write_set_format_pax_restricted"
+        if fn_pax != 0
+          _ = ffi.call1 fn_pax a
+        if fmt == "gz" or fmt == "tgz"
+          fn_f = ffi.dlsym la "archive_write_add_filter_gzip"
+          if fn_f != 0
+            _ = ffi.call1 fn_f a
+        elif fmt == "xz" or fmt == "txz"
+          fn_f = ffi.dlsym la "archive_write_add_filter_xz"
+          if fn_f != 0
+            _ = ffi.call1 fn_f a
+        elif fmt == "bz2"
+          fn_f = ffi.dlsym la "archive_write_add_filter_bzip2"
+          if fn_f != 0
+            _ = ffi.call1 fn_f a
+        elif fmt == "zst"
+          fn_f = ffi.dlsym la "archive_write_add_filter_zstd"
+          if fn_f != 0
+            _ = ffi.call1 fn_f a
+      rc_open = _sext32 (ffi.call2 fn_wopen a (ffi.cstr out_archive))
+      if rc_open == 0
+        ok = true
+        for s in srcs
+          nm = core_fs.grove_basename s
+          if not nm.is_empty
+            _ = _write_archive_entry la a s nm 0
+        if fn_wclose != 0
+          _ = ffi.call1 fn_wclose a
+      if fn_wfree != 0
+        _ = ffi.call1 fn_wfree a
+  if ok and (fs.path_exists out_archive)
+    return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
   ArchiveResult { ok: false, message: "Failed to create archive $out_archive", entries: [] }
+
+def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResult
+  ext = core_fs.grove_ext (core_fs.grove_basename out_archive)
+  mut fmt = "gz"
+  if ext == "zip"
+    fmt = "zip"
+  elif ext == "tar"
+    fmt = "tar"
+  elif ext == "xz" or ext == "txz"
+    fmt = "xz"
+  elif ext == "bz2"
+    fmt = "bz2"
+  elif ext == "zst"
+    fmt = "zst"
+  elif ext == "iso"
+    fmt = "iso"
+  _create_archive srcs out_archive fmt ""
 
 def grove_archive_test archive_path:String -> ArchiveResult
   if not (fs.path_exists archive_path)
@@ -167,21 +382,10 @@ def grove_optical_drives -> Array[String]
 def grove_burn_iso srcs:Array[String] out_iso:String vol_label:String -> String
   if srcs.is_empty
     return "No files selected to burn"
-  mut tool = process.which "xorriso"
-  if tool.is_empty
-    tool = process.which "genisoimage"
-  if tool.is_empty
-    tool = process.which "mkisofs"
-  if tool.is_empty
-    return "No ISO creation tool (xorriso/genisoimage) found on PATH"
-  mut args: Array[String] = []
-  if tool.ends_with "xorriso"
-    args = ["-as", "mkisofs", "-V", vol_label, "-o", out_iso]
-  else
-    args = ["-V", vol_label, "-o", out_iso]
-  for s in srcs
-    args.push s
-  r = process.run_cmd tool args
-  if r.is_err
-    return "ISO creation failed: ${r.error.message}"
+  mut lbl = vol_label.trim
+  if lbl.is_empty
+    lbl = "GROVE_DISC"
+  res = _create_archive srcs out_iso "iso" lbl
+  if not res.ok
+    return "ISO creation failed: ${res.message}"
   "Created disc image $out_iso"

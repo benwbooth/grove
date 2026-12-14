@@ -1,6 +1,6 @@
-## Disk partition table (lsblk), Disk Usage scanner, and udisksctl/umount eject
+## Disk partition table (/sys/block), Disk Usage scanner (in-process), and UDisks2 D-Bus FFI eject
+import ffi
 import fs
-import process
 import string
 import core_fs
 
@@ -30,118 +30,197 @@ struct DuItem
   pct: i64
   is_dir: bool
 
-def _unquote_kv tok:String key:String -> String
-  pfx = "${key}=\""
-  if not (tok.starts_with pfx)
-    return ""
-  mut v = tok[pfx.length:]
-  if v.ends_with "\""
-    v = v[0:(v.length - 1)]
-  v
+struct MountEntry
+  dev: String
+  mp: String
+  fstype: String
 
-def _parse_lsblk_field line:String key:String -> String
-  needle = "${key}=\""
-  if not (line.contains needle)
-    return ""
-  parts = line.split needle
-  if parts.length < 2
-    return ""
-  sub = parts[1].split "\""
-  if sub.length >= 1
-    return sub[0]
+def _readlink path:String -> String
+  mut out = ""
+  unsafe
+    libc = ffi.dlopen ""
+    fn_rl = ffi.dlsym libc "readlink"
+    if fn_rl != 0
+      buf = ffi.alloc 512
+      if buf != 0
+        n = ffi.call3 fn_rl (ffi.cstr path) buf 511
+        if n > 0
+          mut i: i64 = 0
+          while i < n
+            out += str_from_byte (ffi.read_u8 buf i)
+            i += 1
+        ffi.free buf
+  out
+
+def _load_mounts -> Array[MountEntry]
+  mut out: Array[MountEntry] = []
+  raw = (fs.read_text "/proc/mounts") ?? ""
+  for ln in raw.lines
+    cols = ln.trim.split " "
+    if cols.length >= 3 and (cols[0].starts_with "/dev/")
+      out.push (MountEntry {
+        dev: cols[0],
+        mp: string.replace_all cols[1] ["\\040", " "],
+        fstype: cols[2]
+      })
+  out
+
+def _find_mount mounts:Array[MountEntry] dev_path:String -> MountEntry
+  for m in mounts
+    if m.dev == dev_path
+      return m
+  MountEntry { dev: "", mp: "", fstype: "" }
+
+def _load_labels -> Array[String]
+  ## Returns "kname\tlabel" pairs from /dev/disk/by-label
+  mut out: Array[String] = []
+  lbl_dir = "/dev/disk/by-label"
+  if not (fs.path_exists lbl_dir)
+    return out
+  for nm in (fs.list_dir lbl_dir)
+    if nm.is_empty or nm == "." or nm == ".."
+      continue
+    tgt = _readlink "$lbl_dir/$nm"
+    if not tgt.is_empty
+      kn = core_fs.grove_basename tgt
+      out.push "${kn}\t${string.replace_all nm ["\\x20", " "]}"
+  out
+
+def _find_label labels:Array[String] kname:String -> String
+  pfx = "${kname}\t"
+  for ln in labels
+    if ln.starts_with pfx
+      return ln[pfx.length:]
   ""
+
+def _read_sys_i64 path:String -> i64
+  if not (fs.path_exists path)
+    return 0
+  raw = ((fs.read_text path) ?? "").trim
+  string.parse_i64 raw 0
 
 def grove_list_disks -> Array[DiskInfo]
   mut disks: Array[DiskInfo] = []
-  if (process.which "lsblk").is_empty
+  if not (fs.path_exists "/sys/block")
     return disks
-  r = process.run_cmd "lsblk" ["-P", "-b", "-o", "NAME,KNAME,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINT,MODEL,PTTYPE"]
-  if r.is_err
-    return disks
-  for ln in (r ?? "").lines
-    t = ln.trim
-    if t.is_empty
+  mounts = _load_mounts
+  labels = _load_labels
+  for dev_nm in (fs.list_dir "/sys/block")
+    if dev_nm.is_empty or dev_nm == "." or dev_nm == ".."
       continue
-    typ = _parse_lsblk_field t "TYPE"
-    nm = _parse_lsblk_field t "NAME"
-    kname = _parse_lsblk_field t "KNAME"
-    sz = string.parse_i64 (_parse_lsblk_field t "SIZE") 0
-    fst = _parse_lsblk_field t "FSTYPE"
-    lbl = _parse_lsblk_field t "LABEL"
-    mp = _parse_lsblk_field t "MOUNTPOINT"
-    mdl = (_parse_lsblk_field t "MODEL").trim
-    ptt = _parse_lsblk_field t "PTTYPE"
-    if typ == "disk" and sz > 0
-      mut show_mdl = mdl
-      if show_mdl.is_empty
-        show_mdl = nm
-      mut show_pt = ptt
-      if show_pt.is_empty
-        show_pt = "gpt"
-      disks.push (DiskInfo {
-        dev: "/dev/$kname",
-        model: show_mdl,
-        size_bytes: sz,
-        size_str: core_fs.grove_format_size sz,
-        table_type: show_pt,
-        parts: []
-      })
-    elif typ == "part" and disks.length > 0
-      di = disks.length - 1
-      mut d = disks[di]
+    if (dev_nm.starts_with "loop") or (dev_nm.starts_with "ram") or (dev_nm.starts_with "zram") or (dev_nm.starts_with "dm-") or (dev_nm.starts_with "sr")
+      continue
+    base = "/sys/block/$dev_nm"
+    sectors = _read_sys_i64 "$base/size"
+    sz = sectors * 512
+    if sz <= 0
+      continue
+    mut mdl = ((fs.read_text "$base/device/model") ?? "").trim
+    if mdl.is_empty
+      mdl = dev_nm
+    mut parts: Array[DiskPart] = []
+    for sub in (fs.list_dir base)
+      if not (sub.starts_with dev_nm) or sub == dev_nm
+        continue
+      pdir = "$base/$sub"
+      if not (fs.path_exists "$pdir/partition")
+        continue
+      psec = _read_sys_i64 "$pdir/size"
+      psz = psec * 512
       mut pct: i64 = 10
-      if d.size_bytes > 0
-        pct = (sz * 100) / d.size_bytes
+      if sz > 0
+        pct = (psz * 100) / sz
       if pct < 2
         pct = 2
-      mut pts = d.parts
-      pts.push (DiskPart {
-        name: nm,
-        dev: "/dev/$kname",
-        fs_type: fst,
+      pdev = "/dev/$sub"
+      me = _find_mount mounts pdev
+      lbl = _find_label labels sub
+      parts.push (DiskPart {
+        name: sub,
+        dev: pdev,
+        fs_type: me.fstype,
         label: lbl,
-        mount: mp,
-        size_bytes: sz,
-        size_str: core_fs.grove_format_size sz,
+        mount: me.mp,
+        size_bytes: psz,
+        size_str: core_fs.grove_format_size psz,
         pct: pct
       })
-      d.parts = pts
-      disks.set di d
+    disks.push (DiskInfo {
+      dev: "/dev/$dev_nm",
+      model: mdl,
+      size_bytes: sz,
+      size_str: core_fs.grove_format_size sz,
+      table_type: "gpt",
+      parts: parts
+    })
   disks
+
+def _walk_size path:String depth:i64 max_depth:i64 -> i64
+  st = core_fs.grove_lstat path
+  if not st.ok
+    return 0
+  ft = (st.mode >> 12) & 15
+  ## Symlink (10): count link size only, don't follow
+  if ft == 10
+    return st.size
+  ## Directory (4): recurse
+  if ft == 4
+    mut total = st.size
+    if depth < max_depth
+      mut empty: Array[String] = []
+      for nm in ((fs_list_dir path) ?? empty)
+        if nm.is_empty or nm == "." or nm == ".."
+          continue
+        mut child = "$path/$nm"
+        if path == "/"
+          child = "/$nm"
+        total += _walk_size child (depth + 1) max_depth
+    return total
+  if st.blocks > 0
+    return st.blocks * 512
+  st.size
 
 def grove_disk_usage path:String -> Array[DuItem]
   mut out: Array[DuItem] = []
   if (not (fs.path_exists path)) or (not (core_fs.grove_is_dir path))
     return out
-  r = process.run_sh "du -B1 -d 1 '${string.replace_all path ["'", "'\\''"]}' 2>/dev/null | sort -rn | head -n 16"
-  if r.is_err
-    return out
-  mut max_b: i64 = 1
+  mut empty: Array[String] = []
+  names = (fs_list_dir path) ?? empty
   mut raw_items: Array[DuItem] = []
-  for ln in (r ?? "").lines
-    t = ln.trim
-    if t.is_empty
+  for nm in names
+    if nm.is_empty or nm == "." or nm == ".."
       continue
-    cols = t.split "\t"
-    if cols.length >= 2
-      b = string.parse_i64 cols[0].trim 0
-      p = cols[1].trim
-      if p == path
-        if b > max_b
-          max_b = b
-        continue
-      if b > max_b and raw_items.is_empty
-        max_b = b
-      nm = core_fs.grove_basename p
-      raw_items.push (DuItem {
-        name: nm,
-        path: p,
-        bytes: b,
-        size_str: core_fs.grove_format_size b,
-        pct: 0,
-        is_dir: core_fs.grove_is_dir p
-      })
-  for it in raw_items
+    mut fp = "$path/$nm"
+    if path == "/"
+      fp = "/$nm"
+    b = _walk_size fp 0 6
+    raw_items.push (DuItem {
+      name: nm,
+      path: fp,
+      bytes: b,
+      size_str: core_fs.grove_format_size b,
+      pct: 0,
+      is_dir: core_fs.grove_is_dir fp
+    })
+  ## In-process descending insertion sort by bytes
+  mut i: i64 = 1
+  while i < raw_items.length
+    key = raw_items[i]
+    mut j = i - 1
+    while j >= 0 and raw_items[j].bytes < key.bytes
+      raw_items.set (j + 1) raw_items[j]
+      j -= 1
+    raw_items.set (j + 1) key
+    i += 1
+  mut max_b: i64 = 1
+  if raw_items.length > 0 and raw_items[0].bytes > 1
+    max_b = raw_items[0].bytes
+  mut lim = raw_items.length
+  if lim > 16
+    lim = 16
+  mut k: i64 = 0
+  while k < lim
+    it = raw_items[k]
     mut pct = (it.bytes * 100) / max_b
     if pct < 2 and it.bytes > 0
       pct = 2
@@ -153,15 +232,89 @@ def grove_disk_usage path:String -> Array[DuItem]
       pct: pct,
       is_dir: it.is_dir
     })
+    k += 1
   out
 
+def _udisks2_unmount_dev kname:String -> bool
+  if kname.is_empty
+    return false
+  mut ok = false
+  obj_path = "/org/freedesktop/UDisks2/block_devices/$kname"
+  unsafe
+    mut h = ffi.dlopen "libdbus-1.so.3"
+    if h == 0
+      h = ffi.dlopen "libdbus-1.so"
+    if h != 0
+      fn_bus = ffi.dlsym h "dbus_bus_get"
+      fn_new_call = ffi.dlsym h "dbus_message_new_method_call"
+      fn_iter_init = ffi.dlsym h "dbus_message_iter_init_append"
+      fn_iter_open = ffi.dlsym h "dbus_message_iter_open_container"
+      fn_iter_close = ffi.dlsym h "dbus_message_iter_close_container"
+      fn_call = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+      fn_msg_type = ffi.dlsym h "dbus_message_get_type"
+      fn_unref = ffi.dlsym h "dbus_message_unref"
+      fn_err_init = ffi.dlsym h "dbus_error_init"
+      fn_err_free = ffi.dlsym h "dbus_error_free"
+      if fn_bus != 0 and fn_new_call != 0 and fn_iter_init != 0 and fn_iter_open != 0 and fn_iter_close != 0 and fn_call != 0
+        err = ffi.alloc 64
+        ffi.memset err 0 64
+        if fn_err_init != 0
+          _ = ffi.call1 fn_err_init err
+        ## DBUS_BUS_SYSTEM = 1
+        conn = ffi.call2 fn_bus 1 err
+        if fn_err_free != 0
+          _ = ffi.call1 fn_err_free err
+        if conn != 0
+          msg = ffi.call4 fn_new_call (ffi.cstr "org.freedesktop.UDisks2") (ffi.cstr obj_path) (ffi.cstr "org.freedesktop.UDisks2.Filesystem") (ffi.cstr "Unmount")
+          if msg != 0
+            iter = ffi.alloc 128
+            sub = ffi.alloc 128
+            _ = ffi.call2 fn_iter_init msg iter
+            ## Empty a{sv} options dict (array = 97, sig = "{sv}")
+            _ = ffi.call4 fn_iter_open iter 97 (ffi.cstr "{sv}") sub
+            _ = ffi.call2 fn_iter_close iter sub
+            ffi.free iter
+            ffi.free sub
+            ffi.memset err 0 64
+            if fn_err_init != 0
+              _ = ffi.call1 fn_err_init err
+            reply = ffi.call4 fn_call conn msg 4000 err
+            if reply != 0
+              if fn_msg_type != 0
+                ## DBUS_MESSAGE_TYPE_METHOD_RETURN = 2
+                rtype = (ffi.call1 fn_msg_type reply) & 4294967295
+                ok = rtype == 2
+              else
+                ok = true
+              if fn_unref != 0
+                _ = ffi.call1 fn_unref reply
+            if fn_err_free != 0
+              _ = ffi.call1 fn_err_free err
+            if fn_unref != 0
+              _ = ffi.call1 fn_unref msg
+        ffi.free err
+  ok
+
 def grove_eject_path mp:String -> String
-  ud = process.which "udisksctl"
-  if not ud.is_empty
-    r = process.run_cmd ud ["unmount", "-p", mp]
-    if not r.is_err
-      return "Ejected $mp"
-  r2 = process.run_cmd "umount" [mp]
-  if r2.is_err
-    return "Could not eject ${core_fs.grove_basename mp}: ${r2.error.message}"
-  "Ejected $mp"
+  if mp.is_empty
+    return "No mount path specified"
+  mounts = _load_mounts
+  for m in mounts
+    if m.mp == mp and (m.dev.starts_with "/dev/")
+      kn = core_fs.grove_basename m.dev
+      if _udisks2_unmount_dev kn
+        return "Ejected $mp"
+  ## Fallback: direct libc umount2(mp, 0) syscall
+  mut rc: i64 = -1
+  unsafe
+    libc = ffi.dlopen ""
+    fn_um2 = ffi.dlsym libc "umount2"
+    if fn_um2 != 0
+      r = (ffi.call2 fn_um2 (ffi.cstr mp) 0) & 4294967295
+      if r >= 2147483648
+        rc = r - 4294967296
+      else
+        rc = r
+  if rc == 0
+    return "Ejected $mp"
+  "Could not eject ${core_fs.grove_basename mp}"

@@ -1,8 +1,9 @@
 ## Grove Torrent Helper — pure BenLang port of grove/torrent-helper/src/main.rs
 import env
+import ffi
 import fs
+import http_client
 import json
-import process
 import string
 
 struct TorrentConfig
@@ -57,26 +58,71 @@ def _store_password pw:String -> bool
   r = fs.write_file_mode pp pw 384
   not r.is_err
 
+def _hex_nib n:i64 -> String
+  digits = "0123456789ABCDEF"
+  str_from_byte (str_byte_at digits (n & 15))
+
+def _url_encode s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    is_ok = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 46 or b == 95 or b == 126
+    if is_ok
+      out += str_from_byte b
+    else
+      out += "%${_hex_nib (b >> 4)}${_hex_nib (b & 15)}"
+    i += 1
+  out
+
+def _read_stdin_max max_bytes:i64 -> String
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_read = ffi.dlsym h "read"
+    if fn_read != 0
+      buf = ffi.alloc max_bytes
+      if buf != 0
+        mut total: i64 = 0
+        while total < max_bytes
+          n = ffi.call3 fn_read 0 (buf + total) (max_bytes - total)
+          if n <= 0
+            break
+          total += n
+        mut i: i64 = 0
+        while i < total
+          out += str_from_byte (ffi.read_u8 buf i)
+          i += 1
+        ffi.free buf
+  out
+
 def _upload_one cfg:TorrentConfig item:String -> String
-  if (process.which "curl").is_empty
-    return "curl not found on PATH"
   mut pass = ""
   pp = _pass_path
   if fs.path_exists pp
     pass = ((fs.read_text pp) ?? "").trim
-  cookie = "/tmp/grove_tor_cookie.txt"
   if not pass.is_empty
-    _ = process.run_cmd "curl" ["-fsS", "-c", cookie, "--data-urlencode", "username=${cfg.username}", "--data-urlencode", "password=$pass", "${cfg.url}/api/v2/auth/login"]
+    login_body = "username=${_url_encode cfg.username}&password=${_url_encode pass}"
+    _ = http_client.http_request "POST" "${cfg.url}/api/v2/auth/login" login_body ["Content-Type: application/x-www-form-urlencoded"] 5000
   if item.starts_with "magnet:"
-    r = process.run_cmd "curl" ["-fsS", "-b", cookie, "-F", "urls=$item", "${cfg.url}/api/v2/torrents/add"]
-    _ = fs.remove_file cookie
-    if r.is_err
-      return "Upload failed: ${r.error.message}"
+    form_body = "urls=${_url_encode item}"
+    resp = http_client.http_request "POST" "${cfg.url}/api/v2/torrents/add" form_body ["Content-Type: application/x-www-form-urlencoded"] 10000
+    if not resp.error.is_empty or resp.status < 200 or resp.status >= 300
+      return "Upload failed: ${resp.error} (HTTP ${resp.status})"
     return "Added magnet to ${cfg.url}"
-  r = process.run_cmd "curl" ["-fsS", "-b", cookie, "-F", "torrents=@$item", "${cfg.url}/api/v2/torrents/add"]
-  _ = fs.remove_file cookie
-  if r.is_err
-    return "Upload failed: ${r.error.message}"
+  if not (fs.path_exists item)
+    return "Upload failed: file not found: $item"
+  raw = (fs.read_text item) ?? ""
+  fname = fs.basename item
+  bnd = "----GroveTorrentBoundary7MA4YWxk"
+  mut mp = "--$bnd\r\n"
+  mp += "Content-Disposition: form-data; name=\"torrents\"; filename=\"$fname\"\r\n"
+  mp += "Content-Type: application/x-bittorrent\r\n\r\n"
+  mp += raw
+  mp += "\r\n--$bnd--\r\n"
+  resp = http_client.http_request "POST" "${cfg.url}/api/v2/torrents/add" mp ["Content-Type: multipart/form-data; boundary=$bnd"] 15000
+  if not resp.error.is_empty or resp.status < 200 or resp.status >= 300
+    return "Upload failed: ${resp.error} (HTTP ${resp.status})"
   "Uploaded $item to ${cfg.url}"
 
 def main_torrent args:Array[String] -> i64
@@ -102,11 +148,11 @@ def main_torrent args:Array[String] -> i64
 
   mut cfg = _load_cfg
   if pw_stdin
-    r = process.run_sh "head -c 65536"
-    if r.is_err
+    pw_raw = _read_stdin_max 65536
+    if pw_raw.is_empty
       print "failed to read password"
       return 1
-    _ = _store_password ((r ?? "").trim)
+    _ = _store_password pw_raw.trim
     print "grove-torrent: password saved for ${cfg.url}"
     return 0
 

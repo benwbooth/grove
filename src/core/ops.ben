@@ -1,5 +1,6 @@
 ## File operations, Undo, freedesktop Trash, Batch Rename, Checksums, Desktop Apps, Diff, Git & Btrfs
 import env
+import ffi
 import fs
 import process
 import string
@@ -207,25 +208,78 @@ def grove_batch_rename_apply previews:Array[BatchRenamePreview] -> String
         return err
   ""
 
+def _hex_byte b:i64 -> String
+  digits = "0123456789abcdef"
+  hi = (b >> 4) & 15
+  lo = b & 15
+  "${str_from_byte (str_byte_at digits hi)}${str_from_byte (str_byte_at digits lo)}"
+
 def grove_checksum path:String algo:String -> String
   if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
     return ""
-  mut cmd = "sha256sum"
+  mut md_sym = "EVP_sha256"
   if algo == "md5"
-    cmd = "md5sum"
+    md_sym = "EVP_md5"
   elif algo == "sha1"
-    cmd = "sha1sum"
+    md_sym = "EVP_sha1"
   elif algo == "sha512"
-    cmd = "sha512sum"
-  if (process.which cmd).is_empty
-    return ""
-  r = process.run_cmd cmd [path]
-  if r.is_err
-    return ""
-  parts = (r ?? "").trim.split " "
-  if parts.length >= 1
-    return parts[0]
-  ""
+    md_sym = "EVP_sha512"
+  mut out = ""
+  unsafe
+    mut lc = ffi.dlopen "libcrypto.so.3"
+    if lc == 0
+      lc = ffi.dlopen "libcrypto.so"
+    if lc == 0
+      return ""
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    fn_ctx_new = ffi.dlsym lc "EVP_MD_CTX_new"
+    fn_ctx_free = ffi.dlsym lc "EVP_MD_CTX_free"
+    fn_md = ffi.dlsym lc md_sym
+    fn_init = ffi.dlsym lc "EVP_DigestInit_ex"
+    fn_upd = ffi.dlsym lc "EVP_DigestUpdate"
+    fn_fin = ffi.dlsym lc "EVP_DigestFinal_ex"
+    if fn_open == 0 or fn_read == 0 or fn_close == 0 or fn_ctx_new == 0 or fn_ctx_free == 0 or fn_md == 0 or fn_init == 0 or fn_upd == 0 or fn_fin == 0
+      return ""
+    fd_raw = (ffi.call3 fn_open (ffi.cstr path) 0 0) & 4294967295
+    mut fd = fd_raw
+    if fd >= 2147483648
+      fd = fd - 4294967296
+    if fd < 0
+      return ""
+    ctx = ffi.call0 fn_ctx_new
+    md = ffi.call0 fn_md
+    buf = ffi.alloc 65536
+    dig = ffi.alloc 64
+    dlen_ptr = ffi.alloc 8
+    if ctx != 0 and md != 0 and buf != 0 and dig != 0 and dlen_ptr != 0
+      ffi.write_i32 dlen_ptr 0 0
+      ok_init = (ffi.call3 fn_init ctx md 0) & 4294967295
+      if ok_init == 1
+        while true
+          n = ffi.call3 fn_read fd buf 65536
+          if n <= 0
+            break
+          _ = ffi.call3 fn_upd ctx buf n
+        ok_fin = (ffi.call3 fn_fin ctx dig dlen_ptr) & 4294967295
+        if ok_fin == 1
+          dlen = (ffi.read_i32 dlen_ptr 0) & 255
+          mut i: i64 = 0
+          while i < dlen
+            out += _hex_byte (ffi.read_u8 dig i)
+            i += 1
+    if ctx != 0
+      _ = ffi.call1 fn_ctx_free ctx
+    if buf != 0
+      ffi.free buf
+    if dig != 0
+      ffi.free dig
+    if dlen_ptr != 0
+      ffi.free dlen_ptr
+    _ = ffi.call1 fn_close fd
+  out
 
 def grove_apps_for_file path:String -> Array[DesktopApp]
   mut out: Array[DesktopApp] = []
@@ -262,13 +316,73 @@ def grove_apps_for_file path:String -> Array[DesktopApp]
 def grove_diff_files path_a:String path_b:String -> String
   if (not (fs.path_exists path_a)) or (not (fs.path_exists path_b))
     return "Select two files to compare."
-  r = process.run_sh "diff -u '${string.replace_all path_a ["'", "'\\''"]}' '${string.replace_all path_b ["'", "'\\''"]}' 2>&1 || true"
-  if r.is_err
-    return "diff unavailable"
-  out_diff = (r ?? "").trim
-  if out_diff.is_empty
+  raw_a = (fs.read_text path_a) ?? ""
+  raw_b = (fs.read_text path_b) ?? ""
+  if raw_a == raw_b
     return "Files are identical."
-  out_diff
+  la = raw_a.lines
+  lb = raw_b.lines
+  na = la.length
+  nb = lb.length
+  mut out = "--- $path_a\n+++ $path_b\n@@ -1,$na +1,$nb @@\n"
+  if na * nb <= 200000
+    ## Exact LCS unified diff
+    cols = nb + 1
+    mut dp: Array[i64] = []
+    mut tot = (na + 1) * cols
+    mut k: i64 = 0
+    while k < tot
+      dp.push 0
+      k += 1
+    mut i = na - 1
+    while i >= 0
+      mut j = nb - 1
+      while j >= 0
+        mut v: i64 = 0
+        if la[i] == lb[j]
+          v = dp[(i + 1) * cols + (j + 1)] + 1
+        else
+          d1 = dp[(i + 1) * cols + j]
+          d2 = dp[i * cols + (j + 1)]
+          if d1 >= d2
+            v = d1
+          else
+            v = d2
+        dp.set (i * cols + j) v
+        j -= 1
+      i -= 1
+    mut ai: i64 = 0
+    mut bi: i64 = 0
+    while ai < na or bi < nb
+      if ai < na and bi < nb and la[ai] == lb[bi]
+        out += " ${la[ai]}\n"
+        ai += 1
+        bi += 1
+      elif bi < nb and (ai == na or dp[ai * cols + (bi + 1)] >= dp[(ai + 1) * cols + bi])
+        out += "+${lb[bi]}\n"
+        bi += 1
+      else
+        out += "-${la[ai]}\n"
+        ai += 1
+  else
+    ## Linear fallback for very large files
+    mut ai: i64 = 0
+    mut bi: i64 = 0
+    mut emitted: i64 = 0
+    while (ai < na or bi < nb) and emitted < 2000
+      if ai < na and bi < nb and la[ai] == lb[bi]
+        out += " ${la[ai]}\n"
+        ai += 1
+        bi += 1
+      else
+        if ai < na
+          out += "-${la[ai]}\n"
+          ai += 1
+        if bi < nb
+          out += "+${lb[bi]}\n"
+          bi += 1
+      emitted += 1
+  out.trim
 
 def grove_git_info dir:String -> GitStatusInfo
   if (process.which "git").is_empty or not (fs.path_exists dir)
@@ -313,19 +427,95 @@ def grove_git_action dir:String op:String msg:String -> String
     return "Pushed changes"
   ""
 
+def _mountinfo_for_dir dir:String -> String
+  raw = (fs.read_text "/proc/self/mountinfo") ?? ""
+  if raw.is_empty
+    return ""
+  mut best_mp = ""
+  mut best_line = ""
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty
+      continue
+    parts = t.split " - "
+    if parts.length < 2
+      continue
+    left = parts[0].split " "
+    right = parts[1].split " "
+    if left.length < 6 or right.length < 2
+      continue
+    mp = left[4].replace "\\040" " "
+    opts = left[5]
+    fstype = right[0]
+    src = right[1]
+    mut matches = false
+    if mp == "/"
+      matches = dir.starts_with "/"
+    elif dir == mp or (dir.starts_with "$mp/")
+      matches = true
+    if matches and mp.length >= best_mp.length
+      best_mp = mp
+      best_line = "$src $fstype $mp $opts"
+  best_line
+
 def grove_btrfs_subvols dir:String -> Array[String]
   mut out: Array[String] = []
-  if not (process.which "btrfs").is_empty
-    r = process.run_cmd "btrfs" ["subvolume", "list", dir]
-    if not r.is_err
-      for ln in (r ?? "").lines
-        if not ln.trim.is_empty
-          out.push ln.trim
+  if (not dir.is_empty) and (fs.path_exists dir)
+    unsafe
+      libc = ffi.dlopen ""
+      fn_open = ffi.dlsym libc "open"
+      fn_ioctl = ffi.dlsym libc "ioctl"
+      fn_close = ffi.dlsym libc "close"
+      if fn_open != 0 and fn_ioctl != 0 and fn_close != 0
+        ## O_RDONLY | O_DIRECTORY = 65536
+        fd_raw = (ffi.call3 fn_open (ffi.cstr dir) 65536 0) & 4294967295
+        mut fd = fd_raw
+        if fd >= 2147483648
+          fd = fd - 4294967296
+        if fd >= 0
+          args = ffi.alloc 4096
+          if args != 0
+            ffi.memset args 0 4096
+            ## BTRFS_ROOT_TREE_OBJECTID = 1, BTRFS_ROOT_BACKREF_KEY = 144
+            ffi.write_i64 args 0 1
+            ffi.write_i64 args 8 0
+            ffi.write_i64 args 16 -1
+            ffi.write_i64 args 24 0
+            ffi.write_i64 args 32 -1
+            ffi.write_i64 args 40 0
+            ffi.write_i64 args 48 -1
+            ffi.write_i32 args 56 144
+            ffi.write_i32 args 60 144
+            ffi.write_i32 args 64 256
+            ## BTRFS_IOC_TREE_SEARCH = 0xd0009411 = 3489698833
+            rc = (ffi.call3 fn_ioctl fd 3489698833 args) & 4294967295
+            if rc == 0
+              nr = ffi.read_i32 args 64
+              mut off: i64 = 104
+              mut idx: i64 = 0
+              while idx < nr and (off + 32) <= 4096
+                subvol_id = ffi.read_i64 args (off + 8)
+                parent_id = ffi.read_i64 args (off + 16)
+                item_len = (ffi.read_i32 args (off + 28)) & 4294967295
+                off += 32
+                if item_len >= 18 and (off + item_len) <= 4096
+                  lo = ffi.read_u8 args (off + 16)
+                  hi = ffi.read_u8 args (off + 17)
+                  nlen = lo + hi * 256
+                  mut nm = ""
+                  mut ni: i64 = 0
+                  while ni < nlen and (off + 18 + ni) < 4096
+                    nm += str_from_byte (ffi.read_u8 args (off + 18 + ni))
+                    ni += 1
+                  out.push "ID $subvol_id parent $parent_id path $nm"
+                off += item_len
+                idx += 1
+            ffi.free args
+          _ = ffi.call1 fn_close fd
   if out.is_empty
-    r2 = process.run_cmd "findmnt" ["-T", dir, "-o", "SOURCE,FSTYPE,TARGET,OPTIONS", "-n"]
-    r2_txt = (r2 ?? "").trim
-    if not r2.is_err and not r2_txt.is_empty
-      out.push r2_txt
+    mi = _mountinfo_for_dir dir
+    if not mi.is_empty
+      out.push mi
   out
 
 def grove_root_helper_run args:Array[String] -> i64
