@@ -1,6 +1,8 @@
-## PreviewPanel — right-hand Dolphin Information / Preview pane (F11)
+## PreviewPanel — right-hand Information / Preview pane (F11) with native filetype SVG, image/PDF, text & hex previews
 import ui
 import controller
+import core_fs
+import core_filetype_table
 import ui_theme
 
 def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme -> i64
@@ -27,12 +29,30 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_append t pnl (ui.ui_spacer t 1)
     return pnl
 
+  ## Visual preview: rendered image/PDF thumbnail or large filetype SVG icon
+  if not ctl.preview_img_path.is_empty
+    img_n = ui.ui_add_node t "image" ctl.preview_img_path fixed_w=234 fixed_h=140 flex=0 padding=0 spacing=0 radius=8
+    ui.ui_append t pnl img_n
+  else
+    ico_row = ui.ui_row t 0 0 64 0
+    is_d = info.preview_kind == "folder"
+    ico_spec = core_filetype_table.grove_filetype_icon_spec info.name is_d
+    ico = ui.ui_label t ico_spec 56 56 1
+    ui.ui_set_align t ico 1
+    if is_d
+      ui.ui_set_fg t ico th.folder_blue
+    ui.ui_append t ico_row ico
+    ui.ui_append t pnl ico_row
+
   nm = ui.ui_label t info.name 0 22 0
   ui.ui_set_font t nm 14 true
   ui.ui_set_fg t nm th.fg
   ui.ui_append t pnl nm
 
-  k = ui.ui_label t "${info.kind} • ${info.size_str}" 0 18 0
+  mut k_txt = "${info.kind} • ${info.size_str}"
+  if ctl.preview_pdf_pages > 0
+    k_txt = "${k_txt} • ${ctl.preview_pdf_pages} pages"
+  k = ui.ui_label t k_txt 0 18 0
   ui.ui_set_font t k 12 false
   ui.ui_set_fg t k th.fg_muted
   ui.ui_append t pnl k
@@ -57,13 +77,28 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_append t pnl sl
     mut li: i64 = 0
     for ln in ctl.preview_lines
-      if li >= 14
+      if li >= 12
         break
       ll = ui.ui_label t ln 0 16 0
       ui.ui_set_font t ll 11 false
       ui.ui_set_fg t ll th.fg_muted
       ui.ui_append t pnl ll
       li += 1
+  elif not ctl.preview_hex_lines.is_empty
+    ui.ui_append t pnl (ui.ui_divider t false)
+    hl = ui.ui_label t "Hex Preview (binary)" 0 18 0
+    ui.ui_set_font t hl 11 true
+    ui.ui_set_fg t hl th.accent
+    ui.ui_append t pnl hl
+    mut hi: i64 = 0
+    for hln in ctl.preview_hex_lines
+      if hi >= 10
+        break
+      ll = ui.ui_label t hln 0 15 0
+      ui.ui_set_font t ll 10 false
+      ui.ui_set_fg t ll th.fg_muted
+      ui.ui_append t pnl ll
+      hi += 1
 
   ui.ui_append t pnl (ui.ui_spacer t 1)
   acts = ui.ui_row t 6 0 28 0

@@ -1,8 +1,52 @@
-## DetailList — sortable table header (Name, Size, Kind) and virtualized rows
+## DetailList — choosable sortable columns (Name, Date Modified, Size, Kind, Permissions, Tags) + color-coded filetype SVG icons
 import ui
 import controller
 import core_fs
+import core_filetype_table
 import ui_theme
+
+def _col_enabled cols:Array[String] key:String -> bool
+  cols.contains key
+
+def _col_label key:String -> String
+  if key == "modified"
+    return "Date Modified"
+  if key == "size"
+    return "Size"
+  if key == "kind"
+    return "Kind"
+  if key == "permissions"
+    return "Permissions"
+  if key == "tags"
+    return "Tags"
+  key
+
+def _col_width key:String -> i64
+  if key == "modified"
+    return 145
+  if key == "size"
+    return 86
+  if key == "kind"
+    return 126
+  if key == "permissions"
+    return 96
+  if key == "tags"
+    return 84
+  100
+
+def _col_align key:String -> i64
+  if key == "size"
+    return 2
+  0
+
+def _col_sort_action key:String -> String
+  if key == "modified"
+    return "sort:modified"
+  if key == "size"
+    return "sort:size"
+  if key == "kind"
+    return "sort:kind"
+  ""
 
 def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path:String scroll_y:i64 th:GroveTheme -> i64
   wrap = ui.ui_column t 0 0 0 1
@@ -17,12 +61,6 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
   mut nm_hdr = "Name"
   if ctl.sort_key == "name"
     nm_hdr = "Name$arrow"
-  mut sz_hdr = "Size"
-  if ctl.sort_key == "size"
-    sz_hdr = "Size$arrow"
-  mut kd_hdr = "Kind"
-  if ctl.sort_key == "kind"
-    kd_hdr = "Kind$arrow"
   h_name = ui.ui_pill_button t nm_hdr 0 22 (ctl.sort_key == "name") true "sort:name"
   ui.ui_set_bg t h_name ui.color_none
   ui.ui_set_fg t h_name th.fg
@@ -30,18 +68,53 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
   mut hn = t.nodes[h_name]
   hn.flex = 1
   t.nodes.set h_name hn
-  h_size = ui.ui_pill_button t sz_hdr 90 22 (ctl.sort_key == "size") true "sort:size"
-  ui.ui_set_bg t h_size ui.color_none
-  ui.ui_set_fg t h_size th.fg
-  ui.ui_set_align t h_size 2
-  h_kind = ui.ui_pill_button t kd_hdr 130 22 (ctl.sort_key == "kind") true "sort:kind"
-  ui.ui_set_bg t h_kind ui.color_none
-  ui.ui_set_fg t h_kind th.fg
-  ui.ui_set_align t h_kind 0
   ui.ui_append t hdr h_name
-  ui.ui_append t hdr h_size
-  ui.ui_append t hdr h_kind
+
+  for ck in ctl.list_columns
+    mut chdr = _col_label ck
+    if ctl.sort_key == ck
+      chdr = "${chdr}${arrow}"
+    sact = _col_sort_action ck
+    cw = _col_width ck
+    calign = _col_align ck
+    if sact.is_empty
+      cl = ui.ui_label t chdr cw 22 0
+      ui.ui_set_font t cl 12 true
+      ui.ui_set_fg t cl th.fg_muted
+      ui.ui_set_align t cl calign
+      ui.ui_append t hdr cl
+    else
+      cb = ui.ui_pill_button t chdr cw 22 (ctl.sort_key == ck) true sact
+      ui.ui_set_bg t cb ui.color_none
+      ui.ui_set_fg t cb th.fg
+      ui.ui_set_align t cb calign
+      ui.ui_append t hdr cb
+
+  ## Choosable columns button (toggles column picker bar)
+  col_btn = ui.ui_pill_button t "Cols ▾" 62 20 (ctl.open_menu == "columns") true "menu:columns"
+  ui.ui_set_font t col_btn 11 false
+  if ctl.open_menu != "columns"
+    ui.ui_set_bg t col_btn ui.color_none
+    ui.ui_set_fg t col_btn th.fg_muted
+  ui.ui_append t hdr col_btn
   ui.ui_append t wrap hdr
+
+  if ctl.open_menu == "columns"
+    cbar = ui.ui_row t 6 6 28 0
+    ui.ui_set_bg t cbar th.pill_bg
+    clbl = ui.ui_label t "Columns:" 62 18 0
+    ui.ui_set_font t clbl 11 true
+    ui.ui_set_fg t clbl th.fg_muted
+    ui.ui_append t cbar clbl
+    all_cols = ["modified", "size", "kind", "permissions", "tags"]
+    for ac in all_cols
+      on = _col_enabled ctl.list_columns ac
+      mut ctxt = _col_label ac
+      if on
+        ctxt = "✓ " <> ctxt
+      ui.ui_append t cbar (ui.ui_pill_button t ctxt 0 22 on true ("col:toggle:" <> ac))
+    ui.ui_append t wrap cbar
+
   hdiv = ui.ui_divider t false
   ui.ui_set_bg t hdiv th.divider
   ui.ui_append t wrap hdiv
@@ -82,14 +155,13 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
       chk = ui.ui_checkbox t "" is_sel ("sel:" <> e.full_path)
       ui.ui_append t row chk
 
-    mut ico_spec = "@icon:document-open-folder-symbolic"
+    ico_spec = core_filetype_table.grove_filetype_icon_spec e.name e.is_dir
     mut ico_fg = th.folder_blue
     if not e.is_dir
-      ico_spec = "@icon:document-open-symbolic"
       ico_fg = th.fg_muted
-    if is_sel
+    if is_sel and e.is_dir
       ico_fg = Color { r: 255, g: 255, b: 255, a: 255 }
-    ico = ui.ui_label t ico_spec 16 16 0
+    ico = ui.ui_label t ico_spec 18 18 0
     ui.ui_set_fg t ico ico_fg
     ui.ui_append t row ico
 
@@ -101,25 +173,36 @@ def grove_detail_list inout t:UiTree ctl:GroveController lst:DirListing sel_path
       ui.ui_set_fg t nm th.fg
     ui.ui_append t row nm
 
-    mut sz_txt = "--"
-    if not e.is_dir and e.size > 0
-      sz_txt = core_fs.grove_format_size e.size
-    sz_lbl = ui.ui_label t sz_txt 90 18 0
-    ui.ui_set_font t sz_lbl 12 false
-    ui.ui_set_align t sz_lbl 2
-    if is_sel
-      ui.ui_set_fg t sz_lbl (Color { r: 235, g: 245, b: 255, a: 255 })
-    else
-      ui.ui_set_fg t sz_lbl th.fg_muted
-    ui.ui_append t row sz_lbl
+    for ck in ctl.list_columns
+      cw = _col_width ck
+      calign = _col_align ck
+      mut val_txt = "--"
+      if ck == "modified"
+        if e.mtime > 0
+          val_txt = core_fs.grove_format_mtime e.mtime
+      elif ck == "size"
+        if not e.is_dir and e.size > 0
+          val_txt = core_fs.grove_format_size e.size
+      elif ck == "kind"
+        val_txt = e.kind
+      elif ck == "permissions"
+        st = core_fs.grove_lstat e.full_path
+        if st.ok
+          val_txt = core_fs.grove_mode_str st.mode
+      elif ck == "tags"
+        if not e.tag.is_empty
+          val_txt = e.tag
+      vl = ui.ui_label t val_txt cw 18 0
+      ui.ui_set_font t vl 12 false
+      ui.ui_set_align t vl calign
+      if is_sel
+        ui.ui_set_fg t vl (Color { r: 235, g: 245, b: 255, a: 255 })
+      else
+        ui.ui_set_fg t vl th.fg_muted
+      ui.ui_append t row vl
 
-    k_lbl = ui.ui_label t e.kind 130 18 0
-    ui.ui_set_font t k_lbl 12 false
-    if is_sel
-      ui.ui_set_fg t k_lbl (Color { r: 235, g: 245, b: 255, a: 255 })
-    else
-      ui.ui_set_fg t k_lbl th.fg_muted
-    ui.ui_append t row k_lbl
+    ## Spacer matching the Cols button width in header
+    ui.ui_append t row (ui.ui_label t "" 62 18 0)
 
     ui.ui_append t sv row
     idx += 1

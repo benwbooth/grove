@@ -20,6 +20,10 @@ struct DiskInfo
   size_bytes: i64
   size_str: String
   table_type: String
+  transport: String
+  smart_health: String
+  temp_c: i64
+  removable: bool
   parts: Array[DiskPart]
 
 struct DuItem
@@ -99,6 +103,55 @@ def _read_sys_i64 path:String -> i64
   raw = ((fs.read_text path) ?? "").trim
   string.parse_i64 raw 0
 
+def _read_disk_temp dev_nm:String -> i64
+  ## Check /sys/block/<dev>/device/hwmon*/temp1_input or /sys/class/nvme/<ctrl>/hwmon*/temp1_input
+  hw1 = "/sys/block/$dev_nm/device/hwmon"
+  if fs.path_exists hw1
+    for h in (fs.list_dir hw1)
+      if h.starts_with "hwmon"
+        t = _read_sys_i64 "$hw1/$h/temp1_input"
+        if t > 1000
+          return t / 1000
+  if dev_nm.starts_with "nvme"
+    ## Strip namespace suffix (e.g. nvme0n1 -> nvme0)
+    parts = dev_nm.split "n"
+    if parts.length >= 2
+      ctrl = "nvme" <> parts[1]
+      hw2 = "/sys/class/nvme/$ctrl/hwmon"
+      if fs.path_exists hw2
+        for h in (fs.list_dir hw2)
+          if h.starts_with "hwmon"
+            t = _read_sys_i64 "$hw2/$h/temp1_input"
+            if t > 1000
+              return t / 1000
+  0
+
+def _detect_transport dev_nm:String base:String -> String
+  if dev_nm.starts_with "nvme"
+    return "NVMe"
+  if dev_nm.starts_with "vd"
+    return "VirtIO"
+  if dev_nm.starts_with "mmcblk"
+    return "SD/MMC"
+  rot = _read_sys_i64 "$base/queue/rotational"
+  rem = _read_sys_i64 "$base/removable"
+  if rem == 1
+    return "USB/Removable"
+  if rot == 0
+    return "SSD"
+  "HDD"
+
+def _read_smart_health dev_nm:String base:String temp_c:i64 -> String
+  ## Check /sys/block/<dev>/device/state and temperature threshold
+  st = ((fs.read_text "$base/device/state") ?? "").trim
+  if st == "offline" or st == "blocked"
+    return "Warning ($st)"
+  if temp_c >= 70
+    return "Hot (${temp_c}°C)"
+  if (dev_nm.starts_with "nvme") or (st == "running") or (st == "live")
+    return "Healthy"
+  "OK"
+
 def grove_list_disks -> Array[DiskInfo]
   mut disks: Array[DiskInfo] = []
   if not (fs.path_exists "/sys/block")
@@ -145,12 +198,20 @@ def grove_list_disks -> Array[DiskInfo]
         size_str: core_fs.grove_format_size psz,
         pct: pct
       })
+    temp_c = _read_disk_temp dev_nm
+    tr = _detect_transport dev_nm base
+    sh = _read_smart_health dev_nm base temp_c
+    is_rem = (_read_sys_i64 "$base/removable") == 1
     disks.push (DiskInfo {
       dev: "/dev/$dev_nm",
       model: mdl,
       size_bytes: sz,
       size_str: core_fs.grove_format_size sz,
       table_type: "gpt",
+      transport: tr,
+      smart_health: sh,
+      temp_c: temp_c,
+      removable: is_rem,
       parts: parts
     })
   disks
@@ -235,7 +296,7 @@ def grove_disk_usage path:String -> Array[DuItem]
     k += 1
   out
 
-def _udisks2_unmount_dev kname:String -> bool
+def _udisks2_fs_method kname:String method_name:String -> bool
   if kname.is_empty
     return false
   mut ok = false
@@ -265,7 +326,7 @@ def _udisks2_unmount_dev kname:String -> bool
         if fn_err_free != 0
           _ = ffi.call1 fn_err_free err
         if conn != 0
-          msg = ffi.call4 fn_new_call (ffi.cstr "org.freedesktop.UDisks2") (ffi.cstr obj_path) (ffi.cstr "org.freedesktop.UDisks2.Filesystem") (ffi.cstr "Unmount")
+          msg = ffi.call4 fn_new_call (ffi.cstr "org.freedesktop.UDisks2") (ffi.cstr obj_path) (ffi.cstr "org.freedesktop.UDisks2.Filesystem") (ffi.cstr method_name)
           if msg != 0
             iter = ffi.alloc 128
             sub = ffi.alloc 128
@@ -294,6 +355,21 @@ def _udisks2_unmount_dev kname:String -> bool
               _ = ffi.call1 fn_unref msg
         ffi.free err
   ok
+
+def _udisks2_unmount_dev kname:String -> bool
+  _udisks2_fs_method kname "Unmount"
+
+def grove_mount_dev dev_path:String -> String
+  kn = core_fs.grove_basename dev_path
+  if _udisks2_fs_method kn "Mount"
+    return "Mounted $dev_path via UDisks2"
+  "Could not mount $dev_path (requires UDisks2 permission)"
+
+def grove_unmount_dev dev_path:String -> String
+  kn = core_fs.grove_basename dev_path
+  if _udisks2_fs_method kn "Unmount"
+    return "Unmounted $dev_path via UDisks2"
+  "Could not unmount $dev_path (busy or permission denied)"
 
 def grove_eject_path mp:String -> String
   if mp.is_empty

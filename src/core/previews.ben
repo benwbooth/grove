@@ -344,3 +344,259 @@ def grove_media_trim in_path:String out_path:String start_sec:i64 end_sec:i64 ->
     ffi.free out_slot
     ffi.free pkt_slot
   ok and (fs.path_exists out_path)
+
+def _hex_nibble n:i64 -> String
+  match n & 15
+    0 -> "0"
+    1 -> "1"
+    2 -> "2"
+    3 -> "3"
+    4 -> "4"
+    5 -> "5"
+    6 -> "6"
+    7 -> "7"
+    8 -> "8"
+    9 -> "9"
+    10 -> "a"
+    11 -> "b"
+    12 -> "c"
+    13 -> "d"
+    14 -> "e"
+    _ -> "f"
+
+def _hex_byte b:i64 -> String
+  (_hex_nibble ((b >> 4) & 15)) <> (_hex_nibble (b & 15))
+
+def _hex_u32 v:i64 -> String
+  (_hex_byte ((v >> 24) & 255)) <> (_hex_byte ((v >> 16) & 255)) <> (_hex_byte ((v >> 8) & 255)) <> (_hex_byte (v & 255))
+
+def grove_read_hex_lines path:String max_bytes:i64 -> Array[String]
+  mut out: Array[String] = []
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path) or max_bytes <= 0
+    return out
+  mut lim = max_bytes
+  if lim > 512
+    lim = 512
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_close != 0
+      fd = _sext32 (ffi.call3 fn_open (ffi.cstr path) 0 0)
+      if fd >= 0
+        buf = ffi.alloc lim
+        if buf != 0
+          n = ffi.call3 fn_read fd buf lim
+          mut off: i64 = 0
+          while off < n
+            mut hex_part = ""
+            mut asc_part = ""
+            mut c: i64 = 0
+            while c < 16
+              if off + c < n
+                b = ffi.read_u8 buf (off + c)
+                hex_part += (_hex_byte b) <> " "
+                if b >= 32 and b < 127
+                  asc_part += str_from_byte b
+                else
+                  asc_part += "."
+              else
+                hex_part += "   "
+                asc_part += " "
+              c += 1
+            out.push "${_hex_u32 off}: ${hex_part}|${asc_part}|"
+            off += 16
+          ffi.free buf
+        _ = ffi.call1 fn_close fd
+  out
+
+def _write_ppm_bgra out_ppm:String data:i64 w:i64 h:i64 stride:i64 -> bool
+  if data == 0 or w <= 0 or h <= 0
+    return false
+  mut ok = false
+  hdr = "P6\n${w} ${h}\n255\n"
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_write = ffi.dlsym libc "write"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_write != 0 and fn_close != 0
+      ## O_WRONLY|O_CREAT|O_TRUNC = 577, mode 0644 = 420
+      fd = _sext32 (ffi.call3 fn_open (ffi.cstr out_ppm) 577 420)
+      if fd >= 0
+        _ = ffi.call3 fn_write fd (ffi.cstr hdr) hdr.length
+        row = ffi.alloc (w * 3)
+        if row != 0
+          mut y: i64 = 0
+          while y < h
+            mut x: i64 = 0
+            row_off = y * stride
+            while x < w
+              p = row_off + x * 4
+              b = ffi.read_u8 data p
+              g = ffi.read_u8 data (p + 1)
+              r = ffi.read_u8 data (p + 2)
+              ffi.write_u8 row (x * 3) r
+              ffi.write_u8 row (x * 3 + 1) g
+              ffi.write_u8 row (x * 3 + 2) b
+              x += 1
+            _ = ffi.call3 fn_write fd row (w * 3)
+            y += 1
+          ffi.free row
+          ok = true
+        _ = ffi.call1 fn_close fd
+  ok
+
+def grove_image_preview_ppm path:String out_ppm:String -> String
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return ""
+  ext = core_fs.grove_ext (core_fs.grove_basename path)
+  if ext == "ppm" or ext == "pgm"
+    return path
+  if ext == "png"
+    unsafe
+      cairo = _open_any ["libcairo.so.2", "libcairo.so"]
+      if cairo != 0
+        fn_png = ffi.dlsym cairo "cairo_image_surface_create_from_png"
+        fn_stat = ffi.dlsym cairo "cairo_surface_status"
+        fn_data = ffi.dlsym cairo "cairo_image_surface_get_data"
+        fn_w = ffi.dlsym cairo "cairo_image_surface_get_width"
+        fn_h = ffi.dlsym cairo "cairo_image_surface_get_height"
+        fn_st = ffi.dlsym cairo "cairo_image_surface_get_stride"
+        fn_dest = ffi.dlsym cairo "cairo_surface_destroy"
+        if fn_png != 0 and fn_data != 0 and fn_w != 0 and fn_h != 0 and fn_st != 0
+          surf = ffi.call1 fn_png (ffi.cstr path)
+          if surf != 0
+            mut st_ok = true
+            if fn_stat != 0
+              st_ok = (ffi.call1 fn_stat surf) == 0
+            if st_ok
+              w = ffi.call1 fn_w surf
+              h = ffi.call1 fn_h surf
+              stride = ffi.call1 fn_st surf
+              dp = ffi.call1 fn_data surf
+              if _write_ppm_bgra out_ppm dp w h stride
+                if fn_dest != 0
+                  _ = ffi.call1 fn_dest surf
+                return out_ppm
+            if fn_dest != 0
+              _ = ffi.call1 fn_dest surf
+  elif ext == "jpg" or ext == "jpeg"
+    unsafe
+      tj = _open_any ["libturbojpeg.so.0", "libturbojpeg.so"]
+      if tj != 0
+        fn_init = ffi.dlsym tj "tjInitDecompress"
+        fn_hdr = ffi.dlsym tj "tjDecompressHeader3"
+        fn_dec = ffi.dlsym tj "tjDecompress2"
+        fn_dest = ffi.dlsym tj "tjDestroy"
+        libc = ffi.dlopen ""
+        fn_open = ffi.dlsym libc "open"
+        fn_read = ffi.dlsym libc "read"
+        fn_write = ffi.dlsym libc "write"
+        fn_close = ffi.dlsym libc "close"
+        if fn_init != 0 and fn_hdr != 0 and fn_dec != 0 and fn_open != 0 and fn_read != 0 and fn_write != 0 and fn_close != 0
+          st = core_fs.grove_stat path
+          if st.ok and st.size > 0 and st.size <= 16777216
+            fd = _sext32 (ffi.call3 fn_open (ffi.cstr path) 0 0)
+            if fd >= 0
+              jbuf = ffi.alloc st.size
+              if jbuf != 0
+                nr = ffi.call3 fn_read fd jbuf st.size
+                if nr > 0
+                  hnd = ffi.call0 fn_init
+                  if hnd != 0
+                    pw = ffi.alloc 4
+                    ph = ffi.alloc 4
+                    psub = ffi.alloc 4
+                    pcs = ffi.alloc 4
+                    rc_h = _sext32 (ffi.call7 fn_hdr hnd jbuf nr pw ph psub pcs)
+                    if rc_h == 0
+                      w = ffi.read_i32 pw 0
+                      h = ffi.read_i32 ph 0
+                      if w > 0 and h > 0 and w <= 4096 and h <= 4096
+                        rgb = ffi.alloc (w * h * 3)
+                        if rgb != 0
+                          ## TJPF_RGB = 0
+                          rc_d = _sext32 (ffi.call8 fn_dec hnd jbuf nr rgb w 0 h 0)
+                          if rc_d == 0
+                            ofd = _sext32 (ffi.call3 fn_open (ffi.cstr out_ppm) 577 420)
+                            if ofd >= 0
+                              hdr = "P6\n${w} ${h}\n255\n"
+                              _ = ffi.call3 fn_write ofd (ffi.cstr hdr) hdr.length
+                              _ = ffi.call3 fn_write ofd rgb (w * h * 3)
+                              _ = ffi.call1 fn_close ofd
+                              ffi.free rgb
+                              ffi.free pw
+                              ffi.free ph
+                              ffi.free psub
+                              ffi.free pcs
+                              if fn_dest != 0
+                                _ = ffi.call1 fn_dest hnd
+                              ffi.free jbuf
+                              _ = ffi.call1 fn_close fd
+                              return out_ppm
+                          ffi.free rgb
+                    ffi.free pw
+                    ffi.free ph
+                    ffi.free psub
+                    ffi.free pcs
+                    if fn_dest != 0
+                      _ = ffi.call1 fn_dest hnd
+                ffi.free jbuf
+              _ = ffi.call1 fn_close fd
+  ""
+
+def grove_pdf_preview path:String out_ppm:String -> i64
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return 0
+  mut pages: i64 = 0
+  uri = "file://" <> path
+  unsafe
+    pop = _open_any ["libpoppler-glib.so.8", "libpoppler-glib.so"]
+    cairo = _open_any ["libcairo.so.2", "libcairo.so"]
+    if pop != 0 and cairo != 0
+      fn_doc = ffi.dlsym pop "poppler_document_new_from_file"
+      fn_np = ffi.dlsym pop "poppler_document_get_n_pages"
+      fn_gp = ffi.dlsym pop "poppler_document_get_page"
+      fn_ren = ffi.dlsym pop "poppler_page_render"
+      fn_unref = ffi.dlsym pop "g_object_unref"
+      fn_csurf = ffi.dlsym cairo "cairo_image_surface_create"
+      fn_ccreate = ffi.dlsym cairo "cairo_create"
+      fn_cdata = ffi.dlsym cairo "cairo_image_surface_get_data"
+      fn_cstride = ffi.dlsym cairo "cairo_image_surface_get_stride"
+      fn_cflush = ffi.dlsym cairo "cairo_surface_flush"
+      fn_cdest = ffi.dlsym cairo "cairo_destroy"
+      fn_csdest = ffi.dlsym cairo "cairo_surface_destroy"
+      fn_csrc = ffi.dlsym cairo "cairo_set_source_rgb"
+      fn_cpaint = ffi.dlsym cairo "cairo_paint"
+      if fn_doc != 0 and fn_np != 0
+        doc = ffi.call3 fn_doc (ffi.cstr uri) 0 0
+        if doc != 0
+          pages = ffi.call1 fn_np doc
+          if pages > 0 and fn_gp != 0 and fn_ren != 0 and fn_csurf != 0 and fn_ccreate != 0 and fn_cdata != 0 and fn_cstride != 0
+            pg = ffi.call2 fn_gp doc 0
+            if pg != 0
+              ## CAIRO_FORMAT_ARGB32 = 0, 320x420 preview surface
+              surf = ffi.call3 fn_csurf 0 320 420
+              if surf != 0
+                cr = ffi.call1 fn_ccreate surf
+                if cr != 0
+                  if fn_csrc != 0 and fn_cpaint != 0
+                    _ = ffi.call4 fn_csrc cr 4607182418800017408 4607182418800017408 4607182418800017408
+                    _ = ffi.call1 fn_cpaint cr
+                  _ = ffi.call2 fn_ren pg cr
+                  if fn_cflush != 0
+                    _ = ffi.call1 fn_cflush surf
+                  dp = ffi.call1 fn_cdata surf
+                  st = ffi.call1 fn_cstride surf
+                  _ = _write_ppm_bgra out_ppm dp 320 420 st
+                  if fn_cdest != 0
+                    _ = ffi.call1 fn_cdest cr
+                if fn_csdest != 0
+                  _ = ffi.call1 fn_csdest surf
+              if fn_unref != 0
+                _ = ffi.call1 fn_unref pg
+          if fn_unref != 0
+            _ = ffi.call1 fn_unref doc
+  pages

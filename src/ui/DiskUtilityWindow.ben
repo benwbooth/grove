@@ -1,4 +1,4 @@
-## DiskUtilityWindow — Grove Disk Utility GParted-style partition map & device list (--disk-utility)
+## DiskUtilityWindow — Grove Disk Utility with SMART health/temp, partition map & UDisks2 mount/unmount (--disk-utility)
 import ui
 import controller
 import ui_theme
@@ -28,10 +28,20 @@ def grove_disk_utility_window inout t:UiTree ctl:GroveController th:GroveTheme -
     dm = ui.ui_label t "${d.model} (${d.dev})" 0 20 1
     ui.ui_set_font t dm 13 true
     ui.ui_set_fg t dm th.fg
-    ds = ui.ui_label t "${d.size_str} • ${d.table_type}" 150 20 0
+    mut smart_str = "SMART: ${d.smart_health}"
+    if d.temp_c > 0
+      smart_str = "SMART: ${d.smart_health} • ${d.temp_c}°C"
+    sb = ui.ui_label t smart_str 175 20 0
+    ui.ui_set_font t sb 11 true
+    if d.smart_health.starts_with "Warning" or d.smart_health.starts_with "Hot"
+      ui.ui_set_fg t sb th.danger
+    else
+      ui.ui_set_fg t sb th.green
+    ds = ui.ui_label t "${d.size_str} • ${d.transport} • ${d.table_type}" 190 20 0
     ui.ui_set_align t ds 2
     ui.ui_set_fg t ds th.fg_muted
     ui.ui_append t dh dm
+    ui.ui_append t dh sb
     ui.ui_append t dh ds
     ui.ui_append t card dh
 
@@ -54,19 +64,23 @@ def grove_disk_utility_window inout t:UiTree ctl:GroveController th:GroveTheme -
     ui.ui_append t card m_id
 
     for p in d.parts
-      prow = ui.ui_row t 8 2 20 0
+      prow = ui.ui_row t 8 2 24 0
       pl = ui.ui_label t "${p.dev}  ${p.fs_type}  ${p.label}" 0 18 1
       ui.ui_set_font t pl 12 false
       ui.ui_set_fg t pl th.fg
       pm = ui.ui_label t p.mount 180 18 0
       ui.ui_set_font t pm 11 false
       ui.ui_set_fg t pm th.fg_muted
-      ps = ui.ui_label t p.size_str 90 18 0
+      ps = ui.ui_label t p.size_str 80 18 0
       ui.ui_set_align t ps 2
       ui.ui_set_fg t ps th.fg_muted
       ui.ui_append t prow pl
       ui.ui_append t prow pm
       ui.ui_append t prow ps
+      if p.mount.is_empty
+        ui.ui_append t prow (ui.ui_pill_button t "Mount" 64 20 false true ("disk:mount:" <> p.dev))
+      elif p.mount != "/" and p.mount != "/boot"
+        ui.ui_append t prow (ui.ui_pill_button t "Unmount" 72 20 false true ("disk:unmount:" <> p.dev))
       ui.ui_append t card prow
     ui.ui_append t sv card
   ui.ui_append t wrap sv

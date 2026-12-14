@@ -14,6 +14,7 @@ import core_ops
 import core_archives
 import core_previews
 import core_disks
+import core_terminal
 import core_settings
 
 def _sext32 v:i64 -> i64
@@ -1151,8 +1152,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     ctl.info_panel_open = not ctl.info_panel_open
     if ctl.info_panel_open
       tgt = _target_one ctl
-      ctl.preview_info = core_previews.grove_inspect_file tgt true
-      ctl.preview_lines = core_previews.grove_read_text_lines tgt 50
+      controller.grove_load_preview ctl tgt true
     return ()
   if act == "panel:bottom_preview"
     ctl.bottom_preview_open = not ctl.bottom_preview_open
@@ -1161,8 +1161,50 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     ctl.terminal_panel_open = not ctl.terminal_panel_open
     if ctl.terminal_panel_open
       ctl.text_focus = "terminal"
+      if ctl.pty_fd < 0
+        ses = core_terminal.grove_pty_start ctl.current_path
+        if ses.alive
+          ctl.pty_fd = ses.master_fd
+          ctl.pty_pid = ses.child_pid
+          ctl.pty_cwd = ses.cwd
+          ctl.terminal_output.push "PTY shell started (pid ${ses.child_pid}) — ${ses.cwd}"
+          chunk = core_terminal.grove_pty_read_chunk ctl.pty_fd 60
+          for ln in chunk.lines
+            if not ln.trim.is_empty
+              ctl.terminal_output.push ln
     elif ctl.text_focus == "terminal"
       ctl.text_focus = ""
+    return ()
+
+  if act.starts_with "col:toggle:"
+    ck = act[11:]
+    all_cols = ["modified", "size", "kind", "permissions", "tags"]
+    mut next_cols: Array[String] = []
+    if ctl.list_columns.contains ck
+      if ctl.list_columns.length > 1
+        for c in ctl.list_columns
+          if c != ck
+            next_cols.push c
+        ctl.list_columns = next_cols
+    else
+      for ac in all_cols
+        if ac == ck or (ctl.list_columns.contains ac)
+          next_cols.push ac
+      ctl.list_columns = next_cols
+    ctl.toast_msg = "Columns: ${ctl.list_columns.join ", "}"
+    return ()
+
+  if act.starts_with "disk:mount:"
+    dp = act[11:]
+    ctl.toast_msg = core_disks.grove_mount_dev dp
+    ctl.disks = core_disks.grove_list_disks
+    ctl.mounts = core_fs.grove_detect_mount_places
+    return ()
+  if act.starts_with "disk:unmount:"
+    dp = act[13:]
+    ctl.toast_msg = core_disks.grove_unmount_dev dp
+    ctl.disks = core_disks.grove_list_disks
+    ctl.mounts = core_fs.grove_detect_mount_places
     return ()
 
   if act == "zoom:in"
@@ -1750,7 +1792,28 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
 
   if act.starts_with "archive:"
     aa = act[8:]
-    if aa == "extract"
+    if aa == "up"
+      ctl.archive_cwd = core_archives.grove_archive_parent_dir ctl.archive_cwd
+      ctl.sheet_scroll_y = 0
+    elif aa.starts_with "cd:"
+      ctl.archive_cwd = aa[3:]
+      ctl.sheet_scroll_y = 0
+    elif aa.starts_with "fmt:"
+      ctl.archive_format = aa[4:]
+      ctl.toast_msg = "Archive format: ${ctl.archive_format}"
+    elif aa.starts_with "level:"
+      lv = string.parse_i64 aa[6:] 6
+      if lv >= 1 and lv <= 9
+        ctl.archive_level = lv
+        ctl.toast_msg = "Compression level: L${lv}"
+    elif aa == "toggle_pass"
+      if ctl.archive_password.is_empty
+        ctl.archive_password = "grove"
+        ctl.toast_msg = "Archive encryption enabled (AES-256)"
+      else
+        ctl.archive_password = ""
+        ctl.toast_msg = "Archive encryption disabled"
+    elif aa == "extract"
       if ctl.companion_path.is_empty
         ctl.toast_msg = "Grove Archiver: no archive opened"
       else
@@ -1769,11 +1832,11 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       if srcs.is_empty
         ctl.toast_msg = "Grove Archiver: select files to compress"
       else
-        has_zip = core_archives.grove_libarchive_available
-        mut out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.tar.gz"
-        if has_zip
-          out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.zip"
-        ar = core_archives.grove_archive_compress srcs out_arc
+        mut fmt = ctl.archive_format
+        if fmt.is_empty
+          fmt = "zip"
+        out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.${fmt}"
+        ar = core_archives.grove_archive_compress_opts srcs out_arc fmt ctl.archive_level ctl.archive_password
         ctl.toast_msg = ar.message
         controller.grove_refresh_listing ctl
     return ()
@@ -2029,6 +2092,12 @@ def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 ->
         cmd = ctl.terminal_input.trim
         ctl.terminal_input = ""
         if not cmd.is_empty
+          if ctl.pty_fd < 0
+            ses = core_terminal.grove_pty_start ctl.current_path
+            if ses.alive
+              ctl.pty_fd = ses.master_fd
+              ctl.pty_pid = ses.child_pid
+              ctl.pty_cwd = ses.cwd
           if cmd.starts_with "cd "
             mut dir_arg = cmd[3:].trim
             if dir_arg == "~" or dir_arg.is_empty
@@ -2041,14 +2110,17 @@ def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 ->
             else
               ctl.terminal_output.push "$ $cmd"
               ctl.terminal_output.push "cd: no such directory: $dir_arg"
-          else
-            r = process.run_sh "cd '${string.replace_all ctl.current_path ["'", "'\\''"]}' && $cmd 2>&1"
+          elif ctl.pty_fd >= 0
             ctl.terminal_output.push "$ $cmd"
-            if r.is_err
-              ctl.terminal_output.push r.error.message
-            else
-              for ln in (r ?? "").lines
+            _ = core_terminal.grove_pty_write ctl.pty_fd (cmd <> "\n")
+            chunk = core_terminal.grove_pty_read_chunk ctl.pty_fd 120
+            for ln in chunk.lines
+              tln = ln.trim
+              if not tln.is_empty and tln != cmd
                 ctl.terminal_output.push ln
+          else
+            ctl.terminal_output.push "$ $cmd"
+            ctl.terminal_output.push "(PTY unavailable)"
       return true
     if ctl.text_focus == "search"
       ctl.search_query = ui.ui_key_edit ctl.search_query kc ch

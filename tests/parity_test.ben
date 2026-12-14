@@ -17,6 +17,9 @@ import core_search
 import core_settings
 import core_disks
 import core_previews
+import core_filetype_table
+import core_glyph_table
+import core_terminal
 import ui_main_window
 
 struct TestState
@@ -518,6 +521,85 @@ def run_parity_tests -> i64
     si_scan += 1
   fds_after = (fs.list_dir "/proc/self/fd").length
   check st "avahi_dbus_no_fd_leak" (fds_after <= fds_before + 1) "fds_before=$fds_before fds_after=$fds_after"
+
+  ## (l) Transpiled filetype_table & glyph_table SVG resolution
+  rs_pic = core_filetype_table.grove_filetype_picture "main.rs"
+  ben_pic = core_filetype_table.grove_filetype_picture "app.ben"
+  pdf_pic = core_filetype_table.grove_filetype_picture "manual.pdf"
+  tgz_pic = core_filetype_table.grove_filetype_picture "release.tar.gz"
+  mk_pic = core_filetype_table.grove_filetype_picture "Makefile"
+  rs_ico = core_filetype_table.grove_filetype_icon_spec "main.rs" false
+  gl_ico = core_glyph_table.grove_glyph_icon_spec "sidebar"
+  check st "filetype_table_svg_mapping" (rs_pic == "code-rust" and ben_pic == "tile-indigo" and pdf_pic == "layout-red" and tgz_pic == "zipper-amber" and mk_pic == "code-slate" and (rs_ico.ends_with "/code-rust.svg") and (gl_ico.ends_with "/sidebar.svg")) "rs=$rs_pic ben=$ben_pic pdf=$pdf_pic tgz=$tgz_pic mk=$mk_pic"
+
+  ## (m) DetailList choosable columns (Name, Date Modified, Size, Kind, Permissions, Tags)
+  bridge.grove_bridge_dispatch ctl "view:list"
+  check st "detaillist_default_columns" ((ctl.list_columns.contains "modified") and (ctl.list_columns.contains "size") and (ctl.list_columns.contains "kind")) "cols=${ctl.list_columns.join ","}"
+  bridge.grove_bridge_dispatch ctl "col:toggle:permissions"
+  check st "detaillist_toggle_permissions_col" (ctl.list_columns.contains "permissions") "cols=${ctl.list_columns.join ","}"
+  bridge.grove_bridge_dispatch ctl "col:toggle:permissions"
+
+  ## (n) Archive in-archive folder navigation + format/level/password options
+  nested_ents = [
+    ArchiveEntry { name: "src/main.rs", size: 1200, is_dir: false, kind: "Rust Source" },
+    ArchiveEntry { name: "src/core/lib.rs", size: 800, is_dir: false, kind: "Rust Source" },
+    ArchiveEntry { name: "README.md", size: 400, is_dir: false, kind: "Markdown" },
+  ]
+  root_view = core_archives.grove_archive_list_dir nested_ents ""
+  src_view = core_archives.grove_archive_list_dir nested_ents "src/"
+  up_cwd = core_archives.grove_archive_parent_dir "src/core/"
+  check st "archive_folder_navigation" (root_view.length == 2 and root_view[0].name == "src/" and root_view[0].is_dir and src_view.length == 2 and up_cwd == "src/") "root=${root_view.length} src=${src_view.length} up=$up_cwd"
+  bridge.grove_bridge_dispatch ctl "archive:fmt:tar.zst"
+  bridge.grove_bridge_dispatch ctl "archive:level:9"
+  check st "archive_format_and_level" (ctl.archive_format == "tar.zst" and ctl.archive_level == 9) "fmt=${ctl.archive_format} lvl=${ctl.archive_level}"
+
+  ## (o) Disk Utility SMART / transport & Preview hex + PNG FFI
+  d_list = core_disks.grove_list_disks
+  mut has_smart_field = true
+  if not d_list.is_empty
+    has_smart_field = not d_list[0].smart_health.is_empty and not d_list[0].transport.is_empty
+  check st "disk_utility_smart_and_transport" has_smart_field "disks=${d_list.length}"
+  hex_lns = core_previews.grove_read_hex_lines (sandbox <> "/hello.txt") 64
+  check st "preview_hex_dump" (hex_lns.length >= 1 and (hex_lns[0].starts_with "00000000:")) "hex_rows=${hex_lns.length}"
+  ppm_out = core_previews.grove_image_preview_ppm png_path (sandbox <> "/prev_test.ppm")
+  check st "preview_native_cairo_png_to_ppm" (not ppm_out.is_empty and (fs.path_exists ppm_out)) "ppm=$ppm_out"
+
+  ## (p) Real embedded POSIX PTY terminal session
+  pty = core_terminal.grove_pty_start sandbox
+  mut pty_ok = false
+  if pty.alive and pty.master_fd >= 0
+    _ = core_terminal.grove_pty_write pty.master_fd "echo GROVE_PTY_ALIVE_123\n"
+    p_out = core_terminal.grove_pty_read_chunk pty.master_fd 250
+    pty_ok = p_out.contains "GROVE_PTY_ALIVE_123"
+    core_terminal.grove_pty_stop pty.master_fd pty.child_pid
+  check st "embedded_pty_terminal_session" pty_ok "alive=${pty.alive} pid=${pty.child_pid}"
+
+  ## (q) Visual screenshot capture (Detail List + Icon Grid with real color-coded filetype SVG icons)
+  _ = fs.write_text "$sandbox/app.ben" "## BenLang sample\nprint 1\n"
+  _ = fs.write_text "$sandbox/main.rs" "fn main() {}\n"
+  _ = fs.write_text "$sandbox/Makefile" "all:\n\techo ok\n"
+  _ = fs.write_text "$sandbox/notes.md" "# Notes\n"
+  _ = fs.write_text "$sandbox/manual.pdf" "%PDF-1.4\n"
+  _ = fs.write_text "$sandbox/data.json" "{\"ok\":true}\n"
+  _ = fs.write_text "$sandbox/script.py" "print('hi')\n"
+  _ = fs.write_text "$sandbox/archive.tar.gz" "dummy"
+  _ = fs.mkdir_p "$sandbox/Documents"
+  _ = fs.mkdir_p "$sandbox/Projects"
+  ctl.active_sheet = ""
+  ctl.companion_mode = ""
+  ctl.open_menu = ""
+  ctl.sidebar_open = true
+  controller.grove_navigate ctl sandbox
+  bridge.grove_bridge_dispatch ctl "view:list"
+  cv_vis = ui.ui_canvas_new 1200 740
+  ids_list = ui_main_window.qml_grove_window ctl 1200 740 0
+  ui.ui_render_tree_hovered cv_vis ids_list.tree ""
+  saved_list = ui.canvas_save_png cv_vis "/tmp/grove_verify_list.png"
+  bridge.grove_bridge_dispatch ctl "view:icons"
+  ids_ico = ui_main_window.qml_grove_window ctl 1200 740 0
+  ui.ui_render_tree_hovered cv_vis ids_ico.tree ""
+  saved_ico = ui.canvas_save_png cv_vis "/tmp/grove_verify_icons.png"
+  check st "visual_screenshots_saved" (saved_list and saved_ico and (fs.path_exists "/tmp/grove_verify_list.png") and (fs.path_exists "/tmp/grove_verify_icons.png")) "list=$saved_list icons=$saved_ico"
 
   _ = fs.remove_tree sandbox
   print "=== Parity Summary: passed=${st.passed} failed=${st.failed} ==="

@@ -1,11 +1,13 @@
-## ArchiveWindow — Grove Archiver 7-Zip-style browse/extract/test/compress window (--archive)
+## ArchiveWindow — Grove Archiver with in-archive folder navigation, format/level/password options & filetype SVG icons
 import ui
 import controller
 import core_fs
+import core_archives
+import core_filetype_table
 import ui_theme
 
 def grove_archive_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
-  wrap = ui.ui_column t 10 14 0 1
+  wrap = ui.ui_column t 8 14 0 1
   ui.ui_set_bg t wrap th.bg
 
   hdr = ui.ui_row t 8 8 42 0
@@ -20,9 +22,43 @@ def grove_archive_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_append t hdr ttl
   ui.ui_append t hdr (ui.ui_pill_button t "Extract" 0 26 true true "archive:extract")
   ui.ui_append t hdr (ui.ui_pill_button t "Test" 0 26 false true "archive:test")
-  ui.ui_append t hdr (ui.ui_pill_button t "Compress" 0 26 false true "archive:compress")
+  ui.ui_append t hdr (ui.ui_pill_button t "Compress (${ctl.archive_format})" 0 26 false true "archive:compress")
   ui.ui_append t hdr (ui.ui_pill_button t "Back to Files" 0 26 false true "companion:close")
   ui.ui_append t wrap hdr
+
+  ## Format / Level / Password options bar
+  opts = ui.ui_row t 6 8 30 0
+  ui.ui_set_bg t opts th.card_bg
+  ui.ui_set_radius t opts 8
+  flbl = ui.ui_label t "Format:" 50 18 0
+  ui.ui_set_font t flbl 11 true
+  ui.ui_set_fg t flbl th.fg_muted
+  ui.ui_append t opts flbl
+  for fopt in ["zip", "tar.gz", "tar.xz", "tar.zst", "7z"]
+    ui.ui_append t opts (ui.ui_pill_button t fopt 0 22 (ctl.archive_format == fopt) true ("archive:fmt:" <> fopt))
+  ui.ui_append t opts (ui.ui_label t "Level:" 42 18 0)
+  for lv in [1, 6, 9]
+    ui.ui_append t opts (ui.ui_pill_button t "L$lv" 32 22 (ctl.archive_level == lv) true "archive:level:$lv")
+  mut pw_lbl = "Password: None"
+  if not ctl.archive_password.is_empty
+    pw_lbl = "Password: Set"
+  ui.ui_append t opts (ui.ui_pill_button t pw_lbl 0 22 (not ctl.archive_password.is_empty) true "archive:toggle_pass")
+  ui.ui_append t wrap opts
+
+  ## In-archive folder navigation breadcrumb bar
+  nav = ui.ui_row t 8 6 28 0
+  ui.ui_set_bg t nav th.header_bg
+  ui.ui_set_radius t nav 8
+  can_up = not ctl.archive_cwd.is_empty
+  ui.ui_append t nav (ui.ui_pill_button t "↑ Up" 52 22 false can_up "archive:up")
+  mut crumb = "/"
+  if not ctl.archive_cwd.is_empty
+    crumb = "/" <> ctl.archive_cwd
+  cl = ui.ui_label t crumb 0 18 1
+  ui.ui_set_font t cl 12 true
+  ui.ui_set_fg t cl th.fg
+  ui.ui_append t nav cl
+  ui.ui_append t wrap nav
 
   sv = ui.ui_scroll t ctl.sheet_scroll_y 6 2 1
   ui.ui_set_bg t sv th.card_bg
@@ -31,16 +67,28 @@ def grove_archive_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   if ctl.archive_entries.is_empty
     ui.ui_append t sv (ui.ui_label t "Open an archive (.zip, .tar.*, .7z, .rar, .iso) to browse its entries." 0 24 0)
   else
+    visible = core_archives.grove_archive_list_dir ctl.archive_entries ctl.archive_cwd
     mut i: i64 = 0
-    for ae in ctl.archive_entries
-      if i >= 80
+    for ae in visible
+      if i >= 120
         break
       row = ui.ui_row t 8 6 26 0
+      ui.ui_set_radius t row 6
+      if ae.is_dir
+        ui.ui_set_action t row ("archive:cd:" <> ctl.archive_cwd <> ae.name)
+      ico_spec = core_filetype_table.grove_filetype_icon_spec ae.name ae.is_dir
+      ico = ui.ui_label t ico_spec 16 16 0
+      if ae.is_dir
+        ui.ui_set_fg t ico th.folder_blue
+      ui.ui_append t row ico
       nm = ui.ui_label t ae.name 0 18 1
       ui.ui_set_fg t nm th.fg
       kd = ui.ui_label t ae.kind 120 18 0
       ui.ui_set_fg t kd th.fg_muted
-      sz = ui.ui_label t (core_fs.grove_format_size ae.size) 90 18 0
+      mut sz_str = "--"
+      if not ae.is_dir
+        sz_str = core_fs.grove_format_size ae.size
+      sz = ui.ui_label t sz_str 90 18 0
       ui.ui_set_align t sz 2
       ui.ui_set_fg t sz th.fg_muted
       ui.ui_append t row nm

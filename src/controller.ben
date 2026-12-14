@@ -11,6 +11,7 @@ import core_ops
 import core_archives
 import core_previews
 import core_disks
+import core_terminal
 
 struct TabState
   path: String
@@ -59,6 +60,10 @@ struct GroveController
   terminal_panel_open: bool
   terminal_input: String
   terminal_output: Array[String]
+  pty_fd: i64
+  pty_pid: i64
+  pty_cwd: String
+  list_columns: Array[String]
   filter_open: bool
   filter_text: String
   search_active: bool
@@ -78,10 +83,17 @@ struct GroveController
   companion_mode: String
   companion_path: String
   archive_entries: Array[ArchiveEntry]
+  archive_cwd: String
+  archive_format: String
+  archive_level: i64
+  archive_password: String
   disks: Array[DiskInfo]
   du_items: Array[DuItem]
   preview_info: FileInfoData
   preview_lines: Array[String]
+  preview_img_path: String
+  preview_hex_lines: Array[String]
+  preview_pdf_pages: i64
   diff_text: String
   git_info: GitStatusInfo
   subvols: Array[String]
@@ -196,6 +208,10 @@ def grove_controller_new -> GroveController
     terminal_panel_open: st.terminal_panel,
     terminal_input: "",
     terminal_output: ["grove terminal — cwd: $home"],
+    pty_fd: -1,
+    pty_pid: 0,
+    pty_cwd: home,
+    list_columns: ["modified", "size", "kind"],
     filter_open: false,
     filter_text: "",
     search_active: false,
@@ -215,10 +231,17 @@ def grove_controller_new -> GroveController
     companion_mode: "",
     companion_path: "",
     archive_entries: [],
+    archive_cwd: "",
+    archive_format: "zip",
+    archive_level: 6,
+    archive_password: "",
     disks: [],
     du_items: [],
     preview_info: _empty_file_info,
     preview_lines: [],
+    preview_img_path: "",
+    preview_hex_lines: [],
+    preview_pdf_pages: 0,
     diff_text: "",
     git_info: _empty_git,
     subvols: [],
@@ -366,6 +389,33 @@ def grove_navigate inout ctl:GroveController path:String -> ()
       ctl.back_stack.push ctl.current_path
       ctl.fwd_stack = []
     grove_navigate_no_hist ctl target
+    if ctl.pty_fd >= 0 and (core_fs.grove_is_dir target) and target != ctl.pty_cwd
+      if core_terminal.grove_pty_follow_dir ctl.pty_fd target
+        ctl.pty_cwd = target
+  ()
+
+def grove_load_preview inout ctl:GroveController p:String with_hash:bool -> ()
+  ctl.preview_info = core_previews.grove_inspect_file p with_hash
+  ctl.preview_lines = []
+  ctl.preview_hex_lines = []
+  ctl.preview_img_path = ""
+  ctl.preview_pdf_pages = 0
+  pk = ctl.preview_info.preview_kind
+  if pk == "text" or pk == "markdown"
+    ctl.preview_lines = core_previews.grove_read_text_lines p 60
+  elif pk == "image"
+    ctl.preview_img_path = core_previews.grove_image_preview_ppm p "/tmp/grove_prev_img.ppm"
+  elif pk == "pdf"
+    pg = core_previews.grove_pdf_preview p "/tmp/grove_prev_pdf.ppm"
+    ctl.preview_pdf_pages = pg
+    if pg > 0 and (fs.path_exists "/tmp/grove_prev_pdf.ppm")
+      ctl.preview_img_path = "/tmp/grove_prev_pdf.ppm"
+  elif pk == "archive"
+    ar = core_archives.grove_archive_list p
+    ctl.archive_entries = ar.entries
+    ctl.archive_cwd = ""
+  elif pk == "binary"
+    ctl.preview_hex_lines = core_previews.grove_read_hex_lines p 192
   ()
 
 def grove_select_item inout ctl:GroveController p:String -> ()
@@ -388,14 +438,7 @@ def grove_select_item inout ctl:GroveController p:String -> ()
     ctl.has_col2 = true
   else
     ctl.has_col2 = false
-    ctl.preview_info = core_previews.grove_inspect_file p false
-    if ctl.preview_info.preview_kind == "text" or ctl.preview_info.preview_kind == "markdown"
-      ctl.preview_lines = core_previews.grove_read_text_lines p 40
-    elif ctl.preview_info.preview_kind == "archive"
-      ar = core_archives.grove_archive_list p
-      ctl.archive_entries = ar.entries
-    else
-      ctl.preview_lines = []
+    grove_load_preview ctl p false
   ()
 
 def grove_select_col2_item inout ctl:GroveController p:String -> ()
@@ -408,22 +451,14 @@ def grove_select_col2_item inout ctl:GroveController p:String -> ()
     ctl.col3_scroll_y = 0
   else
     ctl.has_col3 = false
-    ctl.preview_info = core_previews.grove_inspect_file p false
-    if ctl.preview_info.preview_kind == "text" or ctl.preview_info.preview_kind == "markdown"
-      ctl.preview_lines = core_previews.grove_read_text_lines p 40
-    else
-      ctl.preview_lines = []
+    grove_load_preview ctl p false
   ()
 
 def grove_select_split_item inout ctl:GroveController p:String -> ()
   ctl.split_selected = p
   ctl.active_pane = 1
   if not (core_fs.grove_is_dir p)
-    ctl.preview_info = core_previews.grove_inspect_file p false
-    if ctl.preview_info.preview_kind == "text" or ctl.preview_info.preview_kind == "markdown"
-      ctl.preview_lines = core_previews.grove_read_text_lines p 40
-    else
-      ctl.preview_lines = []
+    grove_load_preview ctl p false
   ()
 
 def grove_navigate_split inout ctl:GroveController path:String -> ()
@@ -441,6 +476,7 @@ def grove_open_companion inout ctl:GroveController mode:String path:String -> ()
   if mode == "archiver" and not path.is_empty and not (core_fs.grove_is_dir path)
     ar = core_archives.grove_archive_list path
     ctl.archive_entries = ar.entries
+    ctl.archive_cwd = ""
     if not ar.ok
       ctl.toast_msg = ar.message
   elif mode == "disk_utility"
@@ -452,8 +488,7 @@ def grove_open_companion inout ctl:GroveController mode:String path:String -> ()
     ctl.companion_path = tgt
     ctl.du_items = core_disks.grove_disk_usage tgt
   elif mode == "preview" and not path.is_empty
-    ctl.preview_info = core_previews.grove_inspect_file path true
-    ctl.preview_lines = core_previews.grove_read_text_lines path 80
+    grove_load_preview ctl path true
   elif mode == "player" and not path.is_empty
     ctl.preview_info = core_previews.grove_inspect_file path false
     dur = core_previews.grove_media_duration path

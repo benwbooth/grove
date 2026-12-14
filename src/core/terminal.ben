@@ -1,0 +1,220 @@
+## Embedded PTY terminal session — ported from grove/src/terminal.rs via ben-port v2
+## Uses native POSIX PTY FFI (posix_openpt, grantpt, unlockpt, ptsname, fork, setsid, dup2, execl)
+import env
+import ffi
+import fs
+import string
+
+struct PtySession
+  master_fd: i64
+  child_pid: i64
+  cwd: String
+  alive: bool
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _read_cstr ptr:i64 max_len:i64 -> String
+  if ptr == 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 ptr i
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
+def grove_strip_ansi raw:String -> String
+  mut out = ""
+  n = raw.length
+  mut i: i64 = 0
+  unsafe
+    p = ffi.cstr raw
+    while i < n
+      b = ffi.read_u8 p i
+      if b == 27
+        i += 1
+        if i < n
+          nb = ffi.read_u8 p i
+          if nb == 91
+            ## CSI: ESC [ ... final byte 0x40..0x7E
+            i += 1
+            while i < n
+              cb = ffi.read_u8 p i
+              i += 1
+              if cb >= 64 and cb <= 126
+                break
+          elif nb == 93
+            ## OSC: ESC ] ... BEL (7) or ST (ESC \)
+            i += 1
+            while i < n
+              cb = ffi.read_u8 p i
+              i += 1
+              if cb == 7
+                break
+              if cb == 27 and i < n and (ffi.read_u8 p i) == 92
+                i += 1
+                break
+          else
+            i += 1
+      elif b == 13
+        i += 1
+      elif b == 10 or b == 9 or (b >= 32 and b < 127)
+        out += str_from_byte b
+        i += 1
+      else
+        i += 1
+  out
+
+def grove_pty_start dir:String -> PtySession
+  mut mfd: i64 = -1
+  mut cpid: i64 = 0
+  mut ok = false
+  mut start_dir = dir
+  if start_dir.is_empty or not (fs.path_exists start_dir)
+    start_dir = (env.get_env "HOME") ?? "/"
+  mut sh_path = (env.get_env "SHELL") ?? "/bin/sh"
+  if not (fs.path_exists sh_path)
+    sh_path = "/bin/sh"
+  unsafe
+    libc = ffi.dlopen ""
+    fn_openpt = ffi.dlsym libc "posix_openpt"
+    fn_grant = ffi.dlsym libc "grantpt"
+    fn_unlock = ffi.dlsym libc "unlockpt"
+    fn_ptsname = ffi.dlsym libc "ptsname"
+    fn_open = ffi.dlsym libc "open"
+    fn_fcntl = ffi.dlsym libc "fcntl"
+    fn_fork = ffi.dlsym libc "fork"
+    fn_setsid = ffi.dlsym libc "setsid"
+    fn_ioctl = ffi.dlsym libc "ioctl"
+    fn_dup2 = ffi.dlsym libc "dup2"
+    fn_close = ffi.dlsym libc "close"
+    fn_chdir = ffi.dlsym libc "chdir"
+    fn_execv = ffi.dlsym libc "execv"
+    fn_exit = ffi.dlsym libc "_exit"
+    if fn_openpt != 0 and fn_grant != 0 and fn_unlock != 0 and fn_ptsname != 0 and fn_open != 0 and fn_fork != 0 and fn_dup2 != 0 and fn_close != 0 and fn_execv != 0
+      ## O_RDWR | O_NOCTTY = 2 | 256 = 258
+      fd = _sext32 (ffi.call1 fn_openpt 258)
+      if fd >= 0
+        rc_g = _sext32 (ffi.call1 fn_grant fd)
+        rc_u = _sext32 (ffi.call1 fn_unlock fd)
+        sp_ptr = ffi.call1 fn_ptsname fd
+        slave_path = _read_cstr sp_ptr 256
+        if rc_g == 0 and rc_u == 0 and not slave_path.is_empty
+          pid = _sext32 (ffi.call0 fn_fork)
+          if pid == 0
+            ## Child: new session, open slave PTY as controlling tty, exec shell
+            if fn_setsid != 0
+              _ = ffi.call0 fn_setsid
+            sfd = _sext32 (ffi.call3 fn_open (ffi.cstr slave_path) 2 0)
+            if sfd >= 0
+              if fn_ioctl != 0
+                ## TIOCSCTTY = 0x540E = 21518
+                _ = ffi.call3 fn_ioctl sfd 21518 0
+              _ = ffi.call2 fn_dup2 sfd 0
+              _ = ffi.call2 fn_dup2 sfd 1
+              _ = ffi.call2 fn_dup2 sfd 2
+              if sfd > 2
+                _ = ffi.call1 fn_close sfd
+            _ = ffi.call1 fn_close fd
+            if fn_chdir != 0
+              _ = ffi.call1 fn_chdir (ffi.cstr start_dir)
+            argv = ffi.alloc 40
+            if argv != 0
+              ## Copy "-i\0" into argv+24 so pointer stays valid across execv
+              ffi.write_u8 argv 24 45
+              ffi.write_u8 argv 25 105
+              ffi.write_u8 argv 26 0
+              ffi.write_i64 argv 0 (ffi.cstr sh_path)
+              ffi.write_i64 argv 8 (argv + 24)
+              ffi.write_i64 argv 16 0
+              _ = ffi.call2 fn_execv (ffi.cstr sh_path) argv
+            if fn_exit != 0
+              _ = ffi.call1 fn_exit 127
+          elif pid > 0
+            ## Parent: set master FD to non-blocking (F_GETFL=3, F_SETFL=4, O_NONBLOCK=2048)
+            if fn_fcntl != 0
+              fl = _sext32 (ffi.call3 fn_fcntl fd 3 0)
+              if fl >= 0
+                _ = ffi.call3 fn_fcntl fd 4 (fl | 2048)
+            mfd = fd
+            cpid = pid
+            ok = true
+          else
+            _ = ffi.call1 fn_close fd
+        else
+          _ = ffi.call1 fn_close fd
+  PtySession { master_fd: mfd, child_pid: cpid, cwd: start_dir, alive: ok }
+
+def grove_pty_write mfd:i64 data:String -> bool
+  if mfd < 0 or data.is_empty
+    return false
+  mut ok = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_write = ffi.dlsym libc "write"
+    if fn_write != 0
+      n = ffi.call3 fn_write mfd (ffi.cstr data) data.length
+      ok = n > 0
+  ok
+
+def grove_pty_read_chunk mfd:i64 wait_ms:i64 -> String
+  if mfd < 0
+    return ""
+  mut out = ""
+  unsafe
+    libc = ffi.dlopen ""
+    fn_poll = ffi.dlsym libc "poll"
+    fn_read = ffi.dlsym libc "read"
+    if fn_read != 0
+      if fn_poll != 0 and wait_ms > 0
+        pfd = ffi.alloc 8
+        if pfd != 0
+          ffi.write_i32 pfd 0 mfd
+          ## POLLIN = 1 in low 16 bits, revents = 0 in high 16 bits
+          ffi.write_i32 pfd 4 1
+          _ = ffi.call3 fn_poll pfd 1 wait_ms
+          ffi.free pfd
+      buf = ffi.alloc 4096
+      if buf != 0
+        mut rounds: i64 = 0
+        while rounds < 8
+          n = ffi.call3 fn_read mfd buf 4095
+          if n <= 0
+            break
+          mut i: i64 = 0
+          while i < n
+            out += str_from_byte (ffi.read_u8 buf i)
+            i += 1
+          rounds += 1
+        ffi.free buf
+  grove_strip_ansi out
+
+def grove_pty_follow_dir mfd:i64 dir:String -> bool
+  if mfd < 0 or dir.is_empty or not (fs.path_exists dir)
+    return false
+  escaped = string.replace_all dir ["'", "'\\''"]
+  grove_pty_write mfd "cd '${escaped}'\n"
+
+def grove_pty_stop mfd:i64 cpid:i64 -> ()
+  unsafe
+    libc = ffi.dlopen ""
+    fn_close = ffi.dlsym libc "close"
+    fn_kill = ffi.dlsym libc "kill"
+    fn_wait = ffi.dlsym libc "waitpid"
+    if mfd >= 0 and fn_close != 0
+      _ = ffi.call1 fn_close mfd
+    if cpid > 0 and fn_kill != 0
+      ## SIGHUP = 1
+      _ = ffi.call2 fn_kill cpid 1
+      if fn_wait != 0
+        ## WNOHANG = 1
+        _ = ffi.call3 fn_wait cpid 0 1
+  ()

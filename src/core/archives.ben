@@ -283,7 +283,7 @@ def _write_archive_entry la:i64 a:i64 src_path:String rel_name:String depth:i64 
       _ = _write_archive_entry la a "$src_path/$nm" "$rel_name/$nm" (depth + 1)
   ok
 
-def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:String -> ArchiveResult
+def _create_archive_opts srcs:Array[String] out_archive:String fmt:String vol_label:String level:i64 password:String -> ArchiveResult
   if srcs.is_empty
     return ArchiveResult { ok: false, message: "No source paths specified", entries: [] }
   mut ok = false
@@ -295,6 +295,9 @@ def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:S
     fn_wopen = ffi.dlsym la "archive_write_open_filename"
     fn_wclose = ffi.dlsym la "archive_write_close"
     fn_wfree = ffi.dlsym la "archive_write_free"
+    fn_wopts = ffi.dlsym la "archive_write_set_options"
+    fn_wpass = ffi.dlsym la "archive_write_set_passphrase"
+    fn_wfopt = ffi.dlsym la "archive_write_set_format_option"
     if fn_wnew == 0 or fn_wopen == 0
       return ArchiveResult { ok: false, message: "libarchive missing write symbols", entries: [] }
     a = ffi.call0 fn_wnew
@@ -303,34 +306,42 @@ def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:S
         fn_zip = ffi.dlsym la "archive_write_set_format_zip"
         if fn_zip != 0
           _ = ffi.call1 fn_zip a
+        if not password.is_empty and fn_wfopt != 0
+          _ = ffi.call4 fn_wfopt a (ffi.cstr "zip") (ffi.cstr "encryption") (ffi.cstr "aes256")
+      elif fmt == "7z"
+        fn_7z = ffi.dlsym la "archive_write_set_format_7zip"
+        if fn_7z != 0
+          _ = ffi.call1 fn_7z a
       elif fmt == "iso"
         fn_iso = ffi.dlsym la "archive_write_set_format_iso9660"
         if fn_iso != 0
           _ = ffi.call1 fn_iso a
-        if not vol_label.is_empty
-          fn_opt = ffi.dlsym la "archive_write_set_format_option"
-          if fn_opt != 0
-            _ = ffi.call4 fn_opt a (ffi.cstr "iso9660") (ffi.cstr "volume-id") (ffi.cstr vol_label)
+        if not vol_label.is_empty and fn_wfopt != 0
+          _ = ffi.call4 fn_wfopt a (ffi.cstr "iso9660") (ffi.cstr "volume-id") (ffi.cstr vol_label)
       else
         fn_pax = ffi.dlsym la "archive_write_set_format_pax_restricted"
         if fn_pax != 0
           _ = ffi.call1 fn_pax a
-        if fmt == "gz" or fmt == "tgz"
+        if fmt == "gz" or fmt == "tgz" or fmt == "tar.gz"
           fn_f = ffi.dlsym la "archive_write_add_filter_gzip"
           if fn_f != 0
             _ = ffi.call1 fn_f a
-        elif fmt == "xz" or fmt == "txz"
+        elif fmt == "xz" or fmt == "txz" or fmt == "tar.xz"
           fn_f = ffi.dlsym la "archive_write_add_filter_xz"
           if fn_f != 0
             _ = ffi.call1 fn_f a
-        elif fmt == "bz2"
+        elif fmt == "bz2" or fmt == "tar.bz2"
           fn_f = ffi.dlsym la "archive_write_add_filter_bzip2"
           if fn_f != 0
             _ = ffi.call1 fn_f a
-        elif fmt == "zst"
+        elif fmt == "zst" or fmt == "tar.zst"
           fn_f = ffi.dlsym la "archive_write_add_filter_zstd"
           if fn_f != 0
             _ = ffi.call1 fn_f a
+      if level >= 1 and level <= 9 and fn_wopts != 0 and fmt != "iso" and fmt != "tar"
+        _ = ffi.call2 fn_wopts a (ffi.cstr "compression-level=${level}")
+      if not password.is_empty and fn_wpass != 0
+        _ = ffi.call2 fn_wpass a (ffi.cstr password)
       rc_open = _sext32 (ffi.call2 fn_wopen a (ffi.cstr out_archive))
       if rc_open == 0
         ok = true
@@ -343,8 +354,68 @@ def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:S
       if fn_wfree != 0
         _ = ffi.call1 fn_wfree a
   if ok and (fs.path_exists out_archive)
-    return ArchiveResult { ok: true, message: "Created archive $out_archive", entries: [] }
+    return ArchiveResult { ok: true, message: "Created archive $out_archive (${fmt}, L${level})", entries: [] }
   ArchiveResult { ok: false, message: "Failed to create archive $out_archive", entries: [] }
+
+def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:String -> ArchiveResult
+  _create_archive_opts srcs out_archive fmt vol_label 6 ""
+
+def grove_archive_compress_opts srcs:Array[String] out_archive:String fmt:String level:i64 password:String -> ArchiveResult
+  _create_archive_opts srcs out_archive fmt "" level password
+
+def grove_archive_parent_dir cwd:String -> String
+  mut p = cwd
+  while p.ends_with "/"
+    p = p[0:(p.length - 1)]
+  if p.is_empty
+    return ""
+  parts = p.split "/"
+  if parts.length <= 1
+    return ""
+  mut out: Array[String] = []
+  mut i: i64 = 0
+  while i < parts.length - 1
+    out.push parts[i]
+    i += 1
+  (out.join "/") <> "/"
+
+def grove_archive_list_dir entries:Array[ArchiveEntry] cwd:String -> Array[ArchiveEntry]
+  mut pfx = cwd
+  while pfx.starts_with "/"
+    pfx = pfx[1:]
+  if not pfx.is_empty and not (pfx.ends_with "/")
+    pfx = pfx <> "/"
+  mut dirs: Array[ArchiveEntry] = []
+  mut files: Array[ArchiveEntry] = []
+  mut seen_dirs: Array[String] = []
+  for e in entries
+    mut norm = e.name
+    while norm.starts_with "./"
+      norm = norm[2:]
+    while norm.starts_with "/"
+      norm = norm[1:]
+    if norm.is_empty
+      continue
+    if not pfx.is_empty
+      if not (norm.starts_with pfx)
+        continue
+      norm = norm[pfx.length:]
+    if norm.is_empty
+      continue
+    parts = norm.split "/"
+    if parts.length > 1 or e.is_dir
+      dname = parts[0]
+      if not dname.is_empty and not (seen_dirs.contains dname)
+        seen_dirs.push dname
+        dirs.push (ArchiveEntry { name: dname <> "/", size: 0, is_dir: true, kind: "Folder" })
+    else
+      files.push (ArchiveEntry { name: norm, size: e.size, is_dir: false, kind: e.kind })
+  mut out: Array[ArchiveEntry] = []
+  for d in dirs
+    out.push d
+  for f in files
+    out.push f
+  out
 
 def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResult
   ext = core_fs.grove_ext (core_fs.grove_basename out_archive)
