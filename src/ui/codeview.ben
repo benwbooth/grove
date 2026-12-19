@@ -1,4 +1,4 @@
-## CodeView — monospace, syntax-coloured preview lines shared by panels/sheets
+## CodeView — monospace, syntax-coloured preview lines with wrap / horizontal scroll
 import ui
 import ui_theme
 import core_previews
@@ -13,6 +13,22 @@ def grove_set_mono inout t:UiTree id:i64 px:i64 -> ()
   n.font_size = px
   t.nodes.set id n
 
+def grove_mono_width text:String px:i64 -> i64
+  mut w = ui.ui_measure_text_mono text px
+  if w <= 0
+    w = (text.length * px * 3) / 5
+  w
+
+def grove_wrap_button inout t:UiTree wrap:bool th:GroveTheme -> i64
+  b = ui.ui_pill_button t "Wrap" 0 24 wrap true "preview:toggle_wrap"
+  if wrap
+    ui.ui_set_bg t b th.accent
+    ui.ui_set_fg t b (Color { r: 255, g: 255, b: 255, a: 255 })
+  else
+    ui.ui_set_bg t b th.pill_bg
+    ui.ui_set_fg t b th.fg_muted
+  b
+
 def _utf8_safe_prefix s:String n:i64 -> i64
   if n >= s.length
     return s.length
@@ -26,57 +42,135 @@ def _utf8_safe_prefix s:String n:i64 -> i64
     k -= 1
   k
 
-def grove_code_line inout t:UiTree lang:String line:String line_no:i64 show_no:bool px:i64 max_chars:i64 th:GroveTheme -> i64
+def _code_unit_step s:String i:i64 -> i64
+  b = str_byte_at s i
+  mut step = 1
+  if b >= 240
+    step = 4
+  elif b >= 224
+    step = 3
+  elif b >= 192
+    step = 2
+  if i + step > s.length
+    step = s.length - i
+  step
+
+def _code_add_label inout t:UiTree row:i64 txt:String kind:String px:i64 lh:i64 th:GroveTheme -> ()
+  if txt.is_empty
+    return ()
+  tl = ui.ui_label t txt 0 lh 0
+  mut n = t.nodes[tl]
+  n.font_family = grove_mono_family
+  n.mono = true
+  n.font_size = px
+  n.fg = ui_theme.grove_syntax_color th kind
+  t.nodes.set tl n
+  ui.ui_append t row tl
+
+def _code_gutter inout t:UiTree row:i64 num:i64 px:i64 lh:i64 th:GroveTheme -> ()
+  lbl = ui.ui_label t "$num" 34 lh 0
+  mut nn = t.nodes[lbl]
+  nn.font_family = grove_mono_family
+  nn.mono = true
+  nn.font_size = px
+  nn.align = 2
+  nn.fg = th.fg_dim
+  t.nodes.set lbl nn
+  ui.ui_append t row lbl
+  gap = ui.ui_add_node t "box" "" fixed_w=6 fixed_h=lh flex=0 padding=0 spacing=0 radius=0
+  ui.ui_append t row gap
+
+def _code_gutter_blank inout t:UiTree row:i64 lh:i64 -> ()
+  gap = ui.ui_add_node t "box" "" fixed_w=40 fixed_h=lh flex=0 padding=0 spacing=0 radius=0
+  ui.ui_append t row gap
+
+def _code_single_row inout t:UiTree lang:String line:String line_no:i64 show_no:bool px:i64 th:GroveTheme -> i64
   lh = px + 5
   row = ui.ui_row t 0 0 lh 0
-  mut budget = max_chars
+  mut gutter = 0
   if show_no
-    num = ui.ui_label t "$line_no" 34 lh 0
-    mut nn = t.nodes[num]
-    nn.font_family = grove_mono_family
-    nn.mono = true
-    nn.font_size = px
-    nn.align = 2
-    nn.fg = th.fg_dim
-    t.nodes.set num nn
-    ui.ui_append t row num
-    gap = ui.ui_add_node t "box" "" fixed_w=6 fixed_h=lh flex=0 padding=0 spacing=0 radius=0
-    ui.ui_append t row gap
-    budget -= 5
-  if budget < 8
-    budget = 8
+    _code_gutter t row line_no px lh th
+    gutter = 40
+  tw = grove_mono_width line px
   toks = core_previews.grove_highlight_line lang line
-  mut used: i64 = 0
-  mut truncated = false
+  mut rn = t.nodes[row]
+  rn.fixed_w = gutter + tw + 10 + (toks.length * 2)
+  t.nodes.set row rn
   for tk in toks
-    if used >= budget
-      truncated = true
-      break
-    rem = budget - used
-    mut txt = tk.text
-    if txt.length > rem
-      cut = _utf8_safe_prefix txt rem
-      txt = txt[0:cut]
-      truncated = true
-    if not txt.is_empty
-      tl = ui.ui_label t txt 0 lh 0
-      mut n = t.nodes[tl]
-      n.font_family = grove_mono_family
-      n.mono = true
-      n.font_size = px
-      n.fg = ui_theme.grove_syntax_color th tk.kind
-      t.nodes.set tl n
-      ui.ui_append t row tl
-      used += txt.length
-    if truncated
-      break
-  if truncated
-    el = ui.ui_label t "…" 0 lh 0
-    mut n = t.nodes[el]
-    n.font_family = grove_mono_family
-    n.mono = true
-    n.font_size = px
-    n.fg = th.fg_dim
-    t.nodes.set el n
-    ui.ui_append t row el
+    _code_add_label t row tk.text tk.kind px lh th
   row
+
+def _code_wrapped inout t:UiTree lang:String line:String line_no:i64 show_no:bool px:i64 avail_w:i64 th:GroveTheme -> i64
+  lh = px + 5
+  mut gutter = 0
+  if show_no
+    gutter = 40
+  mut text_w = avail_w - gutter - 4
+  if text_w < 24
+    text_w = 24
+  mut cw = ui.ui_measure_text_mono "M" px
+  if cw <= 0
+    cw = (px * 3) / 5
+  if cw <= 0
+    cw = 8
+  mut cols = text_w / cw
+  if cols < 4
+    cols = 4
+
+  toks = core_previews.grove_highlight_line lang line
+  mut units: Array[String] = []
+  mut kinds: Array[String] = []
+  for tk in toks
+    s = tk.text
+    mut i: i64 = 0
+    while i < s.length
+      step = _code_unit_step s i
+      units.push s[i:(i + step)]
+      kinds.push tk.kind
+      i += step
+
+  col = ui.ui_column t 0 0 0 0
+  if units.length == 0
+    row = ui.ui_row t 0 0 lh 0
+    if show_no
+      _code_gutter t row line_no px lh th
+    ui.ui_append t col row
+    return col
+
+  mut start: i64 = 0
+  mut first = true
+  while start < units.length
+    mut end = start
+    mut colc: i64 = 0
+    mut last_sp: i64 = -1
+    while end < units.length and colc < cols
+      if units[end] == " "
+        last_sp = end
+      colc += 1
+      end += 1
+    if end < units.length and last_sp >= start
+      end = last_sp + 1
+    row = ui.ui_row t 0 0 lh 0
+    if show_no
+      if first
+        _code_gutter t row line_no px lh th
+      else
+        _code_gutter_blank t row lh
+    mut idx = start
+    while idx < end
+      kind = kinds[idx]
+      mut grp = units[idx]
+      idx += 1
+      while idx < end and kinds[idx] == kind
+        grp = grp + units[idx]
+        idx += 1
+      _code_add_label t row grp kind px lh th
+    ui.ui_append t col row
+    first = false
+    start = end
+  col
+
+def grove_code_line inout t:UiTree lang:String line:String line_no:i64 show_no:bool px:i64 avail_w:i64 wrap:bool th:GroveTheme -> i64
+  if wrap and avail_w > 80
+    return _code_wrapped t lang line line_no show_no px avail_w th
+  _code_single_row t lang line line_no show_no px th

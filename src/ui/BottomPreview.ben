@@ -36,17 +36,26 @@ def grove_bottom_preview inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     img_n = ui.ui_add_node t "image" img_src fixed_w=246 fixed_h=ph flex=0 padding=0 spacing=0 radius=6
     ui.ui_append t preview img_n
   elif not ctl.preview_lines.is_empty
-    mut max_ln = (ctl.bottom_preview_height - 20) / 17
-    if max_ln < 1
-      max_ln = 1
-    if max_ln > 8
-      max_ln = 8
+    sv = ui.ui_scroll t ctl.bottom_scroll_y 4 2 0
+    mut sn = t.nodes[sv]
+    sn.fixed_w = 250
+    mut sh = ctl.bottom_preview_height - 20
+    if sh < 60
+      sh = 60
+    sn.fixed_h = sh
+    if ctl.preview_wrap
+      sn.scroll_x = 0
+    else
+      sn.scroll_x = ctl.bottom_scroll_x
+    sn.text = "__grove_bottom_scroll"
+    t.nodes.set sv sn
     mut li: i64 = 1
     for ln in ctl.preview_lines
-      if li > max_ln
+      if li > 80
         break
-      ui.ui_append t preview (ui_codeview.grove_code_line t info.syntax_lang ln li false 12 32 th)
+      ui.ui_append t sv (ui_codeview.grove_code_line t info.syntax_lang ln li false 12 222 ctl.preview_wrap th)
       li += 1
+    ui.ui_append t preview sv
   else
     ico_spec = core_filetype_table.grove_filetype_icon_spec_path info.name (info.preview_kind == "folder") info.full_path
     ico = ui.ui_label t ico_spec 0 120 0
@@ -76,6 +85,7 @@ def grove_bottom_preview inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_append t col pr
   ui.ui_append t col (ui.ui_spacer t 1)
   act_row = ui.ui_row t 8 0 32 0
+  ui.ui_append t act_row (ui.ui_pill_button t "Wrap" 0 30 ctl.preview_wrap true "preview:toggle_wrap")
   ui.ui_append t act_row (ui.ui_pill_button t "Quick Look" 108 30 true true "sheet:quicklook")
   ui.ui_append t act_row (ui.ui_pill_button t "Get Info" 92 30 false true "sheet:info")
   ui.ui_append t act_row (ui.ui_pill_button t "Close" 66 30 false true "panel:bottom_preview")

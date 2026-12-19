@@ -589,6 +589,57 @@ def run_parity_tests -> i64
       has_const = true
   check st "preview_sanitize_and_highlight" (wclean and has_key and has_const) "lines=${wlines.length} toks=${wtoks.length}"
 
+  ## (n2b) Preview wrap toggle: no ellipses, full lines, horizontal scroll vs wrapped rows
+  wrap0 = ctl.preview_wrap
+  bridge.grove_bridge_dispatch ctl "preview:toggle_wrap"
+  wrap1 = ctl.preview_wrap
+  bridge.grove_bridge_dispatch ctl "preview:toggle_wrap"
+  wrap2 = ctl.preview_wrap
+  ctl.preview_wrap = false
+  ctl.active_sheet = "quicklook"
+  ctl.sheet_scroll_y = 0
+  ctl.sheet_scroll_x = 120
+  mut long_line = "## "
+  mut lw_i: i64 = 0
+  while lw_i < 30
+    long_line = long_line + "word "
+    lw_i += 1
+  _ = fs.write_text "$sandbox/verylong.ben" (long_line + "\n")
+  ctl.selected_path = "$sandbox/verylong.ben"
+  ctl.preview_info = core_previews.grove_inspect_file ctl.selected_path true
+  ctl.preview_img_path = ""
+  ctl.preview_hex_lines = []
+  ctl.preview_lines = core_previews.grove_read_text_lines ctl.selected_path 80
+  ids_w = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut has_ellipsis = false
+  mut has_full = false
+  for n in ids_w.tree.nodes
+    if n.text == "…"
+      has_ellipsis = true
+    if n.kind == "label" and n.text.contains "word word word"
+      has_full = true
+  scrollx_ok = ids_w.sheet_scroll_id >= 0 and ids_w.tree.nodes[ids_w.sheet_scroll_id].scroll_x > 0
+  mut hb_x = 0
+  mut hb_y = 0
+  mut hb_ok = false
+  if ids_w.sheet_scroll_id >= 0
+    shn = ids_w.tree.nodes[ids_w.sheet_scroll_id]
+    hb_x = shn.rect.x + 30
+    hb_y = shn.rect.y + shn.rect.h - 4
+    hb_ok = ui.ui_hscrollbar_hit ids_w.tree ids_w.sheet_scroll_id hb_x hb_y and ui.ui_hscrollbar_x_for_mouse ids_w.tree ids_w.sheet_scroll_id (shn.rect.x + shn.rect.w - 10) 0 > ids_w.tree.nodes[ids_w.sheet_scroll_id].scroll_x
+  ctl.preview_wrap = true
+  ids_w2 = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut wrapped_rows = 0
+  mut has_ellipsis2 = false
+  for n in ids_w2.tree.nodes
+    if n.text == "…"
+      has_ellipsis2 = true
+    if n.kind == "label" and n.text.contains "word"
+      wrapped_rows += 1
+  check st "preview_wrap_and_hscroll" (wrap0 == false and wrap1 and not wrap2 and has_full and not has_ellipsis and scrollx_ok and hb_ok and not has_ellipsis2 and wrapped_rows > 2) "wrap=$wrap1 hx_scroll=$scrollx_ok hbar=$hb_ok wrapped=$wrapped_rows"
+  ctl.active_sheet = ""
+  ctl.preview_wrap = wrap0
+
   ## (n3) Resizable pane handles move layout when pane sizes change
   ctl.active_sheet = ""
   ctl.companion_mode = ""
@@ -611,7 +662,8 @@ def run_parity_tests -> i64
   pt_bp2 = find_node_center ids_rs2.tree "resize:bottom"
   moved_sb = pt_sb1[0] >= 0 and pt_sb2[0] >= 0 and (pt_sb2[0] - pt_sb1[0]) == 60
   moved_bp = pt_bp1[1] >= 0 and pt_bp2[1] >= 0 and (pt_bp1[1] - pt_bp2[1]) == 60
-  check st "pane_resize_handles_and_sizes" (hit_sb and hit_bp and moved_sb and moved_bp) "sb_dx=${pt_sb2[0] - pt_sb1[0]} bp_dy=${pt_bp1[1] - pt_bp2[1]}"
+  cursor_ok = ui_main_window.grove_resize_cursor_shape "resize:sidebar" == 26 and ui_main_window.grove_resize_cursor_shape "resize:bottom" == 27 and ui_main_window.grove_resize_cursor_shape "resize:split" == 26 and ui_main_window.grove_resize_cursor_shape "resize:terminal" == 27 and ui_main_window.grove_resize_cursor_shape "sel:x" == 1
+  check st "pane_resize_handles_and_sizes" (hit_sb and hit_bp and moved_sb and moved_bp and cursor_ok) "sb_dx=${pt_sb2[0] - pt_sb1[0]} bp_dy=${pt_bp1[1] - pt_bp2[1]} cursor=$cursor_ok"
   ctl.sidebar_width = 225
   ctl.bottom_preview_height = 156
   ctl.info_panel_open = false

@@ -49,6 +49,7 @@ def run_grove -> i64
   mut drag_start_v: i64 = 0
   mut drag_total_v: i64 = 0
   mut drag_moved = false
+  mut cursor_shape: i64 = 1
 
   if ui.ui_window_open_app "Grove" "grove" true
     init_w = ui.ui_window_width
@@ -93,6 +94,16 @@ def run_grove -> i64
         ctl.split_scroll_y = ids.tree.nodes[ids.split_scroll_id].value
       if ids.sheet_scroll_id >= 0 and ids.sheet_scroll_id < ids.tree.nodes.length
         ctl.sheet_scroll_y = ids.tree.nodes[ids.sheet_scroll_id].value
+        ctl.sheet_scroll_x = ids.tree.nodes[ids.sheet_scroll_id].scroll_x
+      if ids.panel_scroll_id >= 0 and ids.panel_scroll_id < ids.tree.nodes.length
+        ctl.panel_scroll_y = ids.tree.nodes[ids.panel_scroll_id].value
+        ctl.panel_scroll_x = ids.tree.nodes[ids.panel_scroll_id].scroll_x
+      if ids.bottom_scroll_id >= 0 and ids.bottom_scroll_id < ids.tree.nodes.length
+        ctl.bottom_scroll_y = ids.tree.nodes[ids.bottom_scroll_id].value
+        ctl.bottom_scroll_x = ids.tree.nodes[ids.bottom_scroll_id].scroll_x
+      if ids.gallery_scroll_id >= 0 and ids.gallery_scroll_id < ids.tree.nodes.length
+        ctl.gallery_scroll_y = ids.tree.nodes[ids.gallery_scroll_id].value
+        ctl.gallery_scroll_x = ids.tree.nodes[ids.gallery_scroll_id].scroll_x
 
       ui.ui_render_tree_hovered canvas ids.tree ctl.hovered_action
       _ = ui.ui_window_present canvas
@@ -107,7 +118,23 @@ def run_grove -> i64
       elif ev == 1
         mx = ui.ui_mouse_x
         my = ui.ui_mouse_y
-        if ids.sheet_scroll_id >= 0 and (ui.ui_scrollbar_hit ids.tree ids.sheet_scroll_id mx my)
+        if ids.sheet_scroll_id >= 0 and (ui.ui_hscrollbar_hit ids.tree ids.sheet_scroll_id mx my)
+          drag_scroll_target = 7
+          drag_grab_off = ui.ui_hscrollbar_thumb_offset ids.tree ids.sheet_scroll_id mx
+          ui.ui_set_scrollbar_dragging true
+        elif ids.panel_scroll_id >= 0 and (ui.ui_hscrollbar_hit ids.tree ids.panel_scroll_id mx my)
+          drag_scroll_target = 8
+          drag_grab_off = ui.ui_hscrollbar_thumb_offset ids.tree ids.panel_scroll_id mx
+          ui.ui_set_scrollbar_dragging true
+        elif ids.bottom_scroll_id >= 0 and (ui.ui_hscrollbar_hit ids.tree ids.bottom_scroll_id mx my)
+          drag_scroll_target = 9
+          drag_grab_off = ui.ui_hscrollbar_thumb_offset ids.tree ids.bottom_scroll_id mx
+          ui.ui_set_scrollbar_dragging true
+        elif ids.gallery_scroll_id >= 0 and (ui.ui_hscrollbar_hit ids.tree ids.gallery_scroll_id mx my)
+          drag_scroll_target = 10
+          drag_grab_off = ui.ui_hscrollbar_thumb_offset ids.tree ids.gallery_scroll_id mx
+          ui.ui_set_scrollbar_dragging true
+        elif ids.sheet_scroll_id >= 0 and (ui.ui_scrollbar_hit ids.tree ids.sheet_scroll_id mx my)
           drag_scroll_target = 4
           drag_grab_off = ui.ui_scrollbar_thumb_offset ids.tree ids.sheet_scroll_id my
           ui.ui_set_scrollbar_dragging true
@@ -162,6 +189,10 @@ def run_grove -> i64
               drag_total_v = lw + rw
             last_click_act = ""
             last_click_ms = 0
+            want_shape = ui_main_window.grove_resize_cursor_shape drag_resize
+            if want_shape != cursor_shape
+              cursor_shape = want_shape
+              wayland.set_cursor_shape want_shape
           else
             now_ms = os_monotonic_ms ()
             is_dbl = (not act.is_empty) and (act == last_click_act) and ((now_ms - last_click_ms) <= 420)
@@ -203,6 +234,11 @@ def run_grove -> i64
             _save_pane_sizes ctl
           drag_resize = ""
           drag_moved = false
+          hit_after = ui.ui_hit_test ids.tree ui.ui_mouse_x ui.ui_mouse_y
+          want_shape = ui_main_window.grove_resize_cursor_shape hit_after
+          if want_shape != cursor_shape
+            cursor_shape = want_shape
+            wayland.set_cursor_shape want_shape
         if drag_scroll_target != 0
           drag_scroll_target = 0
           ui.ui_set_scrollbar_dragging false
@@ -217,10 +253,45 @@ def run_grove -> i64
           ui.ui_canvas_resize canvas win_w win_h
       elif ev == 3
         dy = ui.ui_scroll_dy
+        mut hstep = ui.ui_scroll_dx
+        if hstep == 0 and ui.mod_shift
+          hstep = dy
         mx = ui.ui_mouse_x
         my = ui.ui_mouse_y
         if ids.sheet_scroll_id >= 0
-          ctl.sheet_scroll_y = ui.ui_scroll_clamp ids.tree ids.sheet_scroll_id (ctl.sheet_scroll_y + dy)
+          mut did_h = false
+          if (not ctl.preview_wrap) and hstep != 0 and (ctl.active_sheet == "quicklook" or ctl.companion_mode == "preview")
+            ctl.sheet_scroll_x = ctl.sheet_scroll_x + hstep * 4
+            did_h = true
+          if not did_h
+            ctl.sheet_scroll_y = ui.ui_scroll_clamp ids.tree ids.sheet_scroll_id (ctl.sheet_scroll_y + dy)
+        elif ids.panel_scroll_id >= 0 and (_point_in_node ids.tree ids.panel_scroll_id mx my)
+          mut did_h = false
+          if (not ctl.preview_wrap) and hstep != 0
+            ctl.panel_scroll_x = ctl.panel_scroll_x + hstep * 4
+            did_h = true
+          if not did_h
+            ctl.panel_scroll_y = ctl.panel_scroll_y + dy
+            if ctl.panel_scroll_y < 0
+              ctl.panel_scroll_y = 0
+        elif ids.bottom_scroll_id >= 0 and (_point_in_node ids.tree ids.bottom_scroll_id mx my)
+          mut did_h = false
+          if (not ctl.preview_wrap) and hstep != 0
+            ctl.bottom_scroll_x = ctl.bottom_scroll_x + hstep * 4
+            did_h = true
+          if not did_h
+            ctl.bottom_scroll_y = ctl.bottom_scroll_y + dy
+            if ctl.bottom_scroll_y < 0
+              ctl.bottom_scroll_y = 0
+        elif ids.gallery_scroll_id >= 0 and (_point_in_node ids.tree ids.gallery_scroll_id mx my)
+          mut did_h = false
+          if (not ctl.preview_wrap) and hstep != 0
+            ctl.gallery_scroll_x = ctl.gallery_scroll_x + hstep * 4
+            did_h = true
+          if not did_h
+            ctl.gallery_scroll_y = ctl.gallery_scroll_y + dy
+            if ctl.gallery_scroll_y < 0
+              ctl.gallery_scroll_y = 0
         elif ids.sidebar_scroll_id >= 0 and (_point_in_node ids.tree ids.sidebar_scroll_id mx my)
           ctl.sidebar_scroll_y = ui.ui_scroll_clamp ids.tree ids.sidebar_scroll_id (ctl.sidebar_scroll_y + dy)
         elif ids.col2_scroll_id >= 0 and (_point_in_node ids.tree ids.col2_scroll_id mx my)
@@ -249,8 +320,17 @@ def run_grove -> i64
             _save_pane_sizes ctl
           drag_resize = ""
           drag_moved = false
+          hit_after = ui.ui_hit_test ids.tree mx my
+          want_shape = ui_main_window.grove_resize_cursor_shape hit_after
+          if want_shape != cursor_shape
+            cursor_shape = want_shape
+            wayland.set_cursor_shape want_shape
         elif drag_resize != ""
           drag_moved = true
+          want_shape = ui_main_window.grove_resize_cursor_shape drag_resize
+          if want_shape != cursor_shape
+            cursor_shape = want_shape
+            wayland.set_cursor_shape want_shape
           dx = mx - drag_sx
           dy = my - drag_sy
           if drag_resize == "sidebar"
@@ -303,6 +383,14 @@ def run_grove -> i64
             if rat > 850
               rat = 850
             ctl.split_ratio = rat
+        elif drag_scroll_target == 7 and ids.sheet_scroll_id >= 0
+          ctl.sheet_scroll_x = ui.ui_hscrollbar_x_for_mouse ids.tree ids.sheet_scroll_id mx drag_grab_off
+        elif drag_scroll_target == 8 and ids.panel_scroll_id >= 0
+          ctl.panel_scroll_x = ui.ui_hscrollbar_x_for_mouse ids.tree ids.panel_scroll_id mx drag_grab_off
+        elif drag_scroll_target == 9 and ids.bottom_scroll_id >= 0
+          ctl.bottom_scroll_x = ui.ui_hscrollbar_x_for_mouse ids.tree ids.bottom_scroll_id mx drag_grab_off
+        elif drag_scroll_target == 10 and ids.gallery_scroll_id >= 0
+          ctl.gallery_scroll_x = ui.ui_hscrollbar_x_for_mouse ids.tree ids.gallery_scroll_id mx drag_grab_off
         elif drag_scroll_target == 1 and ids.scroll_id >= 0
           scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.scroll_id my drag_grab_off
         elif drag_scroll_target == 2 and ids.sidebar_scroll_id >= 0
@@ -318,6 +406,10 @@ def run_grove -> i64
         else
           hit = ui.ui_hit_test ids.tree mx my
           ctl.hovered_action = hit
+          want_shape = ui_main_window.grove_resize_cursor_shape hit
+          if want_shape != cursor_shape
+            cursor_shape = want_shape
+            wayland.set_cursor_shape want_shape
           if hit.starts_with "submenu:"
             np = menu_model.grove_menu_path_for ctl ctl.open_menu hit[8:]
             if not np.is_empty

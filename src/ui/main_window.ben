@@ -49,6 +49,9 @@ struct GroveIds
   col3_scroll_id: i64
   split_scroll_id: i64
   sheet_scroll_id: i64
+  panel_scroll_id: i64
+  bottom_scroll_id: i64
+  gallery_scroll_id: i64
 
 def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64 w:i64 act_pfx:String limit:i64 th:GroveTheme -> i64
   sv = ui.ui_scroll t scroll_y 0 0 0
@@ -126,6 +129,13 @@ def _toolbar_nav_btn inout t:UiTree icon_spec:String enabled:bool action:String 
   t.nodes.set b bn
   ui.ui_set_bg t b ui.color_none
   b
+
+def grove_resize_cursor_shape action:String -> i64
+  if action == "resize:bottom" or action == "resize:terminal" or action == "bottom" or action == "terminal"
+    return 27
+  if action == "resize:sidebar" or action == "resize:col" or action == "resize:info" or action == "resize:split" or action == "sidebar" or action == "col" or action == "info" or action == "split"
+    return 26
+  1
 
 def _resize_handle_v inout t:UiTree th:GroveTheme action:String -> i64
   h = ui.ui_row t 0 0 0 0
@@ -411,11 +421,11 @@ def _build_menu_card inout t:UiTree items:Array[menu_model.GroveMenuItem] parent
       ui.ui_append t card (_menu_row t it th has_sub)
   card
 
-def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 th:GroveTheme -> i64
+def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 th:GroveTheme anchor_x:i64 -> i64
   mut items: Array[menu_model.GroveMenuItem] = []
   mut root_parent = ""
   mut root_w: i64 = 264
-  mut root_x = win_w - root_w - 16
+  mut root_x = if anchor_x >= 0 then anchor_x else (win_w - root_w - 16)
   mut root_y: i64 = 63
   if ctl.open_menu == "sort"
     items = menu_model.grove_sort_menu ctl
@@ -490,11 +500,6 @@ def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 t
 
 def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> GroveIds
   th = ui_theme.grove_theme ctl.is_dark
-  mut max_pv = (win_h - 440) / 26
-  if max_pv < 1
-    max_pv = 1
-  if max_pv > 60
-    max_pv = 60
   mut ui_th = ui.hearth_dark
   if not ctl.is_dark
     ui_th = ui.hearth_light
@@ -511,7 +516,7 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
   mut sh_scroll: i64 = -1
 
   if ctl.companion_mode == "preview"
-    ui.ui_append t root (ui_previewwindow.grove_preview_window t ctl th)
+    ui.ui_append t root (ui_previewwindow.grove_preview_window t ctl th win_w)
   elif ctl.companion_mode == "player"
     ui.ui_append t root (ui_playerwindow.grove_player_window t ctl th)
   elif ctl.companion_mode == "archiver"
@@ -591,7 +596,10 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
         main_scroll = t.nodes[dl].children[2]
       ui.ui_append t pane_wrap dl
     elif ctl.view_mode == "gallery"
-      gv = ui_gallery.grove_gallery_view t ctl ctl.listing ctl.selected_path th
+      mut sb_g = 0
+      if ctl.sidebar_open
+        sb_g = ctl.sidebar_width + 8
+      gv = ui_gallery.grove_gallery_view t ctl ctl.listing ctl.selected_path th (win_w - 16 - sb_g)
       ui.ui_append t pane_wrap gv
     else
       cols = ui.ui_row t 0 0 0 1
@@ -612,7 +620,16 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
         ui.ui_append t cols (_resize_handle_v t th "resize:col")
       sel_is_file = (not ctl.selected_path.is_empty) and (not (core_fs.grove_is_dir ctl.selected_path))
       if sel_is_file
-        pv_col = ui_previewpanel.grove_preview_panel t ctl th 0 1 max_pv
+        mut sb_p = 0
+        if ctl.sidebar_open
+          sb_p = ctl.sidebar_width + 8
+        mut rw_p = win_w - 16 - sb_p
+        if ctl.split_open
+          rw_p = ((rw_p - 8) * ctl.split_ratio) / 1000
+        mut pw_col = rw_p - ctl.col_width - 8
+        if pw_col < 150
+          pw_col = 150
+        pv_col = ui_previewpanel.grove_preview_panel t ctl th 0 1 pw_col
         ui.ui_append t cols pv_col
       else
         ui.ui_append t cols (ui.ui_spacer t 1)
@@ -654,7 +671,7 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
     list_or_icons = ctl.view_mode == "list" or ctl.view_mode == "icons"
     if ctl.info_panel_open and ctl.view_mode != "columns" and (not list_or_icons)
       ui.ui_append t content_row (_resize_handle_v t th "resize:info")
-      ui.ui_append t content_row (ui_previewpanel.grove_preview_panel t ctl th ctl.info_panel_width 0 max_pv)
+      ui.ui_append t content_row (ui_previewpanel.grove_preview_panel t ctl th ctl.info_panel_width 0 ctl.info_panel_width)
 
     ui.ui_append t right_col content_row
 
@@ -697,10 +714,6 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
   if not ctl.active_sheet.is_empty
     ui.ui_append t root (_build_sheet_overlay t ctl th)
 
-  if not ctl.open_menu.is_empty
-    m_id = _build_menu_overlay t ctl win_w win_h th
-    ui.ui_append t root m_id
-
   ## Find the last scroll node if a sheet or companion window is active
   if not ctl.active_sheet.is_empty or not ctl.companion_mode.is_empty
     mut ni = t.nodes.length - 1
@@ -711,5 +724,27 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ni -= 1
 
   ui.ui_layout t root 0 0 win_w win_h
+  if not ctl.open_menu.is_empty
+    ## Anchor the hamburger dropdown under its toolbar button.
+    mut anchor_x: i64 = -1
+    if ctl.open_menu == "app"
+      for n in t.nodes
+        if n.action == "menu:app" and n.rect.w > 0
+          anchor_x = n.rect.x
+          break
+    m_id = _build_menu_overlay t ctl win_w win_h th anchor_x
+    ui.ui_append t root m_id
+    ui.ui_layout t m_id 0 0 win_w win_h
   ui.ui_prepaint t root win_w win_h
-  GroveIds { tree: t, scroll_id: main_scroll, sidebar_scroll_id: sb_scroll, col2_scroll_id: c2_scroll, col3_scroll_id: c3_scroll, split_scroll_id: sp_scroll, sheet_scroll_id: sh_scroll }
+  mut panel_scroll: i64 = -1
+  mut bottom_scroll: i64 = -1
+  mut gallery_scroll: i64 = -1
+  for n in t.nodes
+    if n.kind == "scroll"
+      if n.text == "__grove_panel_scroll"
+        panel_scroll = n.id
+      elif n.text == "__grove_bottom_scroll"
+        bottom_scroll = n.id
+      elif n.text == "__grove_gallery_scroll"
+        gallery_scroll = n.id
+  GroveIds { tree: t, scroll_id: main_scroll, sidebar_scroll_id: sb_scroll, col2_scroll_id: c2_scroll, col3_scroll_id: c3_scroll, split_scroll_id: sp_scroll, sheet_scroll_id: sh_scroll, panel_scroll_id: panel_scroll, bottom_scroll_id: bottom_scroll, gallery_scroll_id: gallery_scroll }

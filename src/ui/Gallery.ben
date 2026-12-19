@@ -6,7 +6,7 @@ import core_filetype_table
 import ui_theme
 import ui_codeview
 
-def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_path:String th:GroveTheme -> i64
+def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_path:String th:GroveTheme right_w:i64=900 -> i64
   wrap = ui.ui_column t 8 12 0 1
 
   hero = ui.ui_card t 18 10 0 1 12
@@ -39,12 +39,25 @@ def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_pat
     img_n = ui.ui_add_node t "image" img_src fixed_w=0 fixed_h=300 flex=0 padding=0 spacing=0 radius=8
     ui.ui_append t hero img_n
   elif not ctl.preview_lines.is_empty
+    mut tw = right_w - 90
+    if tw < 160
+      tw = 160
+    sv = ui.ui_scroll t ctl.gallery_scroll_y 8 2 0
+    mut sn = t.nodes[sv]
+    sn.fixed_h = 300
+    if ctl.preview_wrap
+      sn.scroll_x = 0
+    else
+      sn.scroll_x = ctl.gallery_scroll_x
+    sn.text = "__grove_gallery_scroll"
+    t.nodes.set sv sn
     mut li: i64 = 1
     for ln in ctl.preview_lines
-      if li > 12
+      if li > 80
         break
-      ui.ui_append t hero (ui_codeview.grove_code_line t ctl.preview_info.syntax_lang ln li false 13 80 th)
+      ui.ui_append t sv (ui_codeview.grove_code_line t ctl.preview_info.syntax_lang ln li false 13 tw ctl.preview_wrap th)
       li += 1
+    ui.ui_append t hero sv
   else
     center_lbl = ui.ui_label t target_path 0 24 1
     ui.ui_set_align t center_lbl 1
@@ -55,6 +68,7 @@ def grove_gallery_view inout t:UiTree ctl:GroveController lst:DirListing sel_pat
   ui.ui_append t act_row (ui.ui_pill_button t "‹ Prev" 68 28 false true "quicklook:prev")
   ui.ui_append t act_row (ui.ui_pill_button t "Next ›" 68 28 false true "quicklook:next")
   ui.ui_append t act_row (ui.ui_spacer t 1)
+  ui.ui_append t act_row (ui.ui_pill_button t "Wrap" 0 28 ctl.preview_wrap true "preview:toggle_wrap")
   ql_btn = ui.ui_pill_button t "Quick Look" 104 28 true true "sheet:quicklook"
   info_btn = ui.ui_pill_button t "Get Info" 90 28 false true "sheet:info"
   ui.ui_append t act_row ql_btn

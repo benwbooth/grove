@@ -5,7 +5,7 @@ import core_fs
 import ui_theme
 import ui_codeview
 
-def grove_preview_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
+def grove_preview_window inout t:UiTree ctl:GroveController th:GroveTheme win_w:i64=1100 -> i64
   wrap = ui.ui_column t 10 14 0 1
   ui.ui_set_bg t wrap th.bg
 
@@ -19,6 +19,8 @@ def grove_preview_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_set_font t ttl 14 true
   ui.ui_set_fg t ttl th.fg
   ui.ui_append t hdr ttl
+  if not ctl.preview_lines.is_empty
+    ui.ui_append t hdr (ui_codeview.grove_wrap_button t ctl.preview_wrap th)
   ui.ui_append t hdr (ui.ui_pill_button t "Markup" 0 26 false true "sheet:markup")
   ui.ui_append t hdr (ui.ui_pill_button t "Inspector" 0 26 false true "sheet:info")
   ui.ui_append t hdr (ui.ui_pill_button t "Back to Files" 0 26 true true "companion:close")
@@ -41,6 +43,12 @@ def grove_preview_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   ui.ui_append t canvas_card (ui.ui_label t "${info.kind} • ${info.size_str} • ${info.syntax_lang}" 0 22 0)
   ui.ui_append t canvas_card (ui.ui_divider t false)
   sv = ui.ui_scroll t ctl.sheet_scroll_y 4 2 1
+  mut svn = t.nodes[sv]
+  if ctl.preview_wrap
+    svn.scroll_x = 0
+  else
+    svn.scroll_x = ctl.sheet_scroll_x
+  t.nodes.set sv svn
   mut pv_src = ctl.preview_img_path
   if pv_src.is_empty and info.preview_kind == "image" and not ctl.companion_path.is_empty
     pv_src = ctl.companion_path
@@ -48,11 +56,14 @@ def grove_preview_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     img_n = ui.ui_add_node t "image" pv_src fixed_w=0 fixed_h=520 flex=0 padding=0 spacing=0 radius=8
     ui.ui_append t sv img_n
   elif not ctl.preview_lines.is_empty
+    mut cw = win_w - 280
+    if cw < 160
+      cw = 160
     mut li: i64 = 1
     for ln in ctl.preview_lines
       if li > 80
         break
-      ui.ui_append t sv (ui_codeview.grove_code_line t info.syntax_lang ln li true 13 110 th)
+      ui.ui_append t sv (ui_codeview.grove_code_line t info.syntax_lang ln li true 13 cw ctl.preview_wrap th)
       li += 1
   else
     ui.ui_append t sv (ui.ui_label t "Document viewer ready: ${ctl.companion_path}" 0 24 0)

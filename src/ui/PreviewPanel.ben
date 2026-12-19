@@ -7,7 +7,7 @@ import core_filetype_table
 import ui_theme
 import ui_codeview
 
-def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w:i64=293 flex:i64=0 max_lines:i64=10 -> i64
+def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w:i64=293 flex:i64=0 panel_w:i64=293 -> i64
   pnl = ui.ui_column t 8 12 fixed_w flex
   mut pn0 = t.nodes[pnl]
   pn0.overflow_hidden = true
@@ -75,36 +75,57 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w
 
   if not ctl.preview_lines.is_empty
     ui.ui_append t pnl (ui.ui_divider t false)
-    sl = ui.ui_label t "${info.syntax_lang} (${info.line_count} lines)" 0 20 0
+    hrow = ui.ui_row t 6 0 24 0
+    sl = ui.ui_label t "${info.syntax_lang} (${info.line_count} lines)" 0 20 1
     ui.ui_set_font t sl 12 true
     ui.ui_set_fg t sl th.accent
-    ui.ui_append t pnl sl
-    mut cc = 70
-    if fixed_w > 0
-      cc = (fixed_w - 24) / 8
-    if cc < 12
-      cc = 12
+    ui.ui_append t hrow sl
+    ui.ui_append t hrow (ui_codeview.grove_wrap_button t ctl.preview_wrap th)
+    ui.ui_append t pnl hrow
+    mut inner_w = panel_w - 38
+    if inner_w < 120
+      inner_w = 120
+    sv = ui.ui_scroll t ctl.panel_scroll_y 0 0 1
+    mut sn = t.nodes[sv]
+    sn.flex = 100
+    if ctl.preview_wrap
+      sn.scroll_x = 0
+    else
+      sn.scroll_x = ctl.panel_scroll_x
+    sn.text = "__grove_panel_scroll"
+    t.nodes.set sv sn
     mut li: i64 = 1
     for ln in ctl.preview_lines
-      if li > max_lines
+      if li > 80
         break
-      ui.ui_append t pnl (ui_codeview.grove_code_line t info.syntax_lang ln li false 13 cc th)
+      ui.ui_append t sv (ui_codeview.grove_code_line t info.syntax_lang ln li false 13 inner_w ctl.preview_wrap th)
       li += 1
+    ui.ui_append t pnl sv
   elif not ctl.preview_hex_lines.is_empty
     ui.ui_append t pnl (ui.ui_divider t false)
     hl = ui.ui_label t "Hex Preview (binary)" 0 20 0
     ui.ui_set_font t hl 12 true
     ui.ui_set_fg t hl th.accent
     ui.ui_append t pnl hl
+    sv = ui.ui_scroll t ctl.panel_scroll_y 0 0 1
+    mut sn = t.nodes[sv]
+    sn.flex = 100
+    sn.scroll_x = ctl.panel_scroll_x
+    sn.text = "__grove_panel_scroll"
+    t.nodes.set sv sn
     mut hi: i64 = 0
     for hln in ctl.preview_hex_lines
-      if hi >= max_lines
+      if hi >= 192
         break
       ll = ui.ui_label t hln 0 18 0
       ui_codeview.grove_set_mono t ll 12
+      mut lln = t.nodes[ll]
+      lln.fixed_w = ui_codeview.grove_mono_width hln 12 + 8
+      t.nodes.set ll lln
       ui.ui_set_fg t ll th.fg_muted
-      ui.ui_append t pnl ll
+      ui.ui_append t sv ll
       hi += 1
+    ui.ui_append t pnl sv
   elif not ctl.archive_entries.is_empty
     ui.ui_append t pnl (ui.ui_divider t false)
     al = ui.ui_label t "Archive contents (${ctl.archive_entries.length})" 0 20 0
@@ -113,7 +134,7 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w
     ui.ui_append t pnl al
     mut ai: i64 = 0
     for ae in ctl.archive_entries
-      if ai >= max_lines
+      if ai >= 20
         break
       ael = ui.ui_label t ae.name 0 18 0
       ui.ui_set_font t ael 12 false

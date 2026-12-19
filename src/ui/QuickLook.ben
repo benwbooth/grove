@@ -35,6 +35,8 @@ def grove_quicklook_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i6
   ui.ui_append t hdr ttl
   if not info.syntax_lang.is_empty
     ui.ui_append t hdr lang_b
+  if not ctl.preview_lines.is_empty
+    ui.ui_append t hdr (ui_codeview.grove_wrap_button t ctl.preview_wrap th)
   ui.ui_append t hdr mk_b
   ui.ui_append t hdr inf_b
   ui.ui_append t hdr xb
@@ -49,6 +51,12 @@ def grove_quicklook_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i6
   sv = ui.ui_scroll t ctl.sheet_scroll_y 8 3 1
   ui.ui_set_bg t sv th.bg
   ui.ui_set_radius t sv 8
+  mut svn = t.nodes[sv]
+  if ctl.preview_wrap
+    svn.scroll_x = 0
+  else
+    svn.scroll_x = ctl.sheet_scroll_x
+  t.nodes.set sv svn
   mut img_src = ctl.preview_img_path
   if img_src.is_empty and info.preview_kind == "image" and not info.full_path.is_empty
     img_src = info.full_path
@@ -60,7 +68,7 @@ def grove_quicklook_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i6
     for ln in ctl.preview_lines
       if li > 80
         break
-      ui.ui_append t sv (ui_codeview.grove_code_line t info.syntax_lang ln li true 13 78 th)
+      ui.ui_append t sv (ui_codeview.grove_code_line t info.syntax_lang ln li true 13 612 ctl.preview_wrap th)
       li += 1
   elif not ctl.preview_hex_lines.is_empty
     mut hi: i64 = 0
