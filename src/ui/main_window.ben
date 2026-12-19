@@ -461,6 +461,9 @@ def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 t
   mut cur_y = root_y
   mut cur_w = root_w
   card = _build_menu_card t items cur_parent cur_w th
+  mut cn0 = t.nodes[card]
+  cn0.node_key = "grove_menucard:" + cur_parent
+  t.nodes.set card cn0
   _menu_place t card cur_x cur_y
   ui.ui_append t back card
 
@@ -494,9 +497,35 @@ def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 t
       cur_y = next_y
       cur_w = root_w
       sub_card = _build_menu_card t items cur_parent cur_w th
+      mut scn0 = t.nodes[sub_card]
+      scn0.node_key = "grove_menucard:" + cur_parent
+      t.nodes.set sub_card scn0
       _menu_place t sub_card cur_x cur_y
       ui.ui_append t back sub_card
   pop
+
+def grove_menu_card_path tree:UiTree ctl:GroveController mx:i64 my:i64 -> String
+  mut best = "__none__"
+  for n in tree.nodes
+    if n.node_key.starts_with "grove_menucard:"
+      r = n.rect
+      if mx >= r.x and mx < r.x + r.w and my >= r.y and my < r.y + r.h
+        best = n.node_key[15:]
+  if best == "__none__" or best.is_empty
+    return ""
+  menu_model.grove_menu_path_for ctl ctl.open_menu best
+
+def grove_menu_update_hover inout ctl:GroveController tree:UiTree mx:i64 my:i64 hit:String -> ()
+  if ctl.open_menu.is_empty
+    return ()
+  if hit.starts_with "submenu:"
+    np = menu_model.grove_menu_path_for ctl ctl.open_menu hit[8:]
+    if not np.is_empty
+      ctl.menu_path = np
+  elif hit.starts_with "mitem:"
+    ctl.menu_path = menu_model.grove_menu_parent_path_for ctl ctl.open_menu hit[6:]
+  else
+    ctl.menu_path = grove_menu_card_path tree ctl mx my
 
 def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> GroveIds
   th = ui_theme.grove_theme ctl.is_dark

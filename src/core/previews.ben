@@ -23,10 +23,40 @@ struct CodeToken
   text: String
   kind: String
 
+def _grove_text_ext ext:String -> bool
+  (" txt text rst org ben bensh tsh tessh rs py pyw pyi js mjs cjs jsx ts tsx mts cts qml html htm xhtml xml xsl xslt css scss sass less styl json jsonc json5 geojson ipynb yaml yml toml ini cfg conf properties service socket desktop editorconfig gitconfig c cpp cxx cc h hpp hh hxx m mm go java kt kts swift cs rb rake gemspec php pl pm lua r sh bash zsh ksh fish ash dash sql diff patch mk make vue svelte astro hs lhs ml mli fs fsx clj cljs cljc ex exs erl hrl dart zig nim groovy gradle ps1 pwsh bat cmd asm s tex latex proto graphql gql tf nix vim csv tsv log env lock md markdown mdown mkd ").contains (" " + ext + " ")
+
+def _grove_special_text_name low:String -> bool
+  if low == "makefile" or low == "gnumakefile" or low == "dockerfile" or low == "containerfile" or low == "cmakelists.txt" or low == "meson.build" or low == "justfile" or low == "rakefile" or low == "gemfile" or low == "vagrantfile" or low == "procfile" or low == "pkgbuild"
+    return true
+  low == ".gitignore" or low == ".gitattributes" or low == ".editorconfig" or low == ".bashrc" or low == ".zshrc" or low == ".profile" or low == ".bash_profile" or low == ".env" or low == ".vimrc" or low == "flake.lock" or low == "cargo.lock" or low == "package-lock.json"
+
+def _grove_looks_text path:String -> bool
+  if not (fs.path_exists path) or (core_fs.grove_is_dir path)
+    return false
+  bs = (fs.read_bytes path) ?? []
+  n = bs.length
+  if n == 0
+    return true
+  mut lim = n
+  if lim > 4096
+    lim = 4096
+  mut ctrl = 0
+  mut i: i64 = 0
+  while i < lim
+    b = bs[i]
+    if b == 0
+      return false
+    if (b < 9 or (b > 13 and b < 32) or b == 127)
+      ctrl += 1
+    i += 1
+  ctrl * 100 <= lim * 2
+
 def grove_preview_kind path:String -> String
   if core_fs.grove_is_dir path
     return "folder"
-  ext = core_fs.grove_ext (core_fs.grove_basename path)
+  nm = core_fs.grove_basename path
+  ext = (core_fs.grove_ext nm).to_ascii_lower
   if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "bmp" or ext == "svg" or ext == "ppm"
     return "image"
   if ext == "pdf"
@@ -35,38 +65,269 @@ def grove_preview_kind path:String -> String
     return "av"
   if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "zst" or ext == "7z" or ext == "rar" or ext == "iso"
     return "archive"
-  if ext == "md"
+  if ext == "md" or ext == "markdown" or ext == "mdown" or ext == "mkd"
     return "markdown"
-  if ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "ts" or ext == "c" or ext == "cpp" or ext == "h" or ext == "qml" or ext == "sh" or ext == "json" or ext == "toml" or ext == "yaml" or ext == "yml" or ext == "txt" or ext == "log" or ext == "ini" or ext == "conf" or ext == "xml" or ext == "html" or ext == "css"
+  if _grove_text_ext ext or _grove_special_text_name nm.to_ascii_lower
+    return "text"
+  if _grove_looks_text path
     return "text"
   "binary"
 
-def grove_guess_lang path:String -> String
-  ext = core_fs.grove_ext (core_fs.grove_basename path)
-  if ext == "ben"
+def _grove_lang_for_ext ext:String -> String
+  if ext == "ben" or ext == "bensh" or ext == "tsh" or ext == "tessh"
     return "BenLang"
   if ext == "rs"
     return "Rust"
-  if ext == "qml"
-    return "QML"
-  if ext == "py"
+  if ext == "py" or ext == "pyw" or ext == "pyi"
     return "Python"
-  if ext == "js"
+  if ext == "js" or ext == "mjs" or ext == "cjs" or ext == "jsx"
     return "JavaScript"
-  if ext == "ts"
+  if ext == "ts" or ext == "tsx" or ext == "mts" or ext == "cts"
     return "TypeScript"
+  if ext == "go"
+    return "Go"
+  if ext == "java"
+    return "Java"
+  if ext == "kt" or ext == "kts"
+    return "Kotlin"
+  if ext == "swift"
+    return "Swift"
+  if ext == "cs"
+    return "C#"
   if ext == "c" or ext == "h"
     return "C"
-  if ext == "cpp" or ext == "hpp"
+  if ext == "cc" or ext == "cpp" or ext == "cxx" or ext == "hpp" or ext == "hh" or ext == "hxx"
     return "C++"
-  if ext == "sh"
+  if ext == "m" or ext == "mm"
+    return "Objective-C"
+  if ext == "rb" or ext == "rake" or ext == "gemspec"
+    return "Ruby"
+  if ext == "php"
+    return "PHP"
+  if ext == "pl" or ext == "pm"
+    return "Perl"
+  if ext == "lua"
+    return "Lua"
+  if ext == "r"
+    return "R"
+  if ext == "sh" or ext == "bash" or ext == "zsh" or ext == "ksh" or ext == "fish" or ext == "ash" or ext == "dash"
     return "Shell"
-  if ext == "json"
+  if ext == "ps1" or ext == "pwsh"
+    return "PowerShell"
+  if ext == "qml"
+    return "QML"
+  if ext == "html" or ext == "htm" or ext == "xhtml" or ext == "vue" or ext == "svelte" or ext == "astro"
+    return "HTML"
+  if ext == "xml" or ext == "xsl" or ext == "xslt" or ext == "plist"
+    return "XML"
+  if ext == "svg"
+    return "SVG"
+  if ext == "css" or ext == "scss" or ext == "sass" or ext == "less" or ext == "styl"
+    return "CSS"
+  if ext == "json" or ext == "jsonc" or ext == "json5" or ext == "geojson" or ext == "ipynb"
     return "JSON"
+  if ext == "yaml" or ext == "yml"
+    return "YAML"
   if ext == "toml"
     return "TOML"
-  if ext == "md"
+  if ext == "ini" or ext == "cfg" or ext == "conf" or ext == "properties" or ext == "service" or ext == "socket" or ext == "desktop" or ext == "editorconfig" or ext == "gitconfig"
+    return "INI"
+  if ext == "md" or ext == "markdown" or ext == "mdown" or ext == "mkd"
     return "Markdown"
+  if ext == "sql"
+    return "SQL"
+  if ext == "diff" or ext == "patch"
+    return "Diff"
+  if ext == "mk" or ext == "make"
+    return "Makefile"
+  if ext == "hs" or ext == "lhs"
+    return "Haskell"
+  if ext == "ml" or ext == "mli"
+    return "OCaml"
+  if ext == "fs" or ext == "fsx"
+    return "F#"
+  if ext == "clj" or ext == "cljs" or ext == "cljc"
+    return "Clojure"
+  if ext == "ex" or ext == "exs"
+    return "Elixir"
+  if ext == "erl" or ext == "hrl"
+    return "Erlang"
+  if ext == "dart"
+    return "Dart"
+  if ext == "zig"
+    return "Zig"
+  if ext == "nim"
+    return "Nim"
+  if ext == "groovy" or ext == "gradle"
+    return "Groovy"
+  if ext == "bat" or ext == "cmd"
+    return "Batch"
+  if ext == "asm" or ext == "s"
+    return "Assembly"
+  if ext == "tex" or ext == "latex"
+    return "LaTeX"
+  if ext == "proto"
+    return "Protobuf"
+  if ext == "graphql" or ext == "gql"
+    return "GraphQL"
+  if ext == "tf"
+    return "Terraform"
+  if ext == "nix"
+    return "Nix"
+  if ext == "vim"
+    return "Vim"
+  if ext == "csv"
+    return "CSV"
+  if ext == "tsv"
+    return "TSV"
+  ""
+
+def _grove_shebang_lang line:String -> String
+  l = line.trim.to_ascii_lower
+  if not l.starts_with "#!"
+    return ""
+  if l.contains "tessh" or l.contains "bensh" or l.contains "tsh"
+    return "BenLang"
+  if l.contains "python"
+    return "Python"
+  if l.contains "node" or l.contains "deno" or l.contains "bun"
+    return "JavaScript"
+  if l.contains "bash" or l.contains "zsh" or l.contains "fish" or l.contains "dash" or l.contains "ksh" or l.contains "/sh" or l.contains " sh" or l.contains "ash"
+    return "Shell"
+  if l.contains "ruby"
+    return "Ruby"
+  if l.contains "perl"
+    return "Perl"
+  if l.contains "php"
+    return "PHP"
+  if l.contains "lua"
+    return "Lua"
+  if l.contains "pwsh" or l.contains "powershell"
+    return "PowerShell"
+  if l.contains "rscript"
+    return "R"
+  if l.contains "elixir"
+    return "Elixir"
+  if l.contains "nix-shell"
+    return "Nix"
+  ""
+
+def _grove_guess_content ext:String txt:String -> String
+  mut h = txt.trim
+  if h.length > 8192
+    h = h[0:8192]
+  if h.length < 1
+    return ""
+  if h.starts_with "#!"
+    ls = h.split "\n"
+    if ls.length > 0
+      sl = _grove_shebang_lang ls[0]
+      if not sl.is_empty
+        return sl
+  mut low = h.to_ascii_lower
+  if low.length > 320
+    low = low[0:320]
+  if low.starts_with "<svg" or (low.starts_with "<?xml" and low.contains "<svg")
+    return "SVG"
+  if low.starts_with "<!doctype html" or low.starts_with "<html"
+    return "HTML"
+  if low.starts_with "<?xml" or (h.starts_with "<" and h.contains "</")
+    return "XML"
+  if h.starts_with "{" or h.starts_with "["
+    if h.contains "\"" and (h.contains ":" or ext == "lock" or ext == "json" or ext == "jsonc" or ext == "json5")
+      return "JSON"
+  if h.starts_with "diff --git" or (h.starts_with "--- " and h.contains "\n+++ " and h.contains "\n@@")
+    return "Diff"
+  mut sections: i64 = 0
+  mut pairs: i64 = 0
+  mut comments: i64 = 0
+  mut nonempty: i64 = 0
+  mut mk_lines: i64 = 0
+  mut idx: i64 = 0
+  for ln in h.lines
+    if idx >= 120
+      break
+    idx += 1
+    t = ln.trim
+    if t.is_empty
+      continue
+    nonempty += 1
+    if t.starts_with "#" or t.starts_with ";"
+      comments += 1
+      continue
+    if t.starts_with "[" and t.ends_with "]" and not (t.contains " ")
+      sections += 1
+      continue
+    if t.contains "="
+      pairs += 1
+      mk_lines += 1
+    elif t.contains ":" and not t.contains "://"
+      pairs += 1
+      if t.ends_with ":"
+        mk_lines += 1
+  if sections >= 1 and pairs >= 1 and sections + pairs + comments >= nonempty
+    return "INI"
+  if sections == 0 and pairs >= 5 and pairs + comments >= nonempty
+    return "Properties"
+  if mk_lines >= 2 and comments >= 0 and h.contains "\n\t" and sections == 0 and pairs <= mk_lines
+    return "Makefile"
+  mut headings: i64 = 0
+  mut li: i64 = 0
+  for ln in h.lines
+    if li >= 60
+      break
+    li += 1
+    if ln.starts_with "# " or ln.starts_with "## " or ln.starts_with "### "
+      headings += 1
+  if headings >= 2 and (h.contains "](" or h.contains "```" or h.contains "\n- ")
+    return "Markdown"
+  if h.contains "fn " and (h.contains "let mut " or h.contains "use std::" or h.contains "pub fn " or h.contains "impl ")
+    return "Rust"
+  if h.contains "package main" and h.contains "func "
+    return "Go"
+  if h.contains "def " and h.contains "->" and (h.contains "## " or h.contains "\n  mut " or h.contains "\n  let ")
+    return "BenLang"
+  if h.contains "#include" or h.contains "int main("
+    return "C"
+  if h.contains "public static void main"
+    return "Java"
+  ""
+
+def _grove_read_head path:String limit:i64 -> String
+  if not (fs.path_exists path) or (core_fs.grove_is_dir path)
+    return ""
+  st = core_fs.grove_stat path
+  if st.ok and st.size > limit
+    return ""
+  mut raw = (fs.read_text path) ?? ""
+  if raw.length > limit
+    raw = raw[0:limit]
+  raw
+
+def grove_guess_lang path:String -> String
+  nm = core_fs.grove_basename path
+  low = nm.to_ascii_lower
+  ext = (core_fs.grove_ext nm).to_ascii_lower
+  if low == "makefile" or low == "gnumakefile" or low == "justfile" or low == "rakefile" or low == "gemfile" or low == "vagrantfile" or low == "procfile" or low == "pkgbuild"
+    return "Makefile"
+  if low == "dockerfile" or low == "containerfile"
+    return "Dockerfile"
+  if low == "cmakelists.txt"
+    return "CMake"
+  if low == "meson.build"
+    return "Meson"
+  if low == ".gitignore" or low == ".gitattributes" or low == ".editorconfig" or low == ".bashrc" or low == ".zshrc" or low == ".profile" or low == ".bash_profile" or low == ".env" or low == ".vimrc"
+    return "INI"
+  if low == "flake.lock" or low == "cargo.lock"
+    return "JSON"
+  lang = _grove_lang_for_ext ext
+  if not lang.is_empty
+    return lang
+  txt = _grove_read_head path 131072
+  if not txt.is_empty
+    gl = _grove_guess_content ext txt
+    if not gl.is_empty
+      return gl
   "Plain Text"
 
 def _sanitize_display_line ln:String -> String
@@ -111,6 +372,8 @@ def grove_read_text_lines path:String max_lines:i64 -> Array[String]
     out.push (_sanitize_display_line ln)
     if out.length >= max_lines
       break
+  if raw.ends_with "\n" and out.length > 0 and out[out.length - 1].is_empty
+    out.pop
   out
 
 def _open_any names:Array[String] -> i64
@@ -644,15 +907,19 @@ def _code_family lang:String -> String
     return "plain"
   if l.contains "json"
     return "json"
-  if l.contains "markdown" or l == "md"
+  if l.contains "markdown" or l == "md" or l.contains "mdown" or l.contains "mkd"
     return "markdown"
-  if l.contains "benlang" or l.contains "bensh"
+  if l.contains "diff" or l.contains "patch"
+    return "diff"
+  if l.contains "html" or l.contains "xml" or l.contains "svg" or l.contains "plist"
+    return "markup"
+  if l.contains "benlang" or l.contains "bensh" or l.contains "tessh"
     return "ben"
-  if l.contains "python"
+  if l.contains "python" or l == "r" or l.contains "elixir" or l.contains "ruby" or l.contains "perl"
     return "python"
-  if l.contains "shell" or l == "sh" or l.contains "bash"
+  if l.contains "shell" or l == "sh" or l.contains "bash" or l.contains "zsh" or l.contains "fish" or l.contains "makefile" or l.contains "dockerfile" or l.contains "powershell" or l.contains "batch" or l.contains "cmake" or l.contains "nix"
     return "shell"
-  if l.contains "toml" or l.contains "yaml" or l.contains "ini"
+  if l.contains "toml" or l.contains "yaml" or l.contains "ini" or l.contains "properties" or l.contains "config"
     return "hash"
   "clike"
 
@@ -690,10 +957,98 @@ def _code_is_punct b:i64 -> bool
 def _code_kw_kind low:String -> String
   if low == "true" or low == "false" or low == "null" or low == "none" or low == "nil" or low == "undefined" or low == "nan" or low == "inf"
     return "constant"
-  kws = " def let mut fn return if elif else for while in match struct enum impl import from as pub const static test assert and or not break continue try catch throw class function var this self super new async await yield type interface extends implements public private protected void int float double char bool string i64 f64 u8 usize use mod crate trait where loop ref move unsafe extern package namespace using switch case default do final select delete update insert echo fi done then local export set unset"
+  kws = " def let mut fn return if elif else for while in match struct enum impl import from as pub const static test assert and or not break continue try catch throw class function var this self super new async await yield type interface extends implements public private protected void int float double char bool string i64 f64 u8 usize use mod crate trait where loop ref move unsafe extern package namespace using switch case default do final select delete update insert echo fi done then local export set unset var func go defer chan range fallthrough select package map boolean byte short long float32 float64 number object unknown any never readonly declare abstract override virtual sealed synchronized volatile transient throws instanceof native strictfp record fun val when object companion data inner suspend lateinit by get set constructor init operator infix tailrec inline reified guard repeat switch foreach elseif unless until begin rescue ensure module end alias undef defined require include require_relative attr_accessor attr_reader attr_writer puts nil true false none null self super FROM RUN CMD COPY ADD ENV ARG WORKDIR ENTRYPOINT EXPOSE VOLUME USER LABEL ONBUILD HEALTHCHECK SHELL STOPSIGNAL SELECT INSERT UPDATE DELETE CREATE TABLE JOIN GROUP ORDER BY LIMIT WHERE VALUES INTO SET ALTER DROP INDEX VIEW UNION ALL AS ON HAVING DISTINCT PRIMARY KEY FOREIGN REFERENCES DEFAULT"
   if kws.contains (" " + low + " ")
     return "keyword"
   ""
+
+def _code_highlight_markup line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at line i
+    if b == 60
+      ## <!-- comment --> (or the rest of the line)
+      if i + 3 < n and (str_byte_at line (i + 1)) == 33 and (str_byte_at line (i + 2)) == 45 and (str_byte_at line (i + 3)) == 45
+        mut e = i + 4
+        while e + 2 < n
+          if (str_byte_at line e) == 45 and (str_byte_at line (e + 1)) == 45 and (str_byte_at line (e + 2)) == 62
+            e += 3
+            break
+          e += 1
+        if e + 2 >= n and not ((str_byte_at line (n - 3)) == 45 and (str_byte_at line (n - 2)) == 45 and (str_byte_at line (n - 1)) == 62)
+          e = n
+        _code_push out line[i:e] "comment"
+        i = e
+        continue
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      if i < n
+        sb = str_byte_at line i
+        if sb == 47 or sb == 33 or sb == 63
+          _code_push out line[i:(i + 1)] "punct"
+          i += 1
+      mut ts = i
+      while i < n
+        tb = str_byte_at line i
+        if _code_ident tb or tb == 45 or tb == 58
+          i += 1
+        else
+          break
+      if i > ts
+        _code_push out line[ts:i] "keyword"
+      while i < n and (str_byte_at line i) != 62
+        tb = str_byte_at line i
+        if tb == 34 or tb == 39
+          q = tb
+          mut e = i + 1
+          while e < n
+            eb = str_byte_at line e
+            if eb == 92 and e + 1 < n
+              e += 2
+              continue
+            if eb == q
+              e += 1
+              break
+            e += 1
+          _code_push out line[i:e] "string"
+          i = e
+          continue
+        if _code_ident_start tb
+          mut e = i + 1
+          while e < n
+            eb = str_byte_at line e
+            if _code_ident eb or eb == 45 or eb == 58
+              e += 1
+            else
+              break
+          mut j = e
+          while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+            j += 1
+          if j < n and (str_byte_at line j) == 61
+            _code_push out line[i:e] "key"
+          else
+            _code_push out line[i:e] "plain"
+          i = e
+          continue
+        if tb == 61
+          _code_push out "=" "punct"
+          i += 1
+          continue
+        if tb == 47
+          _code_push out "/" "punct"
+          i += 1
+          continue
+        _code_push out line[i:(i + 1)] "plain"
+        i += 1
+      if i < n and (str_byte_at line i) == 62
+        _code_push out ">" "punct"
+        i += 1
+      continue
+    _code_push out line[i:(i + 1)] "plain"
+    i += 1
+  out
 
 def grove_highlight_line lang:String line:String -> Array[CodeToken]
   mut out: Array[CodeToken] = []
@@ -715,6 +1070,22 @@ def grove_highlight_line lang:String line:String -> Array[CodeToken]
       return out
     out.push (CodeToken { text: line, kind: "plain" })
     return out
+  if fam == "diff"
+    if line.starts_with "diff " or line.starts_with "index " or line.starts_with "--- " or line.starts_with "+++ "
+      _code_push out line "comment"
+    elif line.starts_with "@@"
+      _code_push out line "function"
+    elif line.starts_with "+"
+      _code_push out line "string"
+    elif line.starts_with "-"
+      _code_push out line "keyword"
+    elif line.starts_with "!"
+      _code_push out line "number"
+    else
+      _code_push out line "plain"
+    return out
+  if fam == "markup"
+    return _code_highlight_markup line
 
   mut i: i64 = 0
   while i < n
@@ -798,6 +1169,8 @@ def grove_highlight_line lang:String line:String -> Array[CodeToken]
             j += 1
           if j < n and (str_byte_at line j) == 40
             kind = "function"
+          elif fam == "hash" and j < n and ((str_byte_at line j) == 58 or (str_byte_at line j) == 61)
+            kind = "key"
           elif b >= 65 and b <= 90 and fam != "json"
             kind = "type"
       if kind.is_empty

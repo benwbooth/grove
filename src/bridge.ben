@@ -1332,6 +1332,9 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
   if act == "focus:markup_text"
     ctl.text_focus = "markup_text"
     return ()
+  if act == "focus:open_with"
+    ctl.text_focus = "open_with"
+    return ()
   if act == "focus:inline_rename"
     ctl.text_focus = "inline_rename"
     return ()
@@ -1696,8 +1699,14 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     tgt = _target_one ctl
     if sh == "quicklook" or sh == "info" or sh == "markup"
       controller.grove_load_preview ctl tgt true
+      if sh == "info"
+        ctl.apps_list = core_ops.grove_apps_for_file tgt
+        ctl.open_with_query = ""
     elif sh == "open_with"
       ctl.apps_list = core_ops.grove_apps_for_file tgt
+      ctl.open_with_query = ""
+      ctl.text_focus = "open_with"
+      ctl.sheet_scroll_y = 0
     elif sh == "git"
       ctl.git_info = core_ops.grove_git_info ctl.current_path
     elif sh == "subvolume" or sh == "versions"
@@ -1724,6 +1733,8 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       _ = process.run_sh "($cmd '$esc_tgt' >/dev/null 2>&1 &)"
       ctl.toast_msg = "Opened ${core_fs.grove_basename tgt} with ${app.name}"
       ctl.active_sheet = ""
+      ctl.text_focus = ""
+      ctl.open_with_query = ""
     return ()
 
   if act == "burn:create_iso"
@@ -2352,6 +2363,9 @@ def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 ->
         grove_bridge_dispatch ctl "git:commit"
       elif ctl.text_focus == "connect_name" or ctl.text_focus == "connect_url" or ctl.text_focus == "connect_user"
         grove_bridge_dispatch ctl "connect:save"
+      elif ctl.text_focus == "open_with"
+        ctl.text_focus = ""
+        ctl.sheet_scroll_y = 0
       elif ctl.text_focus == "terminal"
         cmd = ctl.terminal_input.trim
         ctl.terminal_input = ""
@@ -2427,6 +2441,10 @@ def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 ->
       return true
     if ctl.text_focus == "markup_text"
       ctl.markup_text = ui.ui_key_edit ctl.markup_text kc ch
+      return true
+    if ctl.text_focus == "open_with"
+      ctl.open_with_query = ui.ui_key_edit ctl.open_with_query kc ch
+      ctl.sheet_scroll_y = 0
       return true
 
   ## Arrow navigation (Up=103, Down=108, Left=105, Right=106), Enter=28, Backspace=14, Delete=111

@@ -1,54 +1,121 @@
-## InfoWindow — Get Info / Properties modal sheet (general, permissions, owner, SHA-256)
+## InfoWindow — Get Info sheet: icon, facts, path, permissions, checksum and apps
 import ui
 import controller
+import core_fs
+import core_ops
+import core_filetype_table
 import ui_theme
+import ui_codeview
 
-def _info_kv inout t:UiTree k:String v:String th:GroveTheme -> i64
-  row = ui.ui_row t 10 2 22 0
-  kl = ui.ui_label t k 110 18 0
+def _info_row inout t:UiTree k:String v:String mono:bool th:GroveTheme -> i64
+  row = ui.ui_row t 8 0 0 0
+  kl = ui.ui_label t k 112 18 0
   ui.ui_set_font t kl 12 true
   ui.ui_set_fg t kl th.fg_muted
   ui.ui_set_align t kl 2
-  vl = ui.ui_label t v 0 18 1
+  vl = ui.ui_wrap_label t v 0 1
   ui.ui_set_font t vl 12 false
+  if mono
+    ui_codeview.grove_set_mono t vl 12
   ui.ui_set_fg t vl th.fg
   ui.ui_append t row kl
   ui.ui_append t row vl
   row
 
+def _info_section inout t:UiTree title:String th:GroveTheme -> i64
+  lbl = ui.ui_label t title 0 20 0
+  ui.ui_set_font t lbl 12 true
+  ui.ui_set_fg t lbl th.accent
+  lbl
+
+def _info_app_row inout t:UiTree app:core_ops.DesktopApp idx:i64 th:GroveTheme -> i64
+  row = ui.ui_row t 8 6 32 0
+  ui.ui_set_bg t row th.pill_bg
+  ui.ui_set_radius t row 7
+  ui.ui_set_action t row "open_with:$idx"
+  mut ic = app.icon
+  if ic.is_empty or ic.contains "/"
+    ic = "application-x-executable"
+  ico = ui.ui_label t ("@icon:" + ic) 20 20 0
+  ui.ui_set_align t ico 1
+  ui.ui_set_fg t ico th.fg
+  ui.ui_append t row ico
+  lbl = ui.ui_label t app.name 0 18 1
+  ui.ui_set_font t lbl 12 false
+  ui.ui_set_fg t lbl th.fg
+  ui.ui_append t row lbl
+  row
+
 def grove_info_window inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   bd = ui.ui_sheet_backdrop t
-  card = ui.ui_card t 20 10 0 0 14
+  card = ui.ui_card t 22 10 0 0 14
   mut cn = t.nodes[card]
-  cn.fixed_w = 480
+  cn.fixed_w = 640
   t.nodes.set card cn
   ui.ui_set_bg t card th.glass_bg
   ui.ui_set_border t card th.glass_border
 
   info = ctl.preview_info
-  hdr = ui.ui_row t 8 0 28 0
-  ttl = ui.ui_label t "${info.name} Info" 0 24 1
+  is_d = info.preview_kind == "folder"
+  hdr = ui.ui_row t 12 0 64 0
+  ico_spec = core_filetype_table.grove_filetype_icon_spec_path info.name is_d info.full_path
+  big_ico = ui.ui_label t ico_spec 56 56 0
+  ui.ui_set_align t big_ico 1
+  ui.ui_set_fg t big_ico th.fg
+  ui.ui_append t hdr big_ico
+  head_col = ui.ui_column t 2 0 0 1
+  ttl = ui.ui_label t info.name 0 24 1
   ui.ui_set_font t ttl 16 true
   ui.ui_set_fg t ttl th.fg
+  mut sub_txt = info.kind
+  if not info.size_str.is_empty
+    sub_txt = "${sub_txt} • ${info.size_str}"
+  sub = ui.ui_label t sub_txt 0 18 1
+  ui.ui_set_font t sub 12 false
+  ui.ui_set_fg t sub th.fg_muted
+  ui.ui_append t head_col ttl
+  ui.ui_append t head_col sub
+  ui.ui_append t hdr head_col
   xb = ui_theme.grove_close_btn t "sheet:close"
-  ui.ui_append t hdr ttl
   ui.ui_append t hdr xb
   ui.ui_append t card hdr
   ui.ui_append t card (ui.ui_divider t false)
 
-  ui.ui_append t card (_info_kv t "Kind:" info.kind th)
-  ui.ui_append t card (_info_kv t "Size:" "${info.size_str} (${info.size_bytes} bytes)" th)
-  ui.ui_append t card (_info_kv t "Where:" info.full_path th)
-  ui.ui_append t card (_info_kv t "Modified:" info.modified th)
-  ui.ui_append t card (_info_kv t "Permissions:" "${info.perms} (${info.owner})" th)
+  ui.ui_append t card (_info_section t "General" th)
+  ui.ui_append t card (_info_row t "Kind:" info.kind false th)
+  ui.ui_append t card (_info_row t "Size:" "${info.size_str} (${info.size_bytes} bytes)" false th)
+  parent = core_fs.grove_parent_dir info.full_path
+  if not parent.is_empty
+    ui.ui_append t card (_info_row t "Where:" parent false th)
+  ui.ui_append t card (_info_row t "Full path:" info.full_path true th)
+  if not info.modified.is_empty
+    ui.ui_append t card (_info_row t "Modified:" info.modified false th)
+  if not info.perms.is_empty
+    ui.ui_append t card (_info_row t "Permissions:" info.perms false th)
+  if not info.owner.is_empty
+    ui.ui_append t card (_info_row t "Owner:" info.owner false th)
+  if (not info.syntax_lang.is_empty) and (info.preview_kind == "text" or info.preview_kind == "markdown")
+    ui.ui_append t card (_info_row t "Language:" info.syntax_lang false th)
   if not info.sha256.is_empty
-    ui.ui_append t card (_info_kv t "SHA-256:" info.sha256 th)
+    ui.ui_append t card (_info_row t "SHA-256:" info.sha256 true th)
+
+  if (not is_d) and (not ctl.apps_list.is_empty)
+    ui.ui_append t card (ui.ui_divider t false)
+    ui.ui_append t card (_info_section t "Open With" th)
+    mut ai: i64 = 0
+    for app in ctl.apps_list
+      if ai >= 4
+        break
+      ui.ui_append t card (_info_app_row t app ai th)
+      ai += 1
 
   ui.ui_append t card (ui.ui_divider t false)
-  ftr = ui.ui_row t 8 0 30 0
-  ui.ui_append t ftr (ui.ui_pill_button t "Open With…" 102 28 false true "sheet:open_with")
+  ftr = ui.ui_row t 8 0 32 0
+  ui.ui_append t ftr (ui.ui_pill_button t "Quick Look" 106 28 true true "sheet:quicklook")
+  if not is_d
+    ui.ui_append t ftr (ui.ui_pill_button t "Open With…" 112 28 false true "sheet:open_with")
   ui.ui_append t ftr (ui.ui_spacer t 1)
-  ui.ui_append t ftr (ui.ui_pill_button t "Close" 80 28 true true "sheet:close")
+  ui.ui_append t ftr (ui.ui_pill_button t "Close" 80 28 false true "sheet:close")
   ui.ui_append t card ftr
   ui.ui_append t bd card
   bd

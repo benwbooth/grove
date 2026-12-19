@@ -16,6 +16,8 @@ struct DesktopApp
   exec_cmd: String
   icon: String
   desktop_file: String
+  comment: String
+  mime_types: String
 
 struct GitStatusInfo
   is_repo: bool
@@ -280,36 +282,141 @@ def grove_checksum path:String algo:String -> String
     _ = ffi.call1 fn_close fd
   out
 
-def grove_apps_for_file path:String -> Array[DesktopApp]
-  mut out: Array[DesktopApp] = []
+def _desktop_app_empty -> DesktopApp
+  DesktopApp { name: "", exec_cmd: "", icon: "", desktop_file: "", comment: "", mime_types: "" }
+
+def _desktop_parse fp:String -> DesktopApp
+  raw = (fs.read_text fp) ?? ""
+  if raw.is_empty
+    return _desktop_app_empty
+  mut nm = ""
+  mut ex = ""
+  mut ic = "application-x-executable"
+  mut cm = ""
+  mut mts = ""
+  mut bad = false
+  mut in_entry = false
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or t.starts_with "#"
+      continue
+    if t.starts_with "["
+      in_entry = (t == "[Desktop Entry]")
+      continue
+    if not in_entry
+      continue
+    if t.starts_with "Name="
+      nm = t[5:].trim
+    elif t.starts_with "Name["
+      continue
+    elif t.starts_with "Exec="
+      ex = t[5:].trim
+    elif t.starts_with "Icon="
+      ic = t[5:].trim
+    elif t.starts_with "Comment="
+      cm = t[8:].trim
+    elif t.starts_with "MimeType="
+      mts = t[9:].trim
+    elif t == "NoDisplay=true" or t == "Hidden=true"
+      bad = true
+    elif t.starts_with "Type="
+      if t[5:].trim != "Application"
+        bad = true
+  if bad or nm.is_empty or ex.is_empty
+    return _desktop_app_empty
+  if ic.is_empty
+    ic = "application-x-executable"
+  DesktopApp { name: nm, exec_cmd: ex, icon: ic, desktop_file: fp, comment: cm, mime_types: mts }
+
+def _app_less a:DesktopApp b:DesktopApp -> bool
+  al = a.name.to_ascii_lower
+  bl = b.name.to_ascii_lower
+  mut n = al.length
+  if bl.length < n
+    n = bl.length
+  mut i: i64 = 0
+  while i < n
+    ab = str_byte_at al i
+    bb = str_byte_at bl i
+    if ab != bb
+      return ab < bb
+    i += 1
+  al.length < bl.length
+
+def grove_all_apps -> Array[DesktopApp]
   home = (env.get_env "HOME") ?? "/home/ben"
   dirs = ["$home/.local/share/applications", "/run/current-system/sw/share/applications", "/usr/share/applications"]
   mut seen: Array[String] = []
+  mut out: Array[DesktopApp] = []
   for d in dirs
     if not (fs.path_exists d)
       continue
     for fnm in (fs.list_dir d)
       if not (fnm.ends_with ".desktop")
         continue
-      fp = "$d/$fnm"
-      raw = (fs.read_text fp) ?? ""
-      if raw.is_empty or (raw.contains "NoDisplay=true")
+      if seen.contains fnm
         continue
-      mut nm = ""
-      mut ex = ""
-      mut ic = "application-x-executable"
-      for ln in raw.lines
-        if nm.is_empty and (ln.starts_with "Name=")
-          nm = ln[5:].trim
-        elif ex.is_empty and (ln.starts_with "Exec=")
-          ex = ln[5:].trim
-        elif ln.starts_with "Icon="
-          ic = ln[5:].trim
-      if not nm.is_empty and not ex.is_empty and not (seen.contains nm)
-        seen.push nm
-        out.push (DesktopApp { name: nm, exec_cmd: ex, icon: ic, desktop_file: fp })
-        if out.length >= 16
-          return out
+      seen.push fnm
+      app = _desktop_parse "$d/$fnm"
+      if not app.name.is_empty
+        out.push app
+  ## Insertion sort by display name
+  mut i: i64 = 1
+  while i < out.length
+    mut j = i
+    while j > 0 and (_app_less out[j] out[j - 1])
+      tmp = out[j]
+      out.set j out[j - 1]
+      out.set (j - 1) tmp
+      j -= 1
+    i += 1
+  out
+
+def _mime_for_file path:String -> String
+  nm = core_fs.grove_basename path
+  ext = (core_fs.grove_ext nm).to_ascii_lower
+  if ext == "pdf"
+    return "application/pdf"
+  if ext == "png"
+    return "image/png"
+  if ext == "jpg" or ext == "jpeg"
+    return "image/jpeg"
+  if ext == "svg"
+    return "image/svg+xml"
+  if ext == "webp"
+    return "image/webp"
+  if ext == "gif"
+    return "image/gif"
+  if ext == "mp3"
+    return "audio/mpeg"
+  if ext == "flac"
+    return "audio/flac"
+  if ext == "mp4"
+    return "video/mp4"
+  if ext == "mkv"
+    return "video/x-matroska"
+  if ext == "zip"
+    return "application/zip"
+  if ext == "tar"
+    return "application/x-tar"
+  if ext == "gz"
+    return "application/gzip"
+  if ext == "json"
+    return "application/json"
+  "text/plain"
+
+def grove_apps_for_file path:String -> Array[DesktopApp]
+  apps = grove_all_apps
+  mime = _mime_for_file path
+  mut out: Array[DesktopApp] = []
+  mut rest: Array[DesktopApp] = []
+  for a in apps
+    if (not a.mime_types.is_empty) and a.mime_types.contains mime
+      out.push a
+    else
+      rest.push a
+  for a in rest
+    out.push a
   out
 
 def grove_diff_files path_a:String path_b:String -> String

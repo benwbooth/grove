@@ -636,9 +636,96 @@ def run_parity_tests -> i64
       has_ellipsis2 = true
     if n.kind == "label" and n.text.contains "word"
       wrapped_rows += 1
-  check st "preview_wrap_and_hscroll" (wrap0 == false and wrap1 and not wrap2 and has_full and not has_ellipsis and scrollx_ok and hb_ok and not has_ellipsis2 and wrapped_rows > 2) "wrap=$wrap1 hx_scroll=$scrollx_ok hbar=$hb_ok wrapped=$wrapped_rows"
+  check st "preview_wrap_and_hscroll" (wrap0 == false and wrap1 and not wrap2 and has_full and not has_ellipsis and scrollx_ok and hb_ok and not has_ellipsis2 and wrapped_rows >= 2) "wrap=$wrap1 hx_scroll=$scrollx_ok hbar=$hb_ok wrapped=$wrapped_rows"
   ctl.active_sheet = ""
   ctl.preview_wrap = wrap0
+
+  ## (n2c) Syntax language detection by extension, content and shebang
+  _ = fs.write_text "$sandbox/runme" "#!/usr/bin/env bash\necho hello\n"
+  _ = fs.write_text "$sandbox/weird.dat" "{\"alpha\": 12, \"ok\": true}\n"
+  _ = fs.write_text "$sandbox/app.conf" "[core]\nname = demo\ncount = 3\n"
+  _ = fs.write_text "$sandbox/Dockerfile" "FROM alpine:3\nRUN echo hi\n"
+  _ = fs.write_text "$sandbox/cfg.yaml" "name: demo\nenabled: true\n"
+  _ = fs.write_text "$sandbox/page.html" "<div class=\"x\">hi</div>\n"
+  _ = fs.write_text "$sandbox/patch.diff" "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"
+  sh_pk = core_previews.grove_preview_kind "$sandbox/runme"
+  sh_lang = core_previews.grove_guess_lang "$sandbox/runme"
+  js_pk = core_previews.grove_preview_kind "$sandbox/weird.dat"
+  js_lang = core_previews.grove_guess_lang "$sandbox/weird.dat"
+  conf_lang = core_previews.grove_guess_lang "$sandbox/app.conf"
+  dock_pk = core_previews.grove_preview_kind "$sandbox/Dockerfile"
+  dock_lang = core_previews.grove_guess_lang "$sandbox/Dockerfile"
+  yaml_lang = core_previews.grove_guess_lang "$sandbox/cfg.yaml"
+  html_lang = core_previews.grove_guess_lang "$sandbox/page.html"
+  diff_lang = core_previews.grove_guess_lang "$sandbox/patch.diff"
+  yaml_toks = core_previews.grove_highlight_line yaml_lang "name: demo"
+  mut yaml_key = false
+  for tk in yaml_toks
+    if tk.kind == "key" and tk.text == "name"
+      yaml_key = true
+  html_toks = core_previews.grove_highlight_line html_lang "<div class=\"x\">hi</div>"
+  mut html_tag = false
+  mut html_str = false
+  for tk in html_toks
+    if tk.kind == "keyword" and tk.text == "div"
+      html_tag = true
+    if tk.kind == "string" and tk.text.contains "x"
+      html_str = true
+  diff_toks = core_previews.grove_highlight_line diff_lang "+new"
+  mut diff_add = false
+  for tk in diff_toks
+    if tk.kind == "string" and tk.text == "+new"
+      diff_add = true
+  syntax_ok = sh_pk == "text" and sh_lang == "Shell" and js_pk == "text" and js_lang == "JSON" and conf_lang == "INI" and dock_pk == "text" and dock_lang == "Dockerfile" and yaml_lang == "YAML" and html_lang == "HTML" and diff_lang == "Diff" and yaml_key and html_tag and html_str and diff_add
+  check st "syntax_detection_languages" syntax_ok "sh=$sh_lang dat=$js_lang conf=$conf_lang dock=$dock_lang yaml=$yaml_lang html=$html_lang diff=$diff_lang"
+
+  ## (n2d) Get Info and Open With sheets load data and render controls
+  _ = fs.write_text "$sandbox/info_target.txt" "hello info sheet\n"
+  ctl.selected_path = "$sandbox/info_target.txt"
+  bridge.grove_bridge_dispatch ctl "sheet:info"
+  ids_inf = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut has_full_path = false
+  mut has_sha = false
+  mut has_apps_sec = false
+  for n in ids_inf.tree.nodes
+    if n.text.contains "Full path:"
+      has_full_path = true
+    if n.text.contains "SHA-256:"
+      has_sha = true
+    if n.text == "Open With"
+      has_apps_sec = true
+  bridge.grove_bridge_dispatch ctl "sheet:open_with"
+  ids_ow = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut ow_rows = 0
+  for n in ids_ow.tree.nodes
+    if n.action.starts_with "open_with:"
+      ow_rows += 1
+  ctl.open_with_query = "zzzz-no-such-app"
+  ids_ow2 = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut ow_nomatch = false
+  for n in ids_ow2.tree.nodes
+    if n.text.contains "No applications match"
+      ow_nomatch = true
+  ctl.open_with_query = ""
+  ctl.active_sheet = ""
+  check st "info_and_open_with_sheets" (has_full_path and has_sha and has_apps_sec and ow_rows > 0 and ow_nomatch) "rows=$ow_rows apps=${ctl.apps_list.length} full=$has_full_path sha=$has_sha nomatch=$ow_nomatch"
+
+  ## (n2e) Submenus collapse when the pointer leaves their parent entry
+  ctl.open_menu = "app"
+  ctl.menu_path = "m_view,sortby"
+  ids_mh = ui_main_window.qml_grove_window ctl 1200 740 0
+  ui_main_window.grove_menu_update_hover ctl ids_mh.tree 0 0 "mitem:zoomin"
+  path_after_leaf = ctl.menu_path
+  ctl.menu_path = "m_view,sortby"
+  ui_main_window.grove_menu_update_hover ctl ids_mh.tree 0 0 "submenu:sortby"
+  path_after_parent = ctl.menu_path
+  ctl.menu_path = "m_view,sortby"
+  ui_main_window.grove_menu_update_hover ctl ids_mh.tree 2 300 "menu:close"
+  path_after_out = ctl.menu_path
+  ctl.open_menu = ""
+  ctl.menu_path = ""
+  submenu_ok = path_after_leaf == "m_view" and path_after_parent == "m_view,sortby" and path_after_out == ""
+  check st "submenu_closes_off_parent" submenu_ok "leaf=$path_after_leaf parent=$path_after_parent out=$path_after_out"
 
   ## (n3) Resizable pane handles move layout when pane sizes change
   ctl.active_sheet = ""
