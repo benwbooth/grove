@@ -102,6 +102,12 @@ struct GroveController
   preview_hex_lines: Array[String]
   preview_pdf_pages: i64
   preview_wrap: bool
+  preview_stream_path: String
+  preview_stream_kind: String
+  preview_text_offset: i64
+  preview_text_done: bool
+  preview_hex_offset: i64
+  preview_hex_done: bool
   diff_text: String
   git_info: GitStatusInfo
   subvols: Array[String]
@@ -284,6 +290,12 @@ def grove_controller_new -> GroveController
     preview_hex_lines: [],
     preview_pdf_pages: 0,
     preview_wrap: st.preview_wrap,
+    preview_stream_path: "",
+    preview_stream_kind: "",
+    preview_text_offset: 0,
+    preview_text_done: true,
+    preview_hex_offset: 0,
+    preview_hex_done: true,
     diff_text: "",
     git_info: _empty_git,
     subvols: [],
@@ -432,6 +444,10 @@ def grove_navigate_no_hist inout ctl:GroveController path:String -> ()
       ctl.preview_lines = []
       ctl.preview_hex_lines = []
       ctl.preview_img_path = ""
+      ctl.preview_stream_kind = ""
+      ctl.preview_stream_path = ""
+      ctl.preview_text_done = true
+      ctl.preview_hex_done = true
     grove_refresh_listing ctl
   ()
 
@@ -456,6 +472,12 @@ def grove_load_preview inout ctl:GroveController p:String with_hash:bool -> ()
   ctl.preview_hex_lines = []
   ctl.preview_img_path = ""
   ctl.preview_pdf_pages = 0
+  ctl.preview_stream_path = p
+  ctl.preview_stream_kind = ""
+  ctl.preview_text_offset = 0
+  ctl.preview_text_done = true
+  ctl.preview_hex_offset = 0
+  ctl.preview_hex_done = true
   ctl.sheet_scroll_x = 0
   ctl.panel_scroll_x = 0
   ctl.panel_scroll_y = 0
@@ -465,7 +487,11 @@ def grove_load_preview inout ctl:GroveController p:String with_hash:bool -> ()
   ctl.gallery_scroll_y = 0
   pk = ctl.preview_info.preview_kind
   if pk == "text" or pk == "markdown"
-    ctl.preview_lines = core_previews.grove_read_text_lines p 400
+    ctl.preview_stream_kind = "text"
+    chunk = core_previews.grove_read_text_chunk p 0 240
+    ctl.preview_lines = chunk.lines
+    ctl.preview_text_offset = chunk.next_offset
+    ctl.preview_text_done = chunk.eof
   elif pk == "image"
     ctl.preview_img_path = core_previews.grove_image_preview_ppm p "/tmp/grove_prev_img.ppm"
     if ctl.preview_img_path.is_empty and (fs.path_exists p)
@@ -480,8 +506,38 @@ def grove_load_preview inout ctl:GroveController p:String with_hash:bool -> ()
     ctl.archive_entries = ar.entries
     ctl.archive_cwd = ""
   elif pk == "binary"
-    ctl.preview_hex_lines = core_previews.grove_read_hex_lines p 192
+    ctl.preview_stream_kind = "hex"
+    hchunk = core_previews.grove_read_hex_chunk p 0 256
+    ctl.preview_hex_lines = hchunk.lines
+    ctl.preview_hex_offset = hchunk.next_offset
+    ctl.preview_hex_done = hchunk.eof
   ()
+
+## Stream the next block of the selected preview (text lines or hex rows).
+def grove_preview_load_more inout ctl:GroveController -> bool
+  if ctl.preview_stream_path.is_empty or ctl.preview_stream_kind.is_empty
+    return false
+  if ctl.preview_stream_kind == "text" and not ctl.preview_text_done
+    chunk = core_previews.grove_read_text_chunk ctl.preview_stream_path ctl.preview_text_offset 240
+    for ln in chunk.lines
+      ctl.preview_lines.push ln
+    if chunk.next_offset <= ctl.preview_text_offset and chunk.lines.is_empty
+      ctl.preview_text_done = true
+    else
+      ctl.preview_text_offset = chunk.next_offset
+      ctl.preview_text_done = chunk.eof
+    return true
+  if ctl.preview_stream_kind == "hex" and not ctl.preview_hex_done
+    chunk = core_previews.grove_read_hex_chunk ctl.preview_stream_path ctl.preview_hex_offset 256
+    for ln in chunk.lines
+      ctl.preview_hex_lines.push ln
+    if chunk.next_offset <= ctl.preview_hex_offset and chunk.lines.is_empty
+      ctl.preview_hex_done = true
+    else
+      ctl.preview_hex_offset = chunk.next_offset
+      ctl.preview_hex_done = chunk.eof
+    return true
+  false
 
 def grove_select_item inout ctl:GroveController p:String -> ()
   ctl.selected_path = p

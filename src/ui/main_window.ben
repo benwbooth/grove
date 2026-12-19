@@ -515,6 +515,14 @@ def grove_menu_card_path tree:UiTree ctl:GroveController mx:i64 my:i64 -> String
     return ""
   menu_model.grove_menu_path_for ctl ctl.open_menu best
 
+def _grove_menu_near_card tree:UiTree mx:i64 my:i64 -> bool
+  for n in tree.nodes
+    if n.node_key.starts_with "grove_menucard:"
+      r = n.rect
+      if mx >= r.x - 14 and mx <= r.x + r.w + 14 and my >= r.y - 6 and my <= r.y + r.h + 6
+        return true
+  false
+
 def grove_menu_update_hover inout ctl:GroveController tree:UiTree mx:i64 my:i64 hit:String -> ()
   if ctl.open_menu.is_empty
     return ()
@@ -525,7 +533,14 @@ def grove_menu_update_hover inout ctl:GroveController tree:UiTree mx:i64 my:i64 
   elif hit.starts_with "mitem:"
     ctl.menu_path = menu_model.grove_menu_parent_path_for ctl ctl.open_menu hit[6:]
   else
-    ctl.menu_path = grove_menu_card_path tree ctl mx my
+    cp = grove_menu_card_path tree ctl mx my
+    if not cp.is_empty
+      ctl.menu_path = cp
+    elif not (ctl.menu_path.is_empty) and _grove_menu_near_card tree mx my
+      ## Keep the submenu open while the pointer crosses the gutter toward it.
+      ()
+    else
+      ctl.menu_path = ""
 
 def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> GroveIds
   th = ui_theme.grove_theme ctl.is_dark

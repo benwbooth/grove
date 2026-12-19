@@ -23,6 +23,16 @@ struct CodeToken
   text: String
   kind: String
 
+struct TextChunk
+  lines: Array[String]
+  next_offset: i64
+  eof: bool
+
+struct HexChunk
+  lines: Array[String]
+  next_offset: i64
+  eof: bool
+
 def _grove_text_ext ext:String -> bool
   (" txt text rst org ben bensh tsh tessh rs py pyw pyi js mjs cjs jsx ts tsx mts cts qml html htm xhtml xml xsl xslt css scss sass less styl json jsonc json5 geojson ipynb yaml yml toml ini cfg conf properties service socket desktop editorconfig gitconfig c cpp cxx cc h hpp hh hxx m mm go java kt kts swift cs rb rake gemspec php pl pm lua r sh bash zsh ksh fish ash dash sql diff patch mk make vue svelte astro hs lhs ml mli fs fsx clj cljs cljc ex exs erl hrl dart zig nim groovy gradle ps1 pwsh bat cmd asm s tex latex proto graphql gql tf nix vim csv tsv log env lock md markdown mdown mkd ").contains (" " + ext + " ")
 
@@ -376,6 +386,121 @@ def grove_read_text_lines path:String max_lines:i64 -> Array[String]
     out.pop
   out
 
+def _strip_bom_line s:String -> String
+  if s.length >= 3 and (str_byte_at s 0) == 239 and (str_byte_at s 1) == 187 and (str_byte_at s 2) == 191
+    return s[3:]
+  s
+
+## Read up to `max_lines` complete lines beginning at byte `offset` (streamed preview).
+def grove_read_text_chunk path:String offset:i64 max_lines:i64 -> TextChunk
+  mut out: Array[String] = []
+  if max_lines <= 0 or (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return TextChunk { lines: out, next_offset: offset, eof: true }
+  st = core_fs.grove_stat path
+  size = st.size
+  mut off = offset
+  if off < 0
+    off = 0
+  if off >= size
+    return TextChunk { lines: out, next_offset: size, eof: true }
+  mut next_off = off
+  mut eof = false
+  mut cur = ""
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_lseek = ffi.dlsym libc "lseek"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_lseek != 0 and fn_close != 0
+      fd = _sext32 (ffi.call3 fn_open (ffi.cstr path) 0 0)
+      if fd < 0
+        return TextChunk { lines: out, next_offset: off, eof: true }
+      _ = ffi.call3 fn_lseek fd off 0
+      buf = ffi.alloc 32768
+      if buf == 0
+        _ = ffi.call1 fn_close fd
+        return TextChunk { lines: out, next_offset: off, eof: true }
+      mut base = off
+      mut stop = false
+      while not stop and not eof and out.length < max_lines
+        n = ffi.call3 fn_read fd buf 32768
+        if n <= 0
+          eof = true
+          break
+        mut i: i64 = 0
+        while i < n
+          b = ffi.read_u8 buf i
+          base += 1
+          if b == 10
+            mut ln = _sanitize_display_line cur
+            if off == 0 and out.is_empty
+              ln = _strip_bom_line ln
+            out.push ln
+            cur = ""
+            if out.length >= max_lines
+              next_off = base
+              stop = true
+              break
+          else
+            cur = cur + str_from_byte b
+          i += 1
+      if not stop
+        next_off = base
+        if (not eof) and (not cur.is_empty)
+          mut ln2 = _sanitize_display_line cur
+          if off == 0 and out.is_empty
+            ln2 = _strip_bom_line ln2
+          out.push ln2
+          cur = ""
+        if next_off >= size
+          eof = true
+      if next_off >= size
+        eof = true
+      ffi.free buf
+      _ = ffi.call1 fn_close fd
+    else
+      eof = true
+  TextChunk { lines: out, next_offset: next_off, eof: eof }
+
+def grove_count_lines path:String -> i64
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return 0
+  st = core_fs.grove_stat path
+  size = st.size
+  if size <= 0
+    return 0
+  mut count: i64 = 0
+  mut last_b: i64 = 0
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_close != 0
+      fd = _sext32 (ffi.call3 fn_open (ffi.cstr path) 0 0)
+      if fd >= 0
+        buf = ffi.alloc 65536
+        if buf != 0
+          mut done = false
+          while not done
+            n = ffi.call3 fn_read fd buf 65536
+            if n <= 0
+              done = true
+              break
+            mut i: i64 = 0
+            while i < n
+              b = ffi.read_u8 buf i
+              last_b = b
+              if b == 10
+                count += 1
+              i += 1
+          ffi.free buf
+        _ = ffi.call1 fn_close fd
+  if last_b != 10 and count >= 0
+    count += 1
+  count
+
 def _open_any names:Array[String] -> i64
   unsafe
     for nm in names
@@ -483,7 +608,7 @@ def grove_inspect_file path:String with_hash:bool -> FileInfoData
   pk = grove_preview_kind path
   mut lcnt: i64 = 0
   if pk == "text" or pk == "markdown"
-    lcnt = (grove_read_text_lines path 500).length
+    lcnt = grove_count_lines path
   FileInfoData {
     name: nm,
     full_path: path,
@@ -708,6 +833,70 @@ def grove_read_hex_lines path:String max_bytes:i64 -> Array[String]
           ffi.free buf
         _ = ffi.call1 fn_close fd
   out
+
+## Read a streamed hex dump chunk beginning at byte offset; returns `max_rows` lines.
+def grove_read_hex_chunk path:String offset:i64 max_rows:i64 -> HexChunk
+  mut out: Array[String] = []
+  if max_rows <= 0 or (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return HexChunk { lines: out, next_offset: offset, eof: true }
+  st = core_fs.grove_stat path
+  size = st.size
+  mut off = offset
+  if off < 0
+    off = 0
+  if off >= size
+    return HexChunk { lines: out, next_offset: size, eof: true }
+  mut want = max_rows * 16
+  if want > 65536
+    want = 65536
+  if off + want > size
+    want = size - off
+  mut next_off = off
+  mut eof = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_lseek = ffi.dlsym libc "lseek"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_lseek != 0 and fn_close != 0
+      fd = _sext32 (ffi.call3 fn_open (ffi.cstr path) 0 0)
+      if fd < 0
+        return HexChunk { lines: out, next_offset: off, eof: true }
+      _ = ffi.call3 fn_lseek fd off 0
+      buf = ffi.alloc want
+      if buf == 0
+        _ = ffi.call1 fn_close fd
+        return HexChunk { lines: out, next_offset: off, eof: true }
+      mut n = ffi.call3 fn_read fd buf want
+      if n < 0
+        n = 0
+      next_off = off + n
+      eof = next_off >= size
+      mut rel: i64 = 0
+      while rel < n
+        mut hex_part = ""
+        mut asc_part = ""
+        mut c: i64 = 0
+        while c < 16
+          if rel + c < n
+            b = ffi.read_u8 buf (rel + c)
+            hex_part += (_hex_byte b) <> " "
+            if b >= 32 and b < 127
+              asc_part += str_from_byte b
+            else
+              asc_part += "."
+          else
+            hex_part += "   "
+            asc_part += " "
+          c += 1
+        out.push "${_hex_u32 (off + rel)}: ${hex_part}|${asc_part}|"
+        rel += 16
+      ffi.free buf
+      _ = ffi.call1 fn_close fd
+    else
+      eof = true
+  HexChunk { lines: out, next_offset: next_off, eof: eof }
 
 def _write_ppm_bgra out_ppm:String data:i64 w:i64 h:i64 stride:i64 -> bool
   if data == 0 or w <= 0 or h <= 0

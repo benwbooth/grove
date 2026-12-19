@@ -17,6 +17,25 @@ def _point_in_node tree:UiTree nid:i64 mx:i64 my:i64 -> bool
   r = tree.nodes[nid].rect
   mx >= r.x and mx < r.x + r.w and my >= r.y and my < r.y + r.h
 
+def _preview_near_bottom tree:UiTree scroll_id:i64 scroll_y:i64 -> bool
+  if scroll_id < 0 or scroll_id >= tree.nodes.length
+    return false
+  n = tree.nodes[scroll_id]
+  if n.rect.h <= 0
+    return false
+  (scroll_y + n.rect.h) >= (n.align - 1200)
+
+def _preview_maybe_load_more inout ctl:GroveController tree:UiTree sheet_id:i64 panel_id:i64 bottom_id:i64 gallery_id:i64 -> bool
+  if sheet_id >= 0 and (ctl.active_sheet == "quicklook" or ctl.companion_mode == "preview") and _preview_near_bottom tree sheet_id ctl.sheet_scroll_y
+    return controller.grove_preview_load_more ctl
+  if panel_id >= 0 and _preview_near_bottom tree panel_id ctl.panel_scroll_y
+    return controller.grove_preview_load_more ctl
+  if bottom_id >= 0 and _preview_near_bottom tree bottom_id ctl.bottom_scroll_y
+    return controller.grove_preview_load_more ctl
+  if gallery_id >= 0 and _preview_near_bottom tree gallery_id ctl.gallery_scroll_y
+    return controller.grove_preview_load_more ctl
+  false
+
 def _save_pane_sizes inout ctl:GroveController -> ()
   ctl.settings.sidebar_width = ctl.sidebar_width
   ctl.settings.info_panel_width = ctl.info_panel_width
@@ -133,6 +152,18 @@ def run_grove -> i64
         elif ids.gallery_scroll_id >= 0 and (ui.ui_hscrollbar_hit ids.tree ids.gallery_scroll_id mx my)
           drag_scroll_target = 10
           drag_grab_off = ui.ui_hscrollbar_thumb_offset ids.tree ids.gallery_scroll_id mx
+          ui.ui_set_scrollbar_dragging true
+        elif ids.panel_scroll_id >= 0 and (ui.ui_scrollbar_hit ids.tree ids.panel_scroll_id mx my)
+          drag_scroll_target = 11
+          drag_grab_off = ui.ui_scrollbar_thumb_offset ids.tree ids.panel_scroll_id my
+          ui.ui_set_scrollbar_dragging true
+        elif ids.bottom_scroll_id >= 0 and (ui.ui_scrollbar_hit ids.tree ids.bottom_scroll_id mx my)
+          drag_scroll_target = 12
+          drag_grab_off = ui.ui_scrollbar_thumb_offset ids.tree ids.bottom_scroll_id my
+          ui.ui_set_scrollbar_dragging true
+        elif ids.gallery_scroll_id >= 0 and (ui.ui_scrollbar_hit ids.tree ids.gallery_scroll_id mx my)
+          drag_scroll_target = 13
+          drag_grab_off = ui.ui_scrollbar_thumb_offset ids.tree ids.gallery_scroll_id my
           ui.ui_set_scrollbar_dragging true
         elif ids.sheet_scroll_id >= 0 and (ui.ui_scrollbar_hit ids.tree ids.sheet_scroll_id mx my)
           drag_scroll_target = 4
@@ -306,6 +337,7 @@ def run_grove -> i64
           scroll_y = scroll_y + dy
           if scroll_y < 0
             scroll_y = 0
+        _ = _preview_maybe_load_more ctl ids.tree ids.sheet_scroll_id ids.panel_scroll_id ids.bottom_scroll_id ids.gallery_scroll_id
       elif ev == 4
         mods = wayland.sget wayland.wl_state 36
         prev_path = ctl.current_path
@@ -399,6 +431,16 @@ def run_grove -> i64
           ctl.col2_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.col2_scroll_id my drag_grab_off
         elif drag_scroll_target == 4 and ids.sheet_scroll_id >= 0
           ctl.sheet_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.sheet_scroll_id my drag_grab_off
+          _ = _preview_maybe_load_more ctl ids.tree ids.sheet_scroll_id -1 -1 -1
+        elif drag_scroll_target == 11 and ids.panel_scroll_id >= 0
+          ctl.panel_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.panel_scroll_id my drag_grab_off
+          _ = _preview_maybe_load_more ctl ids.tree -1 ids.panel_scroll_id -1 -1
+        elif drag_scroll_target == 12 and ids.bottom_scroll_id >= 0
+          ctl.bottom_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.bottom_scroll_id my drag_grab_off
+          _ = _preview_maybe_load_more ctl ids.tree -1 -1 ids.bottom_scroll_id -1
+        elif drag_scroll_target == 13 and ids.gallery_scroll_id >= 0
+          ctl.gallery_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.gallery_scroll_id my drag_grab_off
+          _ = _preview_maybe_load_more ctl ids.tree -1 -1 -1 ids.gallery_scroll_id
         elif drag_scroll_target == 5 and ids.col3_scroll_id >= 0
           ctl.col3_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.col3_scroll_id my drag_grab_off
         elif drag_scroll_target == 6 and ids.split_scroll_id >= 0

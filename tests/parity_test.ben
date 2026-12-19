@@ -710,6 +710,46 @@ def run_parity_tests -> i64
   ctl.active_sheet = ""
   check st "info_and_open_with_sheets" (has_full_path and has_sha and has_apps_sec and ow_rows > 0 and ow_nomatch) "rows=$ow_rows apps=${ctl.apps_list.length} full=$has_full_path sha=$has_sha nomatch=$ow_nomatch"
 
+  ## (n2f) Streamed preview: chunked text lines and hex rows load the whole file
+  mut big_txt = ""
+  mut lni: i64 = 0
+  while lni < 600
+    big_txt = big_txt + "line ${lni}\n"
+    lni += 1
+  _ = fs.write_text "$sandbox/big.txt" big_txt
+  cchunk1 = core_previews.grove_read_text_chunk "$sandbox/big.txt" 0 200
+  cchunk2 = core_previews.grove_read_text_chunk "$sandbox/big.txt" cchunk1.next_offset 200
+  cchunk3 = core_previews.grove_read_text_chunk "$sandbox/big.txt" cchunk2.next_offset 200
+  chunk_ok = cchunk1.lines.length == 200 and cchunk2.lines.length == 200 and cchunk3.lines.length == 200 and cchunk3.eof and cchunk3.lines[199] == "line 599"
+  ctl.preview_info = core_previews.grove_inspect_file "$sandbox/big.txt" true
+  line_count_ok = ctl.preview_info.line_count == 600
+  controller.grove_load_preview ctl "$sandbox/big.txt" false
+  first_chunk_n = ctl.preview_lines.length
+  mut guard_l: i64 = 0
+  while not ctl.preview_text_done and guard_l < 20
+    _ = controller.grove_preview_load_more ctl
+    guard_l += 1
+  text_stream_ok = first_chunk_n == 240 and ctl.preview_lines.length == 600 and ctl.preview_lines[599] == "line 599" and ctl.preview_text_done
+  mut bin_txt = ""
+  mut bni: i64 = 0
+  while bni < 1000
+    bin_txt = bin_txt + "12345678" + (str_from_byte 0) + "9"
+    bni += 1
+  _ = fs.write_text "$sandbox/big.bin" bin_txt
+  ctl.preview_info = core_previews.grove_inspect_file "$sandbox/big.bin" false
+  hex_kind_ok = ctl.preview_info.preview_kind == "binary" and ctl.preview_info.size_bytes == 10000
+  controller.grove_load_preview ctl "$sandbox/big.bin" false
+  first_hex_n = ctl.preview_hex_lines.length
+  mut guard_h: i64 = 0
+  while not ctl.preview_hex_done and guard_h < 20
+    _ = controller.grove_preview_load_more ctl
+    guard_h += 1
+  hex_stream_ok = first_hex_n == 256 and ctl.preview_hex_lines.length == 625 and ctl.preview_hex_lines[624].starts_with "00002700:" and ctl.preview_hex_done
+  ctl.preview_stream_kind = ""
+  ctl.preview_lines = []
+  ctl.preview_hex_lines = []
+  check st "preview_streaming_chunks" (chunk_ok and line_count_ok and text_stream_ok and hex_kind_ok and hex_stream_ok) "text=${ctl.preview_lines.length} lines=${ctl.preview_info.line_count} hex=$first_hex_n chunk=$chunk_ok"
+
   ## (n2e) Submenus collapse when the pointer leaves their parent entry
   ctl.open_menu = "app"
   ctl.menu_path = "m_view,sortby"
@@ -722,10 +762,36 @@ def run_parity_tests -> i64
   ctl.menu_path = "m_view,sortby"
   ui_main_window.grove_menu_update_hover ctl ids_mh.tree 2 300 "menu:close"
   path_after_out = ctl.menu_path
+  ctl.open_menu = "app"
+  ctl.menu_path = "m_help"
+  ids_gap = ui_main_window.qml_grove_window ctl 1200 740 0
+  mut rcard_x = 0
+  mut rcard_w = 0
+  mut scard_x = 0
+  mut scard_y = 0
+  mut scard_w = 0
+  for n in ids_gap.tree.nodes
+    if n.node_key == "grove_menucard:"
+      rcard_x = n.rect.x
+      rcard_w = n.rect.w
+    elif n.node_key == "grove_menucard:m_help"
+      scard_x = n.rect.x
+      scard_y = n.rect.y
+      scard_w = n.rect.w
+  mut gap_x = rcard_x + rcard_w + 2
+  if scard_x < rcard_x
+    gap_x = scard_x + scard_w + 2
+  gap_y = scard_y + 20
+  ui_main_window.grove_menu_update_hover ctl ids_gap.tree gap_x gap_y "menu:close"
+  path_gap = ctl.menu_path
+  pt_help = find_node_center ids_gap.tree "mitem:help"
+  mut hit_help = ""
+  if pt_help[0] >= 0
+    hit_help = ui.ui_hit_test ids_gap.tree pt_help[0] pt_help[1]
   ctl.open_menu = ""
   ctl.menu_path = ""
-  submenu_ok = path_after_leaf == "m_view" and path_after_parent == "m_view,sortby" and path_after_out == ""
-  check st "submenu_closes_off_parent" submenu_ok "leaf=$path_after_leaf parent=$path_after_parent out=$path_after_out"
+  submenu_ok = path_after_leaf == "m_view" and path_after_parent == "m_view,sortby" and path_after_out == "" and path_gap == "m_help" and hit_help == "mitem:help"
+  check st "submenu_closes_off_parent" submenu_ok "leaf=$path_after_leaf parent=$path_after_parent out=$path_after_out gap=$path_gap click=$hit_help"
 
   ## (n3) Resizable pane handles move layout when pane sizes change
   ctl.active_sheet = ""
