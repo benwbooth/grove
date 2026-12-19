@@ -1,6 +1,7 @@
 ## Auto-ported from grove/src/filetype_table.rs via ben-port v2 (Rust -> BenLang).
 ## Maps 770+ extensions, exact filenames, MIME types, and generic families to
 ## color-coded SVG filetype icons in icons/filetypes/*.svg.
+import env
 import fs
 import core_fs
 
@@ -1794,9 +1795,43 @@ def grove_filetype_label name:String -> String
       return by_ext
   ""
 
+def grove_dir_icon_spec name:String full_path:String -> String
+  home = (env.get_env "HOME") ?? "/home/ben"
+  if full_path == home
+    return "@icon:user-home|folder"
+  if full_path.starts_with (home + "/")
+    rest = full_path[(home.length + 1):]
+    if not (rest.contains "/")
+      if name == "Desktop"
+        return "@icon:user-desktop|folder"
+      if name == "Documents"
+        return "@icon:folder-documents|folder"
+      if name == "Downloads"
+        return "@icon:folder-download|folder"
+      if name == "Music"
+        return "@icon:folder-music|folder"
+      if name == "Pictures"
+        return "@icon:folder-pictures|folder"
+      if name == "Videos"
+        return "@icon:folder-videos|folder"
+      if name == "Public"
+        return "@icon:folder-publicshare|folder"
+      if name == "Templates"
+        return "@icon:folder-templates|folder"
+      if name == "src" or name == "Projects" or name == "projects"
+        return "@icon:folder-development|folder"
+  if name == ".git"
+    return "@icon:folder-git|folder"
+  "@icon:folder"
+
+def grove_filetype_icon_spec_path name:String is_dir:bool full_path:String -> String
+  if is_dir
+    return grove_dir_icon_spec name full_path
+  grove_filetype_icon_spec name false
+
 def grove_filetype_icon_spec name:String is_dir:bool -> String
   if is_dir
-    return "@icon:document-open-folder-symbolic"
+    return "@icon:folder"
   pic = grove_filetype_picture name
   dir = grove_filetype_icons_dir
   if not dir.is_empty

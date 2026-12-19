@@ -4,6 +4,7 @@ import controller
 import core_fs
 import core_filetype_table
 import ui_theme
+import menu_model
 import ui_sidebar
 import ui_icongrid
 import ui_detaillist
@@ -50,7 +51,7 @@ struct GroveIds
   sheet_scroll_id: i64
 
 def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64 w:i64 act_pfx:String limit:i64 th:GroveTheme -> i64
-  sv = ui.ui_scroll t scroll_y 8 2 0
+  sv = ui.ui_scroll t scroll_y 0 0 0
   mut n = t.nodes[sv]
   n.fixed_w = w
   t.nodes.set sv n
@@ -60,23 +61,25 @@ def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64
     if idx >= limit
       break
     is_sel = e.full_path == sel_path
-    row = ui.ui_row t 7 5 23 0
+    row = ui.ui_row t 6 0 27 0
+    ui_theme.grove_pad_x t row 7 7
+    ui_theme.grove_margin_x t row 5 5
     ui.ui_set_radius t row 6
-    ui.ui_set_action t row (act_pfx <> e.full_path)
+    ui.ui_set_action t row (act_pfx + e.full_path)
     if is_sel
       ui.ui_set_bg t row th.accent
 
-    ico_spec = core_filetype_table.grove_filetype_icon_spec e.name e.is_dir
-    mut ico_fg = th.folder_blue
+    ico_spec = core_filetype_table.grove_filetype_icon_spec_path e.name e.is_dir e.full_path
+    mut ico_fg = th.fg
     if not e.is_dir
       ico_fg = th.fg_muted
-    if is_sel and e.is_dir
+    if is_sel and (not e.is_dir)
       ico_fg = Color { r: 255, g: 255, b: 255, a: 255 }
 
-    ico = ui.ui_label t ico_spec 16 16 0
+    ico = ui.ui_label t ico_spec 18 18 0
     ui.ui_set_fg t ico ico_fg
-    lbl = ui.ui_label t e.name 0 17 1
-    ui.ui_set_font t lbl 12 false
+    lbl = ui.ui_label t e.name 0 20 1
+    ui.ui_set_font t lbl 14 false
     if is_sel
       ui.ui_set_fg t lbl (Color { r: 255, g: 255, b: 255, a: 255 })
     else
@@ -84,26 +87,26 @@ def grove_column_list inout t:UiTree lst:DirListing sel_path:String scroll_y:i64
     ui.ui_append t row ico
     ui.ui_append t row lbl
     if e.is_dir
-      chev = ui.ui_label t "›" 12 18 0
-      ui.ui_set_font t chev 13 false
+      chev = ui.ui_label t "›" 12 20 0
+      ui.ui_set_font t chev 16 false
       if is_sel
         ui.ui_set_fg t chev (Color { r: 240, g: 245, b: 255, a: 255 })
       else
-        ui.ui_set_fg t chev th.fg_dim
+        ui.ui_set_fg t chev th.fg_muted
       ui.ui_append t row chev
     ui.ui_append t sv row
     idx += 1
   if lst.entries.length > limit
     rem = lst.entries.length - limit
-    more_b = ui.ui_pill_button t "Show more ($rem remaining)…" 0 24 false true "list:load_more"
+    more_b = ui.ui_pill_button t "Show more ($rem remaining)…" 0 26 false true "list:load_more"
     ui.ui_append t sv more_b
   sv
 
 def _toolbar_icon_btn inout t:UiTree icon_spec:String active:bool enabled:bool action:String th:GroveTheme -> i64
-  b = ui.ui_pill_button t icon_spec 28 28 false enabled action
+  b = ui.ui_pill_button t icon_spec 32 32 false enabled action
   mut bn = t.nodes[b]
-  bn.padding = 6
-  bn.radius = 14
+  bn.padding = 8
+  bn.radius = 16
   t.nodes.set b bn
   if active
     ui.ui_set_bg t b th.active_pill
@@ -115,32 +118,31 @@ def _toolbar_icon_btn inout t:UiTree icon_spec:String active:bool enabled:bool a
     ui.ui_set_fg t b th.fg_dim
   b
 
+def _toolbar_nav_btn inout t:UiTree icon_spec:String enabled:bool action:String -> i64
+  b = ui.ui_pill_button t icon_spec 28 28 false enabled action
+  mut bn = t.nodes[b]
+  bn.padding = 6
+  bn.radius = 14
+  t.nodes.set b bn
+  ui.ui_set_bg t b ui.color_none
+  b
+
 def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
-  hdr = ui.ui_row t 8 10 46 0
+  hdr = ui.ui_row t 8 0 59 0
+  ui_theme.grove_pad_x t hdr 12 12
   ui.ui_set_bg t hdr th.header_bg
   ui.ui_set_action t hdr "window:drag"
 
-  nav_pill = ui.ui_row t 2 3 28 0
+  nav_pill = ui.ui_row t 0 0 32 0
+  ui_theme.grove_pad_x t nav_pill 2 2
   ui.ui_set_bg t nav_pill th.pill_bg
-  ui.ui_set_radius t nav_pill 14
+  ui.ui_set_radius t nav_pill 16
   can_back = ctl.back_stack.length > 0
   can_fwd = ctl.fwd_stack.length > 0
   can_up = not (core_fs.grove_parent_dir ctl.current_path).is_empty
-  b_bk = ui.ui_pill_button t "@icon:go-previous-symbolic" 24 22 false can_back "nav:back"
-  mut bkn = t.nodes[b_bk]
-  bkn.padding = 4
-  t.nodes.set b_bk bkn
-  ui.ui_set_bg t b_bk ui.color_none
-  b_fw = ui.ui_pill_button t "@icon:go-next-symbolic" 24 22 false can_fwd "nav:forward"
-  mut fwn = t.nodes[b_fw]
-  fwn.padding = 4
-  t.nodes.set b_fw fwn
-  ui.ui_set_bg t b_fw ui.color_none
-  b_up = ui.ui_pill_button t "@icon:go-up-symbolic" 24 22 false can_up "nav:up"
-  mut upn = t.nodes[b_up]
-  upn.padding = 4
-  t.nodes.set b_up upn
-  ui.ui_set_bg t b_up ui.color_none
+  b_bk = _toolbar_nav_btn t "@icon:go-previous-symbolic" can_back "nav:back"
+  b_fw = _toolbar_nav_btn t "@icon:go-next-symbolic" can_fwd "nav:forward"
+  b_up = _toolbar_nav_btn t "@icon:go-up-symbolic" can_up "nav:up"
   ui.ui_append t nav_pill b_bk
   ui.ui_append t nav_pill b_fw
   ui.ui_append t nav_pill b_up
@@ -148,29 +150,30 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_append t hdr nav_pill
 
   if ctl.toolbar_items.contains "sidebar"
-    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:sidebar" false true "sidebar:toggle" th)
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:sidebar-show-symbolic|sidebar" false true "sidebar:toggle" th)
 
   if ctl.toolbar_items.contains "path"
     if ctl.path_editing
       ptf = ui.ui_textfield t ctl.path_edit_text "Enter folder path…" true "focus:path"
       mut ptn = t.nodes[ptf]
-      ptn.fixed_h = 28
+      ptn.fixed_h = 32
       ptn.flex = 1
-      ptn.radius = 14
+      ptn.radius = 16
       t.nodes.set ptf ptn
       ui.ui_append t hdr ptf
     else
-      path_pill = ui.ui_row t 6 7 28 1
+      path_pill = ui.ui_row t 6 0 32 1
+      ui_theme.grove_pad_x t path_pill 10 10
       ui.ui_set_bg t path_pill th.pill_bg
-      ui.ui_set_radius t path_pill 14
+      ui.ui_set_radius t path_pill 16
       ui.ui_set_action t path_pill "focus:path"
-      pico = ui.ui_label t "@icon:document-open-folder-symbolic" 15 15 0
-      ui.ui_set_fg t pico th.folder_blue
+      pico = ui.ui_label t "@icon:user-home-symbolic|folder" 16 16 0
+      ui.ui_set_fg t pico th.accent
       mut ptitle = ctl.listing.title
       if ptitle.is_empty
         ptitle = ctl.current_path
-      plbl = ui.ui_label t ptitle 0 18 1
-      ui.ui_set_font t plbl 13 true
+      plbl = ui.ui_label t ptitle 0 20 1
+      ui.ui_set_font t plbl 14 true
       ui.ui_set_fg t plbl th.fg
       ui.ui_append t path_pill pico
       ui.ui_append t path_pill plbl
@@ -178,29 +181,20 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   else
     ui.ui_append t hdr (ui.ui_spacer t 1)
 
-  vseg = ui.ui_row t 2 3 28 0
+  vseg = ui.ui_row t 0 0 32 0
+  ui_theme.grove_pad_x t vseg 2 2
   ui.ui_set_bg t vseg th.pill_bg
-  ui.ui_set_radius t vseg 14
-  v1 = ui.ui_pill_button t "@icon:view-list-icons-symbolic|view-grid-symbolic" 26 22 false true "view:icons"
-  v2 = ui.ui_pill_button t "@icon:view-list-details-symbolic|view-list-text-symbolic" 26 22 false true "view:list"
-  v3 = ui.ui_pill_button t "@icon:view-file-columns-symbolic" 26 22 false true "view:columns"
-  v4 = ui.ui_pill_button t "@icon:view-preview-symbolic|view-pages-single-symbolic" 26 22 false true "view:gallery"
-  mut vn1 = t.nodes[v1]
-  vn1.padding = 4
-  vn1.radius = 11
-  t.nodes.set v1 vn1
-  mut vn2 = t.nodes[v2]
-  vn2.padding = 4
-  vn2.radius = 11
-  t.nodes.set v2 vn2
-  mut vn3 = t.nodes[v3]
-  vn3.padding = 4
-  vn3.radius = 11
-  t.nodes.set v3 vn3
-  mut vn4 = t.nodes[v4]
-  vn4.padding = 4
-  vn4.radius = 11
-  t.nodes.set v4 vn4
+  ui.ui_set_radius t vseg 16
+  v1 = ui.ui_pill_button t "@icon:view-grid-symbolic|view-list-icons-symbolic" 38 28 false true "view:icons"
+  v2 = ui.ui_pill_button t "@icon:view-list-symbolic|view-list-details-symbolic" 38 28 false true "view:list"
+  v3 = ui.ui_pill_button t "@icon:view-column-symbolic|view-file-columns-symbolic" 38 28 false true "view:columns"
+  v4 = ui.ui_pill_button t "@icon:view-paged-symbolic|view-preview-symbolic" 38 28 false true "view:gallery"
+  for vid in [v1, v2, v3, v4]
+    mut vn = t.nodes[vid]
+    vn.padding = 6
+    vn.radius = 14
+    t.nodes.set vid vn
+    ui.ui_set_fg t vid th.fg
   if ctl.view_mode == "icons"
     ui.ui_set_bg t v1 th.active_pill
   else
@@ -217,10 +211,6 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_set_bg t v4 th.active_pill
   else
     ui.ui_set_bg t v4 ui.color_none
-  ui.ui_set_fg t v1 th.fg
-  ui.ui_set_fg t v2 th.fg
-  ui.ui_set_fg t v3 th.fg
-  ui.ui_set_fg t v4 th.fg
   ui.ui_append t vseg v1
   ui.ui_append t vseg v2
   ui.ui_append t vseg v3
@@ -233,7 +223,7 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   if ctl.toolbar_items.contains "split"
     ui.ui_append t hdr (_toolbar_icon_btn t "@icon:view-split-left-right-symbolic|view-dual-symbolic" ctl.split_open true "split:toggle" th)
   if ctl.toolbar_items.contains "select"
-    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:checkbox-checked-symbolic" ctl.selection_mode true "selection:toggle" th)
+    ui.ui_append t hdr (_toolbar_icon_btn t "@icon:edit-select-all-symbolic|checkbox-checked-symbolic" ctl.selection_mode true "selection:toggle" th)
   if ctl.toolbar_items.contains "new_folder"
     ui.ui_append t hdr (_toolbar_icon_btn t "@icon:folder-new-symbolic" false true "op:new_folder" th)
   if ctl.toolbar_items.contains "info"
@@ -244,24 +234,25 @@ def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_append t hdr (_toolbar_icon_btn t "@icon:menu" (ctl.open_menu == "app") true "menu:app" th)
 
   if ctl.toolbar_items.contains "search"
-    srch_pill = ui.ui_row t 6 7 28 0
+    srch_pill = ui.ui_row t 6 0 32 0
     mut spn = t.nodes[srch_pill]
-    spn.fixed_w = 156
+    spn.fixed_w = 172
     t.nodes.set srch_pill spn
+    ui_theme.grove_pad_x t srch_pill 10 10
     ui.ui_set_bg t srch_pill th.pill_bg
-    ui.ui_set_radius t srch_pill 14
+    ui.ui_set_radius t srch_pill 16
     ui.ui_set_action t srch_pill "focus:search"
     if ctl.text_focus == "search"
       ui.ui_set_border t srch_pill th.accent
-    sico = ui.ui_label t "@icon:edit-find-symbolic" 14 14 0
+    sico = ui.ui_label t "@icon:edit-find-symbolic" 15 15 0
     ui.ui_set_fg t sico th.fg_dim
     mut sl_txt = "Search"
     mut sl_fg = th.fg_dim
     if not ctl.search_query.is_empty
       sl_txt = ctl.search_query
       sl_fg = th.fg
-    slbl = ui.ui_label t sl_txt 0 18 1
-    ui.ui_set_font t slbl 13 false
+    slbl = ui.ui_label t sl_txt 0 20 1
+    ui.ui_set_font t slbl 14 false
     ui.ui_set_fg t slbl sl_fg
     ui.ui_append t srch_pill sico
     ui.ui_append t srch_pill slbl
@@ -316,148 +307,155 @@ def _build_sheet_overlay inout t:UiTree ctl:GroveController th:GroveTheme -> i64
     ui.ui_append t sh content
   sh
 
-def _glass_menu_item inout t:UiTree text:String shortcut:String checked:bool action:String th:GroveTheme -> i64
-  row = ui.ui_row t 6 4 22 0
-  ui.ui_set_radius t row 6
-  ui.ui_set_action t row action
-  mut mark = " "
-  if checked
-    mark = "✓"
-  mk = ui.ui_label t mark 14 16 0
-  ui.ui_set_font t mk 11 true
-  ui.ui_set_fg t mk th.accent
-  lbl = ui.ui_label t text 0 16 1
-  ui.ui_set_font t lbl 12 false
-  ui.ui_set_fg t lbl th.fg
-  ui.ui_append t row mk
+def _menu_place inout t:UiTree id:i64 x:i64 y:i64 -> ()
+  mut n = t.nodes[id]
+  n.pos_x = x
+  n.pos_y = y
+  t.nodes.set id n
+
+def _menu_row inout t:UiTree it:menu_model.GroveMenuItem th:GroveTheme has_sub:bool -> i64
+  row = ui.ui_row t 8 0 27 0
+  ui_theme.grove_pad_x t row 6 6
+  ui.ui_set_radius t row 7
+  if has_sub
+    ui.ui_set_action t row ("submenu:" + it.id)
+  else
+    ui.ui_set_action t row ("mitem:" + it.id)
+  mut rn = t.nodes[row]
+  rn.enabled = it.enabled
+  t.nodes.set row rn
+
+  if it.checkable and it.checked
+    mk = ui.ui_label t "✓" 18 18 0
+    ui.ui_set_font t mk 12 true
+    ui.ui_set_align t mk 1
+    ui.ui_set_fg t mk th.accent
+    ui.ui_append t row mk
+  elif not it.icon.is_empty
+    ico = ui.ui_label t ("@icon:" + it.icon) 18 18 0
+    if it.enabled
+      ui.ui_set_fg t ico th.fg
+    else
+      ui.ui_set_fg t ico th.fg_dim
+    ui.ui_append t row ico
+  else
+    sp = ui.ui_label t "" 18 18 0
+    ui.ui_append t row sp
+
+  lbl = ui.ui_label t it.text 0 20 1
+  ui.ui_set_font t lbl 14 false
+  if it.enabled
+    ui.ui_set_fg t lbl th.fg
+  else
+    ui.ui_set_fg t lbl th.fg_dim
   ui.ui_append t row lbl
-  if not shortcut.is_empty
-    sc = ui.ui_label t shortcut 0 16 0
-    ui.ui_set_font t sc 10 false
-    ui.ui_set_fg t sc th.fg_dim
+  if has_sub
+    ch = ui.ui_label t "›" 12 18 0
+    ui.ui_set_font t ch 14 false
+    ui.ui_set_fg t ch th.fg_muted
+    ui.ui_append t row ch
+  elif not it.shortcut.is_empty
+    sc = ui.ui_label t it.shortcut 0 20 0
+    ui.ui_set_font t sc 12 false
+    ui.ui_set_fg t sc th.fg_muted
     ui.ui_set_align t sc 2
     ui.ui_append t row sc
   row
 
-def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 th:GroveTheme -> i64
-  mut px = win_w - 280
-  mut py: i64 = 48
-  mut pw: i64 = 246
-  if ctl.open_menu == "sort"
-    px = win_w - 430
-    pw = 220
-  elif ctl.open_menu == "context"
-    pw = 228
-    px = ctl.ctx_x
-    py = ctl.ctx_y
-    mut est_rows: i64 = 3
-    if not ctl.selected_path.is_empty
-      est_rows = est_rows + 13
-    if not ctl.clipboard_paths.is_empty
-      est_rows = est_rows + 1
-    est_h = est_rows * 24 + 26
-    if px + pw > win_w - 12
-      px = win_w - pw - 12
-    if px < 8
-      px = 8
-    if py + est_h > win_h - 8
-      py = win_h - est_h - 8
-    if py < 48
-      py = 48
-  pop = ui.ui_add_node t "popup" "" fixed_w=pw fixed_h=0 flex=0 padding=px spacing=py radius=0
-  ui.ui_set_action t pop "menu:close"
-  card = ui.ui_card t 5 1 0 0 12
+def _build_menu_card inout t:UiTree items:Array[menu_model.GroveMenuItem] parent_id:String width:i64 th:GroveTheme -> i64
+  card = ui.ui_card t 6 2 0 0 14
   mut cn = t.nodes[card]
-  cn.fixed_w = pw
+  cn.fixed_w = width
   t.nodes.set card cn
   ui.ui_set_bg t card th.glass_bg
   ui.ui_set_border t card th.glass_border
+  for it in items
+    if it.parent != parent_id
+      continue
+    if it.separator
+      sep = ui.ui_divider t false
+      ui.ui_set_bg t sep th.divider
+      ui.ui_append t card sep
+    else
+      has_sub = menu_model.menu_item_is_menu items it.id
+      ui.ui_append t card (_menu_row t it th has_sub)
+  card
 
-  if ctl.open_menu == "context"
-    has_sel = not ctl.selected_path.is_empty
-    if has_sel
-      ui.ui_append t card (_glass_menu_item t "Open" "Enter" false ("open:" <> ctl.selected_path) th)
-      ui.ui_append t card (_glass_menu_item t "Quick Look" "Space" false "sheet:quicklook" th)
-      ui.ui_append t card (_glass_menu_item t "Get Info" "Ctrl+Shift+I" false "sheet:info" th)
-      ui.ui_append t card (_glass_menu_item t "Open With…" "" false "sheet:open_with" th)
-      cs1 = ui.ui_divider t false
-      ui.ui_set_bg t cs1 th.divider
-      ui.ui_append t card cs1
-      ui.ui_append t card (_glass_menu_item t "Copy" "Ctrl+C" false "op:copy" th)
-      ui.ui_append t card (_glass_menu_item t "Cut" "Ctrl+X" false "op:cut" th)
-      ui.ui_append t card (_glass_menu_item t "Copy Path" "Ctrl+Shift+C" false "op:copy_path" th)
-      ui.ui_append t card (_glass_menu_item t "Rename…" "F2" false "op:rename" th)
-      ui.ui_append t card (_glass_menu_item t "Duplicate" "Ctrl+D" false "op:duplicate" th)
-      ui.ui_append t card (_glass_menu_item t "Compress" "" false "archive:compress" th)
-      ui.ui_append t card (_glass_menu_item t "Batch Rename…" "" false "sheet:batch_rename" th)
-      if ctl.current_path == "trash:///"
-        ui.ui_append t card (_glass_menu_item t "Put Back" "" false "op:restore_trash" th)
-      else
-        ui.ui_append t card (_glass_menu_item t "Move to Trash" "Del" false "op:trash" th)
-      cs2 = ui.ui_divider t false
-      ui.ui_set_bg t cs2 th.divider
-      ui.ui_append t card cs2
-    if not ctl.clipboard_paths.is_empty
-      ui.ui_append t card (_glass_menu_item t "Paste (${ctl.clipboard_paths.length})" "Ctrl+V" false "op:paste" th)
-    ui.ui_append t card (_glass_menu_item t "New Folder" "Ctrl+Shift+N" false "op:new_folder" th)
-    ui.ui_append t card (_glass_menu_item t "New File" "" false "op:new_file" th)
-    ui.ui_append t card (_glass_menu_item t "View Options…" "Ctrl+J" false "sheet:view_options" th)
-  elif ctl.open_menu == "sort"
-    ui.ui_append t card (_glass_menu_item t "Name" "" (ctl.sort_key == "name") "sort:name" th)
-    ui.ui_append t card (_glass_menu_item t "Kind" "" (ctl.sort_key == "kind") "sort:kind" th)
-    ui.ui_append t card (_glass_menu_item t "Date Modified" "" (ctl.sort_key == "modified") "sort:modified" th)
-    ui.ui_append t card (_glass_menu_item t "Size" "" (ctl.sort_key == "size") "sort:size" th)
-    s1 = ui.ui_divider t false
-    ui.ui_set_bg t s1 th.divider
-    ui.ui_append t card s1
-    ui.ui_append t card (_glass_menu_item t "Descending" "" ctl.descending "sort:desc" th)
-    ui.ui_append t card (_glass_menu_item t "Folders First" "" ctl.folders_first "sort:folders_first" th)
-    s2 = ui.ui_divider t false
-    ui.ui_set_bg t s2 th.divider
-    ui.ui_append t card s2
-    ui.ui_append t card (_glass_menu_item t "Group: None" "" ctl.group_by.is_empty "group:" th)
-    ui.ui_append t card (_glass_menu_item t "Group: Kind" "" (ctl.group_by == "kind") "group:kind" th)
-    ui.ui_append t card (_glass_menu_item t "Group: Size" "" (ctl.group_by == "size") "group:size" th)
+def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 th:GroveTheme -> i64
+  mut items: Array[menu_model.GroveMenuItem] = []
+  mut root_parent = ""
+  mut root_w: i64 = 264
+  mut root_x = win_w - root_w - 16
+  mut root_y: i64 = 63
+  if ctl.open_menu == "sort"
+    items = menu_model.grove_sort_menu ctl
+    root_parent = "sortroot"
+    root_w = 252
+    root_x = win_w - 410
+  elif ctl.open_menu == "context"
+    items = menu_model.grove_context_menu ctl
+    root_parent = "ctxroot"
+    root_w = 252
+    root_x = ctl.ctx_x
+    root_y = ctl.ctx_y
   else
-    ui.ui_append t card (_glass_menu_item t "New Tab" "Ctrl+T" false "tab:new" th)
-    ui.ui_append t card (_glass_menu_item t "New Folder" "Ctrl+Shift+N" false "op:new_folder" th)
-    ui.ui_append t card (_glass_menu_item t "New File" "" false "op:new_file" th)
-    ui.ui_append t card (_glass_menu_item t "Rename…" "F2" false "op:rename" th)
-    ui.ui_append t card (_glass_menu_item t "Duplicate" "Ctrl+D" false "op:duplicate" th)
-    ui.ui_append t card (_glass_menu_item t "Undo" "Ctrl+Z" false "op:undo" th)
-    s1 = ui.ui_divider t false
-    ui.ui_set_bg t s1 th.divider
-    ui.ui_append t card s1
-    ui.ui_append t card (_glass_menu_item t "Quick Look" "Space" false "sheet:quicklook" th)
-    ui.ui_append t card (_glass_menu_item t "Get Info" "Ctrl+Shift+I" false "sheet:info" th)
-    ui.ui_append t card (_glass_menu_item t "Information Panel" "F11" ctl.info_panel_open "panel:info" th)
-    ui.ui_append t card (_glass_menu_item t "Bottom Preview" "" ctl.bottom_preview_open "panel:bottom_preview" th)
-    ui.ui_append t card (_glass_menu_item t "Terminal Panel" "F4" ctl.terminal_panel_open "panel:terminal" th)
-    ui.ui_append t card (_glass_menu_item t "Filter Bar" "Ctrl+I" ctl.filter_open "filter:toggle" th)
-    ui.ui_append t card (_glass_menu_item t "Show Hidden Files" "Ctrl+H" ctl.show_hidden "hidden:toggle" th)
-    s2 = ui.ui_divider t false
-    ui.ui_set_bg t s2 th.divider
-    ui.ui_append t card s2
-    ui.ui_append t card (_glass_menu_item t "Batch Rename…" "" false "sheet:batch_rename" th)
-    ui.ui_append t card (_glass_menu_item t "Git Status…" "" false "sheet:git" th)
-    ui.ui_append t card (_glass_menu_item t "Btrfs Subvolumes…" "" false "sheet:subvolume" th)
-    ui.ui_append t card (_glass_menu_item t "Burn to Disc…" "" false "sheet:burn" th)
-    s3 = ui.ui_divider t false
-    ui.ui_set_bg t s3 th.divider
-    ui.ui_append t card s3
-    ui.ui_append t card (_glass_menu_item t "Grove Preview…" "" false "companion:preview" th)
-    ui.ui_append t card (_glass_menu_item t "Grove Player…" "" false "companion:player" th)
-    ui.ui_append t card (_glass_menu_item t "Disk Utility…" "" false "companion:disk_utility" th)
-    ui.ui_append t card (_glass_menu_item t "Disk Usage…" "" false "companion:disk_usage" th)
-    ui.ui_append t card (_glass_menu_item t "Grove Archiver…" "" false "companion:archiver" th)
-    s4 = ui.ui_divider t false
-    ui.ui_set_bg t s4 th.divider
-    ui.ui_append t card s4
-    ui.ui_append t card (_glass_menu_item t "View Options…" "Ctrl+J" false "sheet:view_options" th)
-    ui.ui_append t card (_glass_menu_item t "Settings…" "Ctrl+," false "sheet:settings" th)
-    ui.ui_append t card (_glass_menu_item t "Help & Shortcuts" "F1" false "sheet:help" th)
+    items = menu_model.grove_app_menu ctl
+    root_parent = ""
+  root_h = menu_model.menu_card_height items root_parent
+  if root_x + root_w > win_w - 8
+    root_x = win_w - root_w - 8
+  if root_x < 8
+    root_x = 8
+  if root_y + root_h > win_h - 8
+    root_y = win_h - root_h - 8
+  if root_y < 8
+    root_y = 8
 
-  ui.ui_append t pop card
+  pop = ui.ui_add_node t "popup" "" fixed_w=win_w fixed_h=0 flex=0 padding=0 spacing=0 radius=0
+  back = ui.ui_add_node t "box" "" fixed_w=win_w fixed_h=win_h flex=0 padding=0 spacing=0 radius=0
+  ui.ui_set_action t back "menu:close"
+  ui.ui_append t pop back
+
+  mut cur_parent = root_parent
+  mut cur_x = root_x
+  mut cur_y = root_y
+  mut cur_w = root_w
+  card = _build_menu_card t items cur_parent cur_w th
+  _menu_place t card cur_x cur_y
+  ui.ui_append t back card
+
+  path = ctl.menu_path
+  if not path.is_empty
+    for raw_seg in path.split ","
+      seg = raw_seg.trim
+      if seg.is_empty
+        continue
+      mut found = false
+      for it in items
+        if it.id == seg and it.parent == cur_parent and (not it.separator)
+          found = true
+          break
+      if not found
+        break
+      off = menu_model.menu_item_offset items cur_parent seg
+      mut next_y = cur_y + off - 6
+      mut next_x = cur_x + cur_w + 4
+      if next_x + root_w > win_w - 8
+        next_x = cur_x - root_w - 4
+      if next_x < 8
+        next_x = 8
+      next_h = menu_model.menu_card_height items seg
+      if next_y + next_h > win_h - 8
+        next_y = win_h - next_h - 8
+      if next_y < 8
+        next_y = 8
+      cur_parent = seg
+      cur_x = next_x
+      cur_y = next_y
+      cur_w = root_w
+      sub_card = _build_menu_card t items cur_parent cur_w th
+      _menu_place t sub_card cur_x cur_y
+      ui.ui_append t back sub_card
   pop
 
 def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> GroveIds
@@ -527,6 +525,7 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t root rbar
 
     body = ui.ui_row t 8 8 0 1
+    ui_theme.grove_pad_x_y t body 8 8 0 8
     if ctl.sidebar_open
       sb = ui_sidebar.qml_grove_sidebar t ctl th
       if t.nodes[sb].children.length > 0
@@ -534,12 +533,18 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t body sb
 
     right_col = ui.ui_column t 0 0 0 1
+    mut rcn = t.nodes[right_col]
+    rcn.fill_h = true
+    t.nodes.set right_col rcn
 
     if ctl.selection_mode
       ui.ui_append t right_col (ui_selectcheck.grove_select_bar t ctl th)
 
     content_row = ui.ui_row t 6 0 0 1
     pane_wrap = ui.ui_column t 0 0 0 1
+    mut pwn = t.nodes[pane_wrap]
+    pwn.fill_h = true
+    t.nodes.set pane_wrap pwn
 
     if ctl.view_mode == "icons"
       main_scroll = ui_icongrid.grove_icon_grid t ctl ctl.listing ctl.selected_path scroll_y th
@@ -554,27 +559,35 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t pane_wrap gv
     else
       cols = ui.ui_row t 0 0 0 1
-      c1_sv = grove_column_list t ctl.listing ctl.selected_path scroll_y 260 "sel:" ctl.list_limit th
+      c1_sv = grove_column_list t ctl.listing ctl.selected_path scroll_y 259 "sel:" ctl.list_limit th
       main_scroll = c1_sv
       ui.ui_append t cols c1_sv
       d1 = ui.ui_divider t true
       ui.ui_set_bg t d1 th.divider
       ui.ui_append t cols d1
       if ctl.has_col2
-        c2_sv = grove_column_list t ctl.col2_listing ctl.col3_selected ctl.col2_scroll_y 260 "sel2:" ctl.list_limit th
+        c2_sv = grove_column_list t ctl.col2_listing ctl.col3_selected ctl.col2_scroll_y 259 "sel2:" ctl.list_limit th
         c2_scroll = c2_sv
         ui.ui_append t cols c2_sv
         d2 = ui.ui_divider t true
         ui.ui_set_bg t d2 th.divider
         ui.ui_append t cols d2
       if ctl.has_col3
-        c3_sv = grove_column_list t ctl.col3_listing "" ctl.col3_scroll_y 240 "sel2:" ctl.list_limit th
+        c3_sv = grove_column_list t ctl.col3_listing "" ctl.col3_scroll_y 259 "sel2:" ctl.list_limit th
         c3_scroll = c3_sv
         ui.ui_append t cols c3_sv
         d3 = ui.ui_divider t true
         ui.ui_set_bg t d3 th.divider
         ui.ui_append t cols d3
-      ui.ui_append t cols (ui.ui_spacer t 1)
+      sel_is_file = (not ctl.selected_path.is_empty) and (not (core_fs.grove_is_dir ctl.selected_path))
+      if sel_is_file
+        dprev = ui.ui_divider t true
+        ui.ui_set_bg t dprev th.divider
+        ui.ui_append t cols dprev
+        pv_col = ui_previewpanel.grove_preview_panel t ctl th 0 1
+        ui.ui_append t cols pv_col
+      else
+        ui.ui_append t cols (ui.ui_spacer t 1)
       ui.ui_append t pane_wrap cols
 
     if ctl.split_open
@@ -583,17 +596,17 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t content_row pane_wrap
       ui.ui_append t content_row sdiv_v
       sp_col = ui.ui_column t 0 0 0 1
-      sp_hdr = ui.ui_row t 6 4 28 0
+      sp_hdr = ui.ui_row t 6 4 32 0
       ui.ui_set_bg t sp_hdr th.header_bg
       ui.ui_append t sp_hdr (ui.ui_pill_button t "↑" 24 22 false true "split:up")
-      sp_ttl = ui.ui_label t ctl.split_listing.title 0 18 1
-      ui.ui_set_font t sp_ttl 12 true
+      sp_ttl = ui.ui_label t ctl.split_listing.title 0 20 1
+      ui.ui_set_font t sp_ttl 14 true
       ui.ui_set_fg t sp_ttl th.fg
       ui.ui_append t sp_hdr sp_ttl
       ui.ui_append t sp_hdr (ui.ui_pill_button t "Copy ⇄" 62 22 false true "split:copy_to_other")
       ui.ui_append t sp_hdr (ui.ui_pill_button t "Move ⇄" 62 22 false true "split:move_to_other")
       ui.ui_append t sp_col sp_hdr
-      sp_sv = grove_column_list t ctl.split_listing ctl.split_selected ctl.split_scroll_y 260 "split_sel:" ctl.list_limit th
+      sp_sv = grove_column_list t ctl.split_listing ctl.split_selected ctl.split_scroll_y 259 "split_sel:" ctl.list_limit th
       sp_scroll = sp_sv
       mut spn = t.nodes[sp_sv]
       spn.flex = 1
@@ -603,12 +616,13 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
     else
       ui.ui_append t content_row pane_wrap
 
-    if ctl.info_panel_open
+    list_or_icons = ctl.view_mode == "list" or ctl.view_mode == "icons"
+    if ctl.info_panel_open and ctl.view_mode != "columns" and (not list_or_icons)
       ui.ui_append t content_row (ui_previewpanel.grove_preview_panel t ctl th)
 
     ui.ui_append t right_col content_row
 
-    if ctl.bottom_preview_open
+    if (ctl.bottom_preview_open or ctl.info_panel_open) and list_or_icons
       ui.ui_append t right_col (ui_bottompreview.grove_bottom_preview t ctl th)
 
     if ctl.terminal_panel_open
@@ -620,17 +634,18 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
     sdiv = ui.ui_divider t false
     ui.ui_set_bg t sdiv th.divider
     ui.ui_append t right_col sdiv
-    sbar = ui.ui_row t 8 6 24 0
+    sbar = ui.ui_row t 8 0 29 0
+    ui_theme.grove_pad_x t sbar 12 12
     mut stxt = "${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files"
     if not ctl.listing.free_text.is_empty
       stxt = "$stxt, ${ctl.listing.free_text}"
-    sl = ui.ui_label t stxt 0 16 1
-    ui.ui_set_font t sl 11 false
+    sl = ui.ui_label t stxt 0 20 1
+    ui.ui_set_font t sl 12 false
     ui.ui_set_fg t sl th.fg_muted
     ui.ui_append t sbar sl
     if ctl.view_mode == "icons"
-      ui.ui_append t sbar (ui.ui_pill_button t "−" 22 18 false true "zoom:out")
-      ui.ui_append t sbar (ui.ui_pill_button t "+" 22 18 false true "zoom:in")
+      ui.ui_append t sbar (ui.ui_pill_button t "−" 24 20 false true "zoom:out")
+      ui.ui_append t sbar (ui.ui_pill_button t "+" 24 20 false true "zoom:in")
     ui.ui_append t right_col sbar
 
     ui.ui_append t body right_col
@@ -658,4 +673,5 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ni -= 1
 
   ui.ui_layout t root 0 0 win_w win_h
+  ui.ui_prepaint t root win_w win_h
   GroveIds { tree: t, scroll_id: main_scroll, sidebar_scroll_id: sb_scroll, col2_scroll_id: c2_scroll, col3_scroll_id: c3_scroll, split_scroll_id: sp_scroll, sheet_scroll_id: sh_scroll }

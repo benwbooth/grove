@@ -1,28 +1,78 @@
-## BottomPreview — optional horizontal preview strip under Icon/List views
+## BottomPreview — horizontal preview strip under List/Icon views
 import ui
 import controller
+import core_fs
+import core_filetype_table
 import ui_theme
 
 def grove_bottom_preview inout t:UiTree ctl:GroveController th:GroveTheme -> i64
-  box = ui.ui_row t 12 10 92 0
+  box = ui.ui_row t 12 10 156 0
   ui.ui_set_bg t box th.card_bg
   ui.ui_set_border t box th.card_border
   ui.ui_set_radius t box 8
 
   info = ctl.preview_info
+  preview = ui.ui_column t 0 0 250 0
+  if info.name.is_empty
+    emp = ui.ui_label t "Select a file to preview it" 0 132 0
+    ui.ui_set_align t emp 1
+    ui.ui_set_font t emp 14 false
+    ui.ui_set_fg t emp th.fg_dim
+    ui.ui_append t preview emp
+    ui.ui_append t box preview
+    close_col = ui.ui_column t 0 0 0 1
+    ui.ui_append t close_col (ui.ui_spacer t 1)
+    ui.ui_append t close_col (ui.ui_pill_button t "Close" 66 30 false true "panel:bottom_preview")
+    ui.ui_append t box close_col
+    return box
+  mut img_src = ctl.preview_img_path
+  if img_src.is_empty and info.preview_kind == "image" and not info.full_path.is_empty
+    img_src = info.full_path
+  if not img_src.is_empty
+    img_n = ui.ui_add_node t "image" img_src fixed_w=246 fixed_h=132 flex=0 padding=0 spacing=0 radius=6
+    ui.ui_append t preview img_n
+  elif not ctl.preview_lines.is_empty
+    mut li: i64 = 0
+    for ln in ctl.preview_lines
+      if li >= 7
+        break
+      ll = ui.ui_label t ln 0 17 0
+      ui.ui_set_font t ll 11 false
+      ui.ui_set_fg t ll th.fg_muted
+      ui.ui_append t preview ll
+      li += 1
+  else
+    ico_spec = core_filetype_table.grove_filetype_icon_spec_path info.name (info.preview_kind == "folder") info.full_path
+    ico = ui.ui_label t ico_spec 0 120 0
+    ui.ui_set_align t ico 1
+    ui.ui_set_fg t ico th.fg
+    ui.ui_append t preview ico
+  ui.ui_append t box preview
+
   col = ui.ui_column t 4 0 0 1
-  mut title = info.name
-  if title.is_empty
-    title = ctl.listing.title
-  nm = ui.ui_label t title 0 20 0
-  ui.ui_set_font t nm 13 true
+  nm = ui.ui_label t info.name 0 24 0
+  ui.ui_set_font t nm 16 true
   ui.ui_set_fg t nm th.fg
-  sub = ui.ui_label t "${info.kind}  ${info.size_str}  ${info.modified}" 0 18 0
-  ui.ui_set_font t sub 11 false
+  sub = ui.ui_label t "${info.kind}  ${info.size_str}" 0 20 0
+  ui.ui_set_font t sub 12 false
   ui.ui_set_fg t sub th.fg_muted
   ui.ui_append t col nm
   ui.ui_append t col sub
+  if not info.modified.is_empty
+    mt = ui.ui_label t "Modified: ${info.modified}" 0 20 0
+    ui.ui_set_font t mt 12 false
+    ui.ui_set_fg t mt th.fg_dim
+    ui.ui_append t col mt
+  if not info.perms.is_empty
+    pr = ui.ui_label t "Perms: ${info.perms} (${info.owner})" 0 20 0
+    ui.ui_set_font t pr 12 false
+    ui.ui_set_fg t pr th.fg_dim
+    ui.ui_append t col pr
+  ui.ui_append t col (ui.ui_spacer t 1)
+  act_row = ui.ui_row t 8 0 32 0
+  ui.ui_append t act_row (ui.ui_pill_button t "Quick Look" 108 30 true true "sheet:quicklook")
+  ui.ui_append t act_row (ui.ui_pill_button t "Get Info" 92 30 false true "sheet:info")
+  ui.ui_append t act_row (ui.ui_pill_button t "Close" 66 30 false true "panel:bottom_preview")
+  ui.ui_append t col act_row
   ui.ui_append t box col
-  ui.ui_append t box (ui.ui_pill_button t "Quick Look" 96 26 true true "sheet:quicklook")
-  ui.ui_append t box (ui.ui_pill_button t "Close" 64 26 false true "panel:bottom_preview")
   box

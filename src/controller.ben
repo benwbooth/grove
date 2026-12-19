@@ -80,6 +80,7 @@ struct GroveController
   trash_count: i64
   active_sheet: String
   open_menu: String
+  menu_path: String
   companion_mode: String
   companion_path: String
   archive_entries: Array[ArchiveEntry]
@@ -228,6 +229,7 @@ def grove_controller_new -> GroveController
     trash_count: tcnt,
     active_sheet: "",
     open_menu: "",
+    menu_path: "",
     companion_mode: "",
     companion_path: "",
     archive_entries: [],
@@ -295,7 +297,7 @@ def _sync_active_tab inout ctl:GroveController -> ()
     ctl.tabs.set ctl.active_tab tb
   ()
 
-def _group_bucket e:DirEntry group_by:String -> String
+def _group_bucket e:GroveDirEntry group_by:String -> String
   if group_by == "size"
     if e.is_dir
       return "0_Folders"
@@ -308,7 +310,7 @@ def _group_bucket e:DirEntry group_by:String -> String
     return "0_Folder"
   "1_${e.kind}"
 
-def _group_entries entries:Array[DirEntry] group_by:String -> Array[DirEntry]
+def _group_entries entries:Array[GroveDirEntry] group_by:String -> Array[GroveDirEntry]
   mut out = entries
   n = out.length
   mut i: i64 = 1
@@ -335,7 +337,7 @@ def grove_refresh_listing inout ctl:GroveController -> ()
     with_stats = ctl.view_mode == "list" or ctl.sort_key == "size" or ctl.sort_key == "modified" or ctl.group_by == "size"
     mut raw_lst = core_fs.grove_read_dir_opts ctl.current_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first with_stats
     if ctl.filter_open and not ctl.filter_text.trim.is_empty
-      mut filtered: Array[DirEntry] = []
+      mut filtered: Array[GroveDirEntry] = []
       mut dirs: i64 = 0
       mut files: i64 = 0
       for e in raw_lst.entries
@@ -376,6 +378,12 @@ def grove_navigate_no_hist inout ctl:GroveController path:String -> ()
     ctl.list_limit = 500
     ctl.inline_rename_path = ""
     ctl.inline_rename_text = ""
+    ctl.menu_path = ""
+    if ctl.selected_path.is_empty
+      ctl.preview_info = _empty_file_info
+      ctl.preview_lines = []
+      ctl.preview_hex_lines = []
+      ctl.preview_img_path = ""
     grove_refresh_listing ctl
   ()
 
@@ -402,9 +410,11 @@ def grove_load_preview inout ctl:GroveController p:String with_hash:bool -> ()
   ctl.preview_pdf_pages = 0
   pk = ctl.preview_info.preview_kind
   if pk == "text" or pk == "markdown"
-    ctl.preview_lines = core_previews.grove_read_text_lines p 60
+    ctl.preview_lines = core_previews.grove_read_text_lines p 80
   elif pk == "image"
     ctl.preview_img_path = core_previews.grove_image_preview_ppm p "/tmp/grove_prev_img.ppm"
+    if ctl.preview_img_path.is_empty and (fs.path_exists p)
+      ctl.preview_img_path = p
   elif pk == "pdf"
     pg = core_previews.grove_pdf_preview p "/tmp/grove_prev_pdf.ppm"
     ctl.preview_pdf_pages = pg
@@ -433,32 +443,31 @@ def grove_select_item inout ctl:GroveController p:String -> ()
       ctl.selected_paths.push p
   else
     ctl.selected_paths = [p]
+  grove_load_preview ctl p false
   if core_fs.grove_is_dir p
     ctl.col2_listing = core_fs.grove_read_dir_opts p ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
     ctl.has_col2 = true
   else
     ctl.has_col2 = false
-    grove_load_preview ctl p false
   ()
 
 def grove_select_col2_item inout ctl:GroveController p:String -> ()
   ctl.col3_selected = p
   ctl.selected_path = p
   ctl.selected_paths = [p]
+  grove_load_preview ctl p false
   if core_fs.grove_is_dir p
     ctl.col3_listing = core_fs.grove_read_dir_opts p ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
     ctl.has_col3 = true
     ctl.col3_scroll_y = 0
   else
     ctl.has_col3 = false
-    grove_load_preview ctl p false
   ()
 
 def grove_select_split_item inout ctl:GroveController p:String -> ()
   ctl.split_selected = p
   ctl.active_pane = 1
-  if not (core_fs.grove_is_dir p)
-    grove_load_preview ctl p false
+  grove_load_preview ctl p false
   ()
 
 def grove_navigate_split inout ctl:GroveController path:String -> ()

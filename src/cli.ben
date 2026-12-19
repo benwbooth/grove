@@ -3,12 +3,16 @@ import env
 import fs
 import process
 import string
+import ui
+import bridge
 import controller
 import core_fs
 import core_archives
 import core_ops
 import core_previews
 import core_disks
+import core_filetype_table
+import ui_main_window
 
 struct CliParse
   handled_and_exit: bool
@@ -19,6 +23,7 @@ struct CliParse
   print_mode: bool
   service_mode: bool
   portal_mode: bool
+  headless: bool
   screenshot_path: String
 
 def grove_usage_text -> String
@@ -43,7 +48,7 @@ def grove_parse_cli args:Array[String] -> CliParse
     rc = core_ops.grove_root_helper_run sub
     return CliParse {
       handled_and_exit: true, exit_code: rc, action: "roothelper", paths: [],
-      new_window: false, print_mode: false, service_mode: false, portal_mode: false, screenshot_path: ""
+      new_window: false, print_mode: false, service_mode: false, portal_mode: false, headless: false, screenshot_path: ""
     }
 
   mut action = "folders"
@@ -52,6 +57,7 @@ def grove_parse_cli args:Array[String] -> CliParse
   mut print_mode = false
   mut service_mode = false
   mut portal_mode = false
+  mut headless = false
   mut shot_path = ""
   mut i: i64 = 1
   while i < args.length
@@ -60,13 +66,13 @@ def grove_parse_cli args:Array[String] -> CliParse
       print (grove_usage_text)
       return CliParse {
         handled_and_exit: true, exit_code: 0, action: "help", paths: [],
-        new_window: false, print_mode: false, service_mode: false, portal_mode: false, screenshot_path: ""
+        new_window: false, print_mode: false, service_mode: false, portal_mode: false, headless: false, screenshot_path: ""
       }
     elif a == "--version" or a == "-V"
       print "grove 0.1.0"
       return CliParse {
         handled_and_exit: true, exit_code: 0, action: "version", paths: [],
-        new_window: false, print_mode: false, service_mode: false, portal_mode: false, screenshot_path: ""
+        new_window: false, print_mode: false, service_mode: false, portal_mode: false, headless: false, screenshot_path: ""
       }
     elif a == "--new-window" or a == "-n"
       new_window = true
@@ -97,6 +103,11 @@ def grove_parse_cli args:Array[String] -> CliParse
     elif a == "--portal"
       portal_mode = true
       action = "portal"
+    elif a == "--headless"
+      headless = true
+    elif a == "--audit-ui"
+      headless = true
+      action = "audit_ui"
     elif a == "--screenshot" and i + 1 < args.length
       i += 1
       shot_path = _abs_path args[i]
@@ -119,6 +130,7 @@ def grove_parse_cli args:Array[String] -> CliParse
     print_mode: print_mode,
     service_mode: service_mode,
     portal_mode: portal_mode,
+    headless: headless,
     screenshot_path: shot_path
   }
 
@@ -165,6 +177,10 @@ def grove_apply_cli inout ctl:GroveController cli:CliParse -> ()
         controller.grove_refresh_listing ctl
       elif s.starts_with "menu="
         ctl.open_menu = s[5:]
+      elif s.starts_with "submenu="
+        bridge.grove_bridge_dispatch ctl ("submenu:" + s[8:])
+      elif s.starts_with "select="
+        controller.grove_select_item ctl s[7:]
       elif s.starts_with "sheet="
         sh = s[6:]
         ctl.active_sheet = sh
@@ -180,6 +196,97 @@ def grove_apply_cli inout ctl:GroveController cli:CliParse -> ()
       elif s == "info"
         ctl.info_panel_open = true
   ()
+
+def _audit_click inout c:GroveController action:String w:i64 h:i64 -> bool
+  ids = ui_main_window.qml_grove_window c w h 0
+  mut i = ids.tree.nodes.length - 1
+  while i >= 0
+    n = ids.tree.nodes[i]
+    if n.action == action and n.rect.w > 0 and n.rect.h > 0
+      cx = n.rect.x + n.rect.w / 2
+      cy = n.rect.y + n.rect.h / 2
+      hit = ui.ui_hit_test ids.tree cx cy
+      if hit == action
+        bridge.grove_bridge_dispatch c hit
+        return true
+    i -= 1
+  false
+
+def _audit_node_bottom tree:UiTree action:String -> i64
+  mut i = tree.nodes.length - 1
+  while i >= 0
+    n = tree.nodes[i]
+    if n.action == action and n.rect.w > 0 and n.rect.h > 0
+      return n.rect.y + n.rect.h
+    i -= 1
+  -1
+
+def _audit_has_text tree:UiTree txt:String -> bool
+  for n in tree.nodes
+    if n.text == txt and n.rect.w > 0 and n.rect.h > 0
+      return true
+  false
+
+def _run_audit_ui ctl:GroveController -> i64
+  mut c = ctl
+  c.view_mode = "columns"
+  c.info_panel_open = true
+  ids_col = ui_main_window.qml_grove_window c 1180 720 0
+  col_info_hidden = not (_audit_has_text ids_col.tree "Information")
+  c.info_panel_open = false
+
+  _ = _audit_click c "view:list" 1180 720
+  v_list = c.view_mode
+  _ = _audit_click c "view:icons" 1180 720
+  v_icons = c.view_mode
+  _ = _audit_click c "view:gallery" 1180 720
+  v_gallery = c.view_mode
+  _ = _audit_click c "view:columns" 1180 720
+
+  _ = _audit_click c "menu:app" 1180 720
+  bridge.grove_bridge_dispatch c "submenu:m_view"
+  ids_m = ui_main_window.qml_grove_window c 1180 720 0
+  vo_bot = _audit_node_bottom ids_m.tree "mitem:viewoptions"
+  menu_fits = vo_bot > 0 and vo_bot <= 720
+
+  c.open_menu = ""
+  c.menu_path = ""
+  _ = _audit_click c "menu:app" 1180 720
+  bridge.grove_bridge_dispatch c "submenu:m_view"
+  _ = _audit_click c "mitem:viewoptions" 1180 720
+  vo_sheet = c.active_sheet
+  _ = _audit_click c "sheet:close" 1180 720
+
+  _ = _audit_click c "split:toggle" 1180 720
+  ids_sp = ui_main_window.qml_grove_window c 1180 720 0
+  sp_wired = c.split_open and ids_sp.split_scroll_id >= 0
+
+  ft_ben = core_filetype_table.grove_filetype_icon_spec "main.ben" false
+  mut ft_val = "other"
+  if ft_ben.contains "tile-indigo"
+    ft_val = "tile-indigo"
+
+  base = "/tmp/grove_audit_arc_${os_monotonic_ms ()}"
+  _ = fs.mkdir_p base
+  _ = fs.write_text "$base/sample.txt" "grove audit payload"
+  arc = "$base/audit.zip"
+  cr = core_archives.grove_archive_compress ["$base/sample.txt"] arc
+  tr = core_archives.grove_archive_test arc
+  arc_ok = cr.ok and tr.ok and tr.entries.length >= 1
+  _ = fs.remove_tree base
+
+  print "view_columns_info_hidden = $col_info_hidden"
+  print "view_list_click          = $v_list"
+  print "view_icons_click         = $v_icons"
+  print "view_gallery_click       = $v_gallery"
+  print "app_menu_fits_720        = $menu_fits"
+  print "view_options_sheet       = $vo_sheet"
+  print "split_view_scroll_wired  = $sp_wired"
+  print "filetype_ben             = $ft_val"
+  print "archive_roundtrip        = $arc_ok"
+  if col_info_hidden and v_list == "list" and v_icons == "icons" and v_gallery == "gallery" and menu_fits and vo_sheet == "view_options" and sp_wired and ft_val == "tile-indigo" and arc_ok
+    return 0
+  1
 
 def grove_run_headless ctl:GroveController cli:CliParse -> i64
   if cli.action == "archive"
@@ -253,6 +360,8 @@ def grove_run_headless ctl:GroveController cli:CliParse -> i64
   if cli.portal_mode
     print "grove-ben: xdg-desktop-portal FileChooser mode"
     return 0
+  if cli.action == "audit_ui"
+    return _run_audit_ui ctl
   if cli.action == "items" and not ctl.selected_path.is_empty
     print "grove-ben: ${ctl.current_path} selected=${ctl.selected_path} (${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files)"
     return 0

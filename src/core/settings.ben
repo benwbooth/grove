@@ -15,6 +15,7 @@ struct GroveSettings
   info_panel: bool
   terminal_panel: bool
   confirm_empty_trash: bool
+  favourites: Array[String]
 
 struct SavedServer
   name: String
@@ -54,6 +55,15 @@ def grove_hearth_is_dark -> bool
       return false
   true
 
+def grove_default_favourites -> Array[String]
+  home = (env.get_env "HOME") ?? "/home/ben"
+  mut out: Array[String] = [home]
+  for d in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"]
+    p = "$home/$d"
+    if fs.path_exists p
+      out.push p
+  out
+
 def grove_settings_default -> GroveSettings
   mut th = "dark"
   if not (grove_hearth_is_dark)
@@ -68,7 +78,8 @@ def grove_settings_default -> GroveSettings
     show_status_bar: true,
     info_panel: false,
     terminal_panel: false,
-    confirm_empty_trash: true
+    confirm_empty_trash: true,
+    favourites: []
   }
 
 def _parse_bool_field raw:String key:String fallback:bool -> bool
@@ -83,10 +94,12 @@ def grove_load_settings -> GroveSettings
   mut st = grove_settings_default
   p = "${grove_config_dir}/settings.json"
   if not (fs.path_exists p)
+    st.favourites = grove_default_favourites
     return st
   raw = (fs.read_text p) ?? ""
   if raw.is_empty
     return st
+  j = json.parse raw
   th = (json.field raw "theme") ?? ""
   if th == "light" or th == "dark"
     st.theme = th
@@ -106,11 +119,22 @@ def grove_load_settings -> GroveSettings
   st.show_status_bar = _parse_bool_field raw "show_status_bar" st.show_status_bar
   st.info_panel = _parse_bool_field raw "info_panel" st.info_panel
   st.confirm_empty_trash = _parse_bool_field raw "confirm_empty_trash" st.confirm_empty_trash
+  fav_node = j.get "favourites"
+  if fav_node.found and fav_node.is_array
+    mut favs: Array[String] = []
+    for item in fav_node.items
+      s = item.to_str
+      if not s.is_empty
+        favs.push s
+    st.favourites = favs
   st
 
 def grove_save_settings st:GroveSettings -> bool
   dir = grove_config_dir
   _ = fs.mkdir_p dir
+  mut fav_strs: Array[String] = []
+  for fp in st.favourites
+    fav_strs.push (json.quote fp)
   body = json.obj [
     json.kv "theme" st.theme,
     json.kv_bool "show_hidden" st.show_hidden,
@@ -120,7 +144,8 @@ def grove_save_settings st:GroveSettings -> bool
     json.kv_int "icon_size" st.icon_size,
     json.kv_bool "show_status_bar" st.show_status_bar,
     json.kv_bool "info_panel" st.info_panel,
-    json.kv_bool "confirm_empty_trash" st.confirm_empty_trash
+    json.kv_bool "confirm_empty_trash" st.confirm_empty_trash,
+    "${json.quote "favourites"}:${json.arr fav_strs}"
   ]
   r = fs.write_text "$dir/settings.json" body
   not r.is_err
@@ -157,3 +182,22 @@ def grove_save_server name:String kind:String url:String user:String -> bool
   lines.push "${name}\t${kind}\t${url}\t${user}"
   r = fs.write_text p ((lines.join "\n") <> "\n")
   not r.is_err
+
+test "settings_roundtrip_and_favourites"
+  old_xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
+  tmp_cfg = "/tmp/grove_unit_cfg_${os_monotonic_ms ()}"
+  _ = fs.mkdir_p tmp_cfg
+  env.set_env "XDG_CONFIG_HOME" tmp_cfg
+  mut st = grove_load_settings
+  assert (st.favourites.length >= 1)
+  st.theme = "light"
+  st.info_panel = true
+  st.favourites = ["/tmp"]
+  assert (grove_save_settings st)
+  st2 = grove_load_settings
+  assert_eq st2.theme "light"
+  assert st2.info_panel
+  assert_eq st2.favourites.length 1
+  assert_eq st2.favourites[0] "/tmp"
+  _ = fs.remove_tree tmp_cfg
+  env.set_env "XDG_CONFIG_HOME" old_xdg

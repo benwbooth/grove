@@ -62,12 +62,16 @@ def run_parity_tests -> i64
 
   ## Create isolated sandbox dir for destructive file op tests
   sandbox = "/tmp/grove_parity_sandbox"
+  cfg_dir = "/tmp/grove_parity_cfg"
   _ = fs.remove_tree sandbox
+  _ = fs.remove_tree cfg_dir
+  _ = fs.mkdir_p cfg_dir
   _ = fs.mkdir_p "$sandbox/sub_a"
   _ = fs.mkdir_p "$sandbox/sub_b"
   _ = fs.write_text "$sandbox/alpha.txt" "hello grove alpha\nline 2\nline 3\n"
   _ = fs.write_text "$sandbox/beta.txt" "hello grove beta\nchanged line\n"
   _ = fs.write_text "$sandbox/.hidden_file" "secret\n"
+  env.set_env "XDG_CONFIG_HOME" cfg_dir
 
   mut ctl = controller.grove_controller_new
   controller.grove_navigate_no_hist ctl sandbox
@@ -93,21 +97,26 @@ def run_parity_tests -> i64
   ok_col = click_action ctl "view:columns" 1200 740 0
   check st "click_view_columns" (ok_col and ctl.view_mode == "columns") "mode=${ctl.view_mode}"
 
-  ## 2. Menus: App menu (including bottom items!) & Sort menu (with Group By) & Right-click Context menu
+  ## 2. Menus: App menu (nested submenus!) & Sort menu (with Group By) & Right-click Context menu
   ok_appm = click_action ctl "menu:app" 1200 740 0
+  bridge.grove_bridge_dispatch ctl "submenu:m_view"
   ids_am = ui_main_window.qml_grove_window ctl 1200 740 0
-  pt_vo = find_node_center ids_am.tree "sheet:view_options"
-  pt_hlp = find_node_center ids_am.tree "sheet:help"
+  pt_vo = find_node_center ids_am.tree "mitem:viewoptions"
+  bridge.grove_bridge_dispatch ctl "submenu:m_help"
+  ids_amh = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_hlp = find_node_center ids_amh.tree "mitem:help"
   check st "app_menu_open_and_unclipped" (ok_appm and ctl.open_menu == "app" and pt_vo[0] >= 0 and pt_hlp[0] >= 0 and pt_hlp[1] < 740) "view_options=(${pt_vo[0]},${pt_vo[1]}) help=(${pt_hlp[0]},${pt_hlp[1]})"
-  ok_vo = click_action ctl "sheet:view_options" 1200 740 0
+  bridge.grove_bridge_dispatch ctl "submenu:m_view"
+  ok_vo = click_action ctl "mitem:viewoptions" 1200 740 0
   check st "view_options_sheet_open" (ok_vo and ctl.active_sheet == "view_options") "sheet=${ctl.active_sheet}"
   ok_close_vo = click_action ctl "sheet:close" 1200 740 0
   check st "view_options_sheet_close" (ok_close_vo and ctl.active_sheet.is_empty) "closed"
 
-  ## Sort menu + Group By Kind in list view
+  ## Sort menu + Group By submenu -> Kind in list view
   bridge.grove_bridge_dispatch ctl "view:list"
   ok_sm = click_action ctl "menu:sort" 1200 740 0
-  ok_grp = click_action ctl "group:kind" 1200 740 0
+  bridge.grove_bridge_dispatch ctl "submenu:sortgroup"
+  ok_grp = click_action ctl "mitem:group.kind" 1200 740 0
   check st "sort_menu_group_by_kind" (ok_sm and ok_grp and ctl.group_by == "kind") "group=${ctl.group_by}"
   bridge.grove_bridge_dispatch ctl "group:"
   bridge.grove_bridge_dispatch ctl "view:columns"
@@ -118,8 +127,8 @@ def run_parity_tests -> i64
   ctl.ctx_y = 220
   ctl.open_menu = "context"
   ids_ctx = ui_main_window.qml_grove_window ctl 1200 740 0
-  pt_ctx_ql = find_node_center ids_ctx.tree "sheet:quicklook"
-  pt_ctx_ren = find_node_center ids_ctx.tree "op:rename"
+  pt_ctx_ql = find_node_center ids_ctx.tree "mitem:quicklook"
+  pt_ctx_ren = find_node_center ids_ctx.tree "mitem:rename"
   check st "context_menu_items" (pt_ctx_ql[0] >= 0 and pt_ctx_ren[0] >= 0) "QuickLook=(${pt_ctx_ql[0]},${pt_ctx_ql[1]}) Rename=(${pt_ctx_ren[0]},${pt_ctx_ren[1]})"
   ctl.open_menu = ""
 
@@ -319,7 +328,7 @@ def run_parity_tests -> i64
   ctl.ctx_y = 735
   ctl.open_menu = "context"
   ids_ctx_bot = ui_main_window.qml_grove_window ctl 1200 740 0
-  pt_ctx_vo = find_node_center ids_ctx_bot.tree "sheet:view_options"
+  pt_ctx_vo = find_node_center ids_ctx_bot.tree "mitem:viewoptions"
   ctl.open_menu = ""
   check st "context_menu_bottom_edge_unclipped" (pt_ctx_vo[0] >= 0 and pt_ctx_vo[1] < 740) "view_options=(${pt_ctx_vo[0]},${pt_ctx_vo[1]})"
 

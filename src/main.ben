@@ -1,7 +1,10 @@
 ## Direct 1-to-1 port of grove/src/main.rs — Pure BenLang GUI + CLI file manager
 import env
 import ui
+import ui_anim
 import wayland
+import dbusmenu
+import menu_model
 import controller
 import bridge
 import cli
@@ -20,9 +23,11 @@ def run_grove -> i64
 
   mut ctl = controller.grove_controller_new
   cli.grove_apply_cli ctl parsed
+  if parsed.headless
+    return cli.grove_run_headless ctl parsed
 
-  mut win_w: i64 = 1200
-  mut win_h: i64 = 740
+  mut win_w: i64 = 1180
+  mut win_h: i64 = 720
   mut scroll_y: i64 = 0
   mut drag_scroll_target: i64 = 0
   mut drag_grab_off: i64 = 0
@@ -39,7 +44,26 @@ def run_grove -> i64
     canvas = ui.ui_canvas_new win_w win_h
     ## Apply HiDPI / fractional scale (e.g. 130%) immediately on first frame
     ui.ui_canvas_resize canvas win_w win_h
+    mut gm = dbusmenu.GlobalMenuHandle
+      bus_name: ""
+      state_ptr: 0
+      active: false
+    mut last_menu_spec = ""
+    if ui.ui_shot_path.is_empty
+      last_menu_spec = menu_model.grove_menu_dbus_spec (menu_model.grove_app_menu ctl)
+      gm = dbusmenu.start last_menu_spec
+    mut prev_view_mode = ctl.view_mode
+    mut prev_loop_path = ctl.current_path
     while not ctl.should_quit
+      ui.repaint_begin_frame
+      if ctl.view_mode != prev_view_mode or ctl.current_path != prev_loop_path
+        scroll_y = 0
+        prev_view_mode = ctl.view_mode
+        prev_loop_path = ctl.current_path
+      if gm.active
+        gm_act = gm.poll_action
+        if not gm_act.is_empty
+          bridge.grove_bridge_dispatch ctl gm_act
       ids = ui_main_window.qml_grove_window ctl win_w win_h scroll_y
       if ids.scroll_id >= 0 and ids.scroll_id < ids.tree.nodes.length
         scroll_y = ids.tree.nodes[ids.scroll_id].value
@@ -56,7 +80,12 @@ def run_grove -> i64
 
       ui.ui_render_tree_hovered canvas ids.tree ctl.hovered_action
       _ = ui.ui_window_present canvas
-      ev = ui.ui_window_wait_event
+      new_menu_spec = menu_model.grove_menu_dbus_spec (menu_model.grove_app_menu ctl)
+      if gm.active and new_menu_spec != last_menu_spec
+        gm.update new_menu_spec
+        last_menu_spec = new_menu_spec
+      anim_ms = ui_anim.next_repaint_timeout_ms
+      ev = if (anim_ms >= 0) then (ui.ui_window_wait_event_timeout anim_ms) else ui.ui_window_wait_event
       if ev < 0
         ctl.should_quit = true
       elif ev == 1
@@ -177,7 +206,12 @@ def run_grove -> i64
         elif drag_scroll_target == 6 and ids.split_scroll_id >= 0
           ctl.split_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.split_scroll_id my drag_grab_off
         else
-          ctl.hovered_action = ui.ui_hit_test ids.tree mx my
+          hit = ui.ui_hit_test ids.tree mx my
+          ctl.hovered_action = hit
+          if hit.starts_with "submenu:"
+            np = menu_model.grove_menu_path_for ctl ctl.open_menu hit[8:]
+            if not np.is_empty
+              ctl.menu_path = np
     return 0
 
   cli.grove_run_headless ctl parsed

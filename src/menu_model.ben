@@ -1,0 +1,314 @@
+## Grove application, sort and context menus — shared by the in-window AppMenu
+## and the Hearth/KDE global menu bar (com.dbusmenu / MenuBar).
+import controller
+
+struct GroveMenuItem
+  id: String
+  parent: String
+  text: String
+  shortcut: String
+  icon: String
+  enabled: bool
+  checkable: bool
+  checked: bool
+  separator: bool
+
+def _mi id:String parent:String text:String shortcut:String icon:String enabled:bool checkable:bool checked:bool -> GroveMenuItem
+  GroveMenuItem { id, parent, text, shortcut, icon, enabled, checkable, checked, separator: false }
+
+def _sep parent:String -> GroveMenuItem
+  GroveMenuItem { id: "", parent, text: "", shortcut: "", icon: "", enabled: false, checkable: false, checked: false, separator: true }
+
+def _b v:bool -> String
+  if v
+    return "1"
+    "0"
+
+def menu_item_is_menu items:Array[GroveMenuItem] id:String -> bool
+  for it in items
+    if it.parent == id and (not it.separator)
+      return true
+  false
+
+def menu_item_path items:Array[GroveMenuItem] id:String -> String
+  mut cur = id
+  mut parts: Array[String] = []
+  mut guard: i64 = 0
+  while (not cur.is_empty) and guard < 16
+    guard += 1
+    mut parent = ""
+    mut found = false
+    for it in items
+      if it.id == cur and (not it.separator)
+        parent = it.parent
+        found = true
+        break
+    if not found
+      break
+    parts.push cur
+    cur = parent
+  if parts.length == 0
+    return ""
+  mut out = ""
+  mut i = parts.length - 1
+  while i >= 0
+    if not out.is_empty
+      out = out + ","
+    out = out + parts[i]
+    i -= 1
+  out
+
+def menu_item_offset items:Array[GroveMenuItem] parent:String target:String -> i64
+  mut off: i64 = 6
+  mut count: i64 = 0
+  for it in items
+    if it.parent != parent
+      continue
+    if it.id == target and (not it.separator)
+      return off
+    mut h = 27
+    if it.separator
+      h = 1
+    if count > 0
+      off += 2
+    off += h
+    count += 1
+  -1
+
+def menu_card_height items:Array[GroveMenuItem] parent:String -> i64
+  mut total: i64 = 12
+  mut count: i64 = 0
+  for it in items
+    if it.parent != parent
+      continue
+    if count > 0
+      total += 2
+    if it.separator
+      total += 1
+    else
+      total += 27
+    count += 1
+  total
+
+def grove_app_menu ctl:GroveController -> Array[GroveMenuItem]
+  mut out: Array[GroveMenuItem] = []
+  has_sel = not ctl.selected_path.is_empty
+  trash = ctl.current_path == "trash:///"
+  special = ctl.current_path.starts_with "tag:" or ctl.current_path == "recent:///" or ctl.current_path == "trash:///"
+  split = ctl.split_open
+  view = ctl.view_mode
+  k = ctl.sort_key
+  grp = ctl.group_by
+
+  # Top-level menus (root rows of the in-window ☰ menu).
+  out.push (_mi "m_grove" "" "Grove" "" "grove" true false false)
+  out.push (_mi "m_file" "" "File" "" "folder" true false false)
+  out.push (_mi "m_edit" "" "Edit" "" "document-edit" true false false)
+  out.push (_mi "m_view" "" "View" "" "view-visible" true false false)
+  out.push (_mi "m_go" "" "Go" "" "go-jump" true false false)
+  out.push (_mi "m_window" "" "Window" "" "window-duplicate" true false false)
+  out.push (_mi "m_help" "" "Help" "" "help-contents" true false false)
+
+  # Grove menu
+  out.push (_mi "about" "m_grove" "About Grove" "" "help-about-symbolic" true false false)
+  out.push (_sep "m_grove")
+  out.push (_mi "settings" "m_grove" "Settings…" "Ctrl+," "preferences-system-symbolic" true false false)
+  out.push (_mi "customizetoolbar" "m_grove" "Customize Toolbar…" "" "configure-symbolic" true false false)
+  out.push (_sep "m_grove")
+  out.push (_mi "emptytrash" "m_grove" "Empty Trash…" "" "user-trash-symbolic" (ctl.trash_count > 0) false false)
+  out.push (_sep "m_grove")
+  out.push (_mi "quit" "m_grove" "Quit Grove" "Ctrl+Q" "application-exit-symbolic" true false false)
+
+  # File menu
+  out.push (_mi "newtab" "m_file" "New Tab" "Ctrl+T" "tab-new-symbolic" true false false)
+  out.push (_mi "newfolder" "m_file" "New Folder" "Ctrl+Shift+N" "folder-new-symbolic" (not special) false false)
+  out.push (_mi "newfile" "m_file" "New File" "" "document-new-symbolic" (not special) false false)
+  out.push (_sep "m_file")
+  out.push (_mi "open" "m_file" "Open" "Enter" "document-open-symbolic" (has_sel and (not trash)) false false)
+  out.push (_mi "quicklook" "m_file" "Quick Look" "Space" "quickview-symbolic" has_sel false false)
+  out.push (_mi "getinfo" "m_file" "Get Info" "Ctrl+Shift+I" "document-properties-symbolic" true false false)
+  out.push (_mi "openwith" "m_file" "Open With" "" "preferences-desktop-filetype-association-symbolic" (has_sel and (not trash)) false false)
+  out.push (_mi "openwith_other" "openwith" "Other…" "" "system-run-symbolic" (has_sel and (not trash)) false false)
+  out.push (_sep "m_file")
+  out.push (_mi "rename" "m_file" "Rename…" "F2" "edit-rename-symbolic" (has_sel and (not special)) false false)
+  out.push (_mi "duplicate" "m_file" "Duplicate" "Ctrl+D" "edit-copy-symbolic" (has_sel and (not special)) false false)
+  out.push (_mi "compress" "m_file" "Compress" "" "archive-insert-symbolic" (has_sel and (not special)) false false)
+  out.push (_mi "share" "m_file" "Share with Nearby Device…" "" "document-share-symbolic" (has_sel and (not special)) false false)
+  out.push (_sep "m_file")
+  out.push (_mi "putback" "m_file" "Put Back" "" "edit-undo-symbolic" (trash and has_sel) false false)
+  out.push (_mi "movetotrash" "m_file" "Move to Trash" "Delete" "user-trash-symbolic" (has_sel and (not special or trash)) false false)
+  out.push (_sep "m_file")
+  out.push (_mi "eject" "m_file" "Eject" "Ctrl+E" "media-eject-symbolic" true false false)
+  out.push (_mi "closetab" "m_file" "Close Tab" "Ctrl+W" "tab-close-symbolic" (ctl.tabs.length > 1) false false)
+  out.push (_mi "closewindow" "m_file" "Close Window" "" "window-close-symbolic" true false false)
+
+  # Edit menu
+  out.push (_mi "undo" "m_edit" "Undo" "Ctrl+Z" "edit-undo-symbolic" (ctl.undo_stack.length > 0) false false)
+  out.push (_sep "m_edit")
+  out.push (_mi "cut" "m_edit" "Cut" "Ctrl+X" "edit-cut-symbolic" (has_sel and (not special or trash)) false false)
+  out.push (_mi "copy" "m_edit" "Copy" "Ctrl+C" "edit-copy-symbolic" has_sel false false)
+  out.push (_mi "paste" "m_edit" "Paste" "Ctrl+V" "edit-paste-symbolic" (not special) false false)
+  out.push (_mi "copypath" "m_edit" "Copy Path" "Ctrl+Shift+C" "edit-copy-path-symbolic" true false false)
+  out.push (_mi "copyother" "m_edit" "Copy to Other Side" "" "go-next-symbolic" (split and has_sel) false false)
+  out.push (_mi "moveother" "m_edit" "Move to Other Side" "" "go-next-view-symbolic" (split and has_sel) false false)
+  out.push (_sep "m_edit")
+  out.push (_mi "selectall" "m_edit" "Select All" "Ctrl+A" "edit-select-all-symbolic" true false false)
+  out.push (_mi "selectionmode" "m_edit" "Selection Mode" "" "checkbox-checked-symbolic" true true ctl.selection_mode)
+  out.push (_mi "tags" "m_edit" "Tags" "" "tag-symbolic" (has_sel and (not special)) false false)
+  for tn in ["Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"]
+    out.push (_mi ("tag:" + tn) "tags" tn "" "tag-symbolic" (has_sel and (not special)) false false)
+  out.push (_sep "m_edit")
+  out.push (_mi "batchrename" "m_edit" "Batch Rename…" "" "edit-rename-symbolic" (has_sel and (not special)) false false)
+  out.push (_sep "m_edit")
+  out.push (_mi "search" "m_edit" "Find…" "Ctrl+F" "edit-find-symbolic" true false false)
+  out.push (_mi "filter" "m_edit" "Filter This Folder" "Ctrl+I" "view-filter-symbolic" true false false)
+
+  # View menu
+  out.push (_mi "viewicons" "m_view" "As Icons" "Ctrl+1" "view-grid-symbolic" true true (view == "icons"))
+  out.push (_mi "viewlist" "m_view" "As List" "Ctrl+2" "view-list-details-symbolic" true true (view == "list"))
+  out.push (_mi "viewcolumns" "m_view" "As Columns" "Ctrl+3" "view-file-columns-symbolic" true true (view == "columns"))
+  out.push (_mi "viewgallery" "m_view" "As Gallery" "Ctrl+4" "view-preview-symbolic" true true (view == "gallery"))
+  out.push (_sep "m_view")
+  out.push (_mi "sortby" "m_view" "Sort By" "" "view-sort-symbolic" true false false)
+  out.push (_mi "sort.name" "sortby" "Name" "" "view-sort-ascending-symbolic" true true (k == "name"))
+  out.push (_mi "sort.kind" "sortby" "Kind" "" "folder-documents-symbolic" true true (k == "kind"))
+  out.push (_mi "sort.modified" "sortby" "Date Modified" "" "document-edit-symbolic" true true (k == "modified"))
+  out.push (_mi "sort.size" "sortby" "Size" "" "drive-harddisk-symbolic" true true (k == "size"))
+  out.push (_sep "sortby")
+  out.push (_mi "sort.descending" "sortby" "Descending" "" "view-sort-descending-symbolic" true true ctl.descending)
+  out.push (_mi "sort.foldersfirst" "sortby" "Folders First" "" "folder-symbolic" true true ctl.folders_first)
+  out.push (_mi "groupby" "m_view" "Group By" "" "view-group-symbolic" true false false)
+  out.push (_mi "group." "groupby" "None" "" "edit-clear-symbolic" true true grp.is_empty)
+  out.push (_mi "group.kind" "groupby" "Kind" "" "folder-documents-symbolic" true true (grp == "kind"))
+  out.push (_mi "group.date" "groupby" "Date Modified" "" "document-edit-symbolic" true true (grp == "date"))
+  out.push (_mi "group.size" "groupby" "Size" "" "drive-harddisk-symbolic" true true (grp == "size"))
+  out.push (_mi "group.name" "groupby" "Name" "" "view-sort-ascending-symbolic" true true (grp == "name"))
+  out.push (_mi "group.tags" "groupby" "Tags" "" "tag-symbolic" true true (grp == "tags"))
+  out.push (_sep "m_view")
+  out.push (_mi "sidebar" "m_view" "Sidebar" "" "sidebar-show-symbolic" true true ctl.sidebar_open)
+  out.push (_mi "infopanel" "m_view" "Information Panel" "F11" "dialog-information-symbolic" true true ctl.info_panel_open)
+  out.push (_mi "infobottom" "m_view" "Information Panel Below Files" "" "view-split-top-bottom-symbolic" true true ctl.bottom_preview_open)
+  out.push (_mi "terminalpanel" "m_view" "Terminal Panel" "F4" "utilities-terminal-symbolic" true true ctl.terminal_panel_open)
+  out.push (_mi "split" "m_view" "Split View" "F3" "view-split-left-right-symbolic" true true split)
+  out.push (_sep "m_view")
+  out.push (_mi "hidden" "m_view" "Show Hidden Files" "Ctrl+H" "view-hidden-symbolic" true true ctl.show_hidden)
+  out.push (_mi "zoomin" "m_view" "Bigger Icons" "Ctrl+=" "zoom-in-symbolic" true false false)
+  out.push (_mi "zoomout" "m_view" "Smaller Icons" "Ctrl+-" "zoom-out-symbolic" true false false)
+  out.push (_mi "viewoptions" "m_view" "Show View Options" "Ctrl+J" "configure-symbolic" true false false)
+  out.push (_sep "m_view")
+  out.push (_mi "reload" "m_view" "Reload" "F5" "view-refresh-symbolic" true false false)
+
+  # Go menu
+  out.push (_mi "back" "m_go" "Back" "" "go-previous-symbolic" (ctl.back_stack.length > 0) false false)
+  out.push (_mi "forward" "m_go" "Forward" "" "go-next-symbolic" (ctl.fwd_stack.length > 0) false false)
+  out.push (_mi "up" "m_go" "Enclosing Folder" "" "go-up-symbolic" true false false)
+  out.push (_sep "m_go")
+  out.push (_mi "recents" "m_go" "Recents" "" "document-open-recent-symbolic" true false false)
+  out.push (_mi "home" "m_go" "Home" "" "go-home-symbolic" true false false)
+  out.push (_mi "documents" "m_go" "Documents" "" "folder-documents-symbolic" true false false)
+  out.push (_mi "desktop" "m_go" "Desktop" "" "user-desktop-symbolic" true false false)
+  out.push (_mi "downloads" "m_go" "Downloads" "" "folder-download-symbolic" true false false)
+  out.push (_mi "computer" "m_go" "Computer" "" "computer-symbolic" true false false)
+  out.push (_mi "trash" "m_go" "Trash" "" "user-trash-symbolic" true false false)
+  out.push (_sep "m_go")
+  out.push (_mi "gotofolder" "m_go" "Go to Folder…" "Ctrl+L" "go-jump-symbolic" true false false)
+  out.push (_mi "connect" "m_go" "Connect to Server…" "" "network-connect-symbolic" true false false)
+  out.push (_sep "m_go")
+  out.push (_mi "terminal" "m_go" "Open in Terminal" "" "utilities-terminal-symbolic" true false false)
+  out.push (_mi "diskusage" "m_go" "Disk Usage…" "" "drive-harddisk-symbolic" true false false)
+  out.push (_mi "gitchanges" "m_go" "Git Changes…" "" "vcs-diff-symbolic" true false false)
+  out.push (_mi "diskutility" "m_go" "Disk Utility…" "" "drive-harddisk-symbolic" true false false)
+  out.push (_mi "companion:preview" "m_go" "Grove Preview…" "" "document-preview-symbolic" true false false)
+  out.push (_mi "companion:player" "m_go" "Grove Player…" "" "media-playback-start-symbolic" true false false)
+  out.push (_mi "companion:archiver" "m_go" "Grove Archiver…" "" "package-x-generic-symbolic" true false false)
+
+  # Window menu
+  out.push (_mi "minimize" "m_window" "Minimize" "" "window-minimize-symbolic" true false false)
+  out.push (_mi "zoom" "m_window" "Zoom" "" "window-maximize-symbolic" true false false)
+  out.push (_sep "m_window")
+  out.push (_mi "prevtab" "m_window" "Show Previous Tab" "" "go-previous-view-symbolic" (ctl.tabs.length > 1) false false)
+  out.push (_mi "nexttab" "m_window" "Show Next Tab" "" "go-next-view-symbolic" (ctl.tabs.length > 1) false false)
+
+  # Help menu
+  out.push (_mi "help" "m_help" "Grove Help and Keyboard Shortcuts" "F1" "help-contents-symbolic" true false false)
+  out
+
+def grove_sort_menu ctl:GroveController -> Array[GroveMenuItem]
+  mut out: Array[GroveMenuItem] = []
+  k = ctl.sort_key
+  out.push (_mi "sort.name" "sortroot" "Name" "" "view-sort-ascending-symbolic" true true (k == "name"))
+  out.push (_mi "sort.kind" "sortroot" "Kind" "" "folder-documents-symbolic" true true (k == "kind"))
+  out.push (_mi "sort.modified" "sortroot" "Date Modified" "" "document-edit-symbolic" true true (k == "modified"))
+  out.push (_mi "sort.size" "sortroot" "Size" "" "drive-harddisk-symbolic" true true (k == "size"))
+  out.push (_sep "sortroot")
+  out.push (_mi "sort.descending" "sortroot" "Descending" "" "view-sort-descending-symbolic" true true ctl.descending)
+  out.push (_mi "sort.foldersfirst" "sortroot" "Folders First" "" "folder-symbolic" true true ctl.folders_first)
+  out.push (_sep "sortroot")
+  out.push (_mi "sortgroup" "sortroot" "Group By" "" "view-group-symbolic" true false false)
+  out.push (_mi "group." "sortgroup" "None" "" "edit-clear-symbolic" true true ctl.group_by.is_empty)
+  out.push (_mi "group.kind" "sortgroup" "Kind" "" "folder-documents-symbolic" true true (ctl.group_by == "kind"))
+  out.push (_mi "group.date" "sortgroup" "Date Modified" "" "document-edit-symbolic" true true (ctl.group_by == "date"))
+  out.push (_mi "group.size" "sortgroup" "Size" "" "drive-harddisk-symbolic" true true (ctl.group_by == "size"))
+  out.push (_mi "group.name" "sortgroup" "Name" "" "view-sort-ascending-symbolic" true true (ctl.group_by == "name"))
+  out.push (_mi "group.tags" "sortgroup" "Tags" "" "tag-symbolic" true true (ctl.group_by == "tags"))
+  out
+
+def grove_context_menu ctl:GroveController -> Array[GroveMenuItem]
+  mut out: Array[GroveMenuItem] = []
+  has_sel = not ctl.selected_path.is_empty
+  trash = ctl.current_path == "trash:///"
+  if has_sel
+    out.push (_mi "open" "ctxroot" "Open" "Enter" "document-open-symbolic" (not trash) false false)
+    out.push (_mi "quicklook" "ctxroot" "Quick Look" "Space" "quickview-symbolic" true false false)
+    out.push (_mi "getinfo" "ctxroot" "Get Info" "Ctrl+Shift+I" "document-properties-symbolic" true false false)
+    out.push (_mi "openwith" "ctxroot" "Open With" "" "preferences-desktop-filetype-association-symbolic" (not trash) false false)
+    out.push (_mi "openwith_other" "openwith" "Other…" "" "system-run-symbolic" (not trash) false false)
+    out.push (_sep "ctxroot")
+    out.push (_mi "copy" "ctxroot" "Copy" "Ctrl+C" "edit-copy-symbolic" true false false)
+    out.push (_mi "cut" "ctxroot" "Cut" "Ctrl+X" "edit-cut-symbolic" true false false)
+    out.push (_mi "copypath" "ctxroot" "Copy Path" "Ctrl+Shift+C" "edit-copy-path-symbolic" true false false)
+    out.push (_mi "rename" "ctxroot" "Rename…" "F2" "edit-rename-symbolic" true false false)
+    out.push (_mi "duplicate" "ctxroot" "Duplicate" "Ctrl+D" "edit-copy-symbolic" true false false)
+    out.push (_mi "compress" "ctxroot" "Compress" "" "archive-insert-symbolic" true false false)
+    out.push (_mi "batchrename" "ctxroot" "Batch Rename…" "" "edit-rename-symbolic" true false false)
+    if trash
+      out.push (_mi "putback" "ctxroot" "Put Back" "" "edit-undo-symbolic" true false false)
+    else
+      out.push (_mi "movetotrash" "ctxroot" "Move to Trash" "Delete" "user-trash-symbolic" true false false)
+    out.push (_sep "ctxroot")
+  if not ctl.clipboard_paths.is_empty
+    out.push (_mi "paste" "ctxroot" ("Paste (${ctl.clipboard_paths.length})") "Ctrl+V" "edit-paste-symbolic" true false false)
+  out.push (_mi "newfolder" "ctxroot" "New Folder" "Ctrl+Shift+N" "folder-new-symbolic" true false false)
+  out.push (_mi "newfile" "ctxroot" "New File" "" "document-new-symbolic" true false false)
+  out.push (_mi "viewoptions" "ctxroot" "View Options…" "Ctrl+J" "configure-symbolic" true false false)
+  out
+
+def _emit_menu_children items:Array[GroveMenuItem] parent:String inout lines:Array[String] -> ()
+  for it in items
+    if it.parent != parent
+      continue
+    if it.separator
+      lines.push "S"
+    elif menu_item_is_menu items it.id
+      lines.push "SM\t${it.text}\t${_b it.enabled}\t${it.icon}"
+      _emit_menu_children items it.id lines
+      lines.push "ME"
+    else
+      lines.push "I\tmitem:${it.id}\t${it.text}\t${_b it.enabled}\t${_b it.checkable}\t${_b it.checked}\t${it.icon}"
+  ()
+
+def grove_menu_dbus_spec items:Array[GroveMenuItem] -> String
+  mut lines: Array[String] = []
+  for root in items
+    if root.parent != ""
+      continue
+    lines.push "M\t${root.text}\t${root.icon}"
+    _emit_menu_children items root.id lines
+  lines.join "\n"
+
+def grove_menu_path_for ctl:GroveController open_menu:String id:String -> String
+  if open_menu == "sort"
+    return menu_item_path (grove_sort_menu ctl) id
+  if open_menu == "context"
+    return menu_item_path (grove_context_menu ctl) id
+  menu_item_path (grove_app_menu ctl) id

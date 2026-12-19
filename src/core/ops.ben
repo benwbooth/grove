@@ -609,6 +609,8 @@ def grove_git_action dir:String op:String msg:String -> String
       fn_odb_w = ffi.dlsym lg "git_odb_write"
       fn_odb_free = ffi.dlsym lg "git_odb_free"
       fn_head = ffi.dlsym lg "git_repository_head"
+      fn_ref_lookup = ffi.dlsym lg "git_reference_lookup"
+      fn_ref_sym = ffi.dlsym lg "git_reference_symbolic_target"
       fn_ref_tgt = ffi.dlsym lg "git_reference_target"
       fn_ref_set = ffi.dlsym lg "git_reference_set_target"
       fn_ref_new = ffi.dlsym lg "git_reference_create"
@@ -685,9 +687,24 @@ def grove_git_action dir:String op:String msg:String -> String
                     _ = ffi.call1 fn_ref_free nr
                 ffi.free out_ref
               elif fn_ref_new != 0
+                mut target_ref = "refs/heads/main"
+                if fn_ref_lookup != 0 and fn_ref_sym != 0
+                  h_slot = ffi.alloc 8
+                  ffi.write_i64 h_slot 0 0
+                  if _git_sext32 (ffi.call3 fn_ref_lookup h_slot repo (ffi.cstr "HEAD")) == 0
+                    h_ref = ffi.read_i64 h_slot 0
+                    if h_ref != 0
+                      sym_ptr = ffi.call1 fn_ref_sym h_ref
+                      if sym_ptr != 0
+                        sym_str = _git_read_cstr sym_ptr 256
+                        if not sym_str.is_empty
+                          target_ref = sym_str
+                      if fn_ref_free != 0
+                        _ = ffi.call1 fn_ref_free h_ref
+                  ffi.free h_slot
                 out_ref = ffi.alloc 8
                 ffi.write_i64 out_ref 0 0
-                if _git_sext32 (ffi.call6 fn_ref_new out_ref repo (ffi.cstr "refs/heads/main") commit_oid 1 (ffi.cstr cm)) == 0
+                if _git_sext32 (ffi.call6 fn_ref_new out_ref repo (ffi.cstr target_ref) commit_oid 1 (ffi.cstr cm)) == 0
                   updated = true
                   nr = ffi.read_i64 out_ref 0
                   if nr != 0 and fn_ref_free != 0

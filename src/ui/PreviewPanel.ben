@@ -1,19 +1,20 @@
-## PreviewPanel — right-hand Information / Preview pane (F11) with native filetype SVG, image/PDF, text & hex previews
+## PreviewPanel — right-hand Information / Preview pane (F11) and the
+## column view's preview column: filetype SVG, image/PDF preview, text/hex/archive.
 import ui
 import controller
 import core_fs
 import core_filetype_table
 import ui_theme
 
-def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme -> i64
-  pnl = ui.ui_column t 8 12 260 0
+def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w:i64=293 flex:i64=0 -> i64
+  pnl = ui.ui_column t 8 12 fixed_w flex
   ui.ui_set_bg t pnl th.sidebar_bg
   ui.ui_set_border t pnl th.sidebar_border
-  ui.ui_set_radius t pnl 10
+  ui.ui_set_radius t pnl 14
 
-  hdr = ui.ui_row t 6 0 24 0
-  ttl = ui.ui_label t "Information" 0 20 1
-  ui.ui_set_font t ttl 13 true
+  hdr = ui.ui_row t 6 0 28 0
+  ttl = ui.ui_label t "Information" 0 22 1
+  ui.ui_set_font t ttl 14 true
   ui.ui_set_fg t ttl th.fg
   xb = ui_theme.grove_close_btn t "panel:info"
   ui.ui_append t hdr ttl
@@ -23,86 +24,100 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme -> i64
 
   info = ctl.preview_info
   if info.name.is_empty
-    emp = ui.ui_label t "${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files" 0 20 0
+    emp = ui.ui_label t "${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files" 0 22 0
+    ui.ui_set_font t emp 12 false
     ui.ui_set_fg t emp th.fg_muted
     ui.ui_append t pnl emp
     ui.ui_append t pnl (ui.ui_spacer t 1)
     return pnl
 
-  ## Visual preview: rendered image/PDF thumbnail or large filetype SVG icon
   if not ctl.preview_img_path.is_empty
-    img_n = ui.ui_add_node t "image" ctl.preview_img_path fixed_w=234 fixed_h=140 flex=0 padding=0 spacing=0 radius=8
+    img_n = ui.ui_add_node t "image" ctl.preview_img_path fixed_w=0 fixed_h=190 flex=0 padding=0 spacing=0 radius=8
     ui.ui_append t pnl img_n
   else
-    ico_row = ui.ui_row t 0 0 64 0
+    ico_row = ui.ui_row t 0 0 76 0
     is_d = info.preview_kind == "folder"
-    ico_spec = core_filetype_table.grove_filetype_icon_spec info.name is_d
-    ico = ui.ui_label t ico_spec 56 56 1
+    ico_spec = core_filetype_table.grove_filetype_icon_spec_path info.name is_d info.full_path
+    ico = ui.ui_label t ico_spec 64 64 1
     ui.ui_set_align t ico 1
-    if is_d
-      ui.ui_set_fg t ico th.folder_blue
+    ui.ui_set_fg t ico th.fg
     ui.ui_append t ico_row ico
     ui.ui_append t pnl ico_row
 
-  nm = ui.ui_label t info.name 0 22 0
-  ui.ui_set_font t nm 14 true
+  nm = ui.ui_label t info.name 0 24 0
+  ui.ui_set_font t nm 16 true
   ui.ui_set_fg t nm th.fg
   ui.ui_append t pnl nm
 
   mut k_txt = "${info.kind} • ${info.size_str}"
   if ctl.preview_pdf_pages > 0
     k_txt = "${k_txt} • ${ctl.preview_pdf_pages} pages"
-  k = ui.ui_label t k_txt 0 18 0
+  k = ui.ui_label t k_txt 0 20 0
   ui.ui_set_font t k 12 false
   ui.ui_set_fg t k th.fg_muted
   ui.ui_append t pnl k
 
   if not info.modified.is_empty
-    m = ui.ui_label t "Modified: ${info.modified}" 0 18 0
-    ui.ui_set_font t m 11 false
+    m = ui.ui_label t "Modified: ${info.modified}" 0 20 0
+    ui.ui_set_font t m 12 false
     ui.ui_set_fg t m th.fg_dim
     ui.ui_append t pnl m
 
   if not info.perms.is_empty
-    pr = ui.ui_label t "Perms: ${info.perms} (${info.owner})" 0 18 0
-    ui.ui_set_font t pr 11 false
+    pr = ui.ui_label t "Perms: ${info.perms} (${info.owner})" 0 20 0
+    ui.ui_set_font t pr 12 false
     ui.ui_set_fg t pr th.fg_dim
     ui.ui_append t pnl pr
 
   if not ctl.preview_lines.is_empty
     ui.ui_append t pnl (ui.ui_divider t false)
-    sl = ui.ui_label t "${info.syntax_lang} (${info.line_count} lines)" 0 18 0
-    ui.ui_set_font t sl 11 true
+    sl = ui.ui_label t "${info.syntax_lang} (${info.line_count} lines)" 0 20 0
+    ui.ui_set_font t sl 12 true
     ui.ui_set_fg t sl th.accent
     ui.ui_append t pnl sl
     mut li: i64 = 0
     for ln in ctl.preview_lines
-      if li >= 12
+      if li >= 14
         break
-      ll = ui.ui_label t ln 0 16 0
-      ui.ui_set_font t ll 11 false
+      ll = ui.ui_label t ln 0 18 0
+      ui.ui_set_font t ll 12 false
       ui.ui_set_fg t ll th.fg_muted
       ui.ui_append t pnl ll
       li += 1
   elif not ctl.preview_hex_lines.is_empty
     ui.ui_append t pnl (ui.ui_divider t false)
-    hl = ui.ui_label t "Hex Preview (binary)" 0 18 0
-    ui.ui_set_font t hl 11 true
+    hl = ui.ui_label t "Hex Preview (binary)" 0 20 0
+    ui.ui_set_font t hl 12 true
     ui.ui_set_fg t hl th.accent
     ui.ui_append t pnl hl
     mut hi: i64 = 0
     for hln in ctl.preview_hex_lines
-      if hi >= 10
+      if hi >= 12
         break
-      ll = ui.ui_label t hln 0 15 0
-      ui.ui_set_font t ll 10 false
+      ll = ui.ui_label t hln 0 17 0
+      ui.ui_set_font t ll 11 false
       ui.ui_set_fg t ll th.fg_muted
       ui.ui_append t pnl ll
       hi += 1
+  elif not ctl.archive_entries.is_empty
+    ui.ui_append t pnl (ui.ui_divider t false)
+    al = ui.ui_label t "Archive contents (${ctl.archive_entries.length})" 0 20 0
+    ui.ui_set_font t al 12 true
+    ui.ui_set_fg t al th.accent
+    ui.ui_append t pnl al
+    mut ai: i64 = 0
+    for ae in ctl.archive_entries
+      if ai >= 10
+        break
+      ael = ui.ui_label t ae.name 0 18 0
+      ui.ui_set_font t ael 12 false
+      ui.ui_set_fg t ael th.fg_muted
+      ui.ui_append t pnl ael
+      ai += 1
 
   ui.ui_append t pnl (ui.ui_spacer t 1)
-  acts = ui.ui_row t 6 0 28 0
-  ui.ui_append t acts (ui.ui_pill_button t "Quick Look" 110 26 true true "sheet:quicklook")
-  ui.ui_append t acts (ui.ui_pill_button t "Get Info" 96 26 false true "sheet:info")
+  acts = ui.ui_row t 6 0 32 0
+  ui.ui_append t acts (ui.ui_pill_button t "Quick Look" 112 30 true true "sheet:quicklook")
+  ui.ui_append t acts (ui.ui_pill_button t "Get Info" 96 30 false true "sheet:info")
   ui.ui_append t pnl acts
   pnl

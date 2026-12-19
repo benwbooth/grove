@@ -6,52 +6,53 @@ import core_filetype_table
 import ui_theme
 
 def grove_icon_grid inout t:UiTree ctl:GroveController lst:DirListing sel_path:String scroll_y:i64 th:GroveTheme -> i64
-  sv = ui.ui_scroll t scroll_y 14 10 1
-  flow = ui.ui_flow t 12 4
+  sv = ui.ui_scroll t scroll_y 12 0 1
+  flow = ui.ui_flow t 0 0
 
-  mut tile_w: i64 = 112
-  mut ico_sz: i64 = 44
-  if ctl.icon_size >= 96
-    tile_w = 136
-    ico_sz = 56
-  elif ctl.icon_size <= 48
-    tile_w = 96
-    ico_sz = 34
+  mut isize: i64 = ctl.icon_size
+  if isize < 16
+    isize = 16
+  if isize > 256
+    isize = 256
+  mut cell_w = isize + 36
+  cand_w = (isize * 145) / 100 + 20
+  if cand_w > cell_w
+    cell_w = cand_w
+  if cell_w < 64
+    cell_w = 64
 
   mut idx: i64 = 0
   for e in lst.entries
     if idx >= ctl.list_limit
       break
     is_sel = (e.full_path == sel_path) or (ctl.selected_paths.contains e.full_path)
-    tile = ui.ui_column t 4 8 tile_w 0
+    tile = ui.ui_column t 3 0 cell_w 0
+    ui_theme.grove_pad_y t tile 4 6
     ui.ui_set_radius t tile 10
-    ui.ui_set_action t tile ("sel:" <> e.full_path)
+    ui.ui_set_action t tile ("sel:" + e.full_path)
     if is_sel
-      ui.ui_set_bg t tile th.accent
+      ui.ui_set_bg t tile th.selected_row
     else
       ui.ui_set_bg t tile ui.color_none
 
     if ctl.selection_mode
-      chk = ui.ui_checkbox t "" is_sel ("sel:" <> e.full_path)
+      chk = ui.ui_checkbox t "" is_sel ("sel:" + e.full_path)
       ui.ui_append t tile chk
 
-    icon_spec = core_filetype_table.grove_filetype_icon_spec e.name e.is_dir
-    mut icon_fg = th.folder_blue
+    icon_spec = core_filetype_table.grove_filetype_icon_spec_path e.name e.is_dir e.full_path
+    mut icon_fg = th.fg
     if not e.is_dir
       icon_fg = th.fg_muted
-    if is_sel and e.is_dir
-      icon_fg = Color { r: 255, g: 255, b: 255, a: 255 }
-    ico_row = ui.ui_row t 0 0 ico_sz 0
-    ico = ui.ui_label t icon_spec ico_sz ico_sz 1
+    ico = ui.ui_label t icon_spec 0 (isize + 10) 0
     ui.ui_set_fg t ico icon_fg
-    ui.ui_set_align t ico 1
-    ui.ui_append t ico_row ico
-    ui.ui_append t tile ico_row
+    ui.ui_append t tile ico
 
-    lbl = ui.ui_label t e.name 0 18 0
-    ui.ui_set_font t lbl 12 is_sel
+    lbl = ui.ui_label t e.name 0 22 0
+    ui.ui_set_font t lbl 14 is_sel
     ui.ui_set_align t lbl 1
+    ui_theme.grove_pad_x t lbl 4 4
     if is_sel
+      ui.ui_set_bg t lbl th.accent
       ui.ui_set_fg t lbl (Color { r: 255, g: 255, b: 255, a: 255 })
     else
       ui.ui_set_fg t lbl th.fg
@@ -62,5 +63,5 @@ def grove_icon_grid inout t:UiTree ctl:GroveController lst:DirListing sel_path:S
   ui.ui_append t sv flow
   if lst.entries.length > ctl.list_limit
     rem = lst.entries.length - ctl.list_limit
-    ui.ui_append t sv (ui.ui_pill_button t "Show more ($rem remaining)…" 0 26 false true "list:load_more")
+    ui.ui_append t sv (ui.ui_pill_button t "Show more ($rem remaining)…" 0 28 false true "list:load_more")
   sv

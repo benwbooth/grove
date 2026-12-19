@@ -12,7 +12,7 @@ struct StatMeta
   blocks: i64
   mtime: i64
 
-struct DirEntry
+struct GroveDirEntry
   name: String
   full_path: String
   is_dir: bool
@@ -28,7 +28,7 @@ struct DirEntry
 struct DirListing
   path: String
   title: String
-  entries: Array[DirEntry]
+  entries: Array[GroveDirEntry]
   folder_count: i64
   file_count: i64
   free_bytes: i64
@@ -349,7 +349,7 @@ def grove_format_mtime sec:i64 -> String
         ffi.free tmbuf
   out
 
-def _cmp_entries a:DirEntry b:DirEntry sort_key:String descending:bool folders_first:bool -> i64
+def _cmp_entries a:GroveDirEntry b:GroveDirEntry sort_key:String descending:bool folders_first:bool -> i64
   if folders_first and a.is_dir != b.is_dir
     if a.is_dir
       return -1
@@ -387,7 +387,7 @@ def _cmp_entries a:DirEntry b:DirEntry sort_key:String descending:bool folders_f
     return 0 - cmp
   cmp
 
-def _merge_sort_rec inout arr:Array[DirEntry] inout tmp:Array[DirEntry] lo:i64 hi:i64 sort_key:String descending:bool folders_first:bool -> ()
+def _merge_sort_rec inout arr:Array[GroveDirEntry] inout tmp:Array[GroveDirEntry] lo:i64 hi:i64 sort_key:String descending:bool folders_first:bool -> ()
   if hi - lo <= 16
     mut i = lo + 1
     while i < hi
@@ -427,9 +427,9 @@ def _merge_sort_rec inout arr:Array[DirEntry] inout tmp:Array[DirEntry] lo:i64 h
     p += 1
   ()
 
-def grove_sort_entries entries:Array[DirEntry] sort_key:String descending:bool folders_first:bool -> Array[DirEntry]
-  mut out: Array[DirEntry] = []
-  mut tmp: Array[DirEntry] = []
+def grove_sort_entries entries:Array[GroveDirEntry] sort_key:String descending:bool folders_first:bool -> Array[GroveDirEntry]
+  mut out: Array[GroveDirEntry] = []
+  mut tmp: Array[GroveDirEntry] = []
   for e in entries
     out.push e
     tmp.push e
@@ -457,7 +457,7 @@ def grove_trash_count -> i64
 
 def grove_read_trash -> DirListing
   files_dir = "${grove_trash_dir}/files"
-  mut entries: Array[DirEntry] = []
+  mut entries: Array[GroveDirEntry] = []
   mut dirs: i64 = 0
   mut files: i64 = 0
   if fs.path_exists files_dir
@@ -470,7 +470,7 @@ def grove_read_trash -> DirListing
         dirs += 1
       else
         files += 1
-      entries.push (DirEntry {
+      entries.push (GroveDirEntry {
         name: nm,
         full_path: fp,
         is_dir: is_d,
@@ -499,7 +499,7 @@ def grove_read_recents -> DirListing
   home = (env.get_env "HOME") ?? "/home/ben"
   xdg = (env.get_env "XDG_DATA_HOME") ?? "$home/.local/share"
   xbel = "$xdg/recently-used.xbel"
-  mut entries: Array[DirEntry] = []
+  mut entries: Array[GroveDirEntry] = []
   mut seen: Array[String] = []
   if fs.path_exists xbel
     raw = (fs.read_text xbel) ?? ""
@@ -514,7 +514,7 @@ def grove_read_recents -> DirListing
               seen.push fp
               nm = grove_basename fp
               is_d = fs_is_dir fp
-              entries.push (DirEntry {
+              entries.push (GroveDirEntry {
                 name: nm,
                 full_path: fp,
                 is_dir: is_d,
@@ -537,7 +537,7 @@ def grove_read_recents -> DirListing
       fp = "$home/$nm"
       is_d = fs_is_dir fp
       if not is_d
-        entries.push (DirEntry {
+        entries.push (GroveDirEntry {
           name: nm,
           full_path: fp,
           is_dir: false,
@@ -583,7 +583,7 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
   names = (fs_list_dir real_path) ?? raw_empty
   need_stats = with_stats or sort_key == "size" or sort_key == "modified"
 
-  mut entries: Array[DirEntry] = []
+  mut entries: Array[GroveDirEntry] = []
   mut dirs: i64 = 0
   mut files: i64 = 0
   for nm in names
@@ -607,7 +607,7 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
       if st.ok
         fsz = st.size
         fmt = st.mtime
-    entries.push (DirEntry {
+    entries.push (GroveDirEntry {
       name: nm,
       full_path: fp,
       is_dir: is_d,
@@ -697,3 +697,20 @@ def grove_detect_mount_places -> Array[MountPlace]
         mounted: true
       })
   out
+
+test "fs_path_and_sort_basics"
+  assert_eq (grove_basename "/home/ben/Documents") "Documents"
+  assert_eq (grove_basename "trash:///") "Trash"
+  assert_eq (grove_parent_dir "/home/ben/Documents") "/home/ben"
+  assert_eq (grove_path_from_uri "file:///tmp/my%20file.txt") "/tmp/my file.txt"
+  e1 = GroveDirEntry {
+    name: "b.txt", full_path: "/tmp/b.txt", is_dir: false, is_hidden: false,
+    size: 100, mtime: 10, kind: "Text", ext: "txt", tag: "", is_subvol: false, git_badge: ""
+  }
+  e2 = GroveDirEntry {
+    name: "a_dir", full_path: "/tmp/a_dir", is_dir: true, is_hidden: false,
+    size: 0, mtime: 20, kind: "Folder", ext: "", tag: "", is_subvol: false, git_badge: ""
+  }
+  sorted = grove_sort_entries [e1, e2] "name" false true
+  assert_eq sorted[0].name "a_dir"
+  assert_eq sorted[1].name "b.txt"

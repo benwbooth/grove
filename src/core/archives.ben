@@ -460,3 +460,21 @@ def grove_burn_iso srcs:Array[String] out_iso:String vol_label:String -> String
   if not res.ok
     return "ISO creation failed: ${res.message}"
   "Created disc image $out_iso"
+
+test "archives_zip_compress_list_test_extract"
+  base = "/tmp/grove_arc_unit_${os_monotonic_ms ()}"
+  _ = fs.mkdir_p "$base/out"
+  src_f = "$base/hello.txt"
+  _ = fs.write_text src_f "grove archive test payload"
+  arc = "$base/test.zip"
+  cres = grove_archive_compress [src_f] arc
+  assert cres.ok
+  lres = grove_archive_list arc
+  assert lres.ok
+  assert (lres.entries.length >= 1)
+  tres = grove_archive_test arc
+  assert tres.ok
+  eres = grove_archive_extract arc "$base/out"
+  assert eres.ok
+  assert (fs.path_exists "$base/out/hello.txt")
+  _ = fs.remove_tree base

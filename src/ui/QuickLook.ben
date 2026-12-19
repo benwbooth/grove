@@ -48,8 +48,11 @@ def grove_quicklook_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i6
   sv = ui.ui_scroll t ctl.sheet_scroll_y 8 3 1
   ui.ui_set_bg t sv th.bg
   ui.ui_set_radius t sv 8
-  if info.preview_kind == "image" and not info.full_path.is_empty
-    img_node = ui.ui_add_node t "image" info.full_path fixed_w=620 fixed_h=340 flex=0 padding=0 spacing=0 radius=6
+  mut img_src = ctl.preview_img_path
+  if img_src.is_empty and info.preview_kind == "image" and not info.full_path.is_empty
+    img_src = info.full_path
+  if not img_src.is_empty
+    img_node = ui.ui_add_node t "image" img_src fixed_w=620 fixed_h=360 flex=0 padding=0 spacing=0 radius=6
     ui.ui_append t sv img_node
   elif not ctl.preview_lines.is_empty
     mut li: i64 = 1
@@ -68,12 +71,22 @@ def grove_quicklook_sheet inout t:UiTree ctl:GroveController th:GroveTheme -> i6
       ui.ui_append t row txt
       ui.ui_append t sv row
       li += 1
+  elif not ctl.preview_hex_lines.is_empty
+    mut hi: i64 = 0
+    for hln in ctl.preview_hex_lines
+      if hi >= 40
+        break
+      hl = ui.ui_label t hln 0 17 0
+      ui.ui_set_font t hl 11 false
+      ui.ui_set_fg t hl th.fg_muted
+      ui.ui_append t sv hl
+      hi += 1
   elif not ctl.archive_entries.is_empty
     mut ai: i64 = 0
     for ae in ctl.archive_entries
       if ai >= 20
         break
-      al = ui.ui_label t "${ae.name} (${ae.kind})" 0 18 0
+      al = ui.ui_label t "${ae.name} (${ae.kind})" 0 20 0
       ui.ui_set_font t al 12 false
       ui.ui_set_fg t al th.fg
       ui.ui_append t sv al

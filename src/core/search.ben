@@ -105,7 +105,7 @@ def grove_name_matches query:String name:String -> bool
       return false
   true
 
-def grove_kind_matches kind:String e:DirEntry -> bool
+def grove_kind_matches kind:String e:GroveDirEntry -> bool
   if kind.is_empty or kind == "all"
     return true
   if kind == "folder"
@@ -129,7 +129,7 @@ def grove_kind_matches kind:String e:DirEntry -> bool
     return ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "ts" or ext == "c" or ext == "cpp" or ext == "h" or ext == "qml" or ext == "sh" or ext == "json" or ext == "toml"
   true
 
-def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[DirEntry] -> ()
+def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[GroveDirEntry] -> ()
   if out.length >= max_res or depth > max_depth
     return ()
   mut empty: Array[String] = []
@@ -143,7 +143,7 @@ def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:
     if dir == "/"
       fp = "/$nm"
     is_d = core_fs.grove_is_dir fp
-    e = DirEntry {
+    e = GroveDirEntry {
       name: nm,
       full_path: fp,
       is_dir: is_d,
@@ -180,7 +180,7 @@ def _file_contains_text path:String needle_low:String -> bool
     i += 1
   raw.to_ascii_lower.contains needle_low
 
-def _walk_content_search dir:String needle_low:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[DirEntry] -> ()
+def _walk_content_search dir:String needle_low:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[GroveDirEntry] -> ()
   if out.length >= max_res or depth > max_depth
     return ()
   mut empty: Array[String] = []
@@ -198,7 +198,7 @@ def _walk_content_search dir:String needle_low:String kind_filter:String depth:i
       if depth < max_depth
         _walk_content_search fp needle_low kind_filter (depth + 1) max_depth max_res out
     else
-      e = DirEntry {
+      e = GroveDirEntry {
         name: nm,
         full_path: fp,
         is_dir: false,
@@ -216,7 +216,7 @@ def _walk_content_search dir:String needle_low:String kind_filter:String depth:i
   ()
 
 def grove_search_run root:String query:String kind_filter:String content_mode:bool max_res:i64 -> DirListing
-  mut out: Array[DirEntry] = []
+  mut out: Array[GroveDirEntry] = []
   if content_mode and not query.trim.is_empty
     needle_low = query.trim.to_ascii_lower
     _walk_content_search root needle_low kind_filter 0 6 max_res out
@@ -265,7 +265,7 @@ def grove_set_item_tag path:String tag:String -> bool
 
 def grove_items_with_tag tag:String -> DirListing
   p = _tags_file
-  mut out: Array[DirEntry] = []
+  mut out: Array[GroveDirEntry] = []
   if fs.path_exists p
     raw = (fs.read_text p) ?? ""
     for ln in raw.lines
@@ -275,7 +275,7 @@ def grove_items_with_tag tag:String -> DirListing
         if fs.path_exists fp
           nm = core_fs.grove_basename fp
           is_d = core_fs.grove_is_dir fp
-          out.push (DirEntry {
+          out.push (GroveDirEntry {
             name: nm,
             full_path: fp,
             is_dir: is_d,
@@ -310,11 +310,7 @@ def grove_load_smart_folders -> Array[SmartFolder]
   mut out: Array[SmartFolder] = []
   p = "${core_settings.grove_config_dir}/smart_folders.tsv"
   if not (fs.path_exists p)
-    home = (env.get_env "HOME") ?? "/home/ben"
-    return [
-      SmartFolder { name: "Recent Documents", root: home, query: "*", kind: "document", content_mode: false },
-      SmartFolder { name: "Images", root: home, query: "*", kind: "image", content_mode: false }
-    ]
+    return out
   raw = (fs.read_text p) ?? ""
   for ln in raw.lines
     cols = ln.trim.split "\t"
@@ -340,3 +336,10 @@ def grove_save_smart_folder sf:SmartFolder -> bool
   lines.push "${sf.name}\t${sf.root}\t${sf.query}\t${sf.kind}\t${cm}"
   r = fs.write_text p ((lines.join "\n") <> "\n")
   not r.is_err
+
+test "search_glob_and_word_matching"
+  assert (grove_glob_match "*.ben" "main.ben")
+  assert (grove_glob_match "Report 202[0-9].txt" "Report 2024.txt")
+  assert (not (grove_glob_match "*.rs" "main.ben"))
+  assert (grove_name_matches "grove main" "grove_main_window.ben")
+  assert (not (grove_name_matches "grove missing" "grove_main_window.ben"))

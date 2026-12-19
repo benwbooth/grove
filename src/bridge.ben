@@ -16,6 +16,7 @@ import core_previews
 import core_disks
 import core_terminal
 import core_settings
+import menu_model
 
 def _sext32 v:i64 -> i64
   u = v & 4294967295
@@ -842,11 +843,267 @@ def _target_one ctl:GroveController -> String
     return ctl.listing.entries[0].full_path
   ctl.current_path
 
+def _current_menu_items ctl:GroveController -> Array[menu_model.GroveMenuItem]
+  if ctl.open_menu == "sort"
+    return menu_model.grove_sort_menu ctl
+  if ctl.open_menu == "context"
+    return menu_model.grove_context_menu ctl
+  menu_model.grove_app_menu ctl
+
+def _menu_action inout ctl:GroveController id:String -> ()
+  ctl.open_menu = ""
+  ctl.menu_path = ""
+  if id == "about"
+    ctl.toast_msg = "Grove 0.1.0 — A Finder-style file manager with Dolphin's power"
+    return ()
+  if id == "quit" or id == "closewindow"
+    ctl.should_quit = true
+    return ()
+  if id == "closetab"
+    if ctl.tabs.length > 1
+      grove_bridge_dispatch ctl "tab:close:${ctl.active_tab}"
+    else
+      ctl.should_quit = true
+    return ()
+  if id == "settings"
+    grove_bridge_dispatch ctl "sheet:settings"
+    return ()
+  if id == "customizetoolbar"
+    grove_bridge_dispatch ctl "sheet:toolbar"
+    return ()
+  if id == "emptytrash"
+    grove_bridge_dispatch ctl "op:empty_trash"
+    return ()
+  if id == "newtab"
+    grove_bridge_dispatch ctl "tab:new"
+    return ()
+  if id == "newfolder"
+    grove_bridge_dispatch ctl "op:new_folder"
+    return ()
+  if id == "newfile"
+    grove_bridge_dispatch ctl "op:new_file"
+    return ()
+  if id == "open"
+    if not ctl.selected_path.is_empty
+      grove_bridge_dispatch ctl ("open:" + ctl.selected_path)
+    return ()
+  if id == "quicklook"
+    grove_bridge_dispatch ctl "sheet:quicklook"
+    return ()
+  if id == "getinfo"
+    grove_bridge_dispatch ctl "sheet:info"
+    return ()
+  if id == "openwith" or id == "openwith_other"
+    grove_bridge_dispatch ctl "sheet:open_with"
+    return ()
+  if id == "rename"
+    grove_bridge_dispatch ctl "op:rename"
+    return ()
+  if id == "duplicate"
+    grove_bridge_dispatch ctl "op:duplicate"
+    return ()
+  if id == "compress"
+    grove_bridge_dispatch ctl "archive:compress"
+    return ()
+  if id == "share"
+    grove_bridge_dispatch ctl "sheet:share"
+    return ()
+  if id == "putback"
+    grove_bridge_dispatch ctl "op:restore_trash"
+    return ()
+  if id == "movetotrash" or id == "delete"
+    grove_bridge_dispatch ctl "op:trash"
+    return ()
+  if id == "eject"
+    mut ep = ""
+    for mp in ctl.mounts
+      if ctl.current_path == mp.path or ctl.current_path.starts_with (mp.path + "/")
+        ep = mp.path
+    if ep.is_empty and not ctl.selected_path.is_empty
+      for mp in ctl.mounts
+        if ctl.selected_path == mp.path or ctl.selected_path.starts_with (mp.path + "/")
+          ep = mp.path
+    if ep.is_empty
+      ctl.toast_msg = "The folder you're in isn't on a disk that can be ejected."
+    else
+      grove_bridge_dispatch ctl ("eject:" + ep)
+    return ()
+  if id == "undo"
+    grove_bridge_dispatch ctl "op:undo"
+    return ()
+  if id == "cut"
+    grove_bridge_dispatch ctl "op:cut"
+    return ()
+  if id == "copy"
+    grove_bridge_dispatch ctl "op:copy"
+    return ()
+  if id == "paste"
+    grove_bridge_dispatch ctl "op:paste"
+    return ()
+  if id == "copypath"
+    grove_bridge_dispatch ctl "op:copy_path"
+    return ()
+  if id == "copyother"
+    grove_bridge_dispatch ctl "split:copy_to_other"
+    return ()
+  if id == "moveother"
+    grove_bridge_dispatch ctl "split:move_to_other"
+    return ()
+  if id == "selectall"
+    grove_bridge_dispatch ctl "op:select_all"
+    return ()
+  if id == "selectionmode"
+    grove_bridge_dispatch ctl "selection:toggle"
+    return ()
+  if id == "batchrename"
+    grove_bridge_dispatch ctl "sheet:batch_rename"
+    return ()
+  if id.starts_with "tag:"
+    tn = id[4:]
+    if not ctl.selected_paths.is_empty
+      for sp in ctl.selected_paths
+        _ = core_search.grove_set_item_tag sp tn
+      ctl.toast_msg = "Tagged ${ctl.selected_paths.length} item(s) as $tn"
+    return ()
+  if id == "search"
+    grove_bridge_dispatch ctl "focus:search"
+    return ()
+  if id == "filter"
+    grove_bridge_dispatch ctl "filter:toggle"
+    return ()
+  if id == "viewicons"
+    grove_bridge_dispatch ctl "view:icons"
+    return ()
+  if id == "viewlist"
+    grove_bridge_dispatch ctl "view:list"
+    return ()
+  if id == "viewcolumns"
+    grove_bridge_dispatch ctl "view:columns"
+    return ()
+  if id == "viewgallery"
+    grove_bridge_dispatch ctl "view:gallery"
+    return ()
+  if id == "sort.descending"
+    grove_bridge_dispatch ctl "sort:desc"
+    return ()
+  if id == "sort.foldersfirst"
+    grove_bridge_dispatch ctl "sort:folders_first"
+    return ()
+  if id.starts_with "sort."
+    grove_bridge_dispatch ctl ("sort:" + id[5:])
+    return ()
+  if id.starts_with "group."
+    grove_bridge_dispatch ctl ("group:" + id[6:])
+    return ()
+  if id == "sidebar"
+    grove_bridge_dispatch ctl "sidebar:toggle"
+    return ()
+  if id == "infopanel"
+    grove_bridge_dispatch ctl "panel:info"
+    return ()
+  if id == "infobottom"
+    grove_bridge_dispatch ctl "panel:bottom_preview"
+    return ()
+  if id == "terminalpanel"
+    grove_bridge_dispatch ctl "panel:terminal"
+    return ()
+  if id == "split"
+    grove_bridge_dispatch ctl "split:toggle"
+    return ()
+  if id == "hidden"
+    grove_bridge_dispatch ctl "hidden:toggle"
+    return ()
+  if id == "zoomin"
+    grove_bridge_dispatch ctl "zoom:in"
+    return ()
+  if id == "zoomout"
+    grove_bridge_dispatch ctl "zoom:out"
+    return ()
+  if id == "viewoptions"
+    grove_bridge_dispatch ctl "sheet:view_options"
+    return ()
+  if id == "reload"
+    controller.grove_refresh_listing ctl
+    ctl.toast_msg = "Refreshed"
+    return ()
+  if id == "back" or id == "forward" or id == "up"
+    grove_bridge_dispatch ctl ("nav:" + id)
+    return ()
+  if id == "recents"
+    grove_bridge_dispatch ctl "nav:recent:///"
+    return ()
+  if id == "home"
+    grove_bridge_dispatch ctl ("nav:" + ctl.home)
+    return ()
+  if id == "documents"
+    grove_bridge_dispatch ctl ("nav:" + ctl.home + "/Documents")
+    return ()
+  if id == "desktop"
+    grove_bridge_dispatch ctl ("nav:" + ctl.home + "/Desktop")
+    return ()
+  if id == "downloads"
+    grove_bridge_dispatch ctl ("nav:" + ctl.home + "/Downloads")
+    return ()
+  if id == "computer"
+    grove_bridge_dispatch ctl "nav:/"
+    return ()
+  if id == "trash"
+    grove_bridge_dispatch ctl "nav:trash:///"
+    return ()
+  if id == "gotofolder"
+    grove_bridge_dispatch ctl "focus:path"
+    return ()
+  if id == "connect"
+    grove_bridge_dispatch ctl "sheet:connect"
+    return ()
+  if id == "terminal"
+    grove_bridge_dispatch ctl "panel:terminal"
+    return ()
+  if id == "diskusage"
+    grove_bridge_dispatch ctl "companion:disk_usage"
+    return ()
+  if id == "gitchanges"
+    grove_bridge_dispatch ctl "sheet:git"
+    return ()
+  if id == "diskutility"
+    grove_bridge_dispatch ctl "companion:disk_utility"
+    return ()
+  if id.starts_with "companion:"
+    grove_bridge_dispatch ctl id
+    return ()
+  if id == "minimize"
+    ui.ui_window_minimize
+    return ()
+  if id == "zoom"
+    ui.ui_window_toggle_maximize
+    return ()
+  if id == "prevtab" or id == "nexttab"
+    n = ctl.tabs.length
+    if n > 1
+      mut ni = ctl.active_tab + 1
+      if id == "prevtab"
+        ni = ctl.active_tab + n - 1
+      ni = ni % n
+      grove_bridge_dispatch ctl "tab:select:$ni"
+    return ()
+  if id == "help"
+    grove_bridge_dispatch ctl "sheet:help"
+    return ()
+  ()
+
 def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
   if act.is_empty
     return ()
+  if act.starts_with "mitem:"
+    _menu_action ctl act[6:]
+    return ()
+  if act.starts_with "submenu:"
+    items = _current_menu_items ctl
+    ctl.menu_path = menu_model.menu_item_path items act[8:]
+    return ()
   if act == "popup:close" or act == "menu:close"
     ctl.open_menu = ""
+    ctl.menu_path = ""
     return ()
   if act == "sheet:close"
     ctl.active_sheet = ""
@@ -866,8 +1123,9 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     return ()
 
   ## Close dropdown menu once an action is picked (unless toggling that menu)
-  if not (act.starts_with "menu:")
+  if not (act.starts_with "menu:" or act.starts_with "submenu:")
     ctl.open_menu = ""
+    ctl.menu_path = ""
 
   if act == "sidebar:toggle"
     ctl.sidebar_open = not ctl.sidebar_open
@@ -915,8 +1173,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     else
       controller.grove_select_split_item ctl p
       ctl.active_sheet = "quicklook"
-      ctl.preview_info = core_previews.grove_inspect_file p true
-      ctl.preview_lines = core_previews.grove_read_text_lines p 80
+      controller.grove_load_preview ctl p true
     return ()
   if act == "split:up"
     par = core_fs.grove_parent_dir ctl.split_path
@@ -971,8 +1228,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     else
       controller.grove_select_item ctl p
       ctl.active_sheet = "quicklook"
-      ctl.preview_info = core_previews.grove_inspect_file p true
-      ctl.preview_lines = core_previews.grove_read_text_lines p 80
+      controller.grove_load_preview ctl p true
     return ()
 
   if act.starts_with "view:"
@@ -988,6 +1244,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
       ctl.open_menu = ""
     else
       ctl.open_menu = m
+    ctl.menu_path = ""
     return ()
 
   if act.starts_with "sort:"
@@ -1438,8 +1695,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
     ctl.sheet_scroll_y = 0
     tgt = _target_one ctl
     if sh == "quicklook" or sh == "info" or sh == "markup"
-      ctl.preview_info = core_previews.grove_inspect_file tgt true
-      ctl.preview_lines = core_previews.grove_read_text_lines tgt 80
+      controller.grove_load_preview ctl tgt true
     elif sh == "open_with"
       ctl.apps_list = core_ops.grove_apps_for_file tgt
     elif sh == "git"
@@ -1655,8 +1911,7 @@ def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
         cur_idx = (cur_idx + 1) % n
       np = ctl.listing.entries[cur_idx].full_path
       controller.grove_select_item ctl np
-      ctl.preview_info = core_previews.grove_inspect_file np true
-      ctl.preview_lines = core_previews.grove_read_text_lines np 80
+      controller.grove_load_preview ctl np true
       ctl.sheet_scroll_y = 0
     return ()
 
@@ -1929,8 +2184,7 @@ def _move_selection inout ctl:GroveController delta:i64 -> bool
       nxt = n - 1
   controller.grove_select_item ctl ctl.listing.entries[nxt].full_path
   if ctl.active_sheet == "quicklook"
-    ctl.preview_info = core_previews.grove_inspect_file ctl.selected_path true
-    ctl.preview_lines = core_previews.grove_read_text_lines ctl.selected_path 80
+    controller.grove_load_preview ctl ctl.selected_path true
     ctl.sheet_scroll_y = 0
   true
 
@@ -1942,6 +2196,7 @@ def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 ->
   if kc == 1
     if not ctl.open_menu.is_empty
       ctl.open_menu = ""
+      ctl.menu_path = ""
       return true
     if not ctl.inline_rename_path.is_empty
       grove_bridge_dispatch ctl "op:rename_cancel"
