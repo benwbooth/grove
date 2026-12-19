@@ -16,6 +16,12 @@ struct GroveSettings
   terminal_panel: bool
   confirm_empty_trash: bool
   favourites: Array[String]
+  sidebar_width: i64
+  info_panel_width: i64
+  list_preview_height: i64
+  terminal_height: i64
+  split_ratio: i64
+  column_width: i64
 
 struct SavedServer
   name: String
@@ -79,7 +85,13 @@ def grove_settings_default -> GroveSettings
     info_panel: false,
     terminal_panel: false,
     confirm_empty_trash: true,
-    favourites: []
+    favourites: [],
+    sidebar_width: 0,
+    info_panel_width: 0,
+    list_preview_height: 0,
+    terminal_height: 0,
+    split_ratio: 0,
+    column_width: 0
   }
 
 def _parse_bool_field raw:String key:String fallback:bool -> bool
@@ -89,6 +101,12 @@ def _parse_bool_field raw:String key:String fallback:bool -> bool
   if v == "false"
     return false
   fallback
+
+def _int_field raw:String key:String fallback:i64 -> i64
+  v = (json.field raw key) ?? ""
+  if v.is_empty
+    return fallback
+  string.parse_i64 v fallback
 
 def grove_load_settings -> GroveSettings
   mut st = grove_settings_default
@@ -127,6 +145,12 @@ def grove_load_settings -> GroveSettings
       if not s.is_empty
         favs.push s
     st.favourites = favs
+  st.sidebar_width = _int_field raw "sidebar_width" 0
+  st.info_panel_width = _int_field raw "info_panel_width" 0
+  st.list_preview_height = _int_field raw "list_preview_height" 0
+  st.terminal_height = _int_field raw "terminal_height" 0
+  st.split_ratio = _int_field raw "split_ratio" 0
+  st.column_width = _int_field raw "column_width" 0
   st
 
 def grove_save_settings st:GroveSettings -> bool
@@ -145,7 +169,13 @@ def grove_save_settings st:GroveSettings -> bool
     json.kv_bool "show_status_bar" st.show_status_bar,
     json.kv_bool "info_panel" st.info_panel,
     json.kv_bool "confirm_empty_trash" st.confirm_empty_trash,
-    "${json.quote "favourites"}:${json.arr fav_strs}"
+    "${json.quote "favourites"}:${json.arr fav_strs}",
+    json.kv_int "sidebar_width" st.sidebar_width,
+    json.kv_int "info_panel_width" st.info_panel_width,
+    json.kv_int "list_preview_height" st.list_preview_height,
+    json.kv_int "terminal_height" st.terminal_height,
+    json.kv_int "split_ratio" st.split_ratio,
+    json.kv_int "column_width" st.column_width
   ]
   r = fs.write_text "$dir/settings.json" body
   not r.is_err

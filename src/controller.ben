@@ -42,6 +42,8 @@ struct GroveController
   split_listing: DirListing
   split_selected: String
   split_scroll_y: i64
+  split_ratio: i64
+  col_width: i64
   active_pane: i64
   clipboard_paths: Array[String]
   clipboard_cut: bool
@@ -55,9 +57,13 @@ struct GroveController
   icon_size: i64
   selection_mode: bool
   sidebar_open: bool
+  sidebar_width: i64
   info_panel_open: bool
+  info_panel_width: i64
   bottom_preview_open: bool
+  bottom_preview_height: i64
   terminal_panel_open: bool
+  terminal_height: i64
   terminal_input: String
   terminal_output: Array[String]
   pty_fd: i64
@@ -168,6 +174,24 @@ def grove_controller_new -> GroveController
   tgs = core_search.grove_default_tags
   tcnt = core_fs.grove_trash_count
   t0 = TabState { path: home, title: lst.title, view_mode: init_view, selected_path: "" }
+  mut sbw = st.sidebar_width
+  if sbw < 150 or sbw > 400
+    sbw = 225
+  mut ipw = st.info_panel_width
+  if ipw < 200 or ipw > 700
+    ipw = 293
+  mut bph = st.list_preview_height
+  if bph < 120 or bph > 500
+    bph = 156
+  mut tmh = st.terminal_height
+  if tmh < 80 or tmh > 500
+    tmh = 175
+  mut spr = st.split_ratio
+  if spr < 150 or spr > 850
+    spr = 500
+  mut clw = st.column_width
+  if clw < 150 or clw > 600
+    clw = 259
   GroveController {
     home: home,
     user_name: usr,
@@ -191,6 +215,8 @@ def grove_controller_new -> GroveController
     split_listing: _empty_listing,
     split_selected: "",
     split_scroll_y: 0,
+    split_ratio: spr,
+    col_width: clw,
     active_pane: 0,
     clipboard_paths: [],
     clipboard_cut: false,
@@ -204,9 +230,13 @@ def grove_controller_new -> GroveController
     icon_size: st.icon_size,
     selection_mode: false,
     sidebar_open: true,
+    sidebar_width: sbw,
     info_panel_open: st.info_panel,
+    info_panel_width: ipw,
     bottom_preview_open: false,
+    bottom_preview_height: bph,
     terminal_panel_open: st.terminal_panel,
+    terminal_height: tmh,
     terminal_input: "",
     terminal_output: ["grove terminal — cwd: $home"],
     pty_fd: -1,

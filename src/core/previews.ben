@@ -19,6 +19,10 @@ struct FileInfoData
   syntax_lang: String
   line_count: i64
 
+struct CodeToken
+  text: String
+  kind: String
+
 def grove_preview_kind path:String -> String
   if core_fs.grove_is_dir path
     return "folder"
@@ -65,15 +69,46 @@ def grove_guess_lang path:String -> String
     return "Markdown"
   "Plain Text"
 
+def _sanitize_display_line ln:String -> String
+  mut s = ln
+  if s.ends_with "\r"
+    s = s[0:(s.length - 1)]
+  if s.contains "\t"
+    s = s.replace "\t" "    "
+  ## Strip any other ASCII control bytes (they drew as tofu boxes).
+  mut clean = true
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b < 32 or b == 127) and b != 9
+      clean = false
+      break
+    i += 1
+  if clean
+    return s
+  mut out = ""
+  i = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b >= 32 and b != 127) or b == 9
+      out = out + s[i:(i + 1)]
+    i += 1
+  out
+
 def grove_read_text_lines path:String max_lines:i64 -> Array[String]
   mut out: Array[String] = []
   if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
     return out
-  raw = (fs.read_text path) ?? ""
+  mut raw = (fs.read_text path) ?? ""
   if raw.is_empty
     return out
+  ## UTF-8 BOM (Windows editors) showed as a stray box at the start.
+  if raw.length >= 3 and (str_byte_at raw 0) == 239 and (str_byte_at raw 1) == 187 and (str_byte_at raw 2) == 191
+    raw = raw[3:]
+  raw = raw.replace "\r\n" "\n"
+  raw = raw.replace "\r" "\n"
   for ln in raw.lines
-    out.push ln
+    out.push (_sanitize_display_line ln)
     if out.length >= max_lines
       break
   out
@@ -600,3 +635,189 @@ def grove_pdf_preview path:String out_ppm:String -> i64
           if fn_unref != 0
             _ = ffi.call1 fn_unref doc
   pages
+
+## ── Lightweight syntax highlighting for previews (pure BenLang) ──────────────
+
+def _code_family lang:String -> String
+  l = lang.trim.to_ascii_lower
+  if l.is_empty or l == "plain text" or l == "text"
+    return "plain"
+  if l.contains "json"
+    return "json"
+  if l.contains "markdown" or l == "md"
+    return "markdown"
+  if l.contains "benlang" or l.contains "bensh"
+    return "ben"
+  if l.contains "python"
+    return "python"
+  if l.contains "shell" or l == "sh" or l.contains "bash"
+    return "shell"
+  if l.contains "toml" or l.contains "yaml" or l.contains "ini"
+    return "hash"
+  "clike"
+
+def _code_push inout out:Array[CodeToken] txt:String kind:String -> ()
+  if txt.is_empty
+    return ()
+  if out.length > 0
+    prev = out[out.length - 1]
+    if prev.kind == kind
+      out.set (out.length - 1) (CodeToken { text: prev.text + txt, kind })
+      return ()
+  out.push (CodeToken { text: txt, kind })
+
+def _code_ident_start b:i64 -> bool
+  (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 36
+
+def _code_ident b:i64 -> bool
+  _code_ident_start b or (b >= 48 and b <= 57)
+
+def _code_digit b:i64 -> bool
+  b >= 48 and b <= 57
+
+def _code_utf8_len b:i64 -> i64
+  if b >= 240
+    return 4
+  if b >= 224
+    return 3
+  if b >= 192
+    return 2
+  1
+
+def _code_is_punct b:i64 -> bool
+  b == 123 or b == 125 or b == 91 or b == 93 or b == 40 or b == 41 or b == 44 or b == 59 or b == 58 or b == 46 or b == 61 or b == 43 or b == 45 or b == 42 or b == 47 or b == 37 or b == 60 or b == 62 or b == 33 or b == 38 or b == 124 or b == 63 or b == 126
+
+def _code_kw_kind low:String -> String
+  if low == "true" or low == "false" or low == "null" or low == "none" or low == "nil" or low == "undefined" or low == "nan" or low == "inf"
+    return "constant"
+  kws = " def let mut fn return if elif else for while in match struct enum impl import from as pub const static test assert and or not break continue try catch throw class function var this self super new async await yield type interface extends implements public private protected void int float double char bool string i64 f64 u8 usize use mod crate trait where loop ref move unsafe extern package namespace using switch case default do final select delete update insert echo fi done then local export set unset"
+  if kws.contains (" " + low + " ")
+    return "keyword"
+  ""
+
+def grove_highlight_line lang:String line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  if line.is_empty
+    return out
+  fam = _code_family lang
+  if fam == "plain"
+    out.push (CodeToken { text: line, kind: "plain" })
+    return out
+  n = line.length
+  if fam == "markdown"
+    t = line.trim
+    if t.starts_with "#"
+      out.push (CodeToken { text: line, kind: "keyword" })
+      return out
+    if t.starts_with "- " or t.starts_with "* " or t.starts_with "+ "
+      out.push (CodeToken { text: line[0:(n - t.length + 2)], kind: "punct" })
+      out.push (CodeToken { text: t[2:], kind: "string" })
+      return out
+    out.push (CodeToken { text: line, kind: "plain" })
+    return out
+
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at line i
+    ## Comments
+    if (fam == "ben" or fam == "python" or fam == "shell" or fam == "hash") and b == 35
+      _code_push out line[i:n] "comment"
+      break
+    if (fam == "clike" or fam == "json") and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      if fam == "json"
+        _code_push out line[i:(i + 1)] "punct"
+        i += 1
+        continue
+      _code_push out line[i:n] "comment"
+      break
+    if fam == "clike" and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      mut e = i + 2
+      while e + 1 < n
+        if (str_byte_at line e) == 42 and (str_byte_at line (e + 1)) == 47
+          e += 2
+          break
+        e += 1
+      if e >= n
+        e = n
+      _code_push out line[i:e] "comment"
+      i = e
+      continue
+    ## Strings
+    if b == 34 or b == 39 or (b == 96 and (fam == "clike" or fam == "shell"))
+      mut e = i + 1
+      while e < n
+        eb = str_byte_at line e
+        if eb == 92 and e + 1 < n
+          e += 2
+          continue
+        if eb == b
+          e += 1
+          break
+        if eb >= 128
+          e += _code_utf8_len eb
+        else
+          e += 1
+      tok = line[i:e]
+      mut kind = "string"
+      if fam == "json" and b == 34
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 58
+          kind = "key"
+      _code_push out tok kind
+      i = e
+      continue
+    ## Numbers
+    if _code_digit b or (b == 45 and i + 1 < n and (_code_digit (str_byte_at line (i + 1))))
+      mut e = i + 1
+      while e < n
+        eb = str_byte_at line e
+        if _code_digit eb or _code_ident eb or eb == 46
+          e += 1
+        else
+          break
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    ## Identifiers / keywords
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      low = tok.to_ascii_lower
+      mut kind = _code_kw_kind low
+      if kind.is_empty
+        if fam == "json"
+          if low == "true" or low == "false" or low == "null"
+            kind = "constant"
+        if kind.is_empty
+          mut j = e
+          while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+            j += 1
+          if j < n and (str_byte_at line j) == 40
+            kind = "function"
+          elif b >= 65 and b <= 90 and fam != "json"
+            kind = "type"
+      if kind.is_empty
+        kind = "plain"
+      _code_push out tok kind
+      i = e
+      continue
+    ## Punctuation / operators
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    ## Whitespace / anything else (keep UTF-8 whole)
+    if b < 128
+      _code_push out line[i:(i + 1)] "plain"
+      i += 1
+    else
+      mut step = _code_utf8_len b
+      if i + step > n
+        step = n - i
+      _code_push out line[i:(i + step)] "plain"
+      i += step
+  out

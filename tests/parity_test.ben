@@ -562,6 +562,60 @@ def run_parity_tests -> i64
   bridge.grove_bridge_dispatch ctl "archive:level:9"
   check st "archive_format_and_level" (ctl.archive_format == "tar.zst" and ctl.archive_level == 9) "fmt=${ctl.archive_format} lvl=${ctl.archive_level}"
 
+  ## (n2) Preview line cleanup (BOM/CRLF/tab/control) + syntax highlighting
+  bom = "${str_from_byte 239}${str_from_byte 187}${str_from_byte 191}"
+  cr = str_from_byte 13
+  lf = str_from_byte 10
+  tab = str_from_byte 9
+  ctrl_ch = str_from_byte 1
+  weird_raw = bom + "{" + cr + lf + tab + "\"ok\": " + ctrl_ch + "true," + cr + lf + tab + "\"name\": \"hi\"" + cr + lf + "}"
+  _ = fs.write_text "$sandbox/weird.json" weird_raw
+  wlines = core_previews.grove_read_text_lines "$sandbox/weird.json" 80
+  mut wclean = wlines.length == 4 and wlines[0] == "{" and wlines[1] == "    \"ok\": true," and wlines[2] == "    \"name\": \"hi\"" and wlines[3] == "}"
+  for wl in wlines
+    mut wi: i64 = 0
+    while wi < wl.length
+      wb = str_byte_at wl wi
+      if wb < 32 or wb == 127
+        wclean = false
+      wi += 1
+  wtoks = core_previews.grove_highlight_line "JSON" wlines[1]
+  mut has_key = false
+  mut has_const = false
+  for wt in wtoks
+    if wt.kind == "key"
+      has_key = true
+    if wt.kind == "constant"
+      has_const = true
+  check st "preview_sanitize_and_highlight" (wclean and has_key and has_const) "lines=${wlines.length} toks=${wtoks.length}"
+
+  ## (n3) Resizable pane handles move layout when pane sizes change
+  ctl.active_sheet = ""
+  ctl.companion_mode = ""
+  ctl.open_menu = ""
+  ctl.view_mode = "list"
+  ctl.sidebar_open = true
+  ctl.info_panel_open = true
+  ctl.terminal_panel_open = false
+  ctl.sidebar_width = 220
+  ctl.bottom_preview_height = 150
+  ids_rs1 = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_sb1 = find_node_center ids_rs1.tree "resize:sidebar"
+  pt_bp1 = find_node_center ids_rs1.tree "resize:bottom"
+  hit_sb = pt_sb1[0] >= 0 and ui.ui_hit_test ids_rs1.tree pt_sb1[0] pt_sb1[1] == "resize:sidebar"
+  hit_bp = pt_bp1[0] >= 0 and ui.ui_hit_test ids_rs1.tree pt_bp1[0] pt_bp1[1] == "resize:bottom"
+  ctl.sidebar_width = 280
+  ctl.bottom_preview_height = 210
+  ids_rs2 = ui_main_window.qml_grove_window ctl 1200 740 0
+  pt_sb2 = find_node_center ids_rs2.tree "resize:sidebar"
+  pt_bp2 = find_node_center ids_rs2.tree "resize:bottom"
+  moved_sb = pt_sb1[0] >= 0 and pt_sb2[0] >= 0 and (pt_sb2[0] - pt_sb1[0]) == 60
+  moved_bp = pt_bp1[1] >= 0 and pt_bp2[1] >= 0 and (pt_bp1[1] - pt_bp2[1]) == 60
+  check st "pane_resize_handles_and_sizes" (hit_sb and hit_bp and moved_sb and moved_bp) "sb_dx=${pt_sb2[0] - pt_sb1[0]} bp_dy=${pt_bp1[1] - pt_bp2[1]}"
+  ctl.sidebar_width = 225
+  ctl.bottom_preview_height = 156
+  ctl.info_panel_open = false
+
   ## (o) Disk Utility SMART / transport & Preview hex + PNG FFI
   d_list = core_disks.grove_list_disks
   mut has_smart_field = true

@@ -6,6 +6,7 @@ import wayland
 import dbusmenu
 import menu_model
 import controller
+import core_settings
 import bridge
 import cli
 import ui_main_window
@@ -15,6 +16,15 @@ def _point_in_node tree:UiTree nid:i64 mx:i64 my:i64 -> bool
     return false
   r = tree.nodes[nid].rect
   mx >= r.x and mx < r.x + r.w and my >= r.y and my < r.y + r.h
+
+def _save_pane_sizes inout ctl:GroveController -> ()
+  ctl.settings.sidebar_width = ctl.sidebar_width
+  ctl.settings.info_panel_width = ctl.info_panel_width
+  ctl.settings.list_preview_height = ctl.bottom_preview_height
+  ctl.settings.terminal_height = ctl.terminal_height
+  ctl.settings.split_ratio = ctl.split_ratio
+  ctl.settings.column_width = ctl.col_width
+  _ = core_settings.grove_save_settings ctl.settings
 
 def run_grove -> i64
   parsed = cli.grove_parse_cli cli_args
@@ -33,6 +43,12 @@ def run_grove -> i64
   mut drag_grab_off: i64 = 0
   mut last_click_act = ""
   mut last_click_ms: i64 = 0
+  mut drag_resize = ""
+  mut drag_sx: i64 = 0
+  mut drag_sy: i64 = 0
+  mut drag_start_v: i64 = 0
+  mut drag_total_v: i64 = 0
+  mut drag_moved = false
 
   if ui.ui_window_open_app "Grove" "grove" true
     init_w = ui.ui_window_width
@@ -117,26 +133,56 @@ def run_grove -> i64
           ui.ui_set_scrollbar_dragging true
         else
           act = ui.ui_hit_test ids.tree mx my
-          now_ms = os_monotonic_ms ()
-          is_dbl = (not act.is_empty) and (act == last_click_act) and ((now_ms - last_click_ms) <= 420)
-          last_click_act = act
-          last_click_ms = now_ms
-          if is_dbl and (act.starts_with "sel:")
-            bridge.grove_bridge_dispatch ctl ("open:" <> act[4:])
+          if act.starts_with "resize:"
+            drag_resize = act[7:]
+            drag_sx = mx
+            drag_sy = my
+            drag_moved = false
+            drag_start_v = 0
+            drag_total_v = 0
+            if drag_resize == "sidebar"
+              drag_start_v = ctl.sidebar_width
+            elif drag_resize == "info"
+              drag_start_v = ctl.info_panel_width
+            elif drag_resize == "bottom"
+              drag_start_v = ctl.bottom_preview_height
+            elif drag_resize == "terminal"
+              drag_start_v = ctl.terminal_height
+            elif drag_resize == "col"
+              drag_start_v = ctl.col_width
+            elif drag_resize == "split"
+              mut lw: i64 = 0
+              mut rw: i64 = 0
+              for pn in ids.tree.nodes
+                if pn.node_key == "split_pane_left"
+                  lw = pn.rect.w
+                elif pn.node_key == "split_pane_right"
+                  rw = pn.rect.w
+              drag_start_v = lw
+              drag_total_v = lw + rw
             last_click_act = ""
-            scroll_y = 0
-          elif is_dbl and (act.starts_with "sel2:")
-            bridge.grove_bridge_dispatch ctl ("open:" <> act[5:])
-            last_click_act = ""
-            scroll_y = 0
-          elif is_dbl and (act.starts_with "split_sel:")
-            bridge.grove_bridge_dispatch ctl ("split_open:" <> act[10:])
-            last_click_act = ""
+            last_click_ms = 0
           else
-            prev_path = ctl.current_path
-            bridge.grove_bridge_dispatch ctl act
-            if ctl.current_path != prev_path
+            now_ms = os_monotonic_ms ()
+            is_dbl = (not act.is_empty) and (act == last_click_act) and ((now_ms - last_click_ms) <= 420)
+            last_click_act = act
+            last_click_ms = now_ms
+            if is_dbl and (act.starts_with "sel:")
+              bridge.grove_bridge_dispatch ctl ("open:" <> act[4:])
+              last_click_act = ""
               scroll_y = 0
+            elif is_dbl and (act.starts_with "sel2:")
+              bridge.grove_bridge_dispatch ctl ("open:" <> act[5:])
+              last_click_act = ""
+              scroll_y = 0
+            elif is_dbl and (act.starts_with "split_sel:")
+              bridge.grove_bridge_dispatch ctl ("split_open:" <> act[10:])
+              last_click_act = ""
+            else
+              prev_path = ctl.current_path
+              bridge.grove_bridge_dispatch ctl act
+              if ctl.current_path != prev_path
+                scroll_y = 0
       elif ev == 6
         mx = ui.ui_mouse_x
         my = ui.ui_mouse_y
@@ -152,6 +198,11 @@ def run_grove -> i64
           ctl.ctx_y = my
           ctl.open_menu = "context"
       elif ev == 9
+        if drag_resize != ""
+          if drag_moved
+            _save_pane_sizes ctl
+          drag_resize = ""
+          drag_moved = false
         if drag_scroll_target != 0
           drag_scroll_target = 0
           ui.ui_set_scrollbar_dragging false
@@ -193,7 +244,66 @@ def run_grove -> i64
       elif ev == 5
         mx = ui.ui_mouse_x
         my = ui.ui_mouse_y
-        if drag_scroll_target == 1 and ids.scroll_id >= 0
+        if drag_resize != "" and not ui.ui_mouse_down
+          if drag_moved
+            _save_pane_sizes ctl
+          drag_resize = ""
+          drag_moved = false
+        elif drag_resize != ""
+          drag_moved = true
+          dx = mx - drag_sx
+          dy = my - drag_sy
+          if drag_resize == "sidebar"
+            mut v = drag_start_v + dx
+            if v < 150
+              v = 150
+            if v > 400
+              v = 400
+            ctl.sidebar_width = v
+          elif drag_resize == "info"
+            mut v = drag_start_v - dx
+            if v < 200
+              v = 200
+            mut lim = (win_w * 60) / 100
+            if v > lim
+              v = lim
+            ctl.info_panel_width = v
+          elif drag_resize == "bottom"
+            mut v = drag_start_v - dy
+            if v < 120
+              v = 120
+            mut lim = win_h - 140
+            if lim < 160
+              lim = 160
+            if v > lim
+              v = lim
+            ctl.bottom_preview_height = v
+          elif drag_resize == "terminal"
+            mut v = drag_start_v - dy
+            if v < 80
+              v = 80
+            mut lim = win_h - 200
+            if lim < 120
+              lim = 120
+            if v > lim
+              v = lim
+            ctl.terminal_height = v
+          elif drag_resize == "col"
+            mut v = drag_start_v + dx
+            if v < 150
+              v = 150
+            if v > 600
+              v = 600
+            ctl.col_width = v
+          elif drag_resize == "split" and drag_total_v > 0
+            target = drag_start_v + dx
+            mut rat = (target * 1000) / drag_total_v
+            if rat < 150
+              rat = 150
+            if rat > 850
+              rat = 850
+            ctl.split_ratio = rat
+        elif drag_scroll_target == 1 and ids.scroll_id >= 0
           scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.scroll_id my drag_grab_off
         elif drag_scroll_target == 2 and ids.sidebar_scroll_id >= 0
           ctl.sidebar_scroll_y = ui.ui_scrollbar_y_for_mouse ids.tree ids.sidebar_scroll_id my drag_grab_off

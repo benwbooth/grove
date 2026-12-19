@@ -1,0 +1,82 @@
+## CodeView — monospace, syntax-coloured preview lines shared by panels/sheets
+import ui
+import ui_theme
+import core_previews
+
+def grove_mono_family -> String
+  "UbuntuMono Nerd Font Mono"
+
+def grove_set_mono inout t:UiTree id:i64 px:i64 -> ()
+  mut n = t.nodes[id]
+  n.font_family = grove_mono_family
+  n.mono = true
+  n.font_size = px
+  t.nodes.set id n
+
+def _utf8_safe_prefix s:String n:i64 -> i64
+  if n >= s.length
+    return s.length
+  mut k = n
+  if k < 0
+    k = 0
+  while k > 0 and k < s.length
+    b = str_byte_at s k
+    if b < 128 or b >= 192
+      break
+    k -= 1
+  k
+
+def grove_code_line inout t:UiTree lang:String line:String line_no:i64 show_no:bool px:i64 max_chars:i64 th:GroveTheme -> i64
+  lh = px + 5
+  row = ui.ui_row t 0 0 lh 0
+  mut budget = max_chars
+  if show_no
+    num = ui.ui_label t "$line_no" 34 lh 0
+    mut nn = t.nodes[num]
+    nn.font_family = grove_mono_family
+    nn.mono = true
+    nn.font_size = px
+    nn.align = 2
+    nn.fg = th.fg_dim
+    t.nodes.set num nn
+    ui.ui_append t row num
+    gap = ui.ui_add_node t "box" "" fixed_w=6 fixed_h=lh flex=0 padding=0 spacing=0 radius=0
+    ui.ui_append t row gap
+    budget -= 5
+  if budget < 8
+    budget = 8
+  toks = core_previews.grove_highlight_line lang line
+  mut used: i64 = 0
+  mut truncated = false
+  for tk in toks
+    if used >= budget
+      truncated = true
+      break
+    rem = budget - used
+    mut txt = tk.text
+    if txt.length > rem
+      cut = _utf8_safe_prefix txt rem
+      txt = txt[0:cut]
+      truncated = true
+    if not txt.is_empty
+      tl = ui.ui_label t txt 0 lh 0
+      mut n = t.nodes[tl]
+      n.font_family = grove_mono_family
+      n.mono = true
+      n.font_size = px
+      n.fg = ui_theme.grove_syntax_color th tk.kind
+      t.nodes.set tl n
+      ui.ui_append t row tl
+      used += txt.length
+    if truncated
+      break
+  if truncated
+    el = ui.ui_label t "…" 0 lh 0
+    mut n = t.nodes[el]
+    n.font_family = grove_mono_family
+    n.mono = true
+    n.font_size = px
+    n.fg = th.fg_dim
+    t.nodes.set el n
+    ui.ui_append t row el
+  row

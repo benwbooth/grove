@@ -127,6 +127,36 @@ def _toolbar_nav_btn inout t:UiTree icon_spec:String enabled:bool action:String 
   ui.ui_set_bg t b ui.color_none
   b
 
+def _resize_handle_v inout t:UiTree th:GroveTheme action:String -> i64
+  h = ui.ui_row t 0 0 0 0
+  mut n = t.nodes[h]
+  n.fixed_w = 8
+  n.fixed_h = 0
+  n.fill_h = true
+  n.action = action
+  n.bg = ui.color_none
+  t.nodes.set h n
+  ui_theme.grove_pad_x t h 3 4
+  d = ui.ui_divider t true
+  ui.ui_set_bg t d th.divider
+  ui.ui_append t h d
+  h
+
+def _resize_handle_h inout t:UiTree th:GroveTheme action:String -> i64
+  h = ui.ui_column t 0 0 0 0
+  mut n = t.nodes[h]
+  n.fixed_w = 0
+  n.fixed_h = 7
+  n.fill_w = true
+  n.action = action
+  n.bg = ui.color_none
+  t.nodes.set h n
+  ui_theme.grove_pad_y t h 3 3
+  d = ui.ui_divider t false
+  ui.ui_set_bg t d th.divider
+  ui.ui_append t h d
+  h
+
 def _build_toolbar inout t:UiTree ctl:GroveController th:GroveTheme -> i64
   hdr = ui.ui_row t 8 0 59 0
   ui_theme.grove_pad_x t hdr 12 12
@@ -460,6 +490,11 @@ def _build_menu_overlay inout t:UiTree ctl:GroveController win_w:i64 win_h:i64 t
 
 def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> GroveIds
   th = ui_theme.grove_theme ctl.is_dark
+  mut max_pv = (win_h - 440) / 26
+  if max_pv < 1
+    max_pv = 1
+  if max_pv > 60
+    max_pv = 60
   mut ui_th = ui.hearth_dark
   if not ctl.is_dark
     ui_th = ui.hearth_light
@@ -524,13 +559,14 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t rbar (ui.ui_pill_button t "Rename" 76 24 true true "op:rename_commit")
       ui.ui_append t root rbar
 
-    body = ui.ui_row t 8 8 0 1
+    body = ui.ui_row t 0 8 0 1
     ui_theme.grove_pad_x_y t body 8 8 0 8
     if ctl.sidebar_open
       sb = ui_sidebar.qml_grove_sidebar t ctl th
       if t.nodes[sb].children.length > 0
         sb_scroll = t.nodes[sb].children[0]
       ui.ui_append t body sb
+      ui.ui_append t body (_resize_handle_v t th "resize:sidebar")
 
     right_col = ui.ui_column t 0 0 0 1
     mut rcn = t.nodes[right_col]
@@ -540,7 +576,7 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
     if ctl.selection_mode
       ui.ui_append t right_col (ui_selectcheck.grove_select_bar t ctl th)
 
-    content_row = ui.ui_row t 6 0 0 1
+    content_row = ui.ui_row t 0 0 0 1
     pane_wrap = ui.ui_column t 0 0 0 1
     mut pwn = t.nodes[pane_wrap]
     pwn.fill_h = true
@@ -559,43 +595,42 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
       ui.ui_append t pane_wrap gv
     else
       cols = ui.ui_row t 0 0 0 1
-      c1_sv = grove_column_list t ctl.listing ctl.selected_path scroll_y 259 "sel:" ctl.list_limit th
+      cw = ctl.col_width
+      c1_sv = grove_column_list t ctl.listing ctl.selected_path scroll_y cw "sel:" ctl.list_limit th
       main_scroll = c1_sv
       ui.ui_append t cols c1_sv
-      d1 = ui.ui_divider t true
-      ui.ui_set_bg t d1 th.divider
-      ui.ui_append t cols d1
+      ui.ui_append t cols (_resize_handle_v t th "resize:col")
       if ctl.has_col2
-        c2_sv = grove_column_list t ctl.col2_listing ctl.col3_selected ctl.col2_scroll_y 259 "sel2:" ctl.list_limit th
+        c2_sv = grove_column_list t ctl.col2_listing ctl.col3_selected ctl.col2_scroll_y cw "sel2:" ctl.list_limit th
         c2_scroll = c2_sv
         ui.ui_append t cols c2_sv
-        d2 = ui.ui_divider t true
-        ui.ui_set_bg t d2 th.divider
-        ui.ui_append t cols d2
+        ui.ui_append t cols (_resize_handle_v t th "resize:col")
       if ctl.has_col3
-        c3_sv = grove_column_list t ctl.col3_listing "" ctl.col3_scroll_y 259 "sel2:" ctl.list_limit th
+        c3_sv = grove_column_list t ctl.col3_listing "" ctl.col3_scroll_y cw "sel2:" ctl.list_limit th
         c3_scroll = c3_sv
         ui.ui_append t cols c3_sv
-        d3 = ui.ui_divider t true
-        ui.ui_set_bg t d3 th.divider
-        ui.ui_append t cols d3
+        ui.ui_append t cols (_resize_handle_v t th "resize:col")
       sel_is_file = (not ctl.selected_path.is_empty) and (not (core_fs.grove_is_dir ctl.selected_path))
       if sel_is_file
-        dprev = ui.ui_divider t true
-        ui.ui_set_bg t dprev th.divider
-        ui.ui_append t cols dprev
-        pv_col = ui_previewpanel.grove_preview_panel t ctl th 0 1
+        pv_col = ui_previewpanel.grove_preview_panel t ctl th 0 1 max_pv
         ui.ui_append t cols pv_col
       else
         ui.ui_append t cols (ui.ui_spacer t 1)
       ui.ui_append t pane_wrap cols
 
     if ctl.split_open
-      sdiv_v = ui.ui_divider t true
-      ui.ui_set_bg t sdiv_v th.divider
+      mut pwn_sp = t.nodes[pane_wrap]
+      pwn_sp.flex = ctl.split_ratio
+      pwn_sp.node_key = "split_pane_left"
+      t.nodes.set pane_wrap pwn_sp
       ui.ui_append t content_row pane_wrap
-      ui.ui_append t content_row sdiv_v
+      ui.ui_append t content_row (_resize_handle_v t th "resize:split")
       sp_col = ui.ui_column t 0 0 0 1
+      mut spcn = t.nodes[sp_col]
+      spcn.flex = 1000 - ctl.split_ratio
+      spcn.node_key = "split_pane_right"
+      spcn.fill_h = true
+      t.nodes.set sp_col spcn
       sp_hdr = ui.ui_row t 6 4 32 0
       ui.ui_set_bg t sp_hdr th.header_bg
       ui.ui_append t sp_hdr (ui.ui_pill_button t "↑" 24 22 false true "split:up")
@@ -618,14 +653,17 @@ def qml_grove_window ctl:GroveController win_w:i64 win_h:i64 scroll_y:i64 -> Gro
 
     list_or_icons = ctl.view_mode == "list" or ctl.view_mode == "icons"
     if ctl.info_panel_open and ctl.view_mode != "columns" and (not list_or_icons)
-      ui.ui_append t content_row (ui_previewpanel.grove_preview_panel t ctl th)
+      ui.ui_append t content_row (_resize_handle_v t th "resize:info")
+      ui.ui_append t content_row (ui_previewpanel.grove_preview_panel t ctl th ctl.info_panel_width 0 max_pv)
 
     ui.ui_append t right_col content_row
 
     if (ctl.bottom_preview_open or ctl.info_panel_open) and list_or_icons
+      ui.ui_append t right_col (_resize_handle_h t th "resize:bottom")
       ui.ui_append t right_col (ui_bottompreview.grove_bottom_preview t ctl th)
 
     if ctl.terminal_panel_open
+      ui.ui_append t right_col (_resize_handle_h t th "resize:terminal")
       ui.ui_append t right_col (ui_terminalpanel.grove_terminal_panel t ctl th)
 
     if ctl.companion_mode == "file_chooser"

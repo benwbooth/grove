@@ -5,9 +5,13 @@ import controller
 import core_fs
 import core_filetype_table
 import ui_theme
+import ui_codeview
 
-def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w:i64=293 flex:i64=0 -> i64
+def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w:i64=293 flex:i64=0 max_lines:i64=10 -> i64
   pnl = ui.ui_column t 8 12 fixed_w flex
+  mut pn0 = t.nodes[pnl]
+  pn0.overflow_hidden = true
+  t.nodes.set pnl pn0
   ui.ui_set_bg t pnl th.sidebar_bg
   ui.ui_set_border t pnl th.sidebar_border
   ui.ui_set_radius t pnl 14
@@ -75,14 +79,16 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w
     ui.ui_set_font t sl 12 true
     ui.ui_set_fg t sl th.accent
     ui.ui_append t pnl sl
-    mut li: i64 = 0
+    mut cc = 70
+    if fixed_w > 0
+      cc = (fixed_w - 24) / 8
+    if cc < 12
+      cc = 12
+    mut li: i64 = 1
     for ln in ctl.preview_lines
-      if li >= 14
+      if li > max_lines
         break
-      ll = ui.ui_label t ln 0 18 0
-      ui.ui_set_font t ll 12 false
-      ui.ui_set_fg t ll th.fg_muted
-      ui.ui_append t pnl ll
+      ui.ui_append t pnl (ui_codeview.grove_code_line t info.syntax_lang ln li false 13 cc th)
       li += 1
   elif not ctl.preview_hex_lines.is_empty
     ui.ui_append t pnl (ui.ui_divider t false)
@@ -92,10 +98,10 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w
     ui.ui_append t pnl hl
     mut hi: i64 = 0
     for hln in ctl.preview_hex_lines
-      if hi >= 12
+      if hi >= max_lines
         break
-      ll = ui.ui_label t hln 0 17 0
-      ui.ui_set_font t ll 11 false
+      ll = ui.ui_label t hln 0 18 0
+      ui_codeview.grove_set_mono t ll 12
       ui.ui_set_fg t ll th.fg_muted
       ui.ui_append t pnl ll
       hi += 1
@@ -107,7 +113,7 @@ def grove_preview_panel inout t:UiTree ctl:GroveController th:GroveTheme fixed_w
     ui.ui_append t pnl al
     mut ai: i64 = 0
     for ae in ctl.archive_entries
-      if ai >= 10
+      if ai >= max_lines
         break
       ael = ui.ui_label t ae.name 0 18 0
       ui.ui_set_font t ael 12 false
