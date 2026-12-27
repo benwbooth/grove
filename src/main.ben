@@ -1,5 +1,7 @@
 ## Direct 1-to-1 port of grove/src/main.rs — Pure BenLang GUI + CLI file manager
 import env
+import fs
+import json
 import ui
 import ui_anim
 import wayland
@@ -45,19 +47,119 @@ def _save_pane_sizes inout ctl:GroveController -> ()
   ctl.settings.column_width = ctl.col_width
   _ = core_settings.grove_save_settings ctl.settings
 
+def _grove_session_key ctl:GroveController -> String
+  "${ctl.current_path}|${ctl.selected_path}|${ctl.view_mode}|${ctl.sort_key}|${ctl.descending}|${ctl.show_hidden}|${ctl.sidebar_open}|${ctl.info_panel_open}|${ctl.bottom_preview_open}|${ctl.terminal_panel_open}|${ctl.split_open}|${ctl.split_path}|${ctl.filter_open}|${ctl.filter_text}"
+
+def _grove_save_session ctl:GroveController scroll_y:i64 -> ()
+  j = json.from_entries [
+    ("current_path", json.from_str ctl.current_path),
+    ("selected_path", json.from_str ctl.selected_path),
+    ("view_mode", json.from_str ctl.view_mode),
+    ("sort_key", json.from_str ctl.sort_key),
+    ("descending", json.from_bool ctl.descending),
+    ("show_hidden", json.from_bool ctl.show_hidden),
+    ("group_by", json.from_str ctl.group_by),
+    ("icon_size", json.from_i64 ctl.icon_size),
+    ("sidebar_open", json.from_bool ctl.sidebar_open),
+    ("info_panel_open", json.from_bool ctl.info_panel_open),
+    ("bottom_preview_open", json.from_bool ctl.bottom_preview_open),
+    ("terminal_panel_open", json.from_bool ctl.terminal_panel_open),
+    ("split_open", json.from_bool ctl.split_open),
+    ("split_path", json.from_str ctl.split_path),
+    ("active_pane", json.from_i64 ctl.active_pane),
+    ("filter_open", json.from_bool ctl.filter_open),
+    ("filter_text", json.from_str ctl.filter_text),
+    ("scroll_y", json.from_i64 scroll_y)
+  ]
+  _ = ui.session_save "grove" (json.stringify j)
+
+def _grove_restore_session inout ctl:GroveController -> i64
+  raw = ui.session_load "grove"
+  if raw.is_empty
+    return 0
+  j = json.parse raw
+  if not j.is_object
+    return 0
+  if j.has "view_mode"
+    vm = j.s "view_mode"
+    if vm == "columns" or vm == "list" or vm == "icons" or vm == "gallery"
+      ctl.view_mode = vm
+  if j.has "sort_key"
+    sk = j.s "sort_key"
+    if sk == "name" or sk == "size" or sk == "date" or sk == "kind"
+      ctl.sort_key = sk
+  if j.has "descending"
+    ctl.descending = j.t "descending"
+  if j.has "show_hidden"
+    ctl.show_hidden = j.t "show_hidden"
+  if j.has "group_by"
+    ctl.group_by = j.s "group_by"
+  if j.has "icon_size"
+    isz = j.i "icon_size"
+    if isz >= 32 and isz <= 256
+      ctl.icon_size = isz
+  if j.has "sidebar_open"
+    ctl.sidebar_open = j.t "sidebar_open"
+  if j.has "info_panel_open"
+    ctl.info_panel_open = j.t "info_panel_open"
+  if j.has "bottom_preview_open"
+    ctl.bottom_preview_open = j.t "bottom_preview_open"
+  if j.has "terminal_panel_open"
+    ctl.terminal_panel_open = j.t "terminal_panel_open"
+  if j.has "filter_open"
+    ctl.filter_open = j.t "filter_open"
+  if j.has "filter_text"
+    ctl.filter_text = j.s "filter_text"
+  mut nav_done = false
+  if j.has "current_path"
+    cp = j.s "current_path"
+    if not cp.is_empty and (fs.path_exists cp) and (fs_is_dir cp)
+      controller.grove_navigate_no_hist ctl cp
+      nav_done = true
+  if not nav_done
+    controller.grove_refresh_listing ctl
+  if j.has "selected_path"
+    sp = j.s "selected_path"
+    if not sp.is_empty and (fs.path_exists sp)
+      controller.grove_select_item ctl sp
+  if j.has "split_open"
+    ctl.split_open = j.t "split_open"
+    if ctl.split_open
+      sp2 = j.s "split_path"
+      if not sp2.is_empty and (fs.path_exists sp2) and (fs_is_dir sp2)
+        controller.grove_navigate_split ctl sp2
+      else
+        controller.grove_navigate_split ctl ctl.current_path
+  if j.has "active_pane"
+    ap = j.i "active_pane"
+    if ap == 0 or ap == 1
+      ctl.active_pane = ap
+  mut sy: i64 = 0
+  if j.has "scroll_y"
+    v = j.i "scroll_y"
+    if v >= 0
+      sy = v
+  sy
+
 def run_grove -> i64
   parsed = cli.grove_parse_cli cli_args
   if parsed.handled_and_exit
     return parsed.exit_code
 
   mut ctl = controller.grove_controller_new
+  mut restored_scroll_y: i64 = 0
+  if not parsed.headless
+    restored_scroll_y = _grove_restore_session ctl
+  pre_cli_path = ctl.current_path
   cli.grove_apply_cli ctl parsed
+  if ctl.current_path != pre_cli_path
+    restored_scroll_y = 0
   if parsed.headless
     return cli.grove_run_headless ctl parsed
 
   mut win_w: i64 = 1180
   mut win_h: i64 = 720
-  mut scroll_y: i64 = 0
+  mut scroll_y: i64 = restored_scroll_y
   mut drag_scroll_target: i64 = 0
   mut drag_grab_off: i64 = 0
   mut last_click_act = ""
@@ -90,17 +192,24 @@ def run_grove -> i64
       gm = dbusmenu.start last_menu_spec
     mut prev_view_mode = ctl.view_mode
     mut prev_loop_path = ctl.current_path
+    mut last_sess = _grove_session_key ctl
+    mut ui_tree = ui.ui_tree_new_pooled ui.hearth_dark
+    mut ids = ui_main_window.grove_ids_init ui_tree
     while not ctl.should_quit
       ui.repaint_begin_frame
       if ctl.view_mode != prev_view_mode or ctl.current_path != prev_loop_path
         scroll_y = 0
         prev_view_mode = ctl.view_mode
         prev_loop_path = ctl.current_path
+      cur_sess = _grove_session_key ctl
+      if cur_sess != last_sess
+        last_sess = cur_sess
+        _grove_save_session ctl scroll_y
       if gm.active
         gm_act = gm.poll_action
         if not gm_act.is_empty
           bridge.grove_bridge_dispatch ctl gm_act
-      ids = ui_main_window.qml_grove_window ctl win_w win_h scroll_y
+      ui_main_window.qml_grove_window_into ui_tree ctl win_w win_h scroll_y ids
       if ids.scroll_id >= 0 and ids.scroll_id < ids.tree.nodes.length
         scroll_y = ids.tree.nodes[ids.scroll_id].value
       if ids.sidebar_scroll_id >= 0 and ids.sidebar_scroll_id < ids.tree.nodes.length
@@ -453,6 +562,7 @@ def run_grove -> i64
             cursor_shape = want_shape
             wayland.set_cursor_shape want_shape
           ui_main_window.grove_menu_update_hover ctl ids.tree mx my hit
+    _grove_save_session ctl scroll_y
     return 0
 
   cli.grove_run_headless ctl parsed
