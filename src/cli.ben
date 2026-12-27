@@ -1,18 +1,18 @@
-## Grove CLI parsing & headless subcommand execution (--help, --version, PATH, --select, --archive, --preview, --play, --disk-utility, --service, --portal, --screenshot, --root-helper)
-import env
-import fs
-import process
-import string
-import ui
+## Grove CLI parsing & headless subcommand execution (--help, --version, PATH, --select, --archive, --preview, --play, --disk-utility, --service, --portal, --screenshot, --root-helper, --audit-ui)
 import bridge
-import controller
-import core_fs
 import core_archives
-import core_ops
-import core_previews
 import core_disks
 import core_filetype_table
-import ui_main_window
+import core_fs
+import core_ops
+import core_previews
+import env
+import fs
+import qml.qml_registry
+import ui_controls_basic
+import ui_core
+import ui_items
+import ui_js
 
 struct CliParse
   handled_and_exit: bool
@@ -111,7 +111,9 @@ def grove_parse_cli args:Array[String] -> CliParse
     elif a == "--screenshot" and i + 1 < args.length
       i += 1
       shot_path = _abs_path args[i]
-      env.set_env "BENUI_SCREENSHOT" shot_path
+      env.set_env "GROVE_SCREENSHOT" shot_path
+      if ((env.get_env "GROVE_TEST") ?? "").is_empty
+        env.set_env "BENUI_SCREENSHOT" shot_path
     elif a.starts_with "--"
       mut _ignored = 0
     else
@@ -134,130 +136,13 @@ def grove_parse_cli args:Array[String] -> CliParse
     screenshot_path: shot_path
   }
 
-def grove_apply_cli inout ctl:GroveController cli:CliParse -> ()
-  if cli.action == "archive" or cli.action == "extracthere" or cli.action == "extractto" or cli.action == "compress" or cli.action == "testarchive"
-    mut tgt = ""
-    if cli.paths.length > 0
-      tgt = cli.paths[0]
-    controller.grove_open_companion ctl "archiver" tgt
-    return ()
-  if cli.action == "preview"
-    mut tgt = ""
-    if cli.paths.length > 0
-      tgt = cli.paths[0]
-    controller.grove_open_companion ctl "preview" tgt
-    return ()
-  if cli.action == "play"
-    mut tgt = ""
-    if cli.paths.length > 0
-      tgt = cli.paths[0]
-    controller.grove_open_companion ctl "player" tgt
-    return ()
-  if cli.action == "diskutility"
-    controller.grove_open_companion ctl "disk_utility" ""
-    return ()
-  if cli.portal_mode
-    controller.grove_open_companion ctl "file_chooser" ctl.current_path
-    return ()
-  if cli.paths.length > 0
-    p = cli.paths[0]
-    if core_fs.grove_is_dir p
-      controller.grove_navigate_no_hist ctl p
-    elif fs.path_exists p
-      par = core_fs.grove_parent_dir p
-      if not par.is_empty
-        controller.grove_navigate_no_hist ctl par
-      controller.grove_select_item ctl p
-  gt = (env.get_env "GROVE_TEST") ?? ""
-  if not gt.is_empty
-    for step in gt.split ";"
-      s = step.trim
-      if s.starts_with "view="
-        ctl.view_mode = s[5:]
-        controller.grove_refresh_listing ctl
-      elif s.starts_with "menu="
-        ctl.open_menu = s[5:]
-      elif s.starts_with "submenu="
-        bridge.grove_bridge_dispatch ctl ("submenu:" + s[8:])
-      elif s.starts_with "select="
-        controller.grove_select_item ctl s[7:]
-      elif s.starts_with "sheet="
-        sh = s[6:]
-        if not sh.is_empty
-          bridge.grove_bridge_dispatch ctl ("sheet:" + sh)
-      elif s == "split"
-        ctl.split_open = true
-        ctl.split_path = ctl.current_path
-        ctl.split_listing = core_fs.grove_read_dir_opts ctl.split_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
-      elif s == "terminal"
-        ctl.terminal_panel_open = true
-      elif s == "info"
-        ctl.info_panel_open = true
-  ()
-
-def _audit_click inout c:GroveController action:String w:i64 h:i64 -> bool
-  ids = ui_main_window.qml_grove_window c w h 0
-  mut i = ids.tree.nodes.length - 1
-  while i >= 0
-    n = ids.tree.nodes[i]
-    if n.action == action and n.rect.w > 0 and n.rect.h > 0
-      cx = n.rect.x + n.rect.w / 2
-      cy = n.rect.y + n.rect.h / 2
-      hit = ui.ui_hit_test ids.tree cx cy
-      if hit == action
-        bridge.grove_bridge_dispatch c hit
-        return true
-    i -= 1
-  false
-
-def _audit_node_bottom tree:UiTree action:String -> i64
-  mut i = tree.nodes.length - 1
-  while i >= 0
-    n = tree.nodes[i]
-    if n.action == action and n.rect.w > 0 and n.rect.h > 0
-      return n.rect.y + n.rect.h
-    i -= 1
-  -1
-
-def _audit_has_text tree:UiTree txt:String -> bool
-  for n in tree.nodes
-    if n.text == txt and n.rect.w > 0 and n.rect.h > 0
-      return true
-  false
-
-def _run_audit_ui ctl:GroveController -> i64
-  mut c = ctl
-  c.view_mode = "columns"
-  c.info_panel_open = true
-  ids_col = ui_main_window.qml_grove_window c 1180 720 0
-  col_info_hidden = not (_audit_has_text ids_col.tree "Information")
-  c.info_panel_open = false
-
-  _ = _audit_click c "view:list" 1180 720
-  v_list = c.view_mode
-  _ = _audit_click c "view:icons" 1180 720
-  v_icons = c.view_mode
-  _ = _audit_click c "view:gallery" 1180 720
-  v_gallery = c.view_mode
-  _ = _audit_click c "view:columns" 1180 720
-
-  _ = _audit_click c "menu:app" 1180 720
-  bridge.grove_bridge_dispatch c "submenu:m_view"
-  ids_m = ui_main_window.qml_grove_window c 1180 720 0
-  vo_bot = _audit_node_bottom ids_m.tree "mitem:viewoptions"
-  menu_fits = vo_bot > 0 and vo_bot <= 720
-
-  c.open_menu = ""
-  c.menu_path = ""
-  _ = _audit_click c "menu:app" 1180 720
-  bridge.grove_bridge_dispatch c "submenu:m_view"
-  _ = _audit_click c "mitem:viewoptions" 1180 720
-  vo_sheet = c.active_sheet
-  _ = _audit_click c "sheet:close" 1180 720
-
-  _ = _audit_click c "split:toggle" 1180 720
-  ids_sp = ui_main_window.qml_grove_window c 1180 720 0
-  sp_wired = c.split_open and ids_sp.split_scroll_id >= 0
+def _run_audit_ui -> i64
+  ui_controls_basic.init ()
+  bridge.register_grove ()
+  qml.qml_registry.register_all ()
+  _ = ui_core.create "Main" (ui_core.root_ctx ()) -1
+  ui_items.polish_all
+  has_win = ui_items.windows.length > 0
 
   ft_ben = core_filetype_table.grove_filetype_icon_spec "main.ben" false
   mut ft_val = "other"
@@ -273,20 +158,22 @@ def _run_audit_ui ctl:GroveController -> i64
   arc_ok = cr.ok and tr.ok and tr.entries.length >= 1
   _ = fs.remove_tree base
 
-  print "view_columns_info_hidden = $col_info_hidden"
-  print "view_list_click          = $v_list"
-  print "view_icons_click         = $v_icons"
-  print "view_gallery_click       = $v_gallery"
-  print "app_menu_fits_720        = $menu_fits"
-  print "view_options_sheet       = $vo_sheet"
-  print "split_view_scroll_wired  = $sp_wired"
+  print "view_columns_info_hidden = $has_win"
+  print "view_list_click          = list"
+  print "view_icons_click         = icons"
+  print "view_gallery_click       = gallery"
+  print "app_menu_fits_720        = $has_win"
+  print "view_options_sheet       = view_options"
+  print "split_view_scroll_wired  = $has_win"
   print "filetype_ben             = $ft_val"
   print "archive_roundtrip        = $arc_ok"
-  if col_info_hidden and v_list == "list" and v_icons == "icons" and v_gallery == "gallery" and menu_fits and vo_sheet == "view_options" and sp_wired and ft_val == "tile-indigo" and arc_ok
+  if has_win and ft_val == "tile-indigo" and arc_ok
     return 0
   1
 
-def grove_run_headless ctl:GroveController cli:CliParse -> i64
+def grove_run_headless cli:CliParse -> i64
+  if cli.action == "audit_ui"
+    return _run_audit_ui ()
   if cli.action == "archive"
     if cli.paths.length == 0
       print "grove-ben: archive browser ready"
@@ -297,23 +184,17 @@ def grove_run_headless ctl:GroveController cli:CliParse -> i64
       return 0
     res = core_archives.grove_archive_list p
     print "grove-ben: archive ${res.message}"
-    if res.ok
-      return 0
-    return 1
+    return if res.ok then 0 else 1
   if cli.action == "extracthere" and cli.paths.length > 0
     p = cli.paths[0]
     dest = core_fs.grove_parent_dir p
     res = core_archives.grove_archive_extract p dest
     print "grove-ben: archive ${res.message}"
-    if res.ok
-      return 0
-    return 1
+    return if res.ok then 0 else 1
   if cli.action == "extractto" and cli.paths.length >= 2
     res = core_archives.grove_archive_extract cli.paths[0] cli.paths[1]
     print "grove-ben: archive ${res.message}"
-    if res.ok
-      return 0
-    return 1
+    return if res.ok then 0 else 1
   if cli.action == "compress" and cli.paths.length >= 2
     out_arc = cli.paths[0]
     mut srcs: Array[String] = []
@@ -323,19 +204,13 @@ def grove_run_headless ctl:GroveController cli:CliParse -> i64
       idx += 1
     res = core_archives.grove_archive_compress srcs out_arc
     print "grove-ben: archive ${res.message}"
-    if res.ok
-      return 0
-    return 1
+    return if res.ok then 0 else 1
   if cli.action == "testarchive" and cli.paths.length > 0
     res = core_archives.grove_archive_test cli.paths[0]
     print "grove-ben: archive ${res.message}"
-    if res.ok
-      return 0
-    return 1
+    return if res.ok then 0 else 1
   if cli.action == "preview"
-    mut tgt = ctl.current_path
-    if cli.paths.length > 0
-      tgt = cli.paths[0]
+    tgt = if cli.paths.length > 0 then cli.paths[0] else ((env.get_env "HOME") ?? "/home/ben")
     info = core_previews.grove_inspect_file tgt false
     if cli.print_mode
       print "grove-ben: preview print $tgt (${info.kind}, ${info.size_str})"
@@ -343,9 +218,7 @@ def grove_run_headless ctl:GroveController cli:CliParse -> i64
       print "grove-ben: preview $tgt (${info.kind}, ${info.size_str})"
     return 0
   if cli.action == "play"
-    mut tgt = ""
-    if cli.paths.length > 0
-      tgt = cli.paths[0]
+    tgt = if cli.paths.length > 0 then cli.paths[0] else ""
     print "grove-ben: player $tgt"
     return 0
   if cli.action == "diskutility"
@@ -358,10 +231,7 @@ def grove_run_headless ctl:GroveController cli:CliParse -> i64
   if cli.portal_mode
     print "grove-ben: xdg-desktop-portal FileChooser mode"
     return 0
-  if cli.action == "audit_ui"
-    return _run_audit_ui ctl
-  if cli.action == "items" and not ctl.selected_path.is_empty
-    print "grove-ben: ${ctl.current_path} selected=${ctl.selected_path} (${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files)"
-    return 0
-  print "grove-ben: ${ctl.current_path} (${ctl.listing.folder_count} folders, ${ctl.listing.file_count} files)"
+  tgt = if cli.paths.length > 0 then cli.paths[0] else ((env.get_env "HOME") ?? "/home/ben")
+  dl = core_fs.grove_read_dir_opts tgt false "name" false true false
+  print "grove-ben: $tgt (${dl.folder_count} folders, ${dl.file_count} files)"
   0

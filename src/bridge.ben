@@ -1,2511 +1,1701 @@
-## Grove Bridge — dispatches every BenUI action, toolbar click, menu item, sheet, and keyboard shortcut
+## Retained BenUI QObject bridge for Grove (replaces cxx-qt `src/bridge.rs` + `src/model.rs` + document/viewer QML types).
+import core_archives
+import core_disks
+import core_filetype_table
+import core_fs
+import core_ops
+import core_previews
+import core_search
+import core_settings
 import env
-import ffi
 import fs
-import http_client
-import media
+import json
+import math
+import path
 import process
 import string
-import ui
-import controller
-import core_fs
-import core_search
-import core_ops
-import core_archives
-import core_previews
-import core_disks
-import core_terminal
-import core_settings
-import menu_model
+import ui_canvas
+import ui_core
+import ui_items
+import ui_js
+import ui_scene
+import wayland
 
-def _sext32 v:i64 -> i64
-  u = v & 4294967295
-  if u >= 2147483648
-    return u - 4294967296
-  u
+# ── Shared Bridge State ───────────────────────────────────────────────────────
 
-def _read_cstr ptr:i64 max_len:i64 -> String
-  if ptr == 0
-    return ""
-  mut out = ""
-  unsafe
-    mut i: i64 = 0
-    while i < max_len
-      b = ffi.read_u8 ptr i
-      if b == 0
-        break
-      out += str_from_byte b
-      i += 1
+static mut G_REGISTERED: bool = false
+static mut G_GROVE_OBJS: Array[i64] = []
+static mut G_SETTINGS_JSON: String = ""
+static mut G_FOLDER_VIEWS: Dict[String, String] = Dict.new ()
+static mut G_FOLDER_VIEWS_LOADED: bool = false
+static mut G_CLIP_PATHS: Array[String] = []
+static mut G_CLIP_CUT: bool = false
+static mut G_JOB_SEQ: i64 = 1
+
+# Per-FolderModel instance state (indexed by slot in FM_OBJS)
+struct FmState
+  obj: i64
+  path: String
+  all: Array[GroveDirEntry]
+  vis: Array[GroveDirEntry]
+  selected: Dict[String, bool]
+  expanded: Dict[String, bool]
+  cut: Dict[String, bool]
+  git: Dict[String, String]
+  cloud: Dict[String, String]
+  sort_key: String
+  descending: bool
+  folders_first: bool
+  show_hidden: bool
+  dirs_only: bool
+  filter: String
+  group_by: String
+  last_load_ms: i64
+  anchor_row: i64
+
+static mut FM_STATES: Array[FmState] = []
+static mut FM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+
+# Per-TextDoc instance state
+static mut TD_LINES: Dict[i64, Array[String]] = Dict.new ()
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _home_dir -> String
+  (env.get_env "HOME") ?? "/home/ben"
+
+def _config_dir -> String
+  core_settings.grove_config_dir
+
+def _state_dir -> String
+  xdg = (env.get_env "XDG_STATE_HOME") ?? ""
+  if not xdg.is_empty
+    return "$xdg/grove"
+  "${_home_dir}/.local/state/grove"
+
+def _strip_icon_prefix s:String -> String
+  if s.starts_with "@icon:"
+    return s[6:]
+  s
+
+def _icon_for_entry name:String is_dir:bool full_path:String -> String
+  spec = core_filetype_table.grove_filetype_icon_spec_path name is_dir full_path
+  _strip_icon_prefix spec
+
+def _icon_for_path p:String -> String
+  if p == "/" or p == "computer:///"
+    return "computer"
+  if p == "trash:///"
+    return "user-trash"
+  if p == "recent:///"
+    return "document-open-recent"
+  is_d = core_fs.grove_is_dir p
+  _icon_for_entry (core_fs.grove_basename p) is_d p
+
+def _place_name p:String -> String
+  h = _home_dir
+  if p == h
+    return (env.get_env "USER") ?? "Home"
+  if p == "/" or p == "computer:///"
+    return "Computer"
+  core_fs.grove_basename p
+
+def _emit_async obj:i64 key:String payload:String -> ()
+  if obj >= 0 and ui_core.alive obj
+    ui_core.emit obj "asyncReply" [(ui_js.str key), (ui_js.str payload)]
+
+def _default_settings_json -> String
+  favs = core_settings.grove_default_favourites
+  mut fav_strs: Array[String] = []
+  for fp in favs
+    fav_strs.push (json.quote fp)
+  base_str = json.obj [
+    json.kv "terminal" "",
+    json.kv_bool "show_hidden" false,
+    json.kv_bool "folders_first" true,
+    json.kv "default_view" "icons",
+    json.kv_int "icon_size" 64,
+    json.kv_bool "per_folder_views" true,
+    json.kv_bool "single_click" false,
+    json.kv_bool "confirm_trash" false,
+    json.kv_bool "confirm_empty_trash" true,
+    json.kv_bool "show_thumbnails" true,
+    json.kv_int "thumbnail_max_mb" 0,
+    json.kv_bool "preview_tooltips" false,
+    json.kv "theme" "auto",
+    json.kv "icon_style" "macos",
+    json.kv_bool "show_path_bar" true,
+    json.kv_bool "show_status_bar" true,
+    json.kv_bool "client_decorations" true,
+    json.kv_bool "show_extensions" true,
+    json.kv_bool "show_git_status" true,
+    json.kv_bool "show_cloud_status" true,
+    json.kv_bool "usage_mode" false,
+    json.kv_bool "usage_shared" false,
+    json.kv_bool "guess_txt_language" false,
+    json.kv_bool "search_contents" false,
+    json.kv_bool "search_respect_ignore" false,
+    "${json.quote "favourites"}:${json.arr fav_strs}",
+    "${json.quote "collapsed_sections"}:[]",
+    json.kv_bool "welcomed" true,
+    json.kv_int "sidebar_width" 0,
+    json.kv_int "column_width" 0,
+    "${json.quote "list_columns"}:[\"modified\",\"size\",\"kind\"]",
+    "${json.quote "list_column_widths"}:{}",
+    json.kv_bool "info_panel" false,
+    json.kv_bool "list_preview" true,
+    json.kv_int "list_preview_height" 0,
+    json.kv_bool "info_bottom" true,
+    json.kv_int "info_panel_width" 0,
+    "${json.quote "chooser_size"}:[]",
+    json.kv_bool "folders_panel" false,
+    json.kv_bool "terminal_panel" false,
+    json.kv_bool "restore_session" true,
+    json.kv_bool "browse_archives" true,
+    json.kv_bool "list_thumbnails" false,
+    "${json.quote "view_defaults"}:{}",
+    "${json.quote "toolbar"}:[]",
+    "${json.quote "hidden_places"}:[]",
+    "${json.quote "shortcuts"}:{}"
+  ]
+  cfg_path = "${_config_dir}/settings.json"
+  if not (fs.path_exists cfg_path)
+    return base_str
+  txt = (fs.read_text cfg_path) ?? ""
+  if txt.is_empty
+    return base_str
+  ov = json.parse txt
+  if not ov.is_object
+    return base_str
+  base = json.parse base_str
+  mut pairs: Array[String] = []
+  for k in base.keys
+    if ov.has k
+      pairs.push "${json.quote k}:${json.stringify (ov.get k)}"
+    else
+      pairs.push "${json.quote k}:${json.stringify (base.get k)}"
+  for k in ov.keys
+    if not (base.has k)
+      pairs.push "${json.quote k}:${json.stringify (ov.get k)}"
+  json.obj pairs
+
+def _ensure_settings -> String
+  if G_SETTINGS_JSON.is_empty
+    G_SETTINGS_JSON = _default_settings_json
+  G_SETTINGS_JSON
+
+def _save_settings_json s:String -> ()
+  G_SETTINGS_JSON = s
+  dir = _config_dir
+  _ = fs.mkdir_p dir
+  _ = fs.write_text "$dir/settings.json" s
+  for o in G_GROVE_OBJS
+    if ui_core.alive o
+      ui_core.write_raw o "settingsJson" (ui_js.str s)
+
+def _tag_color name:String -> String
+  low = name.to_ascii_lower
+  if low == "red"
+    return "#ff4f4f"
+  if low == "orange"
+    return "#ff9f0a"
+  if low == "yellow"
+    return "#ffd60a"
+  if low == "green"
+    return "#30d158"
+  if low == "blue"
+    return "#0a84ff"
+  if low == "purple"
+    return "#bf5af2"
+  if low == "gray" or low == "grey"
+    return "#98989d"
+  ""
+
+def _mime_for_entry name:String is_dir:bool -> String
+  if is_dir
+    return "inode/directory"
+  ext = core_fs.grove_ext name
+  if ext == "png"
+    return "image/png"
+  if ext == "jpg" or ext == "jpeg"
+    return "image/jpeg"
+  if ext == "webp"
+    return "image/webp"
+  if ext == "svg"
+    return "image/svg+xml"
+  if ext == "gif"
+    return "image/gif"
+  if ext == "pdf"
+    return "application/pdf"
+  if ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov"
+    return "video/mp4"
+  if ext == "mp3" or ext == "flac" or ext == "ogg" or ext == "wav" or ext == "m4a"
+    return "audio/mpeg"
+  if ext == "zip"
+    return "application/zip"
+  if ext == "gz" or ext == "tgz"
+    return "application/gzip"
+  if ext == "tar"
+    return "application/x-tar"
+  if ext == "json"
+    return "application/json"
+  if ext == "md"
+    return "text/markdown"
+  if ext == "html" or ext == "htm"
+    return "text/html"
+  if ext == "rs" or ext == "ben" or ext == "py" or ext == "js" or ext == "ts" or ext == "qml" or ext == "c" or ext == "cpp" or ext == "h" or ext == "sh" or ext == "toml" or ext == "yaml" or ext == "yml" or ext == "txt" or ext == "nix"
+    return "text/plain"
+  "application/octet-stream"
+
+def _is_thumbable name:String is_dir:bool -> bool
+  if is_dir
+    return false
+  ext = core_fs.grove_ext name
+  ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "bmp" or ext == "svg"
+
+def _parse_json_str_array raw:String -> Array[String]
+  mut out: Array[String] = []
+  j = json.parse raw
+  if j.is_array
+    for it in j.items
+      s = it.to_str
+      if not s.is_empty
+        out.push s
   out
 
-def _wl_put_u32 buf:i64 off:i64 v:i64 -> ()
-  unsafe
-    ffi.write_u8 buf off (v & 255)
-    ffi.write_u8 buf (off + 1) ((v >> 8) & 255)
-    ffi.write_u8 buf (off + 2) ((v >> 16) & 255)
-    ffi.write_u8 buf (off + 3) ((v >> 24) & 255)
-  ()
+# ── FolderModel Implementation ────────────────────────────────────────────────
 
-def _wl_get_u32 buf:i64 off:i64 -> i64
-  mut v: i64 = 0
-  unsafe
-    b0 = ffi.read_u8 buf off
-    b1 = ffi.read_u8 buf (off + 1)
-    b2 = ffi.read_u8 buf (off + 2)
-    b3 = ffi.read_u8 buf (off + 3)
-    v = b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
-  v
+def _fm_ensure obj:i64 -> i64
+  if FM_OBJ_TO_IDX.contains obj
+    return FM_OBJ_TO_IDX[obj]
+  idx = FM_STATES.length
+  FM_STATES.push (FmState {
+    obj: obj,
+    path: "",
+    all: [],
+    vis: [],
+    selected: Dict.new (),
+    expanded: Dict.new (),
+    cut: Dict.new (),
+    git: Dict.new (),
+    cloud: Dict.new (),
+    sort_key: "name",
+    descending: false,
+    folders_first: true,
+    show_hidden: false,
+    dirs_only: false,
+    filter: "",
+    group_by: "",
+    last_load_ms: 0,
+    anchor_row: -1
+  })
+  FM_OBJ_TO_IDX[obj] = idx
+  idx
 
-def _wl_send_msg fd:i64 fn_send:i64 obj:i64 op:i64 words:Array[i64] -> ()
-  nbytes = (2 + words.length) * 4
-  unsafe
-    buf = ffi.alloc nbytes
-    if buf != 0
-      _wl_put_u32 buf 0 obj
-      _wl_put_u32 buf 4 (op + nbytes * 65536)
-      mut i: i64 = 0
-      while i < words.length
-        _wl_put_u32 buf ((2 + i) * 4) words[i]
-        i += 1
-      _ = ffi.call4 fn_send fd buf nbytes 0
-      ffi.free buf
-  ()
+def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
+  e = st.vis[row_i]
+  m = _mime_for_entry e.name e.is_dir
+  icon = _icon_for_entry e.name e.is_dir e.full_path
+  is_sel = st.selected.contains e.full_path
+  is_exp = st.expanded.contains e.full_path
+  is_cut = st.cut.contains e.full_path
+  git_s = if st.git.contains e.full_path then st.git[e.full_path] else e.git_badge
+  cld_s = if st.cloud.contains e.full_path then st.cloud[e.full_path] else ""
+  sz_txt = if e.is_dir then "—" else core_fs.grove_format_size e.size
+  dt_txt = if e.mtime > 0 then core_fs.grove_format_mtime e.mtime else ""
+  is_arc = (not e.is_dir) and (core_archives.grove_is_archive_path e.full_path)
+  mut tags_arr: Array[ui_js.Val] = []
+  mut tcols_arr: Array[ui_js.Val] = []
+  if not e.tag.is_empty
+    tags_arr.push (ui_js.str e.tag)
+    tc = _tag_color e.tag
+    if not tc.is_empty
+      tcols_arr.push (ui_js.str tc)
+  o = ui_js.new_obj ()
+  ui_js.obj_put o "name" (ui_js.str e.name)
+  ui_js.obj_put o "path" (ui_js.str e.full_path)
+  ui_js.obj_put o "isDir" (ui_js.bool e.is_dir)
+  ui_js.obj_put o "isLink" (ui_js.bool false)
+  ui_js.obj_put o "size" (ui_js.num (e.size as f64))
+  ui_js.obj_put o "sizeText" (ui_js.str sz_txt)
+  ui_js.obj_put o "mtime" (ui_js.num (e.mtime as f64))
+  ui_js.obj_put o "dateText" (ui_js.str dt_txt)
+  ui_js.obj_put o "kind" (ui_js.str e.kind)
+  ui_js.obj_put o "mime" (ui_js.str m)
+  ui_js.obj_put o "iconName" (ui_js.str icon)
+  ui_js.obj_put o "hidden" (ui_js.bool e.is_hidden)
+  ui_js.obj_put o "selected" (ui_js.bool is_sel)
+  ui_js.obj_put o "depth" (ui_js.num 0.0)
+  ui_js.obj_put o "expanded" (ui_js.bool is_exp)
+  ui_js.obj_put o "tags" (ui_js.arr tags_arr)
+  ui_js.obj_put o "tagColors" (ui_js.arr tcols_arr)
+  ui_js.obj_put o "note" (ui_js.str "")
+  ui_js.obj_put o "git" (ui_js.str git_s)
+  ui_js.obj_put o "cut" (ui_js.bool is_cut)
+  ui_js.obj_put o "thumb" (ui_js.bool (_is_thumbable e.name e.is_dir))
+  ui_js.obj_put o "row" (ui_js.num (row_i as f64))
+  ui_js.obj_put o "broken" (ui_js.bool false)
+  ui_js.obj_put o "ext" (ui_js.str e.ext)
+  ui_js.obj_put o "created" (ui_js.num (e.mtime as f64))
+  ui_js.obj_put o "createdText" (ui_js.str dt_txt)
+  ui_js.obj_put o "rating" (ui_js.num 0.0)
+  ui_js.obj_put o "addedText" (ui_js.str dt_txt)
+  ui_js.obj_put o "openedText" (ui_js.str dt_txt)
+  ui_js.obj_put o "permissions" (ui_js.str "")
+  ui_js.obj_put o "owner" (ui_js.str "")
+  ui_js.obj_put o "group" (ui_js.str "")
+  ui_js.obj_put o "fullPath" (ui_js.str e.full_path)
+  ui_js.obj_put o "section" (ui_js.str "")
+  ui_js.obj_put o "dims" (ui_js.str "")
+  ui_js.obj_put o "duration" (ui_js.str "")
+  ui_js.obj_put o "badge" (ui_js.str "")
+  ui_js.obj_put o "isArchive" (ui_js.bool is_arc)
+  ui_js.obj_put o "subvol" (ui_js.str (if e.is_subvol then "subvol" else ""))
+  ui_js.obj_put o "cloud" (ui_js.str cld_s)
+  ui_js.Val.Obj o
 
-def _wl_append_str inout words:Array[i64] s:String -> ()
-  slen = s.length + 1
-  words.push slen
-  wc = (slen + 3) / 4
+def _fm_row_json st:FmState row_i:i64 -> String
+  if row_i < 0 or row_i >= st.vis.length
+    return "{}"
+  e = st.vis[row_i]
+  m = _mime_for_entry e.name e.is_dir
+  icon = _icon_for_entry e.name e.is_dir e.full_path
+  is_sel = st.selected.contains e.full_path
+  is_exp = st.expanded.contains e.full_path
+  is_cut = st.cut.contains e.full_path
+  git_s = if st.git.contains e.full_path then st.git[e.full_path] else e.git_badge
+  sz_txt = if e.is_dir then "—" else core_fs.grove_format_size e.size
+  dt_txt = if e.mtime > 0 then core_fs.grove_format_mtime e.mtime else ""
+  is_arc = (not e.is_dir) and (core_archives.grove_is_archive_path e.full_path)
+  json.obj [
+    json.kv "name" e.name,
+    json.kv "path" e.full_path,
+    json.kv_bool "isDir" e.is_dir,
+    json.kv_bool "isLink" false,
+    json.kv_int "size" e.size,
+    json.kv "sizeText" sz_txt,
+    json.kv_int "mtime" e.mtime,
+    json.kv "dateText" dt_txt,
+    json.kv "kind" e.kind,
+    json.kv "mime" m,
+    json.kv "iconName" icon,
+    json.kv "icon" icon,
+    json.kv_bool "hidden" e.is_hidden,
+    json.kv_bool "selected" is_sel,
+    json.kv_int "depth" 0,
+    json.kv_bool "expanded" is_exp,
+    "${json.quote "tags"}:${if e.tag.is_empty then "[]" else "[${json.quote e.tag}]"}",
+    json.kv "git" git_s,
+    json.kv_bool "cut" is_cut,
+    json.kv_bool "thumb" (_is_thumbable e.name e.is_dir),
+    json.kv_int "row" row_i,
+    json.kv "ext" e.ext,
+    json.kv_bool "isArchive" is_arc,
+    json.kv "subvol" (if e.is_subvol then "subvol" else ""),
+    json.kv "key" e.name
+  ]
+
+def _fm_status_text st:FmState -> String
+  mut sel_cnt: i64 = 0
+  mut sel_bytes: i64 = 0
+  mut folders: i64 = 0
+  mut files: i64 = 0
+  for e in st.vis
+    if e.is_dir
+      folders += 1
+    else
+      files += 1
+    if st.selected.contains e.full_path
+      sel_cnt += 1
+      if not e.is_dir
+        sel_bytes += e.size
+  if sel_cnt > 0
+    mut s = "$sel_cnt of ${st.vis.length} selected"
+    if sel_bytes > 0
+      s = "$s, ${core_fs.grove_format_size sel_bytes}"
+    return s
+  if folders == 0 and files == 0
+    return "Empty"
+  if folders == 0
+    return if files == 1 then "1 item" else "$files items"
+  if files == 0
+    return if folders == 1 then "1 folder" else "$folders folders"
+  f_s = if folders == 1 then "1 folder" else "$folders folders"
+  fi_s = if files == 1 then "1 file" else "$files files"
+  mut s = "$f_s, $fi_s"
+  hidden_cnt = st.all.length - st.vis.length
+  if hidden_cnt > 0 and not st.filter.is_empty
+    s = "$s (filtered from ${st.all.length})"
+  s
+
+def _fm_rebuild_vis idx:i64 -> ()
+  mut st = FM_STATES[idx]
+  sorted = core_fs.grove_sort_entries st.all st.sort_key st.descending st.folders_first
+  mut vis: Array[GroveDirEntry] = []
+  for e in sorted
+    if (not st.show_hidden) and e.is_hidden
+      continue
+    if st.dirs_only and (not e.is_dir)
+      continue
+    if (not st.filter.is_empty) and (not (core_search.grove_name_matches st.filter e.name))
+      continue
+    vis.push e
+  st.vis = vis
+  FM_STATES[idx] = st
+
+  mut rows: Array[ui_js.Val] = []
   mut i: i64 = 0
-  while i < wc
-    mut w: i64 = 0
-    mut b: i64 = 0
-    while b < 4
-      idx = i * 4 + b
-      mut ch: i64 = 0
-      if idx < s.length
-        ch = str_byte_at s idx
-      if b == 0
-        w = w + ch
-      elif b == 1
-        w = w + ch * 256
-      elif b == 2
-        w = w + ch * 65536
-      else
-        w = w + ch * 16777216
-      b += 1
-    words.push w
+  while i < st.vis.length
+    rows.push (_fm_row_val st i)
     i += 1
-  ()
+  mut sel_cnt: i64 = 0
+  for e in st.vis
+    if st.selected.contains e.full_path
+      sel_cnt += 1
+  obj = st.obj
+  if ui_core.alive obj
+    ui_core.write_raw obj "@rows" (ui_js.arr rows)
+    ui_core.notify obj "@rows"
+    ui_core.write_raw obj "count" (ui_js.num (st.vis.length as f64))
+    ui_core.write_raw obj "total" (ui_js.num (st.all.length as f64))
+    ui_core.write_raw obj "selectionCount" (ui_js.num (sel_cnt as f64))
+    ui_core.write_raw obj "status" (ui_js.str (_fm_status_text st))
 
-## Native Wayland clipboard selection owner via zwlr_data_control_manager_v1 / ext_data_control_manager_v1 / wl_data_device_manager
-def _wl_own_selection sock_path:String text:String serve_loop:bool -> bool
-  mut ok = false
-  unsafe
-    libc = ffi.dlopen ""
-    fn_socket = ffi.dlsym libc "socket"
-    fn_connect = ffi.dlsym libc "connect"
-    fn_send = ffi.dlsym libc "send"
-    fn_recvmsg = ffi.dlsym libc "recvmsg"
-    fn_poll = ffi.dlsym libc "poll"
-    fn_write = ffi.dlsym libc "write"
-    fn_close = ffi.dlsym libc "close"
-    if fn_socket == 0 or fn_connect == 0 or fn_send == 0 or fn_recvmsg == 0 or fn_poll == 0 or fn_write == 0 or fn_close == 0
-      return false
-    ## AF_UNIX=1, SOCK_STREAM=1
-    fd = _sext32 (ffi.call3 fn_socket 1 1 0)
-    if fd < 0
-      return false
-    sa = ffi.alloc 112
-    ffi.memset sa 0 112
-    ffi.write_u8 sa 0 1
-    ffi.write_u8 sa 1 0
-    mut si: i64 = 0
-    while si < sock_path.length and si < 107
-      ffi.write_u8 sa (2 + si) (str_byte_at sock_path si)
-      si += 1
-    rc_c = _sext32 (ffi.call3 fn_connect fd sa 110)
-    ffi.free sa
-    if rc_c != 0
-      _ = ffi.call1 fn_close fd
-      return false
-
-    ## wl_display(1).get_registry(op=1, new_id=2) + wl_display(1).sync(op=0, new_id=3)
-    _wl_send_msg fd fn_send 1 1 [2]
-    _wl_send_msg fd fn_send 1 0 [3]
-
-    mut seat_name: i64 = 0
-    mut seat_ver: i64 = 1
-    mut mgr_name: i64 = 0
-    mut mgr_iface = ""
-    mut mgr_ver: i64 = 1
-    mut mgr_is_ctrl = false
-
-    rbuf = ffi.alloc 16384
-    cbuf = ffi.alloc 256
-    iov = ffi.alloc 16
-    mh = ffi.alloc 56
-    pfd = ffi.alloc 8
-    mut synced = false
-    mut polls: i64 = 0
-    while (not synced) and polls < 20
-      ffi.write_i32 pfd 0 fd
-      ffi.write_u8 pfd 4 1
-      ffi.write_u8 pfd 5 0
-      ffi.write_u8 pfd 6 0
-      ffi.write_u8 pfd 7 0
-      pr = _sext32 (ffi.call3 fn_poll pfd 1 100)
-      if pr <= 0
-        break
-      ffi.write_i64 iov 0 rbuf
-      ffi.write_i64 iov 8 16384
-      ffi.memset mh 0 56
-      ffi.write_i64 mh 16 iov
-      ffi.write_i64 mh 24 1
-      ffi.write_i64 mh 32 cbuf
-      ffi.write_i64 mh 40 256
-      n = ffi.call3 fn_recvmsg fd mh 0
-      if n <= 0
-        break
-      mut off: i64 = 0
-      while off + 8 <= n
-        oid = _wl_get_u32 rbuf off
-        w1 = _wl_get_u32 rbuf (off + 4)
-        op = w1 & 65535
-        sz = (w1 >> 16) & 65535
-        if sz < 8 or off + sz > n
-          break
-        if oid == 3 and op == 0
-          synced = true
-        elif oid == 2 and op == 0 and sz >= 16
-          gname = _wl_get_u32 rbuf (off + 8)
-          ilen = _wl_get_u32 rbuf (off + 12)
-          if ilen > 0 and off + 16 + ilen <= off + sz
-            ifname = _read_cstr (rbuf + off + 16) (ilen - 1)
-            voff = off + 16 + ((ilen + 3) / 4) * 4
-            mut gver: i64 = 1
-            if voff + 4 <= off + sz
-              gver = _wl_get_u32 rbuf voff
-            if ifname == "wl_seat" and seat_name == 0
-              seat_name = gname
-              seat_ver = 1
-            elif ifname == "zwlr_data_control_manager_v1" or ifname == "ext_data_control_manager_v1"
-              mgr_name = gname
-              mgr_iface = ifname
-              mgr_ver = 1
-              mgr_is_ctrl = true
-            elif ifname == "wl_data_device_manager" and (not mgr_is_ctrl)
-              mgr_name = gname
-              mgr_iface = ifname
-              mgr_ver = 1
-        off += sz
-      polls += 1
-
-    if seat_name != 0 and mgr_name != 0
-      ## Bind wl_seat -> id=4
-      mut w_seat: Array[i64] = [seat_name]
-      _wl_append_str w_seat "wl_seat"
-      w_seat.push seat_ver
-      w_seat.push 4
-      _wl_send_msg fd fn_send 2 0 w_seat
-
-      ## Bind data control / data device manager -> id=5
-      mut w_mgr: Array[i64] = [mgr_name]
-      _wl_append_str w_mgr mgr_iface
-      w_mgr.push mgr_ver
-      w_mgr.push 5
-      _wl_send_msg fd fn_send 2 0 w_mgr
-
-      ## manager(5).create_data_source(op=0, new_id=6)
-      _wl_send_msg fd fn_send 5 0 [6]
-      ## source(6).offer(op=0, mime)
-      mut w_m1: Array[i64] = []
-      _wl_append_str w_m1 "text/plain;charset=utf-8"
-      _wl_send_msg fd fn_send 6 0 w_m1
-      mut w_m2: Array[i64] = []
-      _wl_append_str w_m2 "text/plain"
-      _wl_send_msg fd fn_send 6 0 w_m2
-
-      ## manager(5).get_data_device(op=1, new_id=7, seat=4)
-      _wl_send_msg fd fn_send 5 1 [7, 4]
-      ## device(7).set_selection: zwlr/ext_data_control_device_v1 op=0 (source=6), wl_data_device op=1 (source=6, serial=0)
-      if mgr_is_ctrl
-        _wl_send_msg fd fn_send 7 0 [6]
-      else
-        _wl_send_msg fd fn_send 7 1 [6, 0]
-      ## Flush roundtrip via wl_display(1).sync(op=0, new_id=8)
-      _wl_send_msg fd fn_send 1 0 [8]
-      ok = true
-
-      if serve_loop
-        ## Source(6) event opcodes:
-        ## - zwlr/ext_data_control_source_v1 (mgr_is_ctrl): send=0, cancelled=1
-        ## - standard wl_data_source (!mgr_is_ctrl): target=0, send=1, cancelled=2
-        mut send_op: i64 = 1
-        mut cancel_op: i64 = 2
-        if mgr_is_ctrl
-          send_op = 0
-          cancel_op = 1
-        mut alive = true
-        mut ticks: i64 = 0
-        while alive and ticks < 240
-          ffi.write_i32 pfd 0 fd
-          ffi.write_u8 pfd 4 1
-          ffi.write_u8 pfd 5 0
-          ffi.write_u8 pfd 6 0
-          ffi.write_u8 pfd 7 0
-          pr = _sext32 (ffi.call3 fn_poll pfd 1 500)
-          if pr < 0
-            break
-          if pr == 0
-            ticks += 1
-            continue
-          ffi.write_i64 iov 0 rbuf
-          ffi.write_i64 iov 8 16384
-          ffi.memset cbuf 0 256
-          ffi.memset mh 0 56
-          ffi.write_i64 mh 16 iov
-          ffi.write_i64 mh 24 1
-          ffi.write_i64 mh 32 cbuf
-          ffi.write_i64 mh 40 256
-          n = ffi.call3 fn_recvmsg fd mh 0
-          if n <= 0
-            break
-          ## Extract SCM_RIGHTS fd if present (cmsghdr: cmsg_len@0(8), level@8(4)=SOL_SOCKET(1), type@12(4)=SCM_RIGHTS(1), fd@16(4))
-          mut recv_fd: i64 = -1
-          clen = ffi.read_i64 mh 40
-          if clen >= 20
-            c_lvl = ffi.read_i32 cbuf 8
-            c_typ = ffi.read_i32 cbuf 12
-            if c_lvl == 1 and c_typ == 1
-              recv_fd = _sext32 (ffi.read_i32 cbuf 16)
-          mut off: i64 = 0
-          while off + 8 <= n
-            oid = _wl_get_u32 rbuf off
-            w1 = _wl_get_u32 rbuf (off + 4)
-            op = w1 & 65535
-            sz = (w1 >> 16) & 65535
-            if sz < 8 or off + sz > n
-              break
-            if oid == 6 and op == send_op and recv_fd >= 0
-              _ = ffi.call3 fn_write recv_fd (ffi.cstr text) text.length
-              _ = ffi.call1 fn_close recv_fd
-              recv_fd = -1
-            elif oid == 6 and op == cancel_op
-              alive = false
-            off += sz
-          if recv_fd >= 0
-            _ = ffi.call1 fn_close recv_fd
-    ffi.free rbuf
-    ffi.free cbuf
-    ffi.free iov
-    ffi.free mh
-    ffi.free pfd
-    _ = ffi.call1 fn_close fd
-  ok
-
-## Native Wayland system clipboard (zwlr_data_control_device_v1 / wl_data_device set_selection) + in-process clipboard (zero wl-copy CLI)
-def _clipboard_set_native inout ctl:GroveController text:String -> bool
-  ctl.clipboard_text = text
-  rt = (env.get_env "XDG_RUNTIME_DIR") ?? ""
-  if not rt.is_empty
-    _ = fs.write_text "$rt/grove-clipboard.txt" text
-  wdisp = (env.get_env "WAYLAND_DISPLAY") ?? ""
-  if (not rt.is_empty) and (not wdisp.is_empty)
-    sock = "$rt/$wdisp"
-    if fs.path_exists sock
-      no_daemon = ((env.get_env "GROVE_NO_CLIPBOARD_DAEMON") ?? "") == "1"
-      if no_daemon
-        _ = _wl_own_selection sock text false
-      else
-        unsafe
-          libc = ffi.dlopen ""
-          fn_wait = ffi.dlsym libc "waitpid"
-          fn_fork = ffi.dlsym libc "fork"
-          fn_exit = ffi.dlsym libc "_exit"
-          if fn_wait != 0
-            ## Reap any finished previous clipboard selection child (WNOHANG=1)
-            _ = ffi.call3 fn_wait -1 0 1
-          if fn_fork != 0 and fn_exit != 0
-            pid = _sext32 (ffi.call0 fn_fork)
-            if pid == 0
-              _ = _wl_own_selection sock text true
-              _ = ffi.call1 fn_exit 0
-  true
-
-def _dbus_resolve_avahi_service db:i64 conn:i64 iface:i64 proto:i64 name:String stype:String domain:String -> String
-  mut result = ""
-  unsafe
-    fn_new = ffi.dlsym db "dbus_message_new_method_call"
-    fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
-    fn_app_init = ffi.dlsym db "dbus_message_iter_init_append"
-    fn_app_basic = ffi.dlsym db "dbus_message_iter_append_basic"
-    fn_it_init = ffi.dlsym db "dbus_message_iter_init"
-    fn_it_next = ffi.dlsym db "dbus_message_iter_next"
-    fn_it_val = ffi.dlsym db "dbus_message_iter_get_basic"
-    fn_unref = ffi.dlsym db "dbus_message_unref"
-    fn_err_init = ffi.dlsym db "dbus_error_init"
-    fn_err_free = ffi.dlsym db "dbus_error_free"
-    if fn_new == 0 or fn_call == 0 or fn_app_init == 0 or fn_app_basic == 0 or fn_it_init == 0 or fn_it_next == 0 or fn_it_val == 0
-      return ""
-    msg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr "/") (ffi.cstr "org.freedesktop.Avahi.Server") (ffi.cstr "ResolveService")
-    if msg != 0
-      iter = ffi.alloc 128
-      vbuf = ffi.alloc 16
-      err = ffi.alloc 64
-      _ = ffi.call2 fn_app_init msg iter
-      ## (i iface, i proto, s name, s type, s domain, i aprotocol=-1, u flags=0)
-      ffi.write_i32 vbuf 0 iface
-      _ = ffi.call3 fn_app_basic iter 105 vbuf
-      ffi.write_i32 vbuf 0 proto
-      _ = ffi.call3 fn_app_basic iter 105 vbuf
-      ffi.write_i64 vbuf 0 (ffi.cstr name)
-      _ = ffi.call3 fn_app_basic iter 115 vbuf
-      ffi.write_i64 vbuf 0 (ffi.cstr stype)
-      _ = ffi.call3 fn_app_basic iter 115 vbuf
-      ffi.write_i64 vbuf 0 (ffi.cstr domain)
-      _ = ffi.call3 fn_app_basic iter 115 vbuf
-      ffi.write_i32 vbuf 0 -1
-      _ = ffi.call3 fn_app_basic iter 105 vbuf
-      ffi.write_i32 vbuf 0 0
-      _ = ffi.call3 fn_app_basic iter 117 vbuf
-      ffi.memset err 0 64
-      if fn_err_init != 0
-        _ = ffi.call1 fn_err_init err
-      reply = ffi.call4 fn_call conn msg 1500 err
-      if reply != 0
-        ffi.memset iter 0 128
-        if (ffi.call2 fn_it_init reply iter) != 0
-          ## Reply args: 0:iface 1:proto 2:name 3:type 4:domain 5:host 6:aprotocol 7:address(s) 8:port(q)
-          mut idx: i64 = 0
-          mut addr = ""
-          mut port: i64 = 0
-          while idx <= 8
-            if idx == 7
-              ffi.write_i64 vbuf 0 0
-              _ = ffi.call2 fn_it_val iter vbuf
-              addr = _read_cstr (ffi.read_i64 vbuf 0) 128
-            elif idx == 8
-              ffi.write_i64 vbuf 0 0
-              _ = ffi.call2 fn_it_val iter vbuf
-              port = (ffi.read_i32 vbuf 0) & 65535
-            if idx < 8
-              if (ffi.call1 fn_it_next iter) == 0
-                break
-            idx += 1
-          if (not addr.is_empty) and port > 0
-            result = "$addr:$port ($name)"
-        if fn_unref != 0
-          _ = ffi.call1 fn_unref reply
-      if fn_err_free != 0
-        _ = ffi.call1 fn_err_free err
-      if fn_unref != 0
-        _ = ffi.call1 fn_unref msg
-      ffi.free iter
-      ffi.free vbuf
-      ffi.free err
-  result
-
-## Native Avahi _localsend._tcp LAN peer discovery via org.freedesktop.Avahi.Server.ServiceBrowserNew + ItemNew + ResolveService (zero avahi-browse CLI)
-def _avahi_discover_localsend -> Array[String]
-  mut found: Array[String] = []
-  unsafe
-    mut db = ffi.dlopen "libdbus-1.so.3"
-    if db == 0
-      db = ffi.dlopen "libdbus-1.so"
-    if db == 0
-      return found
-    mut fn_bus = ffi.dlsym db "dbus_bus_get_private"
-    mut is_private = true
-    if fn_bus == 0
-      fn_bus = ffi.dlsym db "dbus_bus_get"
-      is_private = false
-    fn_conn_close = ffi.dlsym db "dbus_connection_close"
-    fn_conn_unref = ffi.dlsym db "dbus_connection_unref"
-    fn_new = ffi.dlsym db "dbus_message_new_method_call"
-    fn_call = ffi.dlsym db "dbus_connection_send_with_reply_and_block"
-    fn_app_init = ffi.dlsym db "dbus_message_iter_init_append"
-    fn_app_basic = ffi.dlsym db "dbus_message_iter_append_basic"
-    fn_it_init = ffi.dlsym db "dbus_message_iter_init"
-    fn_it_next = ffi.dlsym db "dbus_message_iter_next"
-    fn_it_val = ffi.dlsym db "dbus_message_iter_get_basic"
-    fn_match = ffi.dlsym db "dbus_bus_add_match"
-    fn_rw = ffi.dlsym db "dbus_connection_read_write"
-    fn_pop = ffi.dlsym db "dbus_connection_pop_message"
-    fn_is_sig = ffi.dlsym db "dbus_message_is_signal"
-    fn_unref = ffi.dlsym db "dbus_message_unref"
-    fn_err_init = ffi.dlsym db "dbus_error_init"
-    fn_err_free = ffi.dlsym db "dbus_error_free"
-    if fn_bus == 0 or fn_new == 0 or fn_call == 0 or fn_app_init == 0 or fn_app_basic == 0 or fn_it_init == 0 or fn_it_val == 0
-      return found
-    err = ffi.alloc 64
-    ffi.memset err 0 64
-    if fn_err_init != 0
-      _ = ffi.call1 fn_err_init err
-    ## DBUS_BUS_SYSTEM = 1
-    conn = ffi.call2 fn_bus 1 err
-    if fn_err_free != 0
-      _ = ffi.call1 fn_err_free err
-    if conn != 0
-      msg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr "/") (ffi.cstr "org.freedesktop.Avahi.Server") (ffi.cstr "ServiceBrowserNew")
-      if msg != 0
-        iter = ffi.alloc 128
-        vbuf = ffi.alloc 16
-        _ = ffi.call2 fn_app_init msg iter
-        ## (i interface=-1, i protocol=-1, s type="_localsend._tcp", s domain="", u flags=0)
-        ffi.write_i32 vbuf 0 -1
-        _ = ffi.call3 fn_app_basic iter 105 vbuf
-        ffi.write_i32 vbuf 0 -1
-        _ = ffi.call3 fn_app_basic iter 105 vbuf
-        ffi.write_i64 vbuf 0 (ffi.cstr "_localsend._tcp")
-        _ = ffi.call3 fn_app_basic iter 115 vbuf
-        ffi.write_i64 vbuf 0 (ffi.cstr "")
-        _ = ffi.call3 fn_app_basic iter 115 vbuf
-        ffi.write_i32 vbuf 0 0
-        _ = ffi.call3 fn_app_basic iter 117 vbuf
-        ffi.memset err 0 64
-        if fn_err_init != 0
-          _ = ffi.call1 fn_err_init err
-        reply = ffi.call4 fn_call conn msg 1500 err
-        mut browser_path = ""
-        if reply != 0
-          ffi.memset iter 0 128
-          if (ffi.call2 fn_it_init reply iter) != 0
-            ffi.write_i64 vbuf 0 0
-            _ = ffi.call2 fn_it_val iter vbuf
-            browser_path = _read_cstr (ffi.read_i64 vbuf 0) 256
-          if fn_unref != 0
-            _ = ffi.call1 fn_unref reply
-        if fn_err_free != 0
-          _ = ffi.call1 fn_err_free err
-        if fn_unref != 0
-          _ = ffi.call1 fn_unref msg
-
-        if (not browser_path.is_empty) and fn_match != 0 and fn_rw != 0 and fn_pop != 0 and fn_is_sig != 0
-          rule = "type='signal',interface='org.freedesktop.Avahi.ServiceBrowser',path='$browser_path'"
-          ffi.memset err 0 64
-          if fn_err_init != 0
-            _ = ffi.call1 fn_err_init err
-          _ = ffi.call3 fn_match conn (ffi.cstr rule) err
-          if fn_err_free != 0
-            _ = ffi.call1 fn_err_free err
-          mut done = false
-          mut polls: i64 = 0
-          while (not done) and polls < 8
-            _ = ffi.call2 fn_rw conn 80
-            while true
-              smsg = ffi.call1 fn_pop conn
-              if smsg == 0
-                break
-              if (ffi.call3 fn_is_sig smsg (ffi.cstr "org.freedesktop.Avahi.ServiceBrowser") (ffi.cstr "AllForNow")) != 0
-                done = true
-              elif (ffi.call3 fn_is_sig smsg (ffi.cstr "org.freedesktop.Avahi.ServiceBrowser") (ffi.cstr "ItemNew")) != 0
-                ffi.memset iter 0 128
-                if (ffi.call2 fn_it_init smsg iter) != 0
-                  ## ItemNew(i iface, i proto, s name, s type, s domain, u flags)
-                  ffi.write_i64 vbuf 0 0
-                  _ = ffi.call2 fn_it_val iter vbuf
-                  s_if = _sext32 (ffi.read_i32 vbuf 0)
-                  mut s_pr: i64 = -1
-                  mut s_nm = ""
-                  mut s_ty = "_localsend._tcp"
-                  mut s_dom = "local"
-                  if (ffi.call1 fn_it_next iter) != 0
-                    _ = ffi.call2 fn_it_val iter vbuf
-                    s_pr = _sext32 (ffi.read_i32 vbuf 0)
-                  if (ffi.call1 fn_it_next iter) != 0
-                    ffi.write_i64 vbuf 0 0
-                    _ = ffi.call2 fn_it_val iter vbuf
-                    s_nm = _read_cstr (ffi.read_i64 vbuf 0) 128
-                  if (ffi.call1 fn_it_next iter) != 0
-                    ffi.write_i64 vbuf 0 0
-                    _ = ffi.call2 fn_it_val iter vbuf
-                    s_ty = _read_cstr (ffi.read_i64 vbuf 0) 128
-                  if (ffi.call1 fn_it_next iter) != 0
-                    ffi.write_i64 vbuf 0 0
-                    _ = ffi.call2 fn_it_val iter vbuf
-                    s_dom = _read_cstr (ffi.read_i64 vbuf 0) 128
-                  if not s_nm.is_empty
-                    resolved = _dbus_resolve_avahi_service db conn s_if s_pr s_nm s_ty s_dom
-                    if (not resolved.is_empty) and (not (found.contains resolved))
-                      found.push resolved
-              if fn_unref != 0
-                _ = ffi.call1 fn_unref smsg
-            polls += 1
-          ## Free the Avahi ServiceBrowser object
-          fmsg = ffi.call4 fn_new (ffi.cstr "org.freedesktop.Avahi") (ffi.cstr browser_path) (ffi.cstr "org.freedesktop.Avahi.ServiceBrowser") (ffi.cstr "Free")
-          if fmsg != 0
-            freply = ffi.call4 fn_call conn fmsg 500 0
-            if freply != 0 and fn_unref != 0
-              _ = ffi.call1 fn_unref freply
-            if fn_unref != 0
-              _ = ffi.call1 fn_unref fmsg
-        ffi.free iter
-        ffi.free vbuf
-      if is_private and fn_conn_close != 0
-        _ = ffi.call1 fn_conn_close conn
-      if fn_conn_unref != 0
-        _ = ffi.call1 fn_conn_unref conn
-    ffi.free err
-  found
-
-## 5x7 uppercase/ASCII bitmap glyph rows (5 bits per row, 7 rows packed as 7 integers) for crisp white annotation text
-def _glyph_5x7 ch:i64 -> Array[i64]
-  mut c = ch
-  if c >= 97 and c <= 122
-    c = c - 32
-  if c == 65
-    return [14, 17, 17, 31, 17, 17, 17]
-  if c == 66
-    return [30, 17, 17, 30, 17, 17, 30]
-  if c == 67
-    return [14, 17, 16, 16, 16, 17, 14]
-  if c == 68
-    return [30, 17, 17, 17, 17, 17, 30]
-  if c == 69
-    return [31, 16, 16, 30, 16, 16, 31]
-  if c == 70
-    return [31, 16, 16, 30, 16, 16, 16]
-  if c == 71
-    return [14, 17, 16, 23, 17, 17, 14]
-  if c == 72
-    return [17, 17, 17, 31, 17, 17, 17]
-  if c == 73
-    return [14, 4, 4, 4, 4, 4, 14]
-  if c == 74
-    return [7, 2, 2, 2, 2, 18, 12]
-  if c == 75
-    return [17, 18, 20, 24, 20, 18, 17]
-  if c == 76
-    return [16, 16, 16, 16, 16, 16, 31]
-  if c == 77
-    return [17, 27, 21, 21, 17, 17, 17]
-  if c == 78
-    return [17, 25, 21, 19, 17, 17, 17]
-  if c == 79
-    return [14, 17, 17, 17, 17, 17, 14]
-  if c == 80
-    return [30, 17, 17, 30, 16, 16, 16]
-  if c == 81
-    return [14, 17, 17, 17, 21, 18, 13]
-  if c == 82
-    return [30, 17, 17, 30, 20, 18, 17]
-  if c == 83
-    return [15, 16, 16, 14, 1, 1, 30]
-  if c == 84
-    return [31, 4, 4, 4, 4, 4, 4]
-  if c == 85
-    return [17, 17, 17, 17, 17, 17, 14]
-  if c == 86
-    return [17, 17, 17, 17, 17, 10, 4]
-  if c == 87
-    return [17, 17, 17, 21, 21, 27, 17]
-  if c == 88
-    return [17, 17, 10, 4, 10, 17, 17]
-  if c == 89
-    return [17, 17, 10, 4, 4, 4, 4]
-  if c == 90
-    return [31, 1, 2, 4, 8, 16, 31]
-  if c == 48
-    return [14, 17, 19, 21, 25, 17, 14]
-  if c == 49
-    return [4, 12, 4, 4, 4, 4, 14]
-  if c == 50
-    return [14, 17, 1, 6, 8, 16, 31]
-  if c == 51
-    return [30, 1, 1, 14, 1, 1, 30]
-  if c == 52
-    return [2, 6, 10, 18, 31, 2, 2]
-  if c == 53
-    return [31, 16, 30, 1, 1, 17, 14]
-  if c == 54
-    return [14, 16, 30, 17, 17, 17, 14]
-  if c == 55
-    return [31, 1, 2, 4, 8, 8, 8]
-  if c == 56
-    return [14, 17, 17, 14, 17, 17, 14]
-  if c == 57
-    return [14, 17, 17, 15, 1, 1, 14]
-  if c == 45
-    return [0, 0, 0, 31, 0, 0, 0]
-  if c == 46
-    return [0, 0, 0, 0, 0, 12, 12]
-  if c == 33
-    return [4, 4, 4, 4, 4, 0, 4]
-  if c == 58
-    return [0, 4, 4, 0, 4, 4, 0]
-  [0, 0, 0, 0, 0, 0, 0]
-
-def _draw_bitmap_text_argb32 ddata:i64 dstride:i64 dw:i64 dh:i64 x0:i64 y0:i64 text:String scale:i64 color:i64 -> ()
-  mut cx = x0
-  mut ci: i64 = 0
-  while ci < text.length
-    ch = str_byte_at text ci
-    rows = _glyph_5x7 ch
-    mut ry: i64 = 0
-    while ry < 7
-      bits = rows[ry]
-      mut rx: i64 = 0
-      while rx < 5
-        shift = 4 - rx
-        if ((bits >> shift) & 1) != 0
-          mut sy: i64 = 0
-          while sy < scale
-            mut sx: i64 = 0
-            while sx < scale
-              px = cx + rx * scale + sx
-              py = y0 + ry * scale + sy
-              if px >= 0 and px < dw and py >= 0 and py < dh
-                unsafe
-                  ffi.write_i32 ddata (py * dstride + px * 4) color
-              sx += 1
-            sy += 1
-        rx += 1
-      ry += 1
-    cx += 6 * scale
-    ci += 1
-  ()
-
-## Native image markup via libcairo.so.2 + libvips.so.42 FFI (zero magick CLI)
-def _markup_image_native src_path:String out_path:String act:String ann_text:String -> bool
-  if src_path.is_empty or out_path.is_empty or (not (fs.path_exists src_path))
-    return false
-  mut ok = false
-  mut work_png = src_path
-  mut temp_in = ""
-  ext = core_fs.grove_ext (core_fs.grove_basename src_path)
-  unsafe
-    ## If not a PNG, decode to temporary PNG via libvips.so.42 FFI
-    if ext != "png"
-      mut lv = ffi.dlopen "libvips.so.42"
-      if lv == 0
-        lv = ffi.dlopen "libvips.so"
-      if lv != 0
-        fn_init = ffi.dlsym lv "vips_init"
-        fn_load = ffi.dlsym lv "vips_image_new_from_file"
-        fn_save = ffi.dlsym lv "vips_image_write_to_file"
-        fn_unref = ffi.dlsym lv "g_object_unref"
-        if fn_init != 0 and fn_load != 0 and fn_save != 0
-          _ = ffi.call1 fn_init (ffi.cstr "grove")
-          img = ffi.call2 fn_load (ffi.cstr src_path) 0
-          if img != 0
-            temp_in = "${out_path}.vips_in.png"
-            rc_s = _sext32 (ffi.call3 fn_save img (ffi.cstr temp_in) 0)
-            if fn_unref != 0
-              _ = ffi.call1 fn_unref img
-            if rc_s == 0 and (fs.path_exists temp_in)
-              work_png = temp_in
-
-    mut lc = ffi.dlopen "libcairo.so.2"
-    if lc == 0
-      lc = ffi.dlopen "libcairo.so"
-    if lc != 0
-      fn_from_png = ffi.dlsym lc "cairo_image_surface_create_from_png"
-      fn_create = ffi.dlsym lc "cairo_image_surface_create"
-      fn_data = ffi.dlsym lc "cairo_image_surface_get_data"
-      fn_w = ffi.dlsym lc "cairo_image_surface_get_width"
-      fn_h = ffi.dlsym lc "cairo_image_surface_get_height"
-      fn_stride = ffi.dlsym lc "cairo_image_surface_get_stride"
-      fn_flush = ffi.dlsym lc "cairo_surface_flush"
-      fn_dirty = ffi.dlsym lc "cairo_surface_mark_dirty"
-      fn_write_png = ffi.dlsym lc "cairo_surface_write_to_png"
-      fn_destroy = ffi.dlsym lc "cairo_surface_destroy"
-      fn_status = ffi.dlsym lc "cairo_surface_status"
-      if fn_from_png != 0 and fn_create != 0 and fn_data != 0 and fn_w != 0 and fn_h != 0 and fn_stride != 0 and fn_write_png != 0 and fn_destroy != 0
-        src_surf = ffi.call1 fn_from_png (ffi.cstr work_png)
-        if src_surf != 0
-          mut st_ok = true
-          if fn_status != 0
-            st_ok = ((ffi.call1 fn_status src_surf) & 4294967295) == 0
-          if st_ok
-            if fn_flush != 0
-              _ = ffi.call1 fn_flush src_surf
-            sw = ffi.call1 fn_w src_surf
-            sh = ffi.call1 fn_h src_surf
-            sstride = ffi.call1 fn_stride src_surf
-            sdata = ffi.call1 fn_data src_surf
-            if sw > 0 and sh > 0 and sdata != 0
-              mut dw = sw
-              mut dh = sh
-              if act == "markup:rotate_cw" or act == "markup:rotate_ccw"
-                dw = sh
-                dh = sw
-              elif act == "markup:crop_center"
-                dw = (sw * 80) / 100
-                dh = (sh * 80) / 100
-                if dw < 1
-                  dw = 1
-                if dh < 1
-                  dh = 1
-              ## CAIRO_FORMAT_ARGB32 = 0
-              dst_surf = ffi.call3 fn_create 0 dw dh
-              if dst_surf != 0
-                dstride = ffi.call1 fn_stride dst_surf
-                ddata = ffi.call1 fn_data dst_surf
-                if ddata != 0
-                  if act == "markup:rotate_cw"
-                    mut y: i64 = 0
-                    while y < sh
-                      mut x: i64 = 0
-                      while x < sw
-                        px = ffi.read_i32 sdata (y * sstride + x * 4)
-                        nx = sh - 1 - y
-                        ny = x
-                        ffi.write_i32 ddata (ny * dstride + nx * 4) px
-                        x += 1
-                      y += 1
-                  elif act == "markup:rotate_ccw"
-                    mut y: i64 = 0
-                    while y < sh
-                      mut x: i64 = 0
-                      while x < sw
-                        px = ffi.read_i32 sdata (y * sstride + x * 4)
-                        nx = y
-                        ny = sw - 1 - x
-                        ffi.write_i32 ddata (ny * dstride + nx * 4) px
-                        x += 1
-                      y += 1
-                  elif act == "markup:flip_h"
-                    mut y: i64 = 0
-                    while y < sh
-                      mut x: i64 = 0
-                      while x < sw
-                        px = ffi.read_i32 sdata (y * sstride + x * 4)
-                        nx = sw - 1 - x
-                        ffi.write_i32 ddata (y * dstride + nx * 4) px
-                        x += 1
-                      y += 1
-                  elif act == "markup:crop_center"
-                    ox = (sw - dw) / 2
-                    oy = (sh - dh) / 2
-                    mut y: i64 = 0
-                    while y < dh
-                      mut x: i64 = 0
-                      while x < dw
-                        px = ffi.read_i32 sdata ((oy + y) * sstride + (ox + x) * 4)
-                        ffi.write_i32 ddata (y * dstride + x * 4) px
-                        x += 1
-                      y += 1
-                  else
-                    ## Copy image and stamp dark semi-opaque badge + crisp white text in bottom-right
-                    mut y: i64 = 0
-                    while y < sh
-                      mut x: i64 = 0
-                      while x < sw
-                        px = ffi.read_i32 sdata (y * sstride + x * 4)
-                        ffi.write_i32 ddata (y * dstride + x * 4) px
-                        x += 1
-                      y += 1
-                    mut scale: i64 = 2
-                    if dw < 120 or dh < 48
-                      scale = 1
-                    mut bw = ann_text.length * 6 * scale + 16
-                    if bw > dw - 8
-                      bw = dw - 8
-                    mut bh = 7 * scale + 12
-                    if bh > dh - 8
-                      bh = dh - 8
-                    if bw > 4 and bh > 4
-                      bx0 = dw - bw - 8
-                      by0 = dh - bh - 8
-                      mut by: i64 = by0
-                      while by < by0 + bh
-                        mut bx: i64 = bx0
-                        while bx < bx0 + bw
-                          ## Dark translucent stamp (ARGB32 premultiplied: 0xCC181820)
-                          ffi.write_i32 ddata (by * dstride + bx * 4) -870836192
-                          bx += 1
-                        by += 1
-                      ## Crisp opaque white (0xFFFFFFFF = -1) bitmap text centered inside badge
-                      tx0 = bx0 + 8
-                      ty0 = by0 + (bh - 7 * scale) / 2
-                      _draw_bitmap_text_argb32 ddata dstride dw dh tx0 ty0 ann_text scale -1
-                  if fn_dirty != 0
-                    _ = ffi.call1 fn_dirty dst_surf
-                  rc_w = (ffi.call2 fn_write_png dst_surf (ffi.cstr out_path)) & 4294967295
-                  ok = rc_w == 0
-                _ = ffi.call1 fn_destroy dst_surf
-          _ = ffi.call1 fn_destroy src_surf
-  if not temp_in.is_empty
-    _ = fs.remove_file temp_in
-  ok and (fs.path_exists out_path)
-
-def _target_paths ctl:GroveController -> Array[String]
-  if not ctl.selected_paths.is_empty
-    return ctl.selected_paths
-  if not ctl.selected_path.is_empty
-    return [ctl.selected_path]
-  []
-
-def _target_one ctl:GroveController -> String
-  if not ctl.selected_path.is_empty
-    return ctl.selected_path
-  if ctl.listing.entries.length > 0
-    return ctl.listing.entries[0].full_path
-  ctl.current_path
-
-def _current_menu_items ctl:GroveController -> Array[menu_model.GroveMenuItem]
-  if ctl.open_menu == "sort"
-    return menu_model.grove_sort_menu ctl
-  if ctl.open_menu == "context"
-    return menu_model.grove_context_menu ctl
-  menu_model.grove_app_menu ctl
-
-def _menu_action inout ctl:GroveController id:String -> ()
-  ctl.open_menu = ""
-  ctl.menu_path = ""
-  if id == "about"
-    ctl.toast_msg = "Grove 0.1.0 — A Finder-style file manager with Dolphin's power"
-    return ()
-  if id == "quit" or id == "closewindow"
-    ctl.should_quit = true
-    return ()
-  if id == "closetab"
-    if ctl.tabs.length > 1
-      grove_bridge_dispatch ctl "tab:close:${ctl.active_tab}"
+def _fm_load_dir idx:i64 dir_path:String -> ()
+  t0 = os_monotonic_ms ()
+  mut st = FM_STATES[idx]
+  st.path = dir_path
+  st.selected = Dict.new ()
+  st.anchor_row = -1
+  obj = st.obj
+  if ui_core.alive obj
+    ui_core.write_raw obj "path" (ui_js.str dir_path)
+    ui_core.write_raw obj "loading" (ui_js.bool true)
+    ui_core.write_raw obj "error" (ui_js.str "")
+    ui_core.write_raw obj "currentRow" (ui_js.num -1.0)
+  mut entries: Array[GroveDirEntry] = []
+  mut err_msg = ""
+  if dir_path == "trash:///"
+    dl = core_fs.grove_read_trash
+    entries = dl.entries
+  elif dir_path == "recent:///"
+    dl = core_fs.grove_read_recents
+    entries = dl.entries
+  elif dir_path == "computer:///"
+    dl = core_fs.grove_read_dir_opts "/" true st.sort_key st.descending st.folders_first true
+    entries = dl.entries
+  elif dir_path.starts_with "tag:"
+    dl = core_search.grove_items_with_tag dir_path[4:]
+    entries = dl.entries
+  elif dir_path.starts_with "/"
+    if not (fs.path_exists dir_path)
+      err_msg = "Folder not found: $dir_path"
     else
-      ctl.should_quit = true
-    return ()
-  if id == "settings"
-    grove_bridge_dispatch ctl "sheet:settings"
-    return ()
-  if id == "customizetoolbar"
-    grove_bridge_dispatch ctl "sheet:toolbar"
-    return ()
-  if id == "emptytrash"
-    grove_bridge_dispatch ctl "op:empty_trash"
-    return ()
-  if id == "newtab"
-    grove_bridge_dispatch ctl "tab:new"
-    return ()
-  if id == "newfolder"
-    grove_bridge_dispatch ctl "op:new_folder"
-    return ()
-  if id == "newfile"
-    grove_bridge_dispatch ctl "op:new_file"
-    return ()
-  if id == "open"
-    if not ctl.selected_path.is_empty
-      grove_bridge_dispatch ctl ("open:" + ctl.selected_path)
-    return ()
-  if id == "quicklook"
-    grove_bridge_dispatch ctl "sheet:quicklook"
-    return ()
-  if id == "getinfo"
-    grove_bridge_dispatch ctl "sheet:info"
-    return ()
-  if id == "openwith" or id == "openwith_other"
-    grove_bridge_dispatch ctl "sheet:open_with"
-    return ()
-  if id == "rename"
-    grove_bridge_dispatch ctl "op:rename"
-    return ()
-  if id == "duplicate"
-    grove_bridge_dispatch ctl "op:duplicate"
-    return ()
-  if id == "compress"
-    grove_bridge_dispatch ctl "archive:compress"
-    return ()
-  if id == "share"
-    grove_bridge_dispatch ctl "sheet:share"
-    return ()
-  if id == "putback"
-    grove_bridge_dispatch ctl "op:restore_trash"
-    return ()
-  if id == "movetotrash" or id == "delete"
-    grove_bridge_dispatch ctl "op:trash"
-    return ()
-  if id == "eject"
-    mut ep = ""
-    for mp in ctl.mounts
-      if ctl.current_path == mp.path or ctl.current_path.starts_with (mp.path + "/")
-        ep = mp.path
-    if ep.is_empty and not ctl.selected_path.is_empty
-      for mp in ctl.mounts
-        if ctl.selected_path == mp.path or ctl.selected_path.starts_with (mp.path + "/")
-          ep = mp.path
-    if ep.is_empty
-      ctl.toast_msg = "The folder you're in isn't on a disk that can be ejected."
+      dl = core_fs.grove_read_dir_opts dir_path true st.sort_key st.descending st.folders_first true
+      entries = dl.entries
+  st.all = entries
+  st.last_load_ms = (os_monotonic_ms ()) - t0
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  if ui_core.alive obj
+    ui_core.write_raw obj "loading" (ui_js.bool false)
+    ui_core.write_raw obj "error" (ui_js.str err_msg)
+    ui_core.emit obj "loaded" []
+
+def init_folder_model obj:i64 -> ()
+  _ = _fm_ensure obj
+
+def fm_load_path r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  _fm_load_dir idx p
+  ui_js.Val.Undef
+
+def fm_reload r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  p = FM_STATES[idx].path
+  if not p.is_empty
+    _fm_load_dir idx p
+  ui_js.Val.Undef
+
+def fm_start_search r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  root = ui_js.to_str (ui_js.arg r.args 0)
+  q_raw = ui_js.to_str (ui_js.arg r.args 1)
+  jq = json.parse q_raw
+  mut q_text = q_raw
+  mut kind_f = ""
+  mut content_m = false
+  if jq.is_object
+    q_text = jq.s "text"
+    kind_f = jq.s "kind"
+    content_m = jq.t "contents"
+  dl = core_search.grove_search_run root q_text kind_f content_m 500
+  mut st = FM_STATES[idx]
+  st.path = "search:$q_text"
+  st.all = dl.entries
+  FM_STATES[idx] = st
+  if ui_core.alive r.h
+    ui_core.write_raw r.h "path" (ui_js.str st.path)
+  _fm_rebuild_vis idx
+  if ui_core.alive r.h
+    ui_core.emit r.h "loaded" []
+  ui_js.Val.Undef
+
+def fm_apply_sort r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  k = ui_js.to_str (ui_js.arg r.args 0)
+  desc = ui_js.truthy (ui_js.arg r.args 1)
+  mut st = FM_STATES[idx]
+  st.sort_key = k
+  st.descending = desc
+  FM_STATES[idx] = st
+  ui_core.write_raw r.h "sortKey" (ui_js.str k)
+  ui_core.write_raw r.h "descending" (ui_js.bool desc)
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_apply_filter r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  f = ui_js.to_str (ui_js.arg r.args 0)
+  mut st = FM_STATES[idx]
+  st.filter = f
+  FM_STATES[idx] = st
+  ui_core.write_raw r.h "filter" (ui_js.str f)
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_apply_show_hidden r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  on = ui_js.truthy (ui_js.arg r.args 0)
+  mut st = FM_STATES[idx]
+  st.show_hidden = on
+  FM_STATES[idx] = st
+  ui_core.write_raw r.h "showHidden" (ui_js.bool on)
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_apply_folders_first r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  on = ui_js.truthy (ui_js.arg r.args 0)
+  mut st = FM_STATES[idx]
+  st.folders_first = on
+  FM_STATES[idx] = st
+  ui_core.write_raw r.h "foldersFirst" (ui_js.bool on)
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_apply_dirs_only r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  on = ui_js.truthy (ui_js.arg r.args 0)
+  mut st = FM_STATES[idx]
+  st.dirs_only = on
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_select r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  mode = ui_js.to_str (ui_js.arg r.args 1)
+  mut st = FM_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.Val.Undef
+  p = st.vis[row].full_path
+  if mode == "set" or mode.is_empty
+    st.selected = Dict.new ()
+    st.selected[p] = true
+    st.anchor_row = row
+  elif mode == "toggle"
+    if st.selected.contains p
+      _ = st.selected.remove p
     else
-      grove_bridge_dispatch ctl ("eject:" + ep)
-    return ()
-  if id == "undo"
-    grove_bridge_dispatch ctl "op:undo"
-    return ()
-  if id == "cut"
-    grove_bridge_dispatch ctl "op:cut"
-    return ()
-  if id == "copy"
-    grove_bridge_dispatch ctl "op:copy"
-    return ()
-  if id == "paste"
-    grove_bridge_dispatch ctl "op:paste"
-    return ()
-  if id == "copypath"
-    grove_bridge_dispatch ctl "op:copy_path"
-    return ()
-  if id == "copyother"
-    grove_bridge_dispatch ctl "split:copy_to_other"
-    return ()
-  if id == "moveother"
-    grove_bridge_dispatch ctl "split:move_to_other"
-    return ()
-  if id == "selectall"
-    grove_bridge_dispatch ctl "op:select_all"
-    return ()
-  if id == "selectionmode"
-    grove_bridge_dispatch ctl "selection:toggle"
-    return ()
-  if id == "batchrename"
-    grove_bridge_dispatch ctl "sheet:batch_rename"
-    return ()
-  if id.starts_with "tag:"
-    tn = id[4:]
-    if not ctl.selected_paths.is_empty
-      for sp in ctl.selected_paths
-        _ = core_search.grove_set_item_tag sp tn
-      ctl.toast_msg = "Tagged ${ctl.selected_paths.length} item(s) as $tn"
-    return ()
-  if id == "search"
-    grove_bridge_dispatch ctl "focus:search"
-    return ()
-  if id == "filter"
-    grove_bridge_dispatch ctl "filter:toggle"
-    return ()
-  if id == "viewicons"
-    grove_bridge_dispatch ctl "view:icons"
-    return ()
-  if id == "viewlist"
-    grove_bridge_dispatch ctl "view:list"
-    return ()
-  if id == "viewcolumns"
-    grove_bridge_dispatch ctl "view:columns"
-    return ()
-  if id == "viewgallery"
-    grove_bridge_dispatch ctl "view:gallery"
-    return ()
-  if id == "sort.descending"
-    grove_bridge_dispatch ctl "sort:desc"
-    return ()
-  if id == "sort.foldersfirst"
-    grove_bridge_dispatch ctl "sort:folders_first"
-    return ()
-  if id.starts_with "sort."
-    grove_bridge_dispatch ctl ("sort:" + id[5:])
-    return ()
-  if id.starts_with "group."
-    grove_bridge_dispatch ctl ("group:" + id[6:])
-    return ()
-  if id == "sidebar"
-    grove_bridge_dispatch ctl "sidebar:toggle"
-    return ()
-  if id == "infopanel"
-    grove_bridge_dispatch ctl "panel:info"
-    return ()
-  if id == "infobottom"
-    grove_bridge_dispatch ctl "panel:bottom_preview"
-    return ()
-  if id == "terminalpanel"
-    grove_bridge_dispatch ctl "panel:terminal"
-    return ()
-  if id == "split"
-    grove_bridge_dispatch ctl "split:toggle"
-    return ()
-  if id == "hidden"
-    grove_bridge_dispatch ctl "hidden:toggle"
-    return ()
-  if id == "zoomin"
-    grove_bridge_dispatch ctl "zoom:in"
-    return ()
-  if id == "zoomout"
-    grove_bridge_dispatch ctl "zoom:out"
-    return ()
-  if id == "viewoptions"
-    grove_bridge_dispatch ctl "sheet:view_options"
-    return ()
-  if id == "reload"
-    controller.grove_refresh_listing ctl
-    ctl.toast_msg = "Refreshed"
-    return ()
-  if id == "back" or id == "forward" or id == "up"
-    grove_bridge_dispatch ctl ("nav:" + id)
-    return ()
-  if id == "recents"
-    grove_bridge_dispatch ctl "nav:recent:///"
-    return ()
-  if id == "home"
-    grove_bridge_dispatch ctl ("nav:" + ctl.home)
-    return ()
-  if id == "documents"
-    grove_bridge_dispatch ctl ("nav:" + ctl.home + "/Documents")
-    return ()
-  if id == "desktop"
-    grove_bridge_dispatch ctl ("nav:" + ctl.home + "/Desktop")
-    return ()
-  if id == "downloads"
-    grove_bridge_dispatch ctl ("nav:" + ctl.home + "/Downloads")
-    return ()
-  if id == "computer"
-    grove_bridge_dispatch ctl "nav:/"
-    return ()
-  if id == "trash"
-    grove_bridge_dispatch ctl "nav:trash:///"
-    return ()
-  if id == "gotofolder"
-    grove_bridge_dispatch ctl "focus:path"
-    return ()
-  if id == "connect"
-    grove_bridge_dispatch ctl "sheet:connect"
-    return ()
-  if id == "terminal"
-    grove_bridge_dispatch ctl "panel:terminal"
-    return ()
-  if id == "diskusage"
-    grove_bridge_dispatch ctl "companion:disk_usage"
-    return ()
-  if id == "gitchanges"
-    grove_bridge_dispatch ctl "sheet:git"
-    return ()
-  if id == "diskutility"
-    grove_bridge_dispatch ctl "companion:disk_utility"
-    return ()
-  if id.starts_with "companion:"
-    grove_bridge_dispatch ctl id
-    return ()
-  if id == "minimize"
-    ui.ui_window_minimize
-    return ()
-  if id == "zoom"
-    ui.ui_window_toggle_maximize
-    return ()
-  if id == "prevtab" or id == "nexttab"
-    n = ctl.tabs.length
-    if n > 1
-      mut ni = ctl.active_tab + 1
-      if id == "prevtab"
-        ni = ctl.active_tab + n - 1
-      ni = ni % n
-      grove_bridge_dispatch ctl "tab:select:$ni"
-    return ()
-  if id == "help"
-    grove_bridge_dispatch ctl "sheet:help"
-    return ()
-  ()
+      st.selected[p] = true
+    st.anchor_row = row
+  elif mode == "add"
+    st.selected[p] = true
+    st.anchor_row = row
+  elif mode == "range" or mode == "extend"
+    if mode == "range"
+      st.selected = Dict.new ()
+    a = if st.anchor_row >= 0 then st.anchor_row else row
+    lo = math.min_i64 a row
+    hi = math.max_i64 a row
+    mut k = lo
+    while k <= hi and k < st.vis.length
+      st.selected[st.vis[k].full_path] = true
+      k += 1
+  FM_STATES[idx] = st
+  ui_core.write_raw r.h "currentRow" (ui_js.num (row as f64))
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
 
-def grove_bridge_dispatch inout ctl:GroveController act:String -> ()
-  if act.is_empty
-    return ()
-  if act.starts_with "mitem:"
-    _menu_action ctl act[6:]
-    return ()
-  if act.starts_with "submenu:"
-    items = _current_menu_items ctl
-    ctl.menu_path = menu_model.menu_item_path items act[8:]
-    return ()
-  if act == "popup:close" or act == "menu:close"
-    ctl.open_menu = ""
-    ctl.menu_path = ""
-    return ()
-  if act == "sheet:close"
-    ctl.active_sheet = ""
-    ctl.text_focus = ""
-    return ()
-  if act == "window:close"
-    ctl.should_quit = true
-    return ()
-  if act == "window:minimize"
-    ui.ui_window_minimize
-    return ()
-  if act == "window:maximize"
-    ui.ui_window_toggle_maximize
-    return ()
-  if act == "window:drag"
-    ui.ui_window_start_move
-    return ()
+def fm_select_all r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  mut st = FM_STATES[idx]
+  st.selected = Dict.new ()
+  for e in st.vis
+    st.selected[e.full_path] = true
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
 
-  ## Close dropdown menu once an action is picked (unless toggling that menu)
-  if not (act.starts_with "menu:" or act.starts_with "submenu:")
-    ctl.open_menu = ""
-    ctl.menu_path = ""
+def fm_clear_selection r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  mut st = FM_STATES[idx]
+  st.selected = Dict.new ()
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
 
-  if act == "sidebar:toggle"
-    ctl.sidebar_open = not ctl.sidebar_open
-    return ()
-  if act == "nav:back"
-    if ctl.back_stack.length > 0
-      prev = ctl.back_stack[ctl.back_stack.length - 1]
-      ctl.back_stack.pop
-      ctl.fwd_stack.push ctl.current_path
-      controller.grove_navigate_no_hist ctl prev
-    return ()
-  if act == "nav:forward"
-    if ctl.fwd_stack.length > 0
-      nxt = ctl.fwd_stack[ctl.fwd_stack.length - 1]
-      ctl.fwd_stack.pop
-      ctl.back_stack.push ctl.current_path
-      controller.grove_navigate_no_hist ctl nxt
-    return ()
-  if act == "nav:up"
-    par = core_fs.grove_parent_dir ctl.current_path
-    if not par.is_empty
-      controller.grove_navigate ctl par
-    return ()
-  if act.starts_with "nav:"
-    controller.grove_navigate ctl act[4:]
-    return ()
+def fm_invert_selection r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  mut st = FM_STATES[idx]
+  mut nxt: Dict[String, bool] = Dict.new ()
+  for e in st.vis
+    if not (st.selected.contains e.full_path)
+      nxt[e.full_path] = true
+  st.selected = nxt
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
 
-  if act.starts_with "sel:"
-    ctl.active_pane = 0
-    controller.grove_select_item ctl act[4:]
-    return ()
-  if act.starts_with "sel2:"
-    ctl.active_pane = 0
-    controller.grove_select_col2_item ctl act[5:]
-    return ()
-  if act.starts_with "split_sel:"
-    controller.grove_select_split_item ctl act[10:]
-    return ()
-  if act.starts_with "split_open:"
-    p = act[11:]
-    if core_fs.grove_is_dir p
-      controller.grove_navigate_split ctl p
-    elif core_archives.grove_is_archive_path p
-      controller.grove_open_companion ctl "archiver" p
-    else
-      controller.grove_select_split_item ctl p
-      ctl.active_sheet = "quicklook"
-      controller.grove_load_preview ctl p true
-    return ()
-  if act == "split:up"
-    par = core_fs.grove_parent_dir ctl.split_path
-    if not par.is_empty
-      controller.grove_navigate_split ctl par
-    return ()
-  if act == "split:copy_to_other"
-    if ctl.split_open
-      mut srcs: Array[String] = []
-      mut dest = ctl.split_path
-      if ctl.active_pane == 1 and not ctl.split_selected.is_empty
-        srcs = [ctl.split_selected]
-        dest = ctl.current_path
-      else
-        srcs = _target_paths ctl
-      if not srcs.is_empty and not dest.is_empty
-        err = core_ops.grove_copy_items srcs dest
-        if err.is_empty
-          ctl.toast_msg = "Copied ${srcs.length} item(s) to ${core_fs.grove_basename dest}"
-          controller.grove_refresh_listing ctl
-        else
-          ctl.toast_msg = err
-    return ()
-  if act == "split:move_to_other"
-    if ctl.split_open
-      mut srcs: Array[String] = []
-      mut dest = ctl.split_path
-      if ctl.active_pane == 1 and not ctl.split_selected.is_empty
-        srcs = [ctl.split_selected]
-        dest = ctl.current_path
-      else
-        srcs = _target_paths ctl
-      if not srcs.is_empty and not dest.is_empty
-        err = core_ops.grove_move_items srcs dest
-        if err.is_empty
-          for s in srcs
-            ctl.undo_stack.push (UndoEntry { kind: "move", src: s, dst: "$dest/${core_fs.grove_basename s}", trash_name: "" })
-          ctl.toast_msg = "Moved ${srcs.length} item(s) to ${core_fs.grove_basename dest}"
-          ctl.selected_path = ""
-          ctl.selected_paths = []
-          ctl.split_selected = ""
-          controller.grove_refresh_listing ctl
-        else
-          ctl.toast_msg = err
-    return ()
-  if act.starts_with "open:"
-    p = act[5:]
-    if core_fs.grove_is_dir p
-      controller.grove_navigate ctl p
-    elif core_archives.grove_is_archive_path p
-      controller.grove_open_companion ctl "archiver" p
-    else
-      controller.grove_select_item ctl p
-      ctl.active_sheet = "quicklook"
-      controller.grove_load_preview ctl p true
-    return ()
-
-  if act.starts_with "view:"
-    vm = act[5:]
-    ctl.view_mode = vm
-    ctl.companion_mode = ""
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act.starts_with "menu:"
-    m = act[5:]
-    if ctl.open_menu == m
-      ctl.open_menu = ""
-    else
-      ctl.open_menu = m
-    ctl.menu_path = ""
-    return ()
-
-  if act.starts_with "sort:"
-    sk = act[5:]
-    if sk == "desc"
-      ctl.descending = not ctl.descending
-    elif sk == "folders_first"
-      ctl.folders_first = not ctl.folders_first
-    else
-      if ctl.sort_key == sk
-        ctl.descending = not ctl.descending
-      else
-        ctl.sort_key = sk
-        ctl.descending = false
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act.starts_with "group:"
-    ctl.group_by = act[6:]
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act == "list:load_more"
-    ctl.list_limit = ctl.list_limit + 500
-    return ()
-
-  if act == "split:toggle"
-    ctl.split_open = not ctl.split_open
-    if ctl.split_open
-      ctl.split_path = ctl.current_path
-      ctl.split_listing = core_fs.grove_read_dir_opts ctl.split_path ctl.show_hidden ctl.sort_key ctl.descending ctl.folders_first false
-    return ()
-
-  if act == "selection:toggle"
-    ctl.selection_mode = not ctl.selection_mode
-    if not ctl.selection_mode
-      ctl.selected_paths = []
-    return ()
-
-  if act == "hidden:toggle"
-    ctl.show_hidden = not ctl.show_hidden
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act == "filter:toggle"
-    ctl.filter_open = not ctl.filter_open
-    if ctl.filter_open
-      ctl.text_focus = "filter"
-    else
-      ctl.filter_text = ""
-      ctl.text_focus = ""
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act == "focus:search"
-    ctl.text_focus = "search"
-    return ()
-  if act == "focus:filter"
-    ctl.text_focus = "filter"
-    return ()
-  if act == "focus:terminal"
-    ctl.text_focus = "terminal"
-    return ()
-  if act == "focus:rename_find"
-    ctl.text_focus = "rename_find"
-    return ()
-  if act == "focus:rename_replace"
-    ctl.text_focus = "rename_replace"
-    return ()
-  if act == "focus:git_commit"
-    ctl.text_focus = "git_commit"
-    return ()
-  if act == "focus:connect_name"
-    ctl.text_focus = "connect_name"
-    return ()
-  if act == "focus:connect_url"
-    ctl.text_focus = "connect_url"
-    return ()
-  if act == "focus:connect_user"
-    ctl.text_focus = "connect_user"
-    return ()
-  if act == "focus:share_target"
-    ctl.text_focus = "share_target"
-    return ()
-  if act == "focus:markup_text"
-    ctl.text_focus = "markup_text"
-    return ()
-  if act == "focus:open_with"
-    ctl.text_focus = "open_with"
-    return ()
-  if act == "focus:inline_rename"
-    ctl.text_focus = "inline_rename"
-    return ()
-  if act == "focus:path"
-    ctl.path_editing = not ctl.path_editing
-    if ctl.path_editing
-      ctl.path_edit_text = ctl.current_path
-      ctl.text_focus = "path"
-    else
-      ctl.text_focus = ""
-    return ()
-  if act == "search:clear"
-    ctl.search_query = ""
-    ctl.search_active = false
-    ctl.search_kind = ""
-    ctl.text_focus = ""
-    controller.grove_refresh_listing ctl
-    return ()
-  if act.starts_with "search_kind:"
-    k = act[12:]
-    if ctl.search_kind == k
-      ctl.search_kind = ""
-    else
-      ctl.search_kind = k
-    ctl.search_active = true
-    controller.grove_refresh_listing ctl
-    return ()
-  if act == "search:toggle_content"
-    ctl.search_content = not ctl.search_content
-    if ctl.search_active
-      controller.grove_refresh_listing ctl
-    return ()
-  if act.starts_with "smart:"
-    idx = string.parse_i64 act[6:] 0
-    if idx >= 0 and idx < ctl.smart_folders.length
-      sf = ctl.smart_folders[idx]
-      ctl.current_path = sf.root
-      ctl.search_query = sf.query
-      ctl.search_kind = sf.kind
-      ctl.search_content = sf.content_mode
-      ctl.search_active = true
-      controller.grove_refresh_listing ctl
-    return ()
-
-  if act == "tab:new"
-    t = TabState { path: ctl.current_path, title: ctl.listing.title, view_mode: ctl.view_mode, selected_path: "" }
-    ctl.tabs.push t
-    ctl.active_tab = ctl.tabs.length - 1
-    return ()
-  if act.starts_with "tab:select:"
-    idx = string.parse_i64 act[11:] 0
-    if idx >= 0 and idx < ctl.tabs.length
-      ctl.active_tab = idx
-      tb = ctl.tabs[idx]
-      ctl.view_mode = tb.view_mode
-      controller.grove_navigate_no_hist ctl tb.path
-    return ()
-  if act.starts_with "tab:close:"
-    if ctl.tabs.length > 1
-      idx = string.parse_i64 act[10:] 0
-      mut kept: Array[TabState] = []
-      mut i: i64 = 0
-      while i < ctl.tabs.length
-        if i != idx
-          kept.push ctl.tabs[i]
-        i += 1
-      ctl.tabs = kept
-      if ctl.active_tab >= ctl.tabs.length
-        ctl.active_tab = ctl.tabs.length - 1
-      tb = ctl.tabs[ctl.active_tab]
-      controller.grove_navigate_no_hist ctl tb.path
-    return ()
-
-  if act == "panel:info"
-    ctl.info_panel_open = not ctl.info_panel_open
-    if ctl.info_panel_open
-      tgt = _target_one ctl
-      controller.grove_load_preview ctl tgt true
-    return ()
-  if act == "panel:bottom_preview"
-    ctl.bottom_preview_open = not ctl.bottom_preview_open
-    return ()
-  if act == "panel:terminal"
-    ctl.terminal_panel_open = not ctl.terminal_panel_open
-    if ctl.terminal_panel_open
-      ctl.text_focus = "terminal"
-      if ctl.pty_fd < 0
-        ses = core_terminal.grove_pty_start ctl.current_path
-        if ses.alive
-          ctl.pty_fd = ses.master_fd
-          ctl.pty_pid = ses.child_pid
-          ctl.pty_cwd = ses.cwd
-          ctl.terminal_output.push "PTY shell started (pid ${ses.child_pid}) — ${ses.cwd}"
-          chunk = core_terminal.grove_pty_read_chunk ctl.pty_fd 60
-          for ln in chunk.lines
-            if not ln.trim.is_empty
-              ctl.terminal_output.push ln
-    elif ctl.text_focus == "terminal"
-      ctl.text_focus = ""
-    return ()
-
-  if act.starts_with "col:toggle:"
-    ck = act[11:]
-    all_cols = ["modified", "size", "kind", "permissions", "tags"]
-    mut next_cols: Array[String] = []
-    if ctl.list_columns.contains ck
-      if ctl.list_columns.length > 1
-        for c in ctl.list_columns
-          if c != ck
-            next_cols.push c
-        ctl.list_columns = next_cols
-    else
-      for ac in all_cols
-        if ac == ck or (ctl.list_columns.contains ac)
-          next_cols.push ac
-      ctl.list_columns = next_cols
-    ctl.toast_msg = "Columns: ${ctl.list_columns.join ", "}"
-    return ()
-
-  if act.starts_with "disk:mount:"
-    dp = act[11:]
-    ctl.toast_msg = core_disks.grove_mount_dev dp
-    ctl.disks = core_disks.grove_list_disks
-    ctl.mounts = core_fs.grove_detect_mount_places
-    return ()
-  if act.starts_with "disk:unmount:"
-    dp = act[13:]
-    ctl.toast_msg = core_disks.grove_unmount_dev dp
-    ctl.disks = core_disks.grove_list_disks
-    ctl.mounts = core_fs.grove_detect_mount_places
-    return ()
-
-  if act == "zoom:in"
-    if ctl.icon_size < 128
-      ctl.icon_size = ctl.icon_size + 16
-    return ()
-  if act == "zoom:out"
-    if ctl.icon_size > 32
-      ctl.icon_size = ctl.icon_size - 16
-    return ()
-
-  if act.starts_with "eject:"
-    mp = act[6:]
-    ctl.toast_msg = core_disks.grove_eject_path mp
-    ctl.mounts = core_fs.grove_detect_mount_places
-    return ()
-
-  if act == "op:new_folder"
-    mut fname = "New Folder"
-    mut fi: i64 = 2
-    while fs.path_exists "${ctl.current_path}/$fname"
-      fname = "New Folder $fi"
-      fi += 1
-    err = core_ops.grove_mkdir ctl.current_path fname
-    if err.is_empty
-      created = "${ctl.current_path}/$fname"
-      ctl.undo_stack.push (UndoEntry { kind: "mkdir", src: created, dst: "", trash_name: "" })
-      ctl.toast_msg = "Created $fname"
-      controller.grove_refresh_listing ctl
-      ctl.selected_path = created
-      ctl.selected_paths = [created]
-    else
-      ctl.toast_msg = err
-    return ()
-  if act == "op:new_file"
-    mut fname = "untitled.txt"
-    mut fi: i64 = 2
-    while fs.path_exists "${ctl.current_path}/$fname"
-      fname = "untitled_${fi}.txt"
-      fi += 1
-    err = core_ops.grove_new_file ctl.current_path fname
-    if err.is_empty
-      created = "${ctl.current_path}/$fname"
-      ctl.undo_stack.push (UndoEntry { kind: "new_file", src: created, dst: "", trash_name: "" })
-      ctl.toast_msg = "Created $fname"
-      controller.grove_refresh_listing ctl
-      ctl.selected_path = created
-      ctl.selected_paths = [created]
-    else
-      ctl.toast_msg = err
-    return ()
-  if act == "op:rename"
-    tgt = _target_one ctl
-    if not tgt.is_empty and tgt != ctl.current_path
-      ctl.inline_rename_path = tgt
-      ctl.inline_rename_text = core_fs.grove_basename tgt
-      ctl.text_focus = "inline_rename"
-    return ()
-  if act == "op:rename_cancel"
-    ctl.inline_rename_path = ""
-    ctl.inline_rename_text = ""
-    if ctl.text_focus == "inline_rename"
-      ctl.text_focus = ""
-    return ()
-  if act == "op:rename_commit"
-    if not ctl.inline_rename_path.is_empty
-      old_p = ctl.inline_rename_path
-      new_nm = ctl.inline_rename_text.trim
-      ctl.inline_rename_path = ""
-      ctl.inline_rename_text = ""
-      ctl.text_focus = ""
-      if not new_nm.is_empty and new_nm != (core_fs.grove_basename old_p)
-        err = core_ops.grove_rename_item old_p new_nm
-        if err.is_empty
-          par = core_fs.grove_parent_dir old_p
-          mut new_p = "$par/$new_nm"
-          if par == "/"
-            new_p = "/$new_nm"
-          ctl.undo_stack.push (UndoEntry { kind: "rename", src: old_p, dst: new_p, trash_name: "" })
-          ctl.toast_msg = "Renamed to $new_nm"
-          controller.grove_refresh_listing ctl
-          ctl.selected_path = new_p
-          ctl.selected_paths = [new_p]
-        else
-          ctl.toast_msg = err
-    return ()
-  if act == "op:duplicate"
-    tgt = _target_one ctl
-    if not tgt.is_empty and tgt != ctl.current_path
-      err = core_ops.grove_duplicate_item tgt
-      if err.is_empty
-        ctl.toast_msg = "Duplicated ${core_fs.grove_basename tgt}"
-        controller.grove_refresh_listing ctl
-      else
-        ctl.toast_msg = err
-    return ()
-  if act == "op:trash"
-    ps = _target_paths ctl
-    if not ps.is_empty
-      for p in ps
-        base_nm = core_fs.grove_basename p
-        err = core_ops.grove_trash_item p
-        if err.is_empty
-          ctl.undo_stack.push (UndoEntry { kind: "trash", src: p, dst: "", trash_name: base_nm })
-      ctl.toast_msg = "Moved ${ps.length} item(s) to Trash"
-      ctl.selected_path = ""
-      ctl.selected_paths = []
-      controller.grove_refresh_listing ctl
-    return ()
-  if act == "op:restore_trash"
-    if not ctl.selected_path.is_empty
-      nm = core_fs.grove_basename ctl.selected_path
-      err = core_ops.grove_restore_trash_item nm
-      if err.is_empty
-        ctl.toast_msg = "Put back $nm"
-        ctl.selected_path = ""
-        ctl.selected_paths = []
-        controller.grove_refresh_listing ctl
-      else
-        ctl.toast_msg = err
-    return ()
-  if act == "op:empty_trash"
-    _ = core_ops.grove_empty_trash
-    ctl.toast_msg = "Trash emptied"
-    controller.grove_refresh_listing ctl
-    return ()
-  if act == "op:copy"
-    ps = _target_paths ctl
-    if not ps.is_empty
-      ctl.clipboard_paths = ps
-      ctl.clipboard_cut = false
-      ctl.toast_msg = "Copied ${ps.length} item(s)"
-    return ()
-  if act == "op:cut"
-    ps = _target_paths ctl
-    if not ps.is_empty
-      ctl.clipboard_paths = ps
-      ctl.clipboard_cut = true
-      ctl.toast_msg = "Cut ${ps.length} item(s)"
-    return ()
-  if act == "op:paste"
-    if ctl.clipboard_paths.is_empty
-      ctl.toast_msg = "Clipboard is empty"
-      return ()
-    for s in ctl.clipboard_paths
-      dst_check = "${ctl.current_path}/${core_fs.grove_basename s}"
-      if fs.path_exists dst_check
-        ctl.conflict_src = s
-        ctl.conflict_dst = dst_check
-        ctl.conflict_is_move = ctl.clipboard_cut
-        ctl.active_sheet = "conflict"
-        return ()
-    if ctl.clipboard_cut
-      err = core_ops.grove_move_items ctl.clipboard_paths ctl.current_path
-      if err.is_empty
-        for s in ctl.clipboard_paths
-          ctl.undo_stack.push (UndoEntry { kind: "move", src: s, dst: "${ctl.current_path}/${core_fs.grove_basename s}", trash_name: "" })
-        ctl.toast_msg = "Moved ${ctl.clipboard_paths.length} item(s)"
-        ctl.clipboard_paths = []
-        ctl.clipboard_cut = false
-        controller.grove_refresh_listing ctl
-      else
-        ctl.toast_msg = err
-    else
-      err = core_ops.grove_copy_items ctl.clipboard_paths ctl.current_path
-      if err.is_empty
-        for s in ctl.clipboard_paths
-          ctl.undo_stack.push (UndoEntry { kind: "copy", src: s, dst: "${ctl.current_path}/${core_fs.grove_basename s}", trash_name: "" })
-        ctl.toast_msg = "Pasted ${ctl.clipboard_paths.length} item(s)"
-        controller.grove_refresh_listing ctl
-      else
-        ctl.toast_msg = err
-    return ()
-  if act == "op:copy_path"
-    tgt = _target_one ctl
-    if not tgt.is_empty
-      _ = _clipboard_set_native ctl tgt
-      ctl.toast_msg = "Copied path: $tgt"
-    return ()
-  if act == "op:select_all"
-    mut all_p: Array[String] = []
-    for e in ctl.listing.entries
-      all_p.push e.full_path
-    ctl.selected_paths = all_p
-    if all_p.length > 0
-      ctl.selected_path = all_p[0]
-      ctl.selection_mode = true
-    return ()
-  if act == "op:undo"
-    if ctl.undo_stack.is_empty
-      ctl.toast_msg = "Nothing to undo"
-      return ()
-    u = ctl.undo_stack[ctl.undo_stack.length - 1]
-    ctl.undo_stack.pop
-    if u.kind == "rename" and not u.dst.is_empty
-      err = core_ops.grove_rename_item u.dst (core_fs.grove_basename u.src)
-      if err.is_empty
-        ctl.toast_msg = "Undid rename"
-      else
-        ctl.toast_msg = err
-    elif u.kind == "trash" and not u.trash_name.is_empty
-      err = core_ops.grove_restore_trash_item u.trash_name
-      if err.is_empty
-        ctl.toast_msg = "Restored ${u.trash_name} from Trash"
-      else
-        ctl.toast_msg = err
-    elif u.kind == "mkdir" and (fs.path_exists u.src)
-      _ = fs.remove_tree u.src
-      ctl.toast_msg = "Undid New Folder"
-    elif u.kind == "new_file" and (fs.path_exists u.src)
-      _ = fs.remove_file u.src
-      ctl.toast_msg = "Undid New File"
-    elif u.kind == "move" and not u.dst.is_empty and (fs.path_exists u.dst)
-      r = fs.move_path u.dst u.src
-      if not r.is_err
-        ctl.toast_msg = "Undid move"
-      else
-        ctl.toast_msg = r.error.message
-    elif u.kind == "copy" and not u.dst.is_empty and (fs.path_exists u.dst)
-      if core_fs.grove_is_dir u.dst
-        _ = fs.remove_tree u.dst
-      else
-        _ = fs.remove_file u.dst
-      ctl.toast_msg = "Undid paste"
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act.starts_with "sheet:"
-    sh = act[6:]
-    ctl.active_sheet = sh
-    ctl.sheet_scroll_y = 0
-    tgt = _target_one ctl
-    if sh == "quicklook" or sh == "info" or sh == "markup"
-      controller.grove_load_preview ctl tgt true
-      if sh == "info"
-        ctl.apps_list = core_ops.grove_apps_for_file tgt
-        ctl.open_with_query = ""
-    elif sh == "open_with"
-      ctl.apps_list = core_ops.grove_apps_for_file tgt
-      ctl.open_with_query = ""
-      ctl.text_focus = "open_with"
-      ctl.sheet_scroll_y = 0
-    elif sh == "git"
-      ctl.git_info = core_ops.grove_git_info ctl.current_path
-    elif sh == "subvolume" or sh == "versions"
-      ctl.subvols = core_ops.grove_btrfs_subvols ctl.current_path
-    elif sh == "batch_rename"
-      if ctl.selected_paths.is_empty and not ctl.selected_path.is_empty
-        ctl.selected_paths = [ctl.selected_path]
-    elif sh == "diff"
-      ps = _target_paths ctl
-      if ps.length >= 2
-        ctl.diff_text = core_ops.grove_diff_files ps[0] ps[1]
-      else
-        ctl.diff_text = "Select 2 files in Selection Mode to compare with diff -u."
-    return ()
-
-  if act.starts_with "open_with:"
-    idx = string.parse_i64 act[10:] -1
-    if idx >= 0 and idx < ctl.apps_list.length
-      app = ctl.apps_list[idx]
-      tgt = _target_one ctl
-      mut cmd = string.replace_all app.exec_cmd ["%U", "", "%u", "", "%F", "", "%f", "", "%i", "", "%c", "", "%k", ""]
-      cmd = cmd.trim
-      esc_tgt = string.replace_all tgt ["'", "'\\''"]
-      _ = process.run_sh "($cmd '$esc_tgt' >/dev/null 2>&1 &)"
-      ctl.toast_msg = "Opened ${core_fs.grove_basename tgt} with ${app.name}"
-      ctl.active_sheet = ""
-      ctl.text_focus = ""
-      ctl.open_with_query = ""
-    return ()
-
-  if act == "burn:create_iso"
-    mut srcs = _target_paths ctl
-    if srcs.is_empty
-      srcs = [ctl.current_path]
-    out_iso = "${ctl.current_path}/${ctl.listing.title}.iso"
-    ctl.toast_msg = core_archives.grove_burn_iso srcs out_iso ctl.listing.title
-    ctl.active_sheet = ""
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act == "conflict:skip"
-    ctl.conflict_src = ""
-    ctl.conflict_dst = ""
-    ctl.active_sheet = ""
-    ctl.toast_msg = "Skipped conflicting item"
-    return ()
-  if act == "conflict:keep_both"
-    if not ctl.conflict_src.is_empty and not ctl.conflict_dst.is_empty
-      par = core_fs.grove_parent_dir ctl.conflict_dst
-      base = core_fs.grove_basename ctl.conflict_dst
-      mut alt = "$par/$base (2)"
-      mut n: i64 = 3
-      while fs.path_exists alt
-        alt = "$par/$base ($n)"
-        n += 1
-      mut err = ""
-      if ctl.conflict_is_move
-        r = fs.move_path ctl.conflict_src alt
-        if r.is_err
-          err = r.error.message
-        else
-          ctl.undo_stack.push (UndoEntry { kind: "move", src: ctl.conflict_src, dst: alt, trash_name: "" })
-      elif core_fs.grove_is_dir ctl.conflict_src
-        r = fs.copy_tree ctl.conflict_src alt
-        if r.is_err
-          err = r.error.message
-        else
-          ctl.undo_stack.push (UndoEntry { kind: "copy", src: ctl.conflict_src, dst: alt, trash_name: "" })
-      else
-        r = fs.copy_file ctl.conflict_src alt
-        if r.is_err
-          err = r.error.message
-        else
-          ctl.undo_stack.push (UndoEntry { kind: "copy", src: ctl.conflict_src, dst: alt, trash_name: "" })
-      if err.is_empty
-        ctl.toast_msg = "Kept both as ${core_fs.grove_basename alt}"
-        controller.grove_refresh_listing ctl
-      else
-        ctl.toast_msg = err
-    ctl.conflict_src = ""
-    ctl.conflict_dst = ""
-    ctl.active_sheet = ""
-    return ()
-  if act == "conflict:replace"
-    if not ctl.conflict_src.is_empty and not ctl.conflict_dst.is_empty
-      old_base = core_fs.grove_basename ctl.conflict_dst
-      terr = core_ops.grove_trash_item ctl.conflict_dst
-      if terr.is_empty
-        ctl.undo_stack.push (UndoEntry { kind: "trash", src: ctl.conflict_dst, dst: "", trash_name: old_base })
-        mut err = ""
-        if ctl.conflict_is_move
-          r = fs.move_path ctl.conflict_src ctl.conflict_dst
-          if r.is_err
-            err = r.error.message
-        elif core_fs.grove_is_dir ctl.conflict_src
-          r = fs.copy_tree ctl.conflict_src ctl.conflict_dst
-          if r.is_err
-            err = r.error.message
-        else
-          r = fs.copy_file ctl.conflict_src ctl.conflict_dst
-          if r.is_err
-            err = r.error.message
-        if err.is_empty
-          ctl.toast_msg = "Replaced ${old_base} (previous moved to Trash)"
-          controller.grove_refresh_listing ctl
-        else
-          ctl.toast_msg = err
-      else
-        ctl.toast_msg = terr
-    ctl.conflict_src = ""
-    ctl.conflict_dst = ""
-    ctl.active_sheet = ""
-    return ()
-
-  if act.starts_with "toolbar:toggle:"
-    tid = act[15:]
-    if ctl.toolbar_items.contains tid
-      mut kept: Array[String] = []
-      for it in ctl.toolbar_items
-        if it != tid
-          kept.push it
-      ctl.toolbar_items = kept
-    else
-      ctl.toolbar_items.push tid
-    return ()
-  if act == "toolbar:reset"
-    ctl.toolbar_items = ["nav", "sidebar", "path", "views", "sort", "split", "select", "menu", "search"]
-    ctl.toast_msg = "Toolbar restored to defaults"
-    return ()
-
-  if act == "share:scan"
-    mut found = _avahi_discover_localsend
-    if found.is_empty
-      found.push "127.0.0.1:53317 (LocalSend local)"
-    ctl.share_devices = found
-    ctl.toast_msg = "Found ${found.length} LocalSend endpoint(s)"
-    return ()
-  if act.starts_with "share:pick:"
-    idx = string.parse_i64 act[11:] -1
-    if idx >= 0 and idx < ctl.share_devices.length
-      parts = ctl.share_devices[idx].split " "
-      if parts.length > 0
-        ctl.share_target = parts[0]
-    return ()
-  if act == "share:send"
-    tgt_host = ctl.share_target.trim
-    ps = _target_paths ctl
-    if tgt_host.is_empty
-      ctl.toast_msg = "Enter or select a LocalSend receiver address (host:53317)"
-      return ()
-    if ps.is_empty
-      ctl.toast_msg = "Select at least one file to share"
-      return ()
-    resp = http_client.http_get "http://$tgt_host/api/localsend/v2/info" [] 3000
-    if (not resp.error.is_empty) or resp.status < 200 or resp.status >= 300 or resp.body.trim.is_empty
-      ctl.toast_msg = "Receiver $tgt_host unreachable (ensure LocalSend is listening)"
-    else
-      ctl.toast_msg = "Connected to LocalSend receiver $tgt_host for ${ps.length} item(s)"
-      ctl.active_sheet = ""
-    return ()
-
-  if act.starts_with "markup:tool:"
-    ctl.markup_tool = act[12:]
-    return ()
-
-  if act == "markup:rotate_cw" or act == "markup:rotate_ccw" or act == "markup:flip_h" or act == "markup:crop_center" or act == "markup:annotate"
-    tgt = ctl.preview_info.full_path
-    if tgt.is_empty or ctl.preview_info.preview_kind != "image"
-      ctl.toast_msg = "Select an image file to edit in Markup"
-      return ()
-    tmp_out = "${tgt}.markup.tmp.png"
-    mut desc = "Edited"
-    mut ann = ctl.markup_text.trim
-    if act == "markup:rotate_cw"
-      ctl.markup_tool = "rotate"
-      desc = "Rotated 90° CW"
-    elif act == "markup:rotate_ccw"
-      ctl.markup_tool = "rotate_ccw"
-      desc = "Rotated 90° CCW"
-    elif act == "markup:flip_h"
-      ctl.markup_tool = "flip"
-      desc = "Flipped horizontally"
-    elif act == "markup:crop_center"
-      ctl.markup_tool = "crop"
-      desc = "Cropped center 80%"
-    else
-      ctl.markup_tool = "text"
-      if ann.is_empty
-        ann = "Approved"
-      desc = "Stamped text '$ann'"
-    ok_m = _markup_image_native tgt tmp_out act ann
-    if ok_m and (fs.path_exists tmp_out)
-      _ = core_ops.grove_trash_item tgt
-      _ = fs.move_path tmp_out tgt
-      ctl.toast_msg = "$desc on ${core_fs.grove_basename tgt} (original in Trash)"
-    else
-      ctl.toast_msg = "Markup failed for ${core_fs.grove_basename tgt}"
-    return ()
-
-  if act == "quicklook:prev" or act == "quicklook:next"
-    n = ctl.listing.entries.length
-    if n > 0
-      mut cur_idx: i64 = 0
-      mut i: i64 = 0
-      while i < n
-        if ctl.listing.entries[i].full_path == ctl.selected_path
-          cur_idx = i
-          break
-        i += 1
-      if act == "quicklook:prev"
-        cur_idx = (cur_idx - 1 + n) % n
-      else
-        cur_idx = (cur_idx + 1) % n
-      np = ctl.listing.entries[cur_idx].full_path
-      controller.grove_select_item ctl np
-      controller.grove_load_preview ctl np true
-      ctl.sheet_scroll_y = 0
-    return ()
-
-  if act.starts_with "connect:kind:"
-    ctl.connect_kind = act[13:]
-    return ()
-  if act.starts_with "connect:select:"
-    idx = string.parse_i64 act[15:] -1
-    if idx >= 0 and idx < ctl.servers.length
-      srv = ctl.servers[idx]
-      ctl.connect_name = srv.name
-      ctl.connect_kind = srv.kind
-      ctl.connect_url = srv.url
-      ctl.connect_user = srv.user
-      ctl.active_sheet = "connect"
-    return ()
-  if act == "connect:save"
-    nm = ctl.connect_name.trim
-    url = ctl.connect_url.trim
-    if url.is_empty
-      ctl.toast_msg = "Enter a server address (e.g. sftp://host/path)"
-      return ()
-    mut save_nm = nm
-    if save_nm.is_empty
-      save_nm = url
-    _ = core_settings.grove_save_server save_nm ctl.connect_kind url ctl.connect_user.trim
-    ctl.servers = core_settings.grove_load_servers
-    ctl.toast_msg = "Saved server $save_nm (${ctl.connect_kind})"
-    ctl.active_sheet = ""
-    ctl.text_focus = ""
-    return ()
-
-  if act == "chooser:accept"
-    ctl.chooser_result = _target_one ctl
-    print ctl.chooser_result
-    ctl.should_quit = true
-    return ()
-  if act == "chooser:cancel"
-    ctl.chooser_result = ""
-    ctl.should_quit = true
-    return ()
-
-  if act.starts_with "du:open:"
-    p = act[8:]
-    if core_fs.grove_is_dir p
-      ctl.companion_path = p
-      ctl.du_items = core_disks.grove_disk_usage p
-      ctl.sheet_scroll_y = 0
-    return ()
-  if act == "du:up"
-    par = core_fs.grove_parent_dir ctl.companion_path
-    if not par.is_empty
-      ctl.companion_path = par
-      ctl.du_items = core_disks.grove_disk_usage par
-      ctl.sheet_scroll_y = 0
-    return ()
-
-  if act == "git:stage"
-    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "add" ""
-    ctl.git_info = core_ops.grove_git_info ctl.current_path
-    return ()
-  if act == "git:commit"
-    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "commit" ctl.git_commit_msg
-    ctl.git_commit_msg = ""
-    ctl.git_info = core_ops.grove_git_info ctl.current_path
-    return ()
-  if act == "git:pull"
-    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "pull" ""
-    ctl.git_info = core_ops.grove_git_info ctl.current_path
-    return ()
-  if act == "git:push"
-    ctl.toast_msg = core_ops.grove_git_action ctl.current_path "push" ""
-    ctl.git_info = core_ops.grove_git_info ctl.current_path
-    return ()
-
-  if act.starts_with "player:"
-    pa = act[7:]
-    if ctl.companion_path.is_empty
-      ctl.toast_msg = "Grove Player: no media file selected"
-      return ()
-    if pa == "toggle"
-      if not ctl.player_mpv.ready
-        ctl.player_mpv = media.mpv_open
-        if ctl.player_mpv.ready
-          _ = media.mpv_command ctl.player_mpv "loadfile \"${ctl.companion_path}\""
-          ctl.player_playing = true
-          ctl.toast_msg = "Playing ${core_fs.grove_basename ctl.companion_path} via libmpv"
-        else
-          ctl.player_playing = not ctl.player_playing
-          ctl.toast_msg = "Grove Player: libmpv unavailable"
-      else
-        ctl.player_playing = not ctl.player_playing
-        if ctl.player_playing
-          _ = media.mpv_set_prop ctl.player_mpv "pause" "no"
-          ctl.toast_msg = "Resumed ${core_fs.grove_basename ctl.companion_path}"
-        else
-          _ = media.mpv_set_prop ctl.player_mpv "pause" "yes"
-          ctl.toast_msg = "Paused ${core_fs.grove_basename ctl.companion_path}"
-    elif pa == "back15"
-      ctl.player_pos_sec = ctl.player_pos_sec - 15
-      if ctl.player_pos_sec < 0
-        ctl.player_pos_sec = 0
-      if ctl.player_mpv.ready
-        _ = media.mpv_command ctl.player_mpv "seek -15 relative"
-      ctl.toast_msg = "Seek to ${ctl.player_pos_sec}s"
-    elif pa == "fwd15"
-      ctl.player_pos_sec = ctl.player_pos_sec + 15
-      if ctl.player_dur_sec > 0 and ctl.player_pos_sec > ctl.player_dur_sec
-        ctl.player_pos_sec = ctl.player_dur_sec
-      if ctl.player_mpv.ready
-        _ = media.mpv_command ctl.player_mpv "seek 15 relative"
-      ctl.toast_msg = "Seek to ${ctl.player_pos_sec}s"
-    elif pa == "set_in"
-      ctl.player_trim_start = ctl.player_pos_sec
-      ctl.toast_msg = "Trim start set to ${ctl.player_trim_start}s"
-    elif pa == "set_out"
-      ctl.player_trim_end = ctl.player_pos_sec
-      ctl.toast_msg = "Trim end set to ${ctl.player_trim_end}s"
-    elif pa == "trim"
-      par = core_fs.grove_parent_dir ctl.companion_path
-      base = core_fs.grove_basename ctl.companion_path
-      ext = core_fs.grove_ext base
-      mut out_p = "$par/trimmed_$base"
-      if ext.is_empty
-        out_p = "$par/trimmed_${base}.mp4"
-      ok_t = core_previews.grove_media_trim ctl.companion_path out_p ctl.player_trim_start ctl.player_trim_end
-      if ok_t and (fs.path_exists out_p)
-        ctl.toast_msg = "Trimmed clip saved to ${core_fs.grove_basename out_p}"
-        controller.grove_refresh_listing ctl
-      else
-        ctl.toast_msg = "Trim failed for $base"
-    return ()
-
-  if act.starts_with "archive:"
-    aa = act[8:]
-    if aa == "up"
-      ctl.archive_cwd = core_archives.grove_archive_parent_dir ctl.archive_cwd
-      ctl.sheet_scroll_y = 0
-    elif aa.starts_with "cd:"
-      ctl.archive_cwd = aa[3:]
-      ctl.sheet_scroll_y = 0
-    elif aa.starts_with "fmt:"
-      ctl.archive_format = aa[4:]
-      ctl.toast_msg = "Archive format: ${ctl.archive_format}"
-    elif aa.starts_with "level:"
-      lv = string.parse_i64 aa[6:] 6
-      if lv >= 1 and lv <= 9
-        ctl.archive_level = lv
-        ctl.toast_msg = "Compression level: L${lv}"
-    elif aa == "toggle_pass"
-      if ctl.archive_password.is_empty
-        ctl.archive_password = "grove"
-        ctl.toast_msg = "Archive encryption enabled (AES-256)"
-      else
-        ctl.archive_password = ""
-        ctl.toast_msg = "Archive encryption disabled"
-    elif aa == "extract"
-      if ctl.companion_path.is_empty
-        ctl.toast_msg = "Grove Archiver: no archive opened"
-      else
-        dest = core_fs.grove_parent_dir ctl.companion_path
-        ar = core_archives.grove_archive_extract ctl.companion_path dest
-        ctl.toast_msg = ar.message
-        controller.grove_refresh_listing ctl
-    elif aa == "test"
-      if ctl.companion_path.is_empty
-        ctl.toast_msg = "Grove Archiver: no archive opened"
-      else
-        ar = core_archives.grove_archive_test ctl.companion_path
-        ctl.toast_msg = ar.message
-    elif aa == "compress"
-      srcs = _target_paths ctl
-      if srcs.is_empty
-        ctl.toast_msg = "Grove Archiver: select files to compress"
-      else
-        mut fmt = ctl.archive_format
-        if fmt.is_empty
-          fmt = "zip"
-        out_arc = "${ctl.current_path}/${core_fs.grove_basename srcs[0]}.${fmt}"
-        ar = core_archives.grove_archive_compress_opts srcs out_arc fmt ctl.archive_level ctl.archive_password
-        ctl.toast_msg = ar.message
-        controller.grove_refresh_listing ctl
-    return ()
-
-  if act.starts_with "companion:"
-    cm = act[10:]
-    if cm == "close"
-      if ctl.player_mpv.ready
-        media.mpv_close ctl.player_mpv
-      ctl.player_playing = false
-      ctl.companion_mode = ""
-      ctl.text_focus = ""
-    else
-      controller.grove_open_companion ctl cm (_target_one ctl)
-    return ()
-
-  if act == "preview:toggle_wrap"
-    ctl.preview_wrap = not ctl.preview_wrap
-    ctl.settings.preview_wrap = ctl.preview_wrap
-    ctl.sheet_scroll_x = 0
-    ctl.panel_scroll_x = 0
-    ctl.bottom_scroll_x = 0
-    ctl.gallery_scroll_x = 0
-    _ = core_settings.grove_save_settings ctl.settings
-    return ()
-  if act == "theme:toggle"
-    ctl.is_dark = not ctl.is_dark
-    if ctl.is_dark
-      ctl.settings.theme = "dark"
-    else
-      ctl.settings.theme = "light"
-    _ = core_settings.grove_save_settings ctl.settings
-    return ()
-  if act == "setting:folders_first"
-    ctl.folders_first = not ctl.folders_first
-    ctl.settings.folders_first = ctl.folders_first
-    _ = core_settings.grove_save_settings ctl.settings
-    controller.grove_refresh_listing ctl
-    return ()
-  if act == "setting:show_hidden"
-    ctl.show_hidden = not ctl.show_hidden
-    ctl.settings.show_hidden = ctl.show_hidden
-    _ = core_settings.grove_save_settings ctl.settings
-    controller.grove_refresh_listing ctl
-    return ()
-
-  if act == "batch_rename:apply"
-    ps = _target_paths ctl
-    previews = core_ops.grove_batch_rename_preview ps ctl.rename_find ctl.rename_replace "" "" ctl.rename_case
-    err = core_ops.grove_batch_rename_apply previews
-    if err.is_empty
-      ctl.toast_msg = "Renamed ${previews.length} item(s)"
-      ctl.active_sheet = ""
-      controller.grove_refresh_listing ctl
-    else
-      ctl.toast_msg = err
-    return ()
-
-  if act == "batch_rename:case_lower"
-    ctl.rename_case = "lower"
-    return ()
-  if act == "batch_rename:case_upper"
-    ctl.rename_case = "upper"
-    return ()
-  if act == "batch_rename:case_number"
-    ctl.rename_case = "number"
-    return ()
-  if act == "batch_rename:case_none"
-    ctl.rename_case = ""
-    return ()
-
-  if act == "toast:clear"
-    ctl.toast_msg = ""
-    return ()
-  ()
-
-def _move_selection inout ctl:GroveController delta:i64 -> bool
-  n = ctl.listing.entries.length
-  if n == 0
-    return false
-  mut cur_idx: i64 = -1
+def fm_select_paths r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  mut st = FM_STATES[idx]
+  st.selected = Dict.new ()
+  mut first_row: i64 = -1
+  for p in ps
+    st.selected[p] = true
   mut i: i64 = 0
-  while i < n
-    if ctl.listing.entries[i].full_path == ctl.selected_path
-      cur_idx = i
+  while i < st.vis.length
+    if st.selected.contains st.vis[i].full_path
+      first_row = i
       break
     i += 1
-  mut nxt: i64 = 0
-  if cur_idx < 0
-    if delta < 0
-      nxt = n - 1
-    else
-      nxt = 0
+  FM_STATES[idx] = st
+  if first_row >= 0
+    ui_core.write_raw r.h "currentRow" (ui_js.num (first_row as f64))
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_selected_paths r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  st = FM_STATES[idx]
+  mut out: Array[String] = []
+  for e in st.vis
+    if st.selected.contains e.full_path
+      out.push (json.quote e.full_path)
+  ui_js.str (json.arr out)
+
+def fm_is_selected r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  st = FM_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.bool false
+  ui_js.bool (st.selected.contains st.vis[row].full_path)
+
+def fm_find_prefix r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  pref = (ui_js.to_str (ui_js.arg r.args 0)).to_ascii_lower
+  from_i = math.max_i64 0 (ui_js.to_i64 (ui_js.arg r.args 1))
+  st = FM_STATES[idx]
+  if pref.is_empty
+    return ui_js.num -1.0
+  mut i = from_i
+  while i < st.vis.length
+    if st.vis[i].name.to_ascii_lower.starts_with pref
+      return ui_js.num (i as f64)
+    i += 1
+  i = 0
+  while i < from_i and i < st.vis.length
+    if st.vis[i].name.to_ascii_lower.starts_with pref
+      return ui_js.num (i as f64)
+    i += 1
+  ui_js.num -1.0
+
+def fm_row_of r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  st = FM_STATES[idx]
+  mut i: i64 = 0
+  while i < st.vis.length
+    if st.vis[i].full_path == p
+      return ui_js.num (i as f64)
+    i += 1
+  ui_js.num -1.0
+
+def fm_get r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  ui_js.str (_fm_row_json FM_STATES[idx] row)
+
+def fm_path_at r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  st = FM_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.str ""
+  ui_js.str st.vis[row].full_path
+
+def fm_set_cut_paths r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  mut st = FM_STATES[idx]
+  st.cut = Dict.new ()
+  for p in ps
+    st.cut[p] = true
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_set_git_status r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  j = json.parse raw
+  mut st = FM_STATES[idx]
+  st.git = Dict.new ()
+  if j.is_object
+    for k in j.keys
+      st.git[k] = j.s k
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_set_cloud_status r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  j = json.parse raw
+  mut st = FM_STATES[idx]
+  st.cloud = Dict.new ()
+  if j.is_object
+    for k in j.keys
+      st.cloud[k] = j.s k
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_apply_group_by r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  g = ui_js.to_str (ui_js.arg r.args 0)
+  mut st = FM_STATES[idx]
+  st.group_by = g
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_grouping r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  ui_js.str FM_STATES[idx].group_by
+
+def fm_group_ranges r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  st = FM_STATES[idx]
+  if st.group_by.is_empty or st.vis.is_empty
+    return ui_js.str "[]"
+  ui_js.str "[{\"label\":\"All\",\"start\":0,\"count\":${st.vis.length}}]"
+
+def fm_last_load_ms r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  ui_js.num (FM_STATES[idx].last_load_ms as f64)
+
+def fm_noop _r:ui_js.HostReq -> ui_js.Val
+  ui_js.Val.Undef
+
+def fm_empty_str _r:ui_js.HostReq -> ui_js.Val
+  ui_js.str ""
+
+# ── TextDoc Implementation ────────────────────────────────────────────────────
+
+def _td_load obj:i64 p:String -> ()
+  lines = core_previews.grove_read_text_lines p 2000
+  TD_LINES[obj] = lines
+  mut rows: Array[ui_js.Val] = []
+  mut i: i64 = 0
+  while i < lines.length
+    o = ui_js.new_obj ()
+    ui_js.obj_put o "line" (ui_js.num ((i + 1) as f64))
+    ui_js.obj_put o "text" (ui_js.str lines[i])
+    ui_js.obj_put o "html" (ui_js.str lines[i])
+    rows.push (ui_js.Val.Obj o)
+    i += 1
+  ui_core.write_raw obj "path" (ui_js.str p)
+  ui_core.write_raw obj "lang" (ui_js.str (core_previews.grove_guess_lang p))
+  ui_core.write_raw obj "@rows" (ui_js.arr rows)
+  ui_core.notify obj "@rows"
+  ui_core.write_raw obj "count" (ui_js.num (lines.length as f64))
+  ui_core.write_raw obj "loading" (ui_js.bool false)
+  ui_core.emit obj "loaded" []
+
+def td_load r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  _td_load r.h p
+  ui_js.Val.Undef
+
+# ── Grove Controller Methods ──────────────────────────────────────────────────
+
+def init_grove obj:i64 -> ()
+  if not (G_GROVE_OBJS.contains obj)
+    G_GROVE_OBJS.push obj
+  ui_core.write_raw obj "undoLabel" (ui_js.str "")
+  ui_core.write_raw obj "redoLabel" (ui_js.str "")
+  ui_core.write_raw obj "placesRevision" (ui_js.num 1.0)
+  ui_core.write_raw obj "settingsJson" (ui_js.str (_ensure_settings))
+  ui_core.write_raw obj "canopyAvailable" (ui_js.bool false)
+
+def g_start r:ui_js.HostReq -> ui_js.Val
+  ui_core.write_raw r.h "settingsJson" (ui_js.str (_ensure_settings))
+  ui_js.Val.Undef
+
+def g_home _r:ui_js.HostReq -> ui_js.Val
+  ui_js.str (_home_dir)
+
+def g_os_name _r:ui_js.HostReq -> ui_js.Val
+  ui_js.str "Linux"
+
+def g_env r:ui_js.HostReq -> ui_js.Val
+  nm = ui_js.to_str (ui_js.arg r.args 0)
+  ui_js.str ((env.get_env nm) ?? "")
+
+def g_filter_names r:ui_js.HostReq -> ui_js.Val
+  q = ui_js.to_str (ui_js.arg r.args 0)
+  names = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 1))
+  mut out: Array[String] = []
+  for n in names
+    if q.is_empty or (core_search.grove_name_matches q n)
+      out.push (json.quote n)
+  ui_js.str (json.arr out)
+
+def g_address_for r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  typed = (ui_js.to_str (ui_js.arg r.args 1)).trim
+  mut resolved = typed
+  if resolved == "~" or resolved.starts_with "~/"
+    resolved = _home_dir <> resolved[1:]
+  elif resolved.starts_with "file://"
+    resolved = core_fs.grove_path_from_uri resolved
+  _emit_async r.h key (json.obj [json.kv "path" resolved])
+  ui_js.Val.Undef
+
+def g_places r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  st = json.parse (_ensure_settings)
+  mut fav_paths: Array[String] = []
+  fn_node = st.get "favourites"
+  if fn_node.found and fn_node.is_array
+    for it in fn_node.items
+      s = it.to_str
+      if not s.is_empty
+        fav_paths.push s
   else
-    nxt = cur_idx + delta
-    if nxt < 0
-      nxt = 0
-    if nxt >= n
-      nxt = n - 1
-  controller.grove_select_item ctl ctl.listing.entries[nxt].full_path
-  if ctl.active_sheet == "quicklook"
-    controller.grove_load_preview ctl ctl.selected_path true
-    ctl.sheet_scroll_y = 0
-  true
+    fav_paths = core_settings.grove_default_favourites
+  mut favs_json: Array[String] = []
+  for fp in fav_paths
+    favs_json.push (json.obj [
+      json.kv "name" (_place_name fp),
+      json.kv "path" fp,
+      json.kv "icon" (_icon_for_path fp),
+      json.kv_bool "exists" (fs.path_exists fp)
+    ])
+  mut locs_json: Array[String] = [
+    json.obj [
+      json.kv "name" "Computer",
+      json.kv "path" "computer:///",
+      json.kv "icon" "computer",
+      json.kv "kind" "root"
+    ]
+  ]
+  for mp in core_fs.grove_detect_mount_places
+    if mp.path == "/"
+      continue
+    locs_json.push (json.obj [
+      json.kv "name" mp.name,
+      json.kv "path" mp.path,
+      json.kv "icon" "drive-harddisk",
+      json.kv "kind" "disk",
+      json.kv_int "total" mp.total_bytes,
+      json.kv_int "free" mp.free_bytes,
+      json.kv_bool "ejectable" mp.ejectable,
+      json.kv "device" mp.device,
+      json.kv "fs" mp.fs_type
+    ])
+  mut tags_json: Array[String] = []
+  for t in core_search.grove_default_tags
+    tags_json.push (json.obj [
+      json.kv "name" t.name,
+      json.kv "color" (_tag_color t.name)
+    ])
+  mut smart_json: Array[String] = []
+  for sf in core_search.grove_load_smart_folders
+    smart_json.push (json.obj [
+      json.kv "name" sf.name,
+      json.kv "root" sf.root,
+      json.kv "query" sf.query
+    ])
+  payload = json.obj [
+    "${json.quote "favourites"}:${json.arr favs_json}",
+    "${json.quote "locations"}:${json.arr locs_json}",
+    "${json.quote "network"}:[]",
+    "${json.quote "servers"}:[]",
+    "${json.quote "tags"}:${json.arr tags_json}",
+    "${json.quote "smart"}:${json.arr smart_json}",
+    json.kv "home" (_home_dir),
+    json.kv_int "trashCount" (core_fs.grove_trash_count)
+  ]
+  _emit_async r.h key payload
+  ui_js.Val.Undef
 
-def grove_handle_key_mods inout ctl:GroveController kc:i64 ch:String mods:i64 -> bool
-  ctrl = (mods & 4) != 0
-  shift = (mods & 1) != 0
+def g_trash_count r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _emit_async r.h key (json.obj [json.kv_int "count" (core_fs.grove_trash_count)])
+  ui_js.Val.Undef
 
-  ## Esc
-  if kc == 1
-    if not ctl.open_menu.is_empty
-      ctl.open_menu = ""
-      ctl.menu_path = ""
-      return true
-    if not ctl.inline_rename_path.is_empty
-      grove_bridge_dispatch ctl "op:rename_cancel"
-      return true
-    if not ctl.active_sheet.is_empty
-      ctl.active_sheet = ""
-      ctl.text_focus = ""
-      return true
-    if not ctl.companion_mode.is_empty
-      ctl.companion_mode = ""
-      return true
-    if ctl.selection_mode
-      ctl.selection_mode = false
-      ctl.selected_paths = []
-      return true
-    if ctl.filter_open
-      grove_bridge_dispatch ctl "filter:toggle"
-      return true
-    if ctl.path_editing
-      ctl.path_editing = false
-      ctl.text_focus = ""
-      return true
-    if not ctl.text_focus.is_empty
-      ctl.text_focus = ""
-      return true
-    return false
+def g_optical_drives r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _emit_async r.h key "[]"
+  ui_js.Val.Undef
 
-  ## Global Ctrl shortcuts (work even when text not focused or override nicely)
-  if ctrl
-    ## Ctrl+H (35): hidden files
-    if kc == 35
-      grove_bridge_dispatch ctl "hidden:toggle"
-      return true
-    ## Ctrl+I (23): Filter bar (or Get Info with Shift)
-    if kc == 23
-      if shift
-        grove_bridge_dispatch ctl "sheet:info"
+def g_free_space r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  sp = core_fs.grove_free_space (if p.starts_with "/" then p else _home_dir)
+  free_b = if sp.length >= 1 then sp[0] else 0
+  tot_b = if sp.length >= 2 then sp[1] else 0
+  _emit_async r.h key (json.obj [
+    json.kv_int "free" free_b,
+    json.kv_int "total" tot_b,
+    json.kv "freeText" (core_fs.grove_format_size free_b)
+  ])
+  ui_js.Val.Undef
+
+def g_folder_view r:ui_js.HostReq -> ui_js.Val
+  if not G_FOLDER_VIEWS_LOADED
+    G_FOLDER_VIEWS_LOADED = true
+    vp = "${_state_dir}/folder-views.json"
+    if fs.path_exists vp
+      raw = (fs.read_text vp) ?? ""
+      if not raw.is_empty
+        j = json.parse raw
+        if j.is_object
+          for k in j.keys
+            G_FOLDER_VIEWS[k] = json.stringify (j.get k)
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  if G_FOLDER_VIEWS.contains p
+    return ui_js.str G_FOLDER_VIEWS[p]
+  ui_js.str "{}"
+
+def g_set_folder_view r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  v = ui_js.to_str (ui_js.arg r.args 1)
+  G_FOLDER_VIEWS[p] = v
+  ui_js.Val.Undef
+
+def g_set_setting r:ui_js.HostReq -> ui_js.Val
+  k = ui_js.to_str (ui_js.arg r.args 0)
+  v_raw = ui_js.to_str (ui_js.arg r.args 1)
+  j = json.parse (_ensure_settings)
+  if j.is_object
+    mut pairs: Array[String] = []
+    mut replaced = false
+    for ek in j.keys
+      if ek == k
+        pairs.push "${json.quote k}:$v_raw"
+        replaced = true
       else
-        grove_bridge_dispatch ctl "filter:toggle"
-      return true
-    ## Ctrl+F (33): Focus Search
-    if kc == 33
-      grove_bridge_dispatch ctl "focus:search"
-      return true
-    ## Ctrl+L (38): Focus Path bar
-    if kc == 38
-      grove_bridge_dispatch ctl "focus:path"
-      return true
-    ## Ctrl+T (20): New Tab
-    if kc == 20
-      grove_bridge_dispatch ctl "tab:new"
-      return true
-    ## Ctrl+W (17): Close Tab
-    if kc == 17
-      if ctl.tabs.length > 1
-        grove_bridge_dispatch ctl "tab:close:${ctl.active_tab}"
-      else
-        ctl.should_quit = true
-      return true
-    ## Ctrl+Shift+N (49): New Folder
-    if kc == 49
-      grove_bridge_dispatch ctl "op:new_folder"
-      return true
-    ## Ctrl+Shift+S (31): Selection Mode
-    if kc == 31 and shift
-      grove_bridge_dispatch ctl "selection:toggle"
-      return true
-    ## Ctrl+J (36): View Options
-    if kc == 36
-      grove_bridge_dispatch ctl "sheet:view_options"
-      return true
-    ## Ctrl+, (51): Settings
-    if kc == 51
-      grove_bridge_dispatch ctl "sheet:settings"
-      return true
-    ## Ctrl+Z (44): Undo
-    if kc == 44
-      grove_bridge_dispatch ctl "op:undo"
-      return true
-    ## Ctrl+D (32): Duplicate
-    if kc == 32
-      grove_bridge_dispatch ctl "op:duplicate"
-      return true
-    ## Ctrl+A (30): Select All
-    if kc == 30 and ctl.text_focus.is_empty
-      grove_bridge_dispatch ctl "op:select_all"
-      return true
-    ## Ctrl+C (46): Copy / Ctrl+Shift+C: Copy Path
-    if kc == 46 and ctl.text_focus.is_empty
-      if shift
-        grove_bridge_dispatch ctl "op:copy_path"
-      else
-        grove_bridge_dispatch ctl "op:copy"
-      return true
-    ## Ctrl+X (45): Cut
-    if kc == 45 and ctl.text_focus.is_empty
-      grove_bridge_dispatch ctl "op:cut"
-      return true
-    ## Ctrl+V (47): Paste
-    if kc == 47 and ctl.text_focus.is_empty
-      grove_bridge_dispatch ctl "op:paste"
-      return true
-    ## Ctrl+1/2/3/4 (2/3/4/5): View modes
-    if kc == 2
-      grove_bridge_dispatch ctl "view:icons"
-      return true
-    if kc == 3
-      grove_bridge_dispatch ctl "view:list"
-      return true
-    if kc == 4
-      grove_bridge_dispatch ctl "view:columns"
-      return true
-    if kc == 5
-      grove_bridge_dispatch ctl "view:gallery"
-      return true
-    ## Ctrl+= (13) / Ctrl+- (12): Zoom
-    if kc == 13
-      grove_bridge_dispatch ctl "zoom:in"
-      return true
-    if kc == 12
-      grove_bridge_dispatch ctl "zoom:out"
-      return true
-    ## Ctrl+Q (16): Quit
-    if kc == 16
-      ctl.should_quit = true
-      return true
+        pairs.push "${json.quote ek}:${json.stringify (j.get ek)}"
+    if not replaced
+      pairs.push "${json.quote k}:$v_raw"
+    _save_settings_json (json.obj pairs)
+  ui_js.Val.Undef
 
-  ## Text input when focused
-  if not ctl.text_focus.is_empty
-    if kc == 28
-      ## Enter
-      if ctl.text_focus == "search"
-        ctl.search_active = not ctl.search_query.trim.is_empty
-        controller.grove_refresh_listing ctl
-      elif ctl.text_focus == "filter"
-        controller.grove_refresh_listing ctl
-      elif ctl.text_focus == "path"
-        ctl.path_editing = false
-        ctl.text_focus = ""
-        controller.grove_navigate ctl ctl.path_edit_text
-      elif ctl.text_focus == "inline_rename"
-        grove_bridge_dispatch ctl "op:rename_commit"
-      elif ctl.text_focus == "git_commit"
-        grove_bridge_dispatch ctl "git:commit"
-      elif ctl.text_focus == "connect_name" or ctl.text_focus == "connect_url" or ctl.text_focus == "connect_user"
-        grove_bridge_dispatch ctl "connect:save"
-      elif ctl.text_focus == "open_with"
-        ctl.text_focus = ""
-        ctl.sheet_scroll_y = 0
-      elif ctl.text_focus == "terminal"
-        cmd = ctl.terminal_input.trim
-        ctl.terminal_input = ""
-        if not cmd.is_empty
-          if ctl.pty_fd < 0
-            ses = core_terminal.grove_pty_start ctl.current_path
-            if ses.alive
-              ctl.pty_fd = ses.master_fd
-              ctl.pty_pid = ses.child_pid
-              ctl.pty_cwd = ses.cwd
-          if cmd.starts_with "cd "
-            mut dir_arg = cmd[3:].trim
-            if dir_arg == "~" or dir_arg.is_empty
-              dir_arg = ctl.home
-            elif not (dir_arg.starts_with "/")
-              dir_arg = "${ctl.current_path}/$dir_arg"
-            if core_fs.grove_is_dir dir_arg
-              controller.grove_navigate ctl dir_arg
-              ctl.terminal_output.push "$ $cmd"
-            else
-              ctl.terminal_output.push "$ $cmd"
-              ctl.terminal_output.push "cd: no such directory: $dir_arg"
-          elif ctl.pty_fd >= 0
-            ctl.terminal_output.push "$ $cmd"
-            _ = core_terminal.grove_pty_write ctl.pty_fd (cmd <> "\n")
-            chunk = core_terminal.grove_pty_read_chunk ctl.pty_fd 120
-            for ln in chunk.lines
-              tln = ln.trim
-              if not tln.is_empty and tln != cmd
-                ctl.terminal_output.push ln
-          else
-            ctl.terminal_output.push "$ $cmd"
-            ctl.terminal_output.push "(PTY unavailable)"
-      return true
-    if ctl.text_focus == "search"
-      ctl.search_query = ui.ui_key_edit ctl.search_query kc ch
-      ctl.search_active = not ctl.search_query.trim.is_empty
-      controller.grove_refresh_listing ctl
-      return true
-    if ctl.text_focus == "filter"
-      ctl.filter_text = ui.ui_key_edit ctl.filter_text kc ch
-      controller.grove_refresh_listing ctl
-      return true
-    if ctl.text_focus == "path"
-      ctl.path_edit_text = ui.ui_key_edit ctl.path_edit_text kc ch
-      return true
-    if ctl.text_focus == "terminal"
-      ctl.terminal_input = ui.ui_key_edit ctl.terminal_input kc ch
-      return true
-    if ctl.text_focus == "inline_rename"
-      ctl.inline_rename_text = ui.ui_key_edit ctl.inline_rename_text kc ch
-      return true
-    if ctl.text_focus == "rename_find"
-      ctl.rename_find = ui.ui_key_edit ctl.rename_find kc ch
-      return true
-    if ctl.text_focus == "rename_replace"
-      ctl.rename_replace = ui.ui_key_edit ctl.rename_replace kc ch
-      return true
-    if ctl.text_focus == "git_commit"
-      ctl.git_commit_msg = ui.ui_key_edit ctl.git_commit_msg kc ch
-      return true
-    if ctl.text_focus == "connect_name"
-      ctl.connect_name = ui.ui_key_edit ctl.connect_name kc ch
-      return true
-    if ctl.text_focus == "connect_url"
-      ctl.connect_url = ui.ui_key_edit ctl.connect_url kc ch
-      return true
-    if ctl.text_focus == "connect_user"
-      ctl.connect_user = ui.ui_key_edit ctl.connect_user kc ch
-      return true
-    if ctl.text_focus == "share_target"
-      ctl.share_target = ui.ui_key_edit ctl.share_target kc ch
-      return true
-    if ctl.text_focus == "markup_text"
-      ctl.markup_text = ui.ui_key_edit ctl.markup_text kc ch
-      return true
-    if ctl.text_focus == "open_with"
-      ctl.open_with_query = ui.ui_key_edit ctl.open_with_query kc ch
-      ctl.sheet_scroll_y = 0
-      return true
+def g_session _r:ui_js.HostReq -> ui_js.Val
+  p = "${_state_dir}/session.json"
+  if fs.path_exists p
+    return ui_js.str ((fs.read_text p) ?? "")
+  ui_js.str ""
 
-  ## Arrow navigation (Up=103, Down=108, Left=105, Right=106), Enter=28, Backspace=14, Delete=111
-  if kc == 103
-    return _move_selection ctl -1
-  if kc == 108
-    return _move_selection ctl 1
-  if kc == 105 or kc == 14
-    if ctl.active_sheet == "quicklook"
-      grove_bridge_dispatch ctl "quicklook:prev"
-      return true
-    grove_bridge_dispatch ctl "nav:up"
-    return true
-  if kc == 106
-    if ctl.active_sheet == "quicklook"
-      grove_bridge_dispatch ctl "quicklook:next"
-      return true
-    if not ctl.selected_path.is_empty and (core_fs.grove_is_dir ctl.selected_path)
-      controller.grove_navigate ctl ctl.selected_path
-      return true
-    return false
-  if kc == 28 and not ctl.selected_path.is_empty
-    grove_bridge_dispatch ctl ("open:" <> ctl.selected_path)
-    return true
-  if kc == 111 and not ctl.selected_path.is_empty
-    grove_bridge_dispatch ctl "op:trash"
-    return true
+def g_save_session r:ui_js.HostReq -> ui_js.Val
+  s = ui_js.to_str (ui_js.arg r.args 0)
+  dir = _state_dir
+  _ = fs.mkdir_p dir
+  _ = fs.write_text "$dir/session.json" s
+  ui_js.Val.Undef
 
-  ## F1 Help, F2 Rename, F3 Split, F4 Terminal, F5 Refresh, F11 Info, Space QuickLook
-  if kc == 59
-    grove_bridge_dispatch ctl "sheet:help"
-    return true
-  if kc == 60
-    grove_bridge_dispatch ctl "op:rename"
-    return true
-  if kc == 61
-    grove_bridge_dispatch ctl "split:toggle"
-    return true
-  if kc == 62
-    grove_bridge_dispatch ctl "panel:terminal"
-    return true
-  if kc == 63
-    if shift and ctl.split_open
-      grove_bridge_dispatch ctl "split:copy_to_other"
-      return true
-    controller.grove_refresh_listing ctl
-    ctl.toast_msg = "Refreshed"
-    return true
-  if kc == 64 and shift and ctl.split_open
-    grove_bridge_dispatch ctl "split:move_to_other"
-    return true
-  if kc == 87
-    grove_bridge_dispatch ctl "panel:info"
-    return true
-  if kc == 57 and not ctl.selected_path.is_empty
-    if ctl.active_sheet == "quicklook"
-      ctl.active_sheet = ""
-    else
-      grove_bridge_dispatch ctl "sheet:quicklook"
-    return true
-  false
+def g_info r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  fi = core_previews.grove_inspect_file p false
+  st = core_fs.grove_stat p
+  is_d = core_fs.grove_is_dir p
+  m = _mime_for_entry fi.name is_d
+  payload = json.obj [
+    json.kv "path" p,
+    json.kv "name" fi.name,
+    json.kv "parent" (core_fs.grove_parent_dir p),
+    json.kv_bool "isDir" is_d,
+    json.kv_bool "isLink" false,
+    json.kv "mime" m,
+    json.kv "kind" fi.kind,
+    json.kv "icon" (_icon_for_entry fi.name is_d p),
+    json.kv_int "size" st.size,
+    json.kv "sizeText" fi.size_str,
+    json.kv "modifiedText" (core_fs.grove_format_mtime st.mtime),
+    json.kv "permissions" (core_fs.grove_mode_str st.mode),
+    json.kv "owner" (core_fs.grove_uid_name st.uid),
+    json.kv_int "mode" (st.mode & 4095),
+    "${json.quote "tags"}:[]",
+    json.kv_int "rating" 0
+  ]
+  _emit_async r.h key payload
+  ui_js.Val.Undef
 
-def grove_handle_key inout ctl:GroveController kc:i64 ch:String -> bool
-  grove_handle_key_mods ctl kc ch 0
+def g_preview r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  nm = core_fs.grove_basename p
+  if core_fs.grove_is_dir p
+    dl = core_fs.grove_read_dir_opts p false "name" false true false
+    mut samp: Array[String] = []
+    mut k: i64 = 0
+    while k < dl.entries.length and k < 12
+      samp.push (json.quote dl.entries[k].name)
+      k += 1
+    _emit_async r.h key (json.obj [
+      json.kv "kind" "folder",
+      json.kv "name" nm,
+      json.kv_int "files" dl.file_count,
+      json.kv_int "folders" dl.folder_count,
+      "${json.quote "sample"}:${json.arr samp}"
+    ])
+    return ui_js.Val.Undef
+  pk = core_previews.grove_preview_kind p
+  st = core_fs.grove_stat p
+  m = _mime_for_entry nm false
+  mut qkind = "none"
+  if pk == "image"
+    qkind = "image"
+  elif pk == "pdf"
+    qkind = "pdf"
+  elif pk == "text" or pk == "code"
+    qkind = "text"
+  elif pk == "audio"
+    qkind = "audio"
+  elif pk == "video"
+    qkind = "video"
+  elif pk == "archive"
+    qkind = "archive"
+  _emit_async r.h key (json.obj [
+    json.kv "kind" qkind,
+    json.kv "name" nm,
+    json.kv "mime" m,
+    json.kv "kindText" (core_fs.grove_kind_label nm false),
+    json.kv_int "size" st.size,
+    json.kv "sizeText" (core_fs.grove_format_size st.size),
+    json.kv "url" "file://$p"
+  ])
+  ui_js.Val.Undef
+
+def g_git_status r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  gi = core_ops.grove_git_info dir
+  _emit_async r.h key (json.obj [
+    json.kv "branch" gi.branch,
+    json.kv "root" (if gi.is_repo then dir else ""),
+    "${json.quote "files"}:{}"
+  ])
+  ui_js.Val.Undef
+
+def g_git_summary r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  gi = core_ops.grove_git_info dir
+  _emit_async r.h key (json.obj [
+    json.kv_bool "isRepo" gi.is_repo,
+    json.kv "branch" gi.branch,
+    json.kv "root" (if gi.is_repo then dir else ""),
+    json.kv_int "changed" gi.changed_count
+  ])
+  ui_js.Val.Undef
+
+def g_cloud_status r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _emit_async r.h key "{}"
+  ui_js.Val.Undef
+
+def g_known_tags r:ui_js.HostReq -> ui_js.Val
+  mut out: Array[String] = []
+  for t in core_search.grove_default_tags
+    out.push (json.obj [json.kv "name" t.name, json.kv "color" (_tag_color t.name)])
+  ui_js.str (json.arr out)
+
+def g_clipboard _r:ui_js.HostReq -> ui_js.Val
+  mut ps: Array[String] = []
+  for p in G_CLIP_PATHS
+    ps.push (json.quote p)
+  ui_js.str (json.obj [
+    "${json.quote "paths"}:${json.arr ps}",
+    json.kv_bool "cut" G_CLIP_CUT
+  ])
+
+def g_copy_to_clipboard r:ui_js.HostReq -> ui_js.Val
+  G_CLIP_PATHS = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  G_CLIP_CUT = ui_js.truthy (ui_js.arg r.args 1)
+  if G_CLIP_PATHS.length > 0
+    _ = wayland.clipboard_set (G_CLIP_PATHS.join "\n")
+  ui_js.Val.Undef
+
+def g_copy_text r:ui_js.HostReq -> ui_js.Val
+  _ = wayland.clipboard_set (ui_js.to_str (ui_js.arg r.args 0))
+  ui_js.Val.Undef
+
+def g_new_folder r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  name = ui_js.to_str (ui_js.arg r.args 2)
+  msg = core_ops.grove_mkdir dir name
+  _emit_async r.h key (json.obj [json.kv "path" "$dir/$name", json.kv "message" msg])
+  ui_core.emit r.h "foldersTouched" [(ui_js.str "[${json.quote dir}]")]
+  ui_js.Val.Undef
+
+def g_new_file r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  name = ui_js.to_str (ui_js.arg r.args 2)
+  msg = core_ops.grove_new_file dir name
+  _emit_async r.h key (json.obj [json.kv "path" "$dir/$name", json.kv "message" msg])
+  ui_core.emit r.h "foldersTouched" [(ui_js.str "[${json.quote dir}]")]
+  ui_js.Val.Undef
+
+def g_rename_path r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  new_name = ui_js.to_str (ui_js.arg r.args 2)
+  msg = core_ops.grove_rename_item p new_name
+  par = core_fs.grove_parent_dir p
+  _emit_async r.h key (json.obj [json.kv "path" "$par/$new_name", json.kv "message" msg])
+  ui_core.emit r.h "foldersTouched" [(ui_js.str "[${json.quote par}]")]
+  ui_js.Val.Undef
+
+def g_trash_paths r:ui_js.HostReq -> ui_js.Val
+  ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  for p in ps
+    _ = core_ops.grove_trash_item p
+  if ps.length > 0
+    par = core_fs.grove_parent_dir ps[0]
+    ui_core.emit r.h "foldersTouched" [(ui_js.str "[${json.quote par}]")]
+  jid = G_JOB_SEQ
+  G_JOB_SEQ += 1
+  ui_js.num (jid as f64)
+
+def g_empty_trash r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _ = core_ops.grove_empty_trash
+  _emit_async r.h key (json.obj [json.kv_bool "ok" true])
+  ui_js.Val.Undef
+
+def g_open_paths r:ui_js.HostReq -> ui_js.Val
+  ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  for p in ps
+    _ = process.spawn_detached "xdg-open" [p]
+  ui_js.Val.Undef
+
+def g_open_url r:ui_js.HostReq -> ui_js.Val
+  u = ui_js.to_str (ui_js.arg r.args 0)
+  if not u.is_empty
+    _ = process.spawn_detached "xdg-open" [u]
+  ui_js.Val.Undef
+
+def g_open_terminal r:ui_js.HostReq -> ui_js.Val
+  dir = ui_js.to_str (ui_js.arg r.args 0)
+  _ = process.spawn_detached "sh" ["-c", "cd ${json.quote dir} && (foot || kitty || alacritty || xterm)"]
+  ui_js.Val.Undef
+
+def g_apps_for r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  apps = core_ops.grove_apps_for_file p
+  mut out: Array[String] = []
+  for a in apps
+    out.push (json.obj [json.kv "id" a.desktop_file, json.kv "name" a.name, json.kv "icon" a.icon])
+  _emit_async r.h key (json.arr out)
+  ui_js.Val.Undef
+
+def g_all_apps r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  apps = core_ops.grove_all_apps
+  mut out: Array[String] = []
+  for a in apps
+    out.push (json.obj [json.kv "id" a.desktop_file, json.kv "name" a.name, json.kv "icon" a.icon])
+  _emit_async r.h key (json.arr out)
+  ui_js.Val.Undef
+
+def g_disk_list r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  disks = core_disks.grove_list_disks
+  mut out: Array[String] = []
+  for d in disks
+    out.push (json.obj [
+      json.kv "id" d.dev,
+      json.kv "device" d.dev,
+      json.kv "name" d.model,
+      json.kv "model" d.model,
+      json.kv_int "size" d.size_bytes,
+      json.kv "sizeText" d.size_str,
+      json.kv "transport" d.transport,
+      json.kv "health" d.smart_health,
+      "${json.quote "partitions"}:[]"
+    ])
+  _emit_async r.h key (json.arr out)
+  ui_js.Val.Undef
+
+def g_arc_list r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  res = core_archives.grove_archive_list p
+  mut out: Array[String] = []
+  for e in res.entries
+    out.push (json.obj [
+      json.kv "path" e.name,
+      json.kv "name" (core_fs.grove_basename e.name),
+      json.kv_bool "isDir" e.is_dir,
+      json.kv_int "size" e.size
+    ])
+  _emit_async r.h key (json.obj [
+    json.kv_bool "ok" res.ok,
+    json.kv "message" res.message,
+    "${json.quote "entries"}:${json.arr out}"
+  ])
+  ui_js.Val.Undef
+
+def g_set_icon_theme _r:ui_js.HostReq -> ui_js.Val
+  ui_js.Val.Undef
+
+def g_grab_windows r:ui_js.HostReq -> ui_js.Val
+  out_path = ui_js.to_str (ui_js.arg r.args 0)
+  if out_path.is_empty
+    return ui_js.Val.Undef
+  wins = ui_scene.visible_windows ()
+  mut w: i64 = -1
+  if wins.length > 0
+    w = wins[0]
+  elif ui_items.windows.length > 0
+    w = ui_items.windows[0]
+  if w < 0 or not (ui_core.alive w)
+    return ui_js.Val.Undef
+  ui_items.polish_all
+  sw = math.max_i64 1 ((ui_core.peek_num w "width" + 0.5) as i64)
+  sh = math.max_i64 1 ((ui_core.peek_num w "height" + 0.5) as i64)
+  cid = ui_canvas.canvas_new sw sh
+  ui_canvas.canvas_resize cid sw sh 1
+  ui_scene.paint_window w cid
+  _ = ui_canvas.canvas_save_png cid out_path
+  ui_canvas.canvas_free cid
+  ui_js.Val.Undef
+
+def g_quit_app _r:ui_js.HostReq -> ui_js.Val
+  process.exit 0
+  ui_js.Val.Undef
+
+def g_write_text r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  txt = ui_js.to_str (ui_js.arg r.args 1)
+  _ = fs.write_text p txt
+  ui_js.Val.Undef
+
+def g_async_empty_obj r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  if not key.is_empty
+    _emit_async r.h key "{}"
+  ui_js.Val.Undef
+
+def g_async_empty_arr r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  if not key.is_empty
+    _emit_async r.h key "[]"
+  ui_js.Val.Undef
+
+def g_ret_zero _r:ui_js.HostReq -> ui_js.Val
+  ui_js.num 0.0
+
+def g_ret_false _r:ui_js.HostReq -> ui_js.Val
+  ui_js.bool false
+
+def g_ret_empty_str _r:ui_js.HostReq -> ui_js.Val
+  ui_js.str ""
+
+def g_ret_empty_obj_str _r:ui_js.HostReq -> ui_js.Val
+  ui_js.str "{}"
+
+def g_ret_empty_arr_str _r:ui_js.HostReq -> ui_js.Val
+  ui_js.str "[]"
+
+def g_noop _r:ui_js.HostReq -> ui_js.Val
+  ui_js.Val.Undef
+
+# ── Type Registration ─────────────────────────────────────────────────────────
+
+def _reg_aux_types -> ()
+  # TextDoc (QAbstractListModel)
+  ui_core.register_type "TextDoc" "ListModel" false [
+    ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "lang" "string" (ui_js.str ""),
+    ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "truncated" "bool" (ui_js.bool false),
+    ui_core.prop "encoding" "string" (ui_js.str "UTF-8"),
+    ui_core.prop "matchCount" "int" (ui_js.num 0.0),
+    ui_core.prop "matchIndex" "int" (ui_js.num -1.0),
+    ui_core.prop "syntaxMode" "string" (ui_js.str "auto")
+  ]
+  ui_core.type_signal "TextDoc" "loaded" []
+  ui_core.native_method "TextDoc" "load" td_load
+  ui_core.native_method "TextDoc" "setSyntax" g_noop
+  ui_core.native_method "TextDoc" "search" g_noop
+  ui_core.native_method "TextDoc" "nextMatch" g_ret_zero
+  ui_core.native_method "TextDoc" "prevMatch" g_ret_zero
+  ui_core.native_method "TextDoc" "languages" g_ret_empty_arr_str
+
+  # HexDoc
+  ui_core.register_type "HexDoc" "QtObject" false [
+    ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "size" "real" (ui_js.num 0.0),
+    ui_core.prop "rowCount" "int" (ui_js.num 0.0),
+    ui_core.prop "loading" "bool" (ui_js.bool false)
+  ]
+  ui_core.native_method "HexDoc" "load" g_noop
+  ui_core.native_method "HexDoc" "slice" g_ret_empty_str
+
+  # DiffDoc (QAbstractListModel)
+  ui_core.register_type "DiffDoc" "ListModel" false [
+    ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "summary" "string" (ui_js.str ""),
+    ui_core.prop "hunkCount" "int" (ui_js.num 0.0)
+  ]
+  ui_core.type_signal "DiffDoc" "loaded" []
+  ui_core.native_method "DiffDoc" "loadFiles" g_noop
+  ui_core.native_method "DiffDoc" "loadPatch" g_noop
+  ui_core.native_method "DiffDoc" "hunkRow" g_ret_zero
+
+  # TreeDoc (QAbstractListModel)
+  ui_core.register_type "TreeDoc" "ListModel" false [
+    ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "kind" "string" (ui_js.str "")
+  ]
+  ui_core.type_signal "TreeDoc" "loaded" []
+  ui_core.native_method "TreeDoc" "load" g_noop
+  ui_core.native_method "TreeDoc" "toggle" g_noop
+  ui_core.native_method "TreeDoc" "expandAll" g_noop
+  ui_core.native_method "TreeDoc" "collapseAll" g_noop
+  ui_core.native_method "TreeDoc" "setFilter" g_noop
+
+  # TableData (QAbstractListModel)
+  ui_core.register_type "TableData" "ListModel" false [
+    ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "columnsJson" "string" (ui_js.str "[]"),
+    ui_core.prop "sheetsJson" "string" (ui_js.str "[]"),
+    ui_core.prop "sheet" "string" (ui_js.str ""),
+    ui_core.prop "totalRows" "int" (ui_js.num 0.0),
+    ui_core.prop "sortCol" "int" (ui_js.num -1.0),
+    ui_core.prop "sortDesc" "bool" (ui_js.bool false)
+  ]
+  ui_core.type_signal "TableData" "loaded" []
+  ui_core.native_method "TableData" "load" g_noop
+  ui_core.native_method "TableData" "setSheet" g_noop
+  ui_core.native_method "TableData" "sortBy" g_noop
+  ui_core.native_method "TableData" "setFilter" g_noop
+  ui_core.native_method "TableData" "rowJson" g_ret_empty_arr_str
+
+  # PvCanvas
+  ui_core.register_type "PvCanvas" "Item" true [
+    ui_core.prop "source" "string" (ui_js.str ""),
+    ui_core.prop "page" "int" (ui_js.num 0.0),
+    ui_core.prop "zoom" "real" (ui_js.num 1.0),
+    ui_core.prop "rotation" "int" (ui_js.num 0.0)
+  ]
+  ui_core.native_method "PvCanvas" "render" g_noop
+
+  # TerminalSession
+  ui_core.register_type "TerminalSession" "QtObject" false [
+    ui_core.prop "title" "string" (ui_js.str ""),
+    ui_core.prop "cwd" "string" (ui_js.str ""),
+    ui_core.prop "running" "bool" (ui_js.bool false),
+    ui_core.prop "linesJson" "string" (ui_js.str "[]"),
+    ui_core.prop "cursorRow" "int" (ui_js.num 0.0),
+    ui_core.prop "cursorCol" "int" (ui_js.num 0.0)
+  ]
+  ui_core.type_signal "TerminalSession" "changed" []
+  ui_core.type_signal "TerminalSession" "exited" ["code"]
+  ui_core.native_method "TerminalSession" "start" g_noop
+  ui_core.native_method "TerminalSession" "stop" g_noop
+  ui_core.native_method "TerminalSession" "send" g_noop
+  ui_core.native_method "TerminalSession" "resize" g_noop
+  ui_core.native_method "TerminalSession" "cd" g_noop
+
+  # MpvPlayer / MpvJob / MpvGlView
+  ui_core.register_type "MpvPlayer" "QtObject" false [
+    ui_core.prop "handle" "real" (ui_js.num 0.0),
+    ui_core.prop "paused" "bool" (ui_js.bool true),
+    ui_core.prop "position" "real" (ui_js.num 0.0),
+    ui_core.prop "duration" "real" (ui_js.num 0.0),
+    ui_core.prop "volume" "real" (ui_js.num 100.0),
+    ui_core.prop "muted" "bool" (ui_js.bool false),
+    ui_core.prop "speed" "real" (ui_js.num 1.0),
+    ui_core.prop "eof" "bool" (ui_js.bool false),
+    ui_core.prop "idle" "bool" (ui_js.bool true),
+    ui_core.prop "seekable" "bool" (ui_js.bool false),
+    ui_core.prop "buffering" "bool" (ui_js.bool false),
+    ui_core.prop "title" "string" (ui_js.str ""),
+    ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "videoWidth" "int" (ui_js.num 0.0),
+    ui_core.prop "videoHeight" "int" (ui_js.num 0.0),
+    ui_core.prop "hasVideo" "bool" (ui_js.bool false),
+    ui_core.prop "albumArt" "bool" (ui_js.bool false),
+    ui_core.prop "tracks" "string" (ui_js.str "[]"),
+    ui_core.prop "aid" "int" (ui_js.num 0.0),
+    ui_core.prop "sid" "int" (ui_js.num 0.0),
+    ui_core.prop "rotate" "int" (ui_js.num 0.0),
+    ui_core.prop "chapters" "string" (ui_js.str "[]"),
+    ui_core.prop "audioDevices" "string" (ui_js.str "[]"),
+    ui_core.prop "audioDevice" "string" (ui_js.str ""),
+    ui_core.prop "info" "string" (ui_js.str "{}")
+  ]
+  ui_core.type_signal "MpvPlayer" "mpvEvent" ["name", "data"]
+  ui_core.type_signal "MpvPlayer" "logMessage" ["level", "text"]
+  ui_core.native_method "MpvPlayer" "command" g_noop
+  ui_core.native_method "MpvPlayer" "setProp" g_noop
+
+  ui_core.register_type "MpvJob" "QtObject" false [
+    ui_core.prop "running" "bool" (ui_js.bool false),
+    ui_core.prop "progress" "real" (ui_js.num 0.0),
+    ui_core.prop "position" "real" (ui_js.num 0.0)
+  ]
+  ui_core.type_signal "MpvJob" "finished" ["ok", "error", "output"]
+  ui_core.native_method "MpvJob" "start" g_ret_false
+  ui_core.native_method "MpvJob" "stop" g_noop
+
+  ui_core.register_type "MpvGlView" "Item" true [
+    ui_core.prop "handle" "real" (ui_js.num 0.0)
+  ]
+
+  # Optional Qt multimedia / PDF / input types referenced in secondary windows
+  ui_core.register_type "AudioOutput" "QtObject" false [
+    ui_core.prop "volume" "real" (ui_js.num 1.0),
+    ui_core.prop "muted" "bool" (ui_js.bool false)
+  ]
+  ui_core.register_type "MediaDevices" "QtObject" false [
+    ui_core.prop "audioOutputs" "var" (ui_js.arr []),
+    ui_core.prop "audioInputs" "var" (ui_js.arr [])
+  ]
+  ui_core.register_type "MediaPlayer" "QtObject" false [
+    ui_core.prop "source" "string" (ui_js.str ""),
+    ui_core.prop "playbackState" "int" (ui_js.num 0.0),
+    ui_core.prop "position" "real" (ui_js.num 0.0),
+    ui_core.prop "duration" "real" (ui_js.num 0.0),
+    ui_core.prop "audioOutput" "var" (ui_js.Val.Null),
+    ui_core.prop "videoOutput" "var" (ui_js.Val.Null)
+  ]
+  ui_core.native_method "MediaPlayer" "play" g_noop
+  ui_core.native_method "MediaPlayer" "pause" g_noop
+  ui_core.native_method "MediaPlayer" "stop" g_noop
+
+  ui_core.register_type "VideoOutput" "Item" true []
+  ui_core.register_type "PdfDocument" "QtObject" false [
+    ui_core.prop "source" "string" (ui_js.str ""),
+    ui_core.prop "pageCount" "int" (ui_js.num 0.0),
+    ui_core.prop "status" "int" (ui_js.num 0.0)
+  ]
+  ui_core.register_type "PdfMultiPageView" "Item" true [
+    ui_core.prop "document" "var" (ui_js.Val.Null),
+    ui_core.prop "renderScale" "real" (ui_js.num 1.0)
+  ]
+  ui_core.register_type "PinchHandler" "QtObject" false [
+    ui_core.prop "enabled" "bool" (ui_js.bool true),
+    ui_core.prop "active" "bool" (ui_js.bool false),
+    ui_core.prop "activeScale" "real" (ui_js.num 1.0)
+  ]
+  ui_core.register_type "RangeSlider" "Item" true [
+    ui_core.prop "from" "real" (ui_js.num 0.0),
+    ui_core.prop "to" "real" (ui_js.num 1.0)
+  ]
+
+pub def register_grove -> ()
+  if G_REGISTERED
+    return ()
+  G_REGISTERED = true
+
+  # FolderModel (inherits ListModel so ListView/GridView/Repeater read @rows directly!)
+  ui_core.register_type "FolderModel" "ListModel" false [
+    ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "sortKey" "string" (ui_js.str "name"),
+    ui_core.prop "descending" "bool" (ui_js.bool false),
+    ui_core.prop "foldersFirst" "bool" (ui_js.bool true),
+    ui_core.prop "showHidden" "bool" (ui_js.bool false),
+    ui_core.prop "filter" "string" (ui_js.str ""),
+    ui_core.prop "total" "int" (ui_js.num 0.0),
+    ui_core.prop "selectionCount" "int" (ui_js.num 0.0),
+    ui_core.prop "currentRow" "int" (ui_js.num -1.0),
+    ui_core.prop "status" "string" (ui_js.str "")
+  ]
+  ui_core.type_init "FolderModel" init_folder_model
+  ui_core.type_signal "FolderModel" "loaded" []
+  ui_core.type_signal "FolderModel" "merged" []
+  ui_core.native_method "FolderModel" "loadPath" fm_load_path
+  ui_core.native_method "FolderModel" "reload" fm_reload
+  ui_core.native_method "FolderModel" "startSearch" fm_start_search
+  ui_core.native_method "FolderModel" "stop" fm_noop
+  ui_core.native_method "FolderModel" "applySort" fm_apply_sort
+  ui_core.native_method "FolderModel" "setUsageSizes" fm_noop
+  ui_core.native_method "FolderModel" "applyFilter" fm_apply_filter
+  ui_core.native_method "FolderModel" "applyShowHidden" fm_apply_show_hidden
+  ui_core.native_method "FolderModel" "applyFoldersFirst" fm_apply_folders_first
+  ui_core.native_method "FolderModel" "toggleExpanded" fm_noop
+  ui_core.native_method "FolderModel" "collapseAll" fm_noop
+  ui_core.native_method "FolderModel" "select" fm_select
+  ui_core.native_method "FolderModel" "selectAll" fm_select_all
+  ui_core.native_method "FolderModel" "clearSelection" fm_clear_selection
+  ui_core.native_method "FolderModel" "invertSelection" fm_invert_selection
+  ui_core.native_method "FolderModel" "selectPaths" fm_select_paths
+  ui_core.native_method "FolderModel" "selectRows" fm_noop
+  ui_core.native_method "FolderModel" "selectedPaths" fm_selected_paths
+  ui_core.native_method "FolderModel" "isSelected" fm_is_selected
+  ui_core.native_method "FolderModel" "findPrefix" fm_find_prefix
+  ui_core.native_method "FolderModel" "rowOf" fm_row_of
+  ui_core.native_method "FolderModel" "get" fm_get
+  ui_core.native_method "FolderModel" "pathAt" fm_path_at
+  ui_core.native_method "FolderModel" "setCutPaths" fm_set_cut_paths
+  ui_core.native_method "FolderModel" "setGitStatus" fm_set_git_status
+  ui_core.native_method "FolderModel" "setCloudStatus" fm_set_cloud_status
+  ui_core.native_method "FolderModel" "refreshTags" fm_noop
+  ui_core.native_method "FolderModel" "applyPatterns" fm_noop
+  ui_core.native_method "FolderModel" "applyGroupBy" fm_apply_group_by
+  ui_core.native_method "FolderModel" "grouping" fm_grouping
+  ui_core.native_method "FolderModel" "groupRanges" fm_group_ranges
+  ui_core.native_method "FolderModel" "durationAt" fm_empty_str
+  ui_core.native_method "FolderModel" "applyDirsOnly" fm_apply_dirs_only
+  ui_core.native_method "FolderModel" "refreshRatings" fm_noop
+  ui_core.native_method "FolderModel" "lastLoadMs" fm_last_load_ms
+
+  # Grove controller
+  ui_core.register_type "Grove" "QtObject" false [
+    ui_core.prop "undoLabel" "string" (ui_js.str ""),
+    ui_core.prop "redoLabel" "string" (ui_js.str ""),
+    ui_core.prop "placesRevision" "int" (ui_js.num 1.0),
+    ui_core.prop "settingsJson" "string" (ui_js.str "{}"),
+    ui_core.prop "canopyAvailable" "bool" (ui_js.bool false)
+  ]
+  ui_core.type_init "Grove" init_grove
+  ui_core.type_signal "Grove" "asyncReply" ["key", "json"]
+  ui_core.type_signal "Grove" "jobChanged" ["id", "json"]
+  ui_core.type_signal "Grove" "jobConflict" ["id", "json"]
+  ui_core.type_signal "Grove" "notify" ["level", "message"]
+  ui_core.type_signal "Grove" "openRequest" ["json"]
+  ui_core.type_signal "Grove" "foldersTouched" ["json"]
+  ui_core.type_signal "Grove" "diskProgress" ["json"]
+  ui_core.type_signal "Grove" "sizeReady" ["key", "bytes", "items", "done"]
+  ui_core.type_signal "Grove" "chooserRequest" ["json"]
+  ui_core.type_signal "Grove" "usageReady" ["folder", "json"]
+  ui_core.type_signal "Grove" "accountsChanged" ["available"]
+  ui_core.type_signal "Grove" "cloudChanged" []
+
+  # Core implemented methods
+  ui_core.native_method "Grove" "start" g_start
+  ui_core.native_method "Grove" "home" g_home
+  ui_core.native_method "Grove" "osName" g_os_name
+  ui_core.native_method "Grove" "env" g_env
+  ui_core.native_method "Grove" "filterNames" g_filter_names
+  ui_core.native_method "Grove" "addressFor" g_address_for
+  ui_core.native_method "Grove" "places" g_places
+  ui_core.native_method "Grove" "trashCount" g_trash_count
+  ui_core.native_method "Grove" "opticalDrives" g_optical_drives
+  ui_core.native_method "Grove" "freeSpace" g_free_space
+  ui_core.native_method "Grove" "folderView" g_folder_view
+  ui_core.native_method "Grove" "setFolderView" g_set_folder_view
+  ui_core.native_method "Grove" "setSetting" g_set_setting
+  ui_core.native_method "Grove" "session" g_session
+  ui_core.native_method "Grove" "saveSession" g_save_session
+  ui_core.native_method "Grove" "info" g_info
+  ui_core.native_method "Grove" "preview" g_preview
+  ui_core.native_method "Grove" "gitStatus" g_git_status
+  ui_core.native_method "Grove" "gitSummary" g_git_summary
+  ui_core.native_method "Grove" "cloudStatus" g_cloud_status
+  ui_core.native_method "Grove" "knownTags" g_known_tags
+  ui_core.native_method "Grove" "clipboard" g_clipboard
+  ui_core.native_method "Grove" "copyToClipboard" g_copy_to_clipboard
+  ui_core.native_method "Grove" "copyText" g_copy_text
+  ui_core.native_method "Grove" "newFolder" g_new_folder
+  ui_core.native_method "Grove" "newFile" g_new_file
+  ui_core.native_method "Grove" "renamePath" g_rename_path
+  ui_core.native_method "Grove" "trashPaths" g_trash_paths
+  ui_core.native_method "Grove" "emptyTrash" g_empty_trash
+  ui_core.native_method "Grove" "openPaths" g_open_paths
+  ui_core.native_method "Grove" "openUrl" g_open_url
+  ui_core.native_method "Grove" "openTerminal" g_open_terminal
+  ui_core.native_method "Grove" "appsFor" g_apps_for
+  ui_core.native_method "Grove" "allApps" g_all_apps
+  ui_core.native_method "Grove" "diskList" g_disk_list
+  ui_core.native_method "Grove" "arcList" g_arc_list
+  ui_core.native_method "Grove" "setIconTheme" g_set_icon_theme
+  ui_core.native_method "Grove" "grabWindows" g_grab_windows
+  ui_core.native_method "Grove" "quitApp" g_quit_app
+  ui_core.native_method "Grove" "writeText" g_write_text
+
+  # Additional Grove methods wired cleanly to async replies / safe defaults
+  for m_obj in [
+    "checksum", "completePath", "connectServer", "compareFiles", "diskApply",
+    "diskInfo", "diskMount", "diskUnmount", "diskUsage", "docPdf", "driveFormat",
+    "driveLookup", "gdocExport", "gitAction", "gitChange", "gitFileDiff",
+    "gitOverview", "googleSignIn", "googleSignOut", "googleStatus", "markupSave",
+    "mediaTrim", "mountDevice", "mountImage", "officePdf", "playerProbe",
+    "playerScreenRecording", "pvAnnots", "pvCopyRegion", "pvExportImage",
+    "pvExportPage", "pvImagesPdf", "pvInfo", "pvLinks", "pvPrint", "pvPrinters",
+    "pvSavePdf", "pvSearch", "pvSelect", "pvSetSignatures", "pvSignatures",
+    "pvWidgets", "quickAction", "rcloneDelete", "rcloneStep", "renameApply",
+    "renamePreview", "repoChanges", "restoreSubvolume", "restoreTrash",
+    "runCommand", "setComment", "setDefaultApp", "setFolderIcon", "setMode",
+    "setOwner", "setRating", "setTags", "shareLocalsend", "snapshotSubvolume",
+    "subvolInfo", "subvolTopInfo", "toggleTag", "versions", "adminFiles",
+    "arcMember", "arcUnique", "archiveLocal", "archiveSizes", "audioWaveform",
+    "canRun", "cloudAction", "deleteSubvolume", "eject", "newSubvolume"
+  ]
+    ui_core.native_method "Grove" m_obj g_async_empty_obj
+
+  for m_arr in [
+    "discoverNetwork", "nearbyDevices", "rcloneDrives", "rcloneProviders",
+    "serviceMenus", "snapshots", "templates", "playerRecents"
+  ]
+    ui_core.native_method "Grove" m_arr g_async_empty_arr
+
+  for m_zero in [
+    "burn", "compress", "deletePaths", "duStart", "extract", "pasteInto",
+    "redo", "runJob", "undo", "arcStart"
+  ]
+    ui_core.native_method "Grove" m_zero g_ret_zero
+
+  for m_str in [
+    "diskPlan", "diskPush", "duAncestors", "duHit", "duParent", "duPath",
+    "duProgress", "duRect", "duRows", "duTypes", "arcProgress"
+  ]
+    ui_core.native_method "Grove" m_str g_ret_empty_obj_str
+
+  for m_void in [
+    "accountsOpenSettings", "accountsSignIn", "addFavourite", "answerConflict",
+    "arcAnswer", "arcCancel", "arcForget", "arcPause", "cancelJob", "chooserDone",
+    "diskCancel", "duCancel", "duForget", "duRemoved", "folderSize", "forgetServer",
+    "moveFavourite", "openSubvolTop", "openWith", "pauseJob", "playerAddRecent",
+    "rcloneCancel", "removeFavourite", "removeSmartFolder", "runInTerminal",
+    "runServiceMenu", "saveSmartFolder", "testClick", "testKey", "testPinch",
+    "testTouchpad", "testWheel", "testWheelX", "usageForget", "usageScan", "usageStop"
+  ]
+    ui_core.native_method "Grove" m_void g_noop
+
+  _reg_aux_types ()
