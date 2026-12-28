@@ -261,7 +261,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: root.leftMargin
         anchors.topMargin: 8
-        model: root.grouped ? null : root.fm
+        model: (!root.visible || root.grouped) ? null : root.fm
         cellWidth: root.cellW
         cellHeight: root.cellH
         interactive: false

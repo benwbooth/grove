@@ -13,6 +13,7 @@ FocusScope {
     property var grove: app ? app.grove : null
     property alias model: fm
     property string path: ""
+    property bool hasNavigated: false
     property string title: titleFor(path)
     property string viewMode: "icons"
     property int iconSize: 64
@@ -231,7 +232,7 @@ FocusScope {
     }
     readonly property bool special: path.indexOf(":///") > 0 || inTrash || path.indexOf("recent:") === 0
     readonly property bool inArchive: path.indexOf("archive://") === 0
-    property Item view: viewLoader.item
+    property Item view: pane.viewMode === "icons" ? iconView : viewLoader.item
 
     function revealSelection() {
         if (view && view.positionAt && fm.currentRow >= 0) view.positionAt(fm.currentRow)
@@ -349,6 +350,7 @@ FocusScope {
         fm.applyFoldersFirst(app ? app.settings.folders_first !== false : true)
         pendingSelect = opts.select || []
         fm.loadPath(p)
+        if (!hasNavigated) hasNavigated = true
         gitMap = {}
         repoDirty = {}
     }
@@ -420,8 +422,10 @@ FocusScope {
         const has = (k) => v.view !== undefined && v[k] !== undefined
         const pick = (k, dflt) => has(k) ? v[k] : (d[k] !== undefined ? d[k] : dflt)
         alwaysOpenIn = !!v.always
-        if (opening === undefined || opening || alwaysOpenIn)
-            viewMode = v.view || (pane.searching ? "list" : (s.default_view || "icons"))
+        if (opening === undefined || opening || alwaysOpenIn) {
+            const nextMode = v.view || (pane.searching ? "list" : (s.default_view || "icons"))
+            if (viewMode !== nextMode) viewMode = nextMode
+        }
         iconSize = v.icon_size || d.icon_size || s.icon_size || 64
         groupBy = pick("group", "")
         gridSpacing = pick("grid_spacing", 0)
@@ -440,7 +444,7 @@ FocusScope {
         // Where it was scrolled, which folders were open in the list, and the
         // file being viewed (its scroll, page or playback position).
         if (!searching) {
-            const v = viewLoader.item
+            const v = viewLoaderItem()
             if (v && v.scrollState) t.scroll = v.scrollState()
             const ex = expandedPaths()
             if (ex.length) t.expanded = ex
@@ -461,7 +465,7 @@ FocusScope {
     // files, or the column view's preview column.
     function previewViewer() {
         if (listPreview.item && listPreview.item.viewer) return listPreview.item.viewer
-        const v = viewLoader.item
+        const v = viewLoaderItem()
         return v && v.previewViewer ? v.previewViewer() : null
     }
     function expandedPaths() {
@@ -487,7 +491,7 @@ FocusScope {
         r.expanded = r.expanded.filter(p => fm.rowOf(p) < 0)
         r.tries++
         if (waiting && r.tries < 12) { restoreTimer.start(); return }
-        const v = viewLoader.item
+        const v = viewLoaderItem()
         if (r.scroll && v && v.restoreScroll) v.restoreScroll(r.scroll)
         if (r.preview) {
             const pv = previewViewer()
@@ -496,7 +500,7 @@ FocusScope {
         }
         pendingRestore = null
     }
-    function viewLoaderItem() { return viewLoader.item }
+    function viewLoaderItem() { return pane.viewMode === "icons" ? iconView : viewLoader.item }
     function setView(mode) {
         viewMode = mode
         rememberView()
@@ -1069,19 +1073,27 @@ FocusScope {
         }
     }
 
+    IconGrid {
+        id: iconView
+        anchors.fill: viewLoader
+        visible: pane.visible && pane.hasNavigated && pane.viewMode === "icons"
+        pane: pane
+        focus: visible
+    }
     Loader {
         id: viewLoader
+        active: pane.visible && pane.hasNavigated && pane.viewMode !== "icons"
         anchors.top: topBars.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: listPreview.active ? listPreview.top : selectBar.top
-        focus: true
-        sourceComponent: pane.viewMode === "list" ? listComp : pane.viewMode === "columns" ? columnComp : pane.viewMode === "gallery" ? galleryComp : iconComp
+        focus: active
+        sourceComponent: pane.viewMode === "list" ? listComp : pane.viewMode === "columns" ? columnComp : pane.viewMode === "gallery" ? galleryComp : null
     }
     // The list and grid views' preview pane (Settings: list_preview, its height).
     Loader {
         id: listPreview
-        active: (pane.viewMode === "list" || pane.viewMode === "icons") && !!pane.app && pane.app.settings.list_preview !== false && pane.app.settings.info_bottom !== false && !(pane.win && pane.win.chooserMode)
+        active: pane.visible && pane.hasNavigated && (pane.viewMode === "list" || pane.viewMode === "icons") && !!pane.app && pane.app.settings.list_preview !== false && pane.app.settings.info_bottom !== false && !(pane.win && pane.win.chooserMode)
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: selectBar.top

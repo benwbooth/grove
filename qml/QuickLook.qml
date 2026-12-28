@@ -67,8 +67,8 @@ Window {
     function viewState() {
         if (!visible || !item || !item.path) return null
         const s = { path: item.fromArchive || item.path }
-        if (codeDoc.visible) s.doc = codeDoc.viewState()
-        else if (officeDoc.visible) s.doc = officeDoc.viewState()
+        if (codeDocLoader.item && codeDocLoader.item.visible) s.doc = codeDocLoader.item.viewState()
+        else if (officeDocLoader.item && officeDocLoader.item.visible) s.doc = officeDocLoader.item.viewState()
         if (pdfLoader.item && pdfLoader.item.viewState) s.pdf = pdfLoader.item.viewState()
         if (pv.kind === "media" && player.position > 0) s.pos = player.position
         return s
@@ -77,8 +77,8 @@ Window {
     function applyPending() {
         const s = pendingView
         if (!s || !item || !pv.kind || pv.kind === "loading") return
-        if (s.doc && codeDoc.visible) codeDoc.restoreView(s.doc)
-        if (s.doc && officeDoc.visible) officeDoc.restoreView(s.doc)
+        if (s.doc && codeDocLoader.item && codeDocLoader.item.visible) codeDocLoader.item.restoreView(s.doc)
+        if (s.doc && officeDocLoader.item && officeDocLoader.item.visible) officeDocLoader.item.restoreView(s.doc)
         if (s.pdf && pdfLoader.item && pdfLoader.item.restoreView) pdfLoader.item.restoreView(s.pdf)
         if (s.pos && pv.kind === "media") pendingPos = s.pos
         pendingView = null
@@ -155,11 +155,11 @@ Window {
                 else if (e.key === Qt.Key_Z && (e.modifiers & Qt.ControlModifier)) { markup.undo(); e.accepted = true }
                 return
             }
-            if (ql.pv.kind === "table" && e.key === Qt.Key_F && (e.modifiers & Qt.ControlModifier)) {
-                dataTable.focusSearch(); e.accepted = true; return
+            if (ql.pv.kind === "table" && dataTableLoader.item && e.key === Qt.Key_F && (e.modifiers & Qt.ControlModifier)) {
+                dataTableLoader.item.focusSearch(); e.accepted = true; return
             }
-            if (codeDoc.visible && codeDoc.treeShown && e.key === Qt.Key_F && (e.modifiers & Qt.ControlModifier)) {
-                codeDoc.focusSearch(); e.accepted = true; return
+            if (codeDocLoader.item && codeDocLoader.item.visible && codeDocLoader.item.treeShown && e.key === Qt.Key_F && (e.modifiers & Qt.ControlModifier)) {
+                codeDocLoader.item.focusSearch(); e.accepted = true; return
             }
             if (pdfLoader.item && pdfLoader.item.next && (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp)) {
                 if (e.key === Qt.Key_PageDown) pdfLoader.item.next(); else pdfLoader.item.prev()
@@ -565,14 +565,20 @@ Window {
                     PreviewSpinner { pending: ql.converting; delay: 0; size: 14; backdrop: false; anchors.verticalCenter: parent.verticalCenter }
                     GLabel { text: "Making a preview of the pages with LibreOffice…"; color: Theme.fgSecondary; anchors.verticalCenter: parent.verticalCenter }
                 }
-                DocView {
-                    id: officeDoc
+                Loader {
+                    id: officeDocLoader
                     anchors.fill: parent
                     anchors.topMargin: convRow.height
-                    visible: !!ql.pv.hasText
-                    active: visible && ql.visible && ql.pv.kind === "office"
-                    path: active && ql.item ? ql.item.path : ""
-                    mode: "office"
+                    active: !!ql.pv.hasText && ql.visible && ql.pv.kind === "office"
+                    visible: active
+                    onLoaded: if (ql.pendingView) Qt.callLater(ql.applyPending)
+                    sourceComponent: DocView {
+                        anchors.fill: parent
+                        visible: true
+                        active: ql.visible && ql.pv.kind === "office"
+                        path: ql.item ? ql.item.path : ""
+                        mode: "office"
+                    }
                 }
                 Image {
                     anchors.fill: parent
@@ -587,23 +593,35 @@ Window {
 
             // Code (syntax-coloured) and Markdown (rendered): the whole
             // file, read in blocks off the UI thread.
-            DocView {
-                id: codeDoc
+            Loader {
+                id: codeDocLoader
                 anchors.fill: parent
-                visible: ql.pv.kind === "code" || ql.pv.kind === "markdown" || ql.pv.kind === "html" || (ql.pv.kind === "other" && ql.textAsked)
-                active: visible && ql.visible
-                path: visible && ql.item ? ql.item.path : ""
-                mode: ql.pv.kind === "markdown" ? "markdown" : ql.pv.kind === "html" ? "html" : "code"
+                readonly property bool wantDoc: ql.pv.kind === "code" || ql.pv.kind === "markdown" || ql.pv.kind === "html" || (ql.pv.kind === "other" && ql.textAsked)
+                active: wantDoc && ql.visible
+                visible: active
+                onLoaded: if (ql.pendingView) Qt.callLater(ql.applyPending)
+                sourceComponent: DocView {
+                    anchors.fill: parent
+                    visible: true
+                    active: ql.visible
+                    path: ql.item ? ql.item.path : ""
+                    mode: ql.pv.kind === "markdown" ? "markdown" : ql.pv.kind === "html" ? "html" : "code"
+                }
             }
 
             // CSV, TSV and spreadsheets: a table to sort, filter and query.
-            DataTable {
-                id: dataTable
+            Loader {
+                id: dataTableLoader
                 anchors.fill: parent
-                visible: ql.pv.kind === "table"
-                active: visible && ql.visible
-                path: visible && ql.item ? ql.item.path : ""
-                app: ql.app
+                active: ql.pv.kind === "table" && ql.visible
+                visible: active
+                sourceComponent: DataTable {
+                    anchors.fill: parent
+                    visible: true
+                    active: ql.visible
+                    path: ql.item ? ql.item.path : ""
+                    app: ql.app
+                }
             }
 
             KineticWheel { flickable: kwList364; visible: kwList364.visible }
@@ -626,11 +644,16 @@ Window {
             }
 
             // Binary files: the whole file in hex.
-            HexView {
+            Loader {
                 anchors.fill: parent
-                visible: ql.pv.kind === "other" && !!ql.item && !ql.item.isDir && ql.hexAsked
-                active: visible && ql.visible
-                path: visible ? ql.item.path : ""
+                active: ql.pv.kind === "other" && !!ql.item && !ql.item.isDir && ql.hexAsked && ql.visible
+                visible: active
+                sourceComponent: HexView {
+                    anchors.fill: parent
+                    visible: true
+                    active: ql.visible
+                    path: ql.item ? ql.item.path : ""
+                }
             }
 
             Column {
@@ -671,7 +694,7 @@ Window {
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: Theme.small
             color: Theme.fgSecondary
-            text: (ql.pv.kindText || "") + (ql.pv.sizeText ? "  ·  " + ql.pv.sizeText : "") + (codeDoc.visible && codeDoc.lines ? "  ·  " + codeDoc.lines.toLocaleString(Qt.locale(), "f", 0) + " lines" : "") + "     ←/→ next file · Space closes"
+            text: (ql.pv.kindText || "") + (ql.pv.sizeText ? "  ·  " + ql.pv.sizeText : "") + (codeDocLoader.item && codeDocLoader.item.visible && codeDocLoader.item.lines ? "  ·  " + codeDocLoader.item.lines.toLocaleString(Qt.locale(), "f", 0) + " lines" : "") + "     ←/→ next file · Space closes"
         }
     }
 }

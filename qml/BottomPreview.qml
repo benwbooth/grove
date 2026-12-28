@@ -11,7 +11,7 @@ Rectangle {
     property var pane
     property var item: null
     property var info: ({})
-    property alias viewer: viewer
+    readonly property var viewer: viewerLoader.item
     // Height while dragging (saved when the drag ends).
     property real dragH: 0
     readonly property real savedH: pane && pane.app && pane.app.settings.list_preview_height > 0 ? pane.app.settings.list_preview_height : 260
@@ -94,13 +94,18 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 1
                 clip: true
-                FileViewer {
-                    id: viewer
+                Loader {
+                    id: viewerLoader
                     anchors.fill: parent
-                    slim: true
-                    app: bp.pane ? bp.pane.app : null
-                    item: bp.item
                     active: bp.visible && !!bp.item
+                    visible: active
+                    sourceComponent: FileViewer {
+                        anchors.fill: parent
+                        slim: true
+                        app: bp.pane ? bp.pane.app : null
+                        item: bp.item
+                        active: bp.visible && !!bp.item
+                    }
                 }
             }
             GLabel {

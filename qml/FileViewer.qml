@@ -33,7 +33,7 @@ Item {
     function viewState() {
         if (!item || !item.path) return null
         const s = { path: item.path }
-        if (docView.visible) s.doc = docView.viewState()
+        if (docLoader.item && docLoader.item.visible) s.doc = docLoader.item.viewState()
         if (pdfLoader.item && pdfLoader.item.viewState) s.pdf = pdfLoader.item.viewState()
         if (pv.kind === "media" && player.position > 0) s.pos = player.position
         return s
@@ -42,7 +42,7 @@ Item {
     function applyPending() {
         const s = pendingView
         if (!s || !item || item.path !== s.path || !pv.kind) return
-        if (s.doc && docView.visible) docView.restoreView(s.doc)
+        if (s.doc && docLoader.item && docLoader.item.visible) docLoader.item.restoreView(s.doc)
         if (s.pdf && pdfLoader.item && pdfLoader.item.restoreView) pdfLoader.item.restoreView(s.pdf)
         if (s.pos && pv.kind === "media") pendingPos = s.pos
         pendingView = null
@@ -231,14 +231,21 @@ Item {
     }
     PreviewSpinner { image: pic; size: 18; anchors.centerIn: parent }
 
-    DocView {
-        id: docView
+    Loader {
+        id: docLoader
         anchors.fill: parent
-        visible: fv.pv.kind === "code" || fv.pv.kind === "markdown" || fv.pv.kind === "html" || (fv.pv.kind === "office" && !!fv.pv.hasText) || (fv.pv.kind === "other" && fv.textAsked)
-        active: visible && fv.active
-        slim: fv.slim
-        path: visible ? fv.path : ""
-        mode: fv.pv.kind === "markdown" ? "markdown" : fv.pv.kind === "html" ? "html" : fv.pv.kind === "office" ? "office" : "code"
+        readonly property bool wantDoc: fv.pv.kind === "code" || fv.pv.kind === "markdown" || fv.pv.kind === "html" || (fv.pv.kind === "office" && !!fv.pv.hasText) || (fv.pv.kind === "other" && fv.textAsked)
+        active: wantDoc && fv.active
+        visible: active
+        onLoaded: if (fv.pendingView) Qt.callLater(fv.applyPending)
+        sourceComponent: DocView {
+            anchors.fill: parent
+            visible: true
+            active: fv.active
+            slim: fv.slim
+            path: fv.path
+            mode: fv.pv.kind === "markdown" ? "markdown" : fv.pv.kind === "html" ? "html" : fv.pv.kind === "office" ? "office" : "code"
+        }
     }
     Row {
         visible: fv.pv.kind === "other" && !fv.hexAsked && !fv.textAsked && !!fv.item && !fv.item.isDir
@@ -249,18 +256,28 @@ Item {
         PushButton { text: "View as Text"; tip: "Read it as text (logs and data files grove didn't recognise)"; onClicked: fv.textAsked = true }
         PushButton { text: "View as Hex"; tip: "Show the file's bytes in hex"; onClicked: fv.hexAsked = true }
     }
-    HexView {
+    Loader {
         anchors.fill: parent
-        visible: fv.pv.kind === "other" && fv.hexAsked
-        active: visible && fv.active
-        path: visible ? fv.path : ""
+        active: fv.pv.kind === "other" && fv.hexAsked && fv.active
+        visible: active
+        sourceComponent: HexView {
+            anchors.fill: parent
+            visible: true
+            active: fv.active
+            path: fv.path
+        }
     }
-    DataTable {
+    Loader {
         anchors.fill: parent
-        visible: fv.pv.kind === "table"
-        active: visible && fv.active
-        path: visible ? fv.path : ""
-        app: fv.app
+        active: fv.pv.kind === "table" && fv.active
+        visible: active
+        sourceComponent: DataTable {
+            anchors.fill: parent
+            visible: true
+            active: fv.active
+            path: fv.path
+            app: fv.app
+        }
     }
     Loader {
         id: pdfLoader

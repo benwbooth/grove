@@ -8,7 +8,7 @@ Item {
     property var pane
     property var item: null
     property bool compact: false
-    property alias viewer: viewer
+    readonly property var viewer: viewerLoader.item
     property var info: ({})
     // Archives and compressed files: sizes packed and unpacked.
     property var arch: null
@@ -68,14 +68,19 @@ Item {
             // One layout for every file (viewer on top, details under it), so
             // nothing jumps between files of different kinds.
             height: !p.compact ? Math.max(p.big, pflick.height - 230) : p.big
-            FileViewer {
-                id: viewer
+            Loader {
+                id: viewerLoader
                 anchors.fill: parent
-                visible: !p.compact
-                slim: true
-                app: p.pane ? p.pane.app : null
-                item: p.compact ? null : p.item
-                active: !p.compact && p.visible
+                active: !p.compact && p.visible && !!p.item
+                visible: active
+                sourceComponent: FileViewer {
+                    anchors.fill: parent
+                    visible: !p.compact
+                    slim: true
+                    app: p.pane ? p.pane.app : null
+                    item: p.compact ? null : p.item
+                    active: !p.compact && p.visible
+                }
             }
             GIcon {
                 anchors.centerIn: parent

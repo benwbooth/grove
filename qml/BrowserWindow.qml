@@ -17,7 +17,10 @@ ApplicationWindow {
     readonly property bool chooserMode: false
     property bool sidebarShown: true
     property int sidebarWidth: app.settings.sidebar_width > 0 ? app.settings.sidebar_width : Math.round(200 * Theme.pt)
-    property var currentTab: tabRepeater.count > 0 ? tabRepeater.itemAt(tabBar.currentIndex) : null
+    property var currentTab: null
+    function syncCurrentTab() {
+        currentTab = tabRepeater.count > 0 ? tabRepeater.itemAt(tabBar.currentIndex) : null
+    }
     property var activePane: currentTab ? currentTab.activePane : null
     property bool modalOpen: burnSheet.opened || formatSheet.opened || toolbarSheet.opened || goSheet.opened || shareSheet.opened || commitSheet.opened || versionsSheet.opened || subvolSheet.opened || subvolTopSheet.opened || snapshotsSheet.opened || conflict.opened || confirmSheet.opened || renameSheet.opened || connectSheet.opened || cloudSheet.opened || saveSheet.opened || openWithSheet.opened || aboutSheet.opened
 
@@ -25,7 +28,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: 560
     minimumHeight: 360
-    visible: false
+    visible: true
     color: Theme.window
     flags: clientDecorations ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     title: activePane ? activePane.title + " — Grove" : "Grove"
@@ -544,6 +547,7 @@ ApplicationWindow {
                 // Also shown while a tab is dragged, so a one-tab window takes it.
                 height: tabs.count > 1 || bw.app.dragTab ? Math.round(30 * Theme.pt) : 0
                 visible: height > 0
+                onCurrentIndexChanged: bw.syncCurrentTab()
             }
 
             StackLayout {
@@ -555,6 +559,8 @@ ApplicationWindow {
                 Repeater {
                     id: tabRepeater
                     model: tabs
+                    onItemAdded: (idx, it) => { if (idx === tabBar.currentIndex) bw.currentTab = it }
+                    onItemRemoved: bw.syncCurrentTab()
                     TabPage {
                         required property string path
                         required property string select
