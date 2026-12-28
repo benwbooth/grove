@@ -8,10 +8,10 @@ import Grove
 Item {
     id: root
     property var pane
-    property var fm: pane.model
+    property var fm: pane ? pane.model : null
     // Default column width: Alt-dragging a divider sets it for every column
     // (and remembers it); a plain drag resizes just that column, as in Finder.
-    property real colW: pane.app && pane.app.settings.column_width > 0 ? pane.app.settings.column_width : Math.round(230 * Theme.pt)
+    property real colW: (pane && pane.app && pane.app.settings.column_width > 0) ? pane.app.settings.column_width : Math.round(230 * Theme.pt)
     property var chain: []
     property var current: null      // selected item in the last column
 

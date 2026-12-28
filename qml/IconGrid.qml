@@ -10,7 +10,7 @@ import QtQuick.Controls.Basic
 Item {
     id: root
     property var pane
-    property var fm: pane.model
+    property var fm: pane ? pane.model : null
     readonly property int icon: pane.iconSize
     readonly property bool labelRight: pane.labelPos === "right"
     readonly property int labelLines: labelRight ? 2 : 2

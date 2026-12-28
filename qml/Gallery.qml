@@ -5,7 +5,7 @@ import QtQuick.Controls.Basic
 Item {
     id: root
     property var pane
-    property var fm: pane.model
+    property var fm: pane ? pane.model : null
     property var current: null
     readonly property int stripH: Math.round(96 * Theme.pt)
 

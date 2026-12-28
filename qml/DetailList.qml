@@ -8,12 +8,12 @@ Item {
     clip: true
     id: root
     property var pane
-    property var fm: pane.model
-    readonly property bool showWhere: pane.searching || pane.path.indexOf("recent:") === 0 || pane.inTrash || pane.inArchive
+    property var fm: pane ? pane.model : null
+    readonly property bool showWhere: !!pane && (pane.searching || (pane.path || "").indexOf("recent:") === 0 || pane.inTrash || pane.inArchive)
     readonly property int rowH: Theme.rowHeight
-    readonly property bool thumbs: pane.previewsOn
+    readonly property bool thumbs: !!(pane && pane.previewsOn)
     readonly property var allColumns: ({
-        where: { label: pane.inTrash ? "Original Location" : "Where", w: 200 },
+        where: { label: (pane && pane.inTrash) ? "Original Location" : "Where", w: 200 },
         modified: { label: "Date Modified", w: 170, sort: "modified" },
         created: { label: "Date Created", w: 170, sort: "created" },
         added: { label: "Date Added", w: 170, sort: "added" },
@@ -30,12 +30,12 @@ Item {
         duration: { label: "Duration", w: 80, right: true }
     })
     readonly property var columns: {
-        let c = (pane.app && pane.app.settings.list_columns) ? pane.app.settings.list_columns.slice() : ["modified", "size", "kind", "tags"]
-        if (pane.inTrash) c = c.map(k => k === "modified" ? "created" : k)
+        let c = (pane && pane.app && pane.app.settings.list_columns) ? pane.app.settings.list_columns.slice() : ["modified", "size", "kind", "tags"]
+        if (pane && pane.inTrash) c = c.map(k => k === "modified" ? "created" : k)
         if (showWhere && c.indexOf("where") < 0) c.unshift("where")
         return c.filter(k => allColumns[k] !== undefined)
     }
-    property var widths: pane.app ? Object.assign({}, pane.app.settings.list_column_widths || {}) : ({})
+    property var widths: (pane && pane.app) ? Object.assign({}, pane.app.settings.list_column_widths || {}) : ({})
     // Durations come later (ffprobe, off the UI thread): re-read on changes.
     property int rev: 0
     function bump() { rev++ }
@@ -45,7 +45,7 @@ Item {
         function onDataChanged() { Qt.callLater(root.bump) }
     }
     // (Disk usage mode: the Size column holds "12.4 GB · 3.1%", so it's wider.)
-    function colW(k) { return Math.max(widths[k] || allColumns[k].w, k === "size" && pane.usageOn ? 150 : 0) * Theme.pt }
+    function colW(k) { return Math.max(widths[k] || allColumns[k].w, k === "size" && pane && pane.usageOn ? 150 : 0) * Theme.pt }
     readonly property real fixedW: { let t = 0; for (const k of columns) t += colW(k); return t }
     readonly property real wName: widths.name ? widths.name * Theme.pt : Math.max(220 * Theme.pt, width - fixedW - 30)
     readonly property real tableWidth: Math.max(width, 30 + wName + fixedW)
@@ -143,7 +143,7 @@ Item {
         property real w: 100
         width: w
         height: parent.height
-        readonly property bool sorted: key !== "" && root.fm.sortKey === key
+        readonly property bool sorted: key !== "" && !!root.fm && root.fm.sortKey === key
         GLabel {
             x: 8
             width: parent.width - 24
@@ -157,7 +157,7 @@ Item {
             visible: hc.sorted
             anchors.right: parent.right; anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            text: root.fm.descending ? "▾" : "▴"
+            text: (root.fm && root.fm.descending) ? "▾" : "▴"
             font.pixelSize: Theme.small
             color: Theme.fgSecondary
         }
@@ -207,8 +207,8 @@ Item {
                 HeaderCell {
                     required property string modelData
                     col: modelData
-                    label: root.allColumns[modelData].label
-                    key: root.allColumns[modelData].sort || ""
+                    label: root.allColumns[modelData] ? root.allColumns[modelData].label : ""
+                    key: (root.allColumns[modelData] && root.allColumns[modelData].sort) || ""
                     w: root.colW(modelData)
                 }
             }
@@ -224,7 +224,7 @@ Item {
             model: ["modified", "created", "added", "opened", "size", "kind", "tags", "rating", "permissions", "owner", "group", "path", "dims", "duration"]
             GMenuItem {
                 required property string modelData
-                text: root.allColumns[modelData].label
+                text: root.allColumns[modelData] ? root.allColumns[modelData].label : ""
                 iconName: "view-list-details|view-list"
                 checkable: true
                 checked: root.columns.indexOf(modelData) >= 0
@@ -266,7 +266,7 @@ Item {
         contentWidth: root.tableWidth
         ScrollBar.vertical: GScrollBar {}
         ScrollBar.horizontal: GScrollBar {}
-        section.property: root.pane.groupBy !== "" ? "section" : ""
+        section.property: (root.pane && root.pane.groupBy !== "") ? "section" : ""
         section.criteria: ViewSection.FullString
         section.delegate: Item {
             required property string section
