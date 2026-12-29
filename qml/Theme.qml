@@ -102,4 +102,26 @@ QtObject {
                     "blue": "#0a84ff", "purple": "#bf5af2", "gray": "#98989d", "grey": "#98989d" }
         return m[(name || "").toLowerCase()] || ""
     }
+
+    // Shared lazy tooltip delegates: avoids constructing contentItem/background/transitions
+    // on hundreds of never-shown GTip instances at startup and per virtualized row.
+    readonly property Component tipContent: Component {
+        GLabel {
+            property var tip
+            text: tip ? tip.text : ""
+            font.pixelSize: Theme.small
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+            leftPadding: 8; rightPadding: 8; topPadding: 4; bottomPadding: 4
+            width: Math.min(implicitWidth, 360)
+        }
+    }
+    readonly property Component tipBg: Component {
+        Rectangle {
+            radius: 7
+            color: Theme.glassMenu
+            border.color: Theme.glassEdge
+            border.width: 1
+        }
+    }
 }

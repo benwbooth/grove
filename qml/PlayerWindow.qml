@@ -519,8 +519,8 @@ Window {
             { id: "inspector", icon: "documentinfo", text: inspector.visible ? "Hide Movie Inspector" : "Show Movie Inspector", shortcut: k("pl.inspector"), enabled: loaded },
             { id: "exports", icon: "document-export", text: "Show Export Progress", enabled: exports.length > 0 }
         ] },
-        { title: "Help", icon: "help-contents", items: [
-            { id: "help", icon: "help-contents", text: "Grove Player Help", shortcut: k("help") },
+        { title: "Help", icon: "help-about", items: [
+            { id: "help", icon: "help-about", text: "Grove Player Help", shortcut: k("help") },
             { id: "shortcuts", icon: "preferences-desktop-keyboard", text: "Keyboard Shortcuts" }
         ] }
     ]

@@ -123,16 +123,16 @@ Item {
             columns: 2
             columnSpacing: 10
             rowSpacing: 4
-            GLabel { text: "Compressed"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 90; visible: !!p.arch }
+            GLabel { text: "Compressed"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 104; visible: !!p.arch }
             GLabel { text: p.arch ? p.arch.compressedText : ""; visible: !!p.arch }
-            GLabel { text: "Uncompressed"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 90; visible: !!p.arch }
+            GLabel { text: "Uncompressed"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 104; visible: !!p.arch }
             GLabel { visible: !!p.arch
                 text: !p.arch ? "" : p.arch.uncompressedText + (p.arch.ratio && p.arch.ratio < 1 ? " (packed to " + Math.round(p.arch.ratio * 100) + "%)" : "") + (p.arch.files > 1 ? ", " + p.arch.files + " files" : "") }
-            GLabel { text: "Created"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 90 }
+            GLabel { text: "Created"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 104 }
             GLabel { text: p.info.btime ? new Date(p.info.btime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "--" }
-            GLabel { text: "Modified"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 90 }
+            GLabel { text: "Modified"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 104 }
             GLabel { text: p.info.mtime ? new Date(p.info.mtime * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "--" }
-            GLabel { text: "Opens with"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 90; visible: !!p.info.defaultApp }
+            GLabel { text: "Opens with"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 104; visible: !!p.info.defaultApp }
             GLabel { text: p.info.defaultApp ? p.info.defaultApp.name : ""; visible: !!p.info.defaultApp }
             GLabel { text: "Tags"; color: Theme.fgSecondary; horizontalAlignment: Text.AlignRight; width: 90; visible: !!(p.info.tags && p.info.tags.length > 0) }
             GLabel { text: p.info.tags ? p.info.tags.join(", ") : ""; visible: !!(p.info.tags && p.info.tags.length > 0) }

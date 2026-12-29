@@ -32,6 +32,280 @@ static mut G_CLIP_PATHS: Array[String] = []
 static mut G_CLIP_CUT: bool = false
 static mut G_JOB_SEQ: i64 = 1
 static mut G_UID_CACHE: Dict[i64, String] = Dict.new ()
+static mut G_TOOL_CACHE: Dict[String, String] = Dict.new ()
+static mut G_PDF_INFO_CACHE: Dict[String, String] = Dict.new ()
+
+def _find_tool name:String -> String
+  if G_TOOL_CACHE.contains name
+    return G_TOOL_CACHE[name]
+  path_env = (env.get_env "PATH") ?? ""
+  for d in path_env.split ":"
+    if d.is_empty
+      continue
+    cand = "$d/$name"
+    if fs.path_exists cand
+      G_TOOL_CACHE[name] = cand
+      return cand
+  # Fallback: look up Nix store binary directly when running outside Nix wrapper PATH
+  mut hint = name
+  if name == "pdftoppm" or name == "pdfinfo"
+    hint = "poppler-utils-"
+  elif name == "ffmpeg"
+    hint = "ffmpeg"
+  elif name == "unzip"
+    hint = "unzip-"
+  if fs.path_exists "/nix/store"
+    for ent in fs.list_dir "/nix/store"
+      if ent.contains hint and not (ent.ends_with ".drv")
+        cand = "/nix/store/$ent/bin/$name"
+        if fs.path_exists cand
+          G_TOOL_CACHE[name] = cand
+          return cand
+  G_TOOL_CACHE[name] = ""
+  ""
+
+def _simple_hash_hex s:String -> String
+  mut h: i64 = 1469598103934665603
+  mut i: i64 = 0
+  while i < s.length
+    h = (h ^ (str_byte_at s i)) * 1099511628211
+    i += 1
+  if h < 0
+    h = -h
+  ui_js.int_to_radix h 16
+
+def _strip_uri_query s:String -> String
+  q = str_index_of s "?"
+  if q >= 0
+    return s[0:q]
+  s
+
+def _uri_query_param uri:String key:String -> String
+  q = str_index_of uri "?"
+  if q < 0
+    return ""
+  qs = uri[(q + 1):]
+  pref = "$key="
+  for part in qs.split "&"
+    if part.starts_with pref
+      return part[pref.length:]
+  ""
+
+def _parse_pos_int s:String dflt:i64 -> i64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut v: i64 = 0
+  mut got = false
+  mut i: i64 = 0
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      v = v * 10 + (b - 48)
+      got = true
+    else
+      break
+    i += 1
+  if got and v > 0 then v else dflt
+
+def _parse_pos_f64_str s:String dflt:f64 -> f64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut whole: i64 = 0
+  mut frac: i64 = 0
+  mut fdiv: f64 = 1.0
+  mut in_frac = false
+  mut got = false
+  mut i: i64 = 0
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      got = true
+      if in_frac
+        frac = frac * 10 + (b - 48)
+        fdiv = fdiv * 10.0
+      else
+        whole = whole * 10 + (b - 48)
+    elif b == 46 and not in_frac
+      in_frac = true
+    else
+      break
+    i += 1
+  if not got
+    return dflt
+  (whole as f64) + ((frac as f64) / fdiv)
+
+def _pdf_info_cached p:String mtime:i64 -> String
+  ckey = "$p|$mtime"
+  if G_PDF_INFO_CACHE.contains ckey
+    return G_PDF_INFO_CACHE[ckey]
+  mut pages: i64 = 1
+  mut pw: f64 = 612.0
+  mut ph: f64 = 792.0
+  tool = _find_tool "pdfinfo"
+  if not tool.is_empty
+    mut cmd = process.Command.new tool
+    _ = cmd.arg p
+    match cmd.output
+      Ok(out) ->
+        if out.status.success
+          for ln in out.stdout.lines
+            t = ln.trim
+            if t.starts_with "Pages:"
+              pages = _parse_pos_int t[6:] 1
+            elif t.starts_with "Page size:"
+              rest = t[10:].trim
+              xpos = str_index_of rest "x"
+              if xpos > 0
+                pw = _parse_pos_f64_str rest[0:xpos] 612.0
+                ph = _parse_pos_f64_str rest[(xpos + 1):] 792.0
+      Err(_) -> ()
+  if pages < 1
+    pages = 1
+  if pw < 50.0
+    pw = 612.0
+  if ph < 50.0
+    ph = 792.0
+  res = "{\"pages\":$pages,\"sizes\":[[${pw as i64},${ph as i64}]]}"
+  G_PDF_INFO_CACHE[ckey] = res
+  res
+
+def _render_pdf_page_png pdf_path:String page_num:i64 mtime_s:String req_w:i64 -> String
+  if pdf_path.is_empty or not (fs.path_exists pdf_path)
+    return ""
+  tool = _find_tool "pdftoppm"
+  if tool.is_empty
+    return ""
+  cache_dir = "/tmp/grove-pdfcache"
+  _ = fs.mkdir_p cache_dir
+  pg = if page_num > 0 then page_num else 1
+  mut rw = if req_w > 0 then req_w else 800
+  rw = math.max_i64 320 (math.min_i64 1440 (((rw + 159) / 160) * 160))
+  h = _simple_hash_hex "$pdf_path|$mtime_s|$pg|$rw"
+  prefix = "$cache_dir/pg_$h"
+  out_png = "${prefix}.png"
+  if fs.path_exists out_png
+    return out_png
+  mut cmd = process.Command.new tool
+  _ = cmd.args ["-png", "-f", "$pg", "-l", "$pg", "-scale-to-x", "$rw", "-scale-to-y", "-1", "-singlefile", pdf_path, prefix]
+  match cmd.output
+    Ok(_) -> ()
+    Err(_) -> ()
+  if fs.path_exists out_png
+    return out_png
+  ""
+
+def _grove_video_poster p:String mtime:i64 -> String
+  if p.is_empty or not (fs.path_exists p)
+    return ""
+  tool = _find_tool "ffmpeg"
+  if tool.is_empty
+    return ""
+  cache_dir = "/tmp/grove-thumbcache"
+  _ = fs.mkdir_p cache_dir
+  h = _simple_hash_hex "vid|$p|$mtime"
+  out_jpg = "$cache_dir/v_$h.jpg"
+  if fs.path_exists out_jpg
+    return out_jpg
+  mut cmd = process.Command.new tool
+  _ = cmd.args ["-v", "error", "-y", "-ss", "1", "-i", p, "-frames:v", "1", "-vf", "scale='min(720,iw)':-2", out_jpg]
+  match cmd.output
+    Ok(_) -> ()
+    Err(_) -> ()
+  if fs.path_exists out_jpg
+    return out_jpg
+  mut cmd0 = process.Command.new tool
+  _ = cmd0.args ["-v", "error", "-y", "-ss", "0", "-i", p, "-frames:v", "1", "-vf", "scale='min(720,iw)':-2", out_jpg]
+  match cmd0.output
+    Ok(_) -> ()
+    Err(_) -> ()
+  if fs.path_exists out_jpg
+    return out_jpg
+  ""
+
+def _grove_pdfpage_provider uri:String req_w:i64 _req_h:i64 -> String
+  if not (uri.starts_with "image://pdfpage/")
+    return ""
+  rest = uri[16:]
+  enc_p = _strip_uri_query rest
+  p = ui_js.uri_decode enc_p
+  pg = _parse_pos_int (_uri_query_param rest "p") 1
+  mt = _uri_query_param rest "m"
+  _render_pdf_page_png p pg mt req_w
+
+def _grove_thumb_provider uri:String req_w:i64 _req_h:i64 -> String
+  if not (uri.starts_with "image://thumb/")
+    return ""
+  rest = uri[14:]
+  enc_p = _strip_uri_query rest
+  p = ui_js.uri_decode enc_p
+  if p.is_empty or not (fs.path_exists p) or (core_fs.grove_is_dir p)
+    return ""
+  ext = (core_fs.grove_ext (core_fs.grove_basename p)).to_ascii_lower
+  if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "bmp" or ext == "svg"
+    return p
+  mt_s = _uri_query_param rest "m"
+  mt = _parse_pos_int mt_s 0
+  if ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v"
+    return _grove_video_poster p mt
+  if ext == "pdf"
+    return _render_pdf_page_png p 1 mt_s (if req_w > 0 then req_w else 480)
+  ""
+
+def _extract_docx_text p:String -> String
+  tool = _find_tool "unzip"
+  if tool.is_empty or not (fs.path_exists p)
+    return ""
+  mut cmd = process.Command.new tool
+  _ = cmd.args ["-p", p, "word/document.xml"]
+  mut xml = ""
+  match cmd.output
+    Ok(out) ->
+      if out.status.success
+        xml = out.stdout
+    Err(_) -> ()
+  if xml.is_empty
+    return ""
+  if xml.length > 262144
+    xml = xml[0:262144]
+  xml = xml.replace "</w:p>" "\n"
+  xml = xml.replace "<w:br/>" "\n"
+  xml = xml.replace "<w:tab/>" "\t"
+  mut out_s = ""
+  mut in_tag = false
+  mut i: i64 = 0
+  while i < xml.length
+    b = str_byte_at xml i
+    if b == 60
+      in_tag = true
+    elif b == 62
+      in_tag = false
+    elif not in_tag
+      out_s += str_from_byte b
+    i += 1
+  out_s = out_s.replace "&amp;" "&"
+  out_s = out_s.replace "&lt;" "<"
+  out_s = out_s.replace "&gt;" ">"
+  out_s = out_s.replace "&quot;" "\""
+  out_s = out_s.replace "&apos;" "'"
+  out_s.trim
+
+def _on_grove_obj_destroyed obj:i64 -> ()
+  if FM_OBJ_TO_IDX.contains obj
+    idx = FM_OBJ_TO_IDX[obj]
+    if idx >= 0 and idx < FM_STATES.length
+      FM_STATES[idx].all = []
+      FM_STATES[idx].vis = []
+      FM_STATES[idx].selected = Dict.new ()
+      FM_STATES[idx].expanded = Dict.new ()
+      FM_STATES[idx].cut = Dict.new ()
+      FM_STATES[idx].git = Dict.new ()
+      FM_STATES[idx].cloud = Dict.new ()
+      FM_STATES[idx].obj = -1
+    FM_OBJ_TO_IDX.delete obj
+  if TD_LINES.contains obj
+    TD_LINES.delete obj
 
 def _cached_uid_name uid:i64 -> String
   if G_UID_CACHE.contains uid
@@ -340,9 +614,6 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   ui_js.obj_put o "note" (ui_js.str "")
   ui_js.obj_put o "git" (ui_js.str git_s)
   is_th = _is_thumbable e.name e.is_dir
-  if is_th
-    th_uri = "image://thumb/${ui_js.uri_encode e.full_path true}?m=${e.mtime}"
-    ui_canvas.register_image_alias th_uri e.full_path
   ui_js.obj_put o "cut" (ui_js.bool is_cut)
   ui_js.obj_put o "thumb" (ui_js.bool is_th)
   ui_js.obj_put o "row" (ui_js.num (row_i as f64))
@@ -938,10 +1209,21 @@ def _td_load obj:i64 p:String -> ()
     ui_core.write_raw obj "count" (ui_js.num 0.0)
     ui_core.write_raw obj "loading" (ui_js.bool false)
     return ()
-  chunk = core_previews.grove_read_text_chunk p 0 1200
-  lines = chunk.lines
+  mut lines: Array[String] = []
+  mut eof_flag = true
+  mut lang = ""
+  low_p = p.to_ascii_lower
+  if low_p.ends_with ".docx"
+    txt_d = _extract_docx_text p
+    for ln in txt_d.lines
+      lines.push ln
+    lang = "Office Document"
+  else
+    chunk = core_previews.grove_read_text_chunk p 0 1200
+    lines = chunk.lines
+    eof_flag = chunk.eof
+    lang = core_previews.grove_guess_lang p
   TD_LINES[obj] = lines
-  lang = core_previews.grove_guess_lang p
   mut max_cols: i64 = 0
   for ln in lines
     if ln.length > max_cols
@@ -971,7 +1253,7 @@ def _td_load obj:i64 p:String -> ()
   ui_core.write_raw obj "detected" (ui_js.str lang)
   ui_core.write_raw obj "lines" (ui_js.num (lines.length as f64))
   ui_core.write_raw obj "maxCols" (ui_js.num (max_cols as f64))
-  ui_core.write_raw obj "truncated" (ui_js.bool (not chunk.eof))
+  ui_core.write_raw obj "truncated" (ui_js.bool (not eof_flag))
   ui_core.write_raw obj "encoding" (ui_js.str "UTF-8")
   prev_rows = ui_js.items (ui_core.peek obj "@rows")
   if prev_rows.length == rows.length and rows.length > 0
@@ -1459,6 +1741,8 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
   mut img_w: i64 = 0
   mut img_h: i64 = 0
   mut is_vid = false
+  mut dur_s: i64 = 0
+  mut poster_p = ""
   if pk == "image"
     qkind = "image"
     dims = ui_canvas.image_dimensions p
@@ -1466,7 +1750,64 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
       img_w = dims[0]
       img_h = dims[1]
   elif pk == "pdf"
-    qkind = "pdf"
+    pinfo = _pdf_info_cached p st.mtime
+    pj = json.parse pinfo
+    pgs = if pj.is_object then math.max_i64 1 (pj.i "pages") else 1
+    szs_json = if pj.is_object and (pj.has "sizes") then json.stringify (pj.get "sizes") else "[[612,792]]"
+    _emit_async r.h key (json.obj [
+      json.kv "kind" "pdf",
+      json.kv_bool "paged" true,
+      json.kv "src" p,
+      json.kv_int "pages" pgs,
+      "${json.quote "sizes"}:$szs_json",
+      json.kv "name" nm,
+      json.kv "mime" m,
+      json.kv "kindText" (core_fs.grove_kind_label nm false),
+      json.kv_int "size" st.size,
+      json.kv "sizeText" (core_fs.grove_format_size st.size),
+      json.kv "url" "file://$p"
+    ])
+    return ui_js.Val.Undef
+  elif ext == "docx" and st.size <= 20971520
+    _emit_async r.h key (json.obj [
+      json.kv "kind" "office",
+      json.kv_bool "hasText" true,
+      json.kv_bool "canConvert" false,
+      json.kv "src" p,
+      json.kv "name" nm,
+      json.kv "mime" m,
+      json.kv "kindText" (core_fs.grove_kind_label nm false),
+      json.kv_int "size" st.size,
+      json.kv "sizeText" (core_fs.grove_format_size st.size),
+      json.kv "url" "file://$p"
+    ])
+    return ui_js.Val.Undef
+  elif pk == "archive" and ext != "iso" and st.size <= 104857600
+    ar = core_archives.grove_archive_list p
+    if ar.ok and ar.entries.length > 0
+      mut ents: Array[String] = []
+      mut ei: i64 = 0
+      while ei < ar.entries.length and ei < 200
+        ae = ar.entries[ei]
+        ents.push (json.obj [
+          json.kv "path" ae.name,
+          json.kv_int "size" ae.size,
+          json.kv_bool "dir" ae.is_dir
+        ])
+        ei += 1
+      _emit_async r.h key (json.obj [
+        json.kv "kind" "archive",
+        "${json.quote "entries"}:${json.arr ents}",
+        json.kv_int "total" ar.entries.length,
+        json.kv "src" p,
+        json.kv "name" nm,
+        json.kv "mime" m,
+        json.kv "kindText" (core_fs.grove_kind_label nm false),
+        json.kv_int "size" st.size,
+        json.kv "sizeText" (core_fs.grove_format_size st.size),
+        json.kv "url" "file://$p"
+      ])
+      return ui_js.Val.Undef
   elif pk == "markdown"
     qkind = "markdown"
   elif ext == "html" or ext == "htm" or ext == "xhtml"
@@ -1476,6 +1817,9 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
   elif pk == "av" or pk == "audio" or pk == "video"
     qkind = "media"
     is_vid = ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v"
+    dur_s = core_previews.grove_media_duration p
+    if is_vid
+      poster_p = _grove_video_poster p st.mtime
   _emit_async r.h key (json.obj [
     json.kv "kind" qkind,
     json.kv "src" p,
@@ -1487,6 +1831,8 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
     json.kv_int "width" img_w,
     json.kv_int "height" img_h,
     json.kv_bool "video" is_vid,
+    json.kv_int "seconds" dur_s,
+    json.kv "poster" poster_p,
     json.kv "url" "file://$p"
   ])
   ui_js.Val.Undef
@@ -1661,6 +2007,32 @@ def g_arc_list r:ui_js.HostReq -> ui_js.Val
     json.kv_bool "ok" res.ok,
     json.kv "message" res.message,
     "${json.quote "entries"}:${json.arr out}"
+  ])
+  ui_js.Val.Undef
+
+def g_archive_sizes r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  st = core_fs.grove_stat p
+  if not st.ok or st.size > 104857600
+    _emit_async r.h key "{}"
+    return ui_js.Val.Undef
+  res = core_archives.grove_archive_list p
+  if not res.ok
+    _emit_async r.h key "{}"
+    return ui_js.Val.Undef
+  mut uncomp: i64 = 0
+  mut fcnt: i64 = 0
+  for e in res.entries
+    if not e.is_dir
+      fcnt += 1
+      uncomp += e.size
+  ratio = if uncomp > 0 then ((st.size as f64) / (uncomp as f64)) else 1.0
+  _emit_async r.h key (json.obj [
+    json.kv "compressedText" (core_fs.grove_format_size st.size),
+    json.kv "uncompressedText" (core_fs.grove_format_size uncomp),
+    json.kv_int "files" fcnt,
+    "${json.quote "ratio"}:$ratio"
   ])
   ui_js.Val.Undef
 
@@ -1966,6 +2338,9 @@ pub def register_grove -> ()
   if G_REGISTERED
     return ()
   G_REGISTERED = true
+  ui_core.add_destroy_hook _on_grove_obj_destroyed
+  ui_canvas.register_image_provider "image://pdfpage/" _grove_pdfpage_provider
+  ui_canvas.register_image_provider "image://thumb/" _grove_thumb_provider
 
   # FolderModel (inherits ListModel so ListView/GridView/Repeater read @rows directly!)
   ui_core.register_type "FolderModel" "ListModel" false [
@@ -2080,6 +2455,7 @@ pub def register_grove -> ()
   ui_core.native_method "Grove" "allApps" g_all_apps
   ui_core.native_method "Grove" "diskList" g_disk_list
   ui_core.native_method "Grove" "arcList" g_arc_list
+  ui_core.native_method "Grove" "archiveSizes" g_archive_sizes
   ui_core.native_method "Grove" "setIconTheme" g_set_icon_theme
   ui_core.native_method "Grove" "grabWindows" g_grab_windows
   ui_core.native_method "Grove" "quitApp" g_quit_app
@@ -2100,7 +2476,7 @@ pub def register_grove -> ()
     "runCommand", "setComment", "setDefaultApp", "setFolderIcon", "setMode",
     "setOwner", "setRating", "setTags", "shareLocalsend", "snapshotSubvolume",
     "subvolInfo", "subvolTopInfo", "toggleTag", "versions", "adminFiles",
-    "arcMember", "arcUnique", "archiveLocal", "archiveSizes", "audioWaveform",
+    "arcMember", "arcUnique", "archiveLocal", "audioWaveform",
     "canRun", "cloudAction", "deleteSubvolume", "eject", "newSubvolume"
   ]
     ui_core.native_method "Grove" m_obj g_async_empty_obj

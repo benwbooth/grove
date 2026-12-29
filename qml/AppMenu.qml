@@ -66,7 +66,7 @@ MacMenu {
     property var _entries: []     // [obj, kind] in walk order, for updates
     property string _shape: ""
     // (While it's open, only texts and states follow the model.)
-    onModelChanged: prepare.restart()
+    onModelChanged: if (_entries.length > 0 || visible) prepare.restart()
     Timer {
         id: prepare
         interval: 250
@@ -75,7 +75,6 @@ MacMenu {
             else if (JSON.stringify(root.walk(null)) === root._shape) root.update()
         }
     }
-    Component.onCompleted: prepare.restart()
 
     function refresh() {
         var shape = JSON.stringify(walk(null))

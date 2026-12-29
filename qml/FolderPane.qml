@@ -232,7 +232,7 @@ FocusScope {
     }
     readonly property bool special: path.indexOf(":///") > 0 || inTrash || path.indexOf("recent:") === 0
     readonly property bool inArchive: path.indexOf("archive://") === 0
-    property Item view: pane.viewMode === "icons" ? iconView : viewLoader.item
+    property Item view: viewLoader.item
 
     function revealSelection() {
         if (view && view.positionAt && fm.currentRow >= 0) view.positionAt(fm.currentRow)
@@ -500,7 +500,7 @@ FocusScope {
         }
         pendingRestore = null
     }
-    function viewLoaderItem() { return pane.viewMode === "icons" ? iconView : viewLoader.item }
+    function viewLoaderItem() { return viewLoader.item }
     function setView(mode) {
         viewMode = mode
         rememberView()
@@ -1073,22 +1073,15 @@ FocusScope {
         }
     }
 
-    IconGrid {
-        id: iconView
-        anchors.fill: viewLoader
-        visible: pane.visible && pane.hasNavigated && pane.viewMode === "icons"
-        pane: pane
-        focus: visible
-    }
     Loader {
         id: viewLoader
-        active: pane.visible && pane.hasNavigated && pane.viewMode !== "icons"
+        active: pane.visible && pane.hasNavigated
         anchors.top: topBars.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: listPreview.active ? listPreview.top : selectBar.top
         focus: active
-        sourceComponent: pane.viewMode === "list" ? listComp : pane.viewMode === "columns" ? columnComp : pane.viewMode === "gallery" ? galleryComp : null
+        sourceComponent: pane.viewMode === "icons" ? iconComp : pane.viewMode === "list" ? listComp : pane.viewMode === "columns" ? columnComp : pane.viewMode === "gallery" ? galleryComp : null
     }
     // The list and grid views' preview pane (Settings: list_preview, its height).
     Loader {
@@ -1182,30 +1175,39 @@ FocusScope {
     // ---------- context menus ----------
     // (Timing: a right-click that takes long says where, in the journal.)
     property var menuTimes: null
+    function ensureItemMenu() {
+        if (!itemMenu) itemMenu = itemMenuComp.createObject(pane)
+        return itemMenu
+    }
+    function ensureBgMenu() {
+        if (!bgMenu) bgMenu = bgMenuComp.createObject(pane)
+        return bgMenu
+    }
     function showItemMenu(row, x, y) {
         menuPending = true
         const t = [Date.now()]
         if (!fm.isSelected(row)) fm.select(row, "set")
         t.push(Date.now())
-        itemMenu.target = itemAt(row)
+        const im = ensureItemMenu()
+        im.target = itemAt(row)
         t.push(Date.now())
-        itemMenu.sel = selectedPaths()
-        itemMenu.apps = []
-        itemMenu.services = []
-        itemMenu.runnable = false
-        if (!itemMenu.target.isDir && itemMenu.sel.length === 1 && (itemMenu.target.path || "").indexOf("/") === 0)
-            Async.call(grove, k => grove.canRun(k, itemMenu.target.path), r => itemMenu.runnable = !!(r && r.ok))
-        if (!itemMenu.target.isDir && itemMenu.sel.length === 1)
-            Async.call(grove, k => grove.appsFor(k, itemMenu.target.path), r => itemMenu.apps = r.apps || [])
-        Async.call(grove, k => grove.serviceMenus(k, JSON.stringify(itemMenu.sel)), r => itemMenu.services = r || [])
+        im.sel = selectedPaths()
+        im.apps = []
+        im.services = []
+        im.runnable = false
+        if (!im.target.isDir && im.sel.length === 1 && (im.target.path || "").indexOf("/") === 0)
+            Async.call(grove, k => grove.canRun(k, im.target.path), r => im.runnable = !!(r && r.ok))
+        if (!im.target.isDir && im.sel.length === 1)
+            Async.call(grove, k => grove.appsFor(k, im.target.path), r => im.apps = r.apps || [])
+        Async.call(grove, k => grove.serviceMenus(k, JSON.stringify(im.sel)), r => im.services = r || [])
         t.push(Date.now())
-        itemMenu.popup()
+        im.popup()
         menuPending = false
         t.push(Date.now())
         menuTimes = t
     }
     Connections {
-        target: itemMenu
+        target: pane.itemMenu
         function onOpened() {
             const t = pane.menuTimes
             if (!t) return
@@ -1217,34 +1219,38 @@ FocusScope {
     }
     function showBackgroundMenu() {
         fm.clearSelection()
-        Async.call(grove, k => grove.templates(k), r => bgMenu.templates = r || [])
-        bgMenu.popup()
+        const bm = ensureBgMenu()
+        Async.call(grove, k => grove.templates(k), r => bm.templates = r || [])
+        bm.popup()
     }
 
-    ItemMenu { id: itemMenu; pane: itemMenu.parent }
+    property var itemMenu: null
+    property var bgMenu: null
+    Component { id: itemMenuComp; ItemMenu { pane: pane } }
     // (Column view keeps still while it's open.)
     property bool menuPending: false
-    readonly property bool itemMenuOpen: itemMenu.visible || menuPending
-    property alias itemMenu: itemMenu
+    readonly property bool itemMenuOpen: (itemMenu ? itemMenu.visible : false) || menuPending
 
-    GMenu {
-        id: bgMenu
-        property var templates: []
-        GMenuItem { text: "New Folder"; iconName: "folder-new"; shortcutText: Help.shown("Ctrl+Shift+N"); enabled: !pane.special; onTriggered: pane.newFolder() }
-        GMenuItem { text: "New Subvolume"; iconName: "folder-new"; shortcutText: Help.shown("Ctrl+Alt+Shift+N"); visible: !!pane.win.hereSubvol && !!pane.win.hereSubvol.btrfs && !pane.special; height: visible ? implicitHeight : 0; tip: "A btrfs subvolume: a folder that can be snapshotted (and kept out of other snapshots) on its own"; onTriggered: pane.newSubvolume() }
-        GMenuItem { text: "Take Snapshot of “" + pane.title + "”…"; iconName: "camera-photo"; shortcutText: Help.shown("Ctrl+Alt+Shift+S"); visible: !!pane.win.hereSubvol && !!pane.win.hereSubvol.subvol && !pane.special; height: visible ? implicitHeight : 0; tip: "An instant copy of this subvolume as it is now (read-only by default)"; onTriggered: pane.win.snapshotSubvolume(pane.path) }
+    Component {
+        id: bgMenuComp
         GMenu {
-            id: newFileMenu
-            title: "New File"
-            enabled: !pane.special
-            GMenuItem { text: "Empty Text File"; iconName: "text-plain"; shortcutText: Help.shown("Ctrl+Alt+N"); onTriggered: pane.newFile("") }
-            Instantiator {
-                model: bgMenu.templates
-                delegate: GMenuItem { required property var modelData; text: modelData; iconName: "text-x-generic"; onTriggered: pane.newFile(modelData) }
-                onObjectAdded: (i, o) => newFileMenu.insertItem(i + 1, o)
-                onObjectRemoved: (i, o) => newFileMenu.removeItem(o)
+            id: bgMenuInst
+            property var templates: []
+            GMenuItem { text: "New Folder"; iconName: "folder-new"; shortcutText: Help.shown("Ctrl+Shift+N"); enabled: !pane.special; onTriggered: pane.newFolder() }
+            GMenuItem { text: "New Subvolume"; iconName: "folder-new"; shortcutText: Help.shown("Ctrl+Alt+Shift+N"); visible: !!pane.win.hereSubvol && !!pane.win.hereSubvol.btrfs && !pane.special; height: visible ? implicitHeight : 0; tip: "A btrfs subvolume: a folder that can be snapshotted (and kept out of other snapshots) on its own"; onTriggered: pane.newSubvolume() }
+            GMenuItem { text: "Take Snapshot of “" + pane.title + "”…"; iconName: "camera-photo"; shortcutText: Help.shown("Ctrl+Alt+Shift+S"); visible: !!pane.win.hereSubvol && !!pane.win.hereSubvol.subvol && !pane.special; height: visible ? implicitHeight : 0; tip: "An instant copy of this subvolume as it is now (read-only by default)"; onTriggered: pane.win.snapshotSubvolume(pane.path) }
+            GMenu {
+                id: newFileMenu
+                title: "New File"
+                enabled: !pane.special
+                GMenuItem { text: "Empty Text File"; iconName: "text-plain"; shortcutText: Help.shown("Ctrl+Alt+N"); onTriggered: pane.newFile("") }
+                Instantiator {
+                    model: bgMenuInst.templates
+                    delegate: GMenuItem { required property var modelData; text: modelData; iconName: "text-x-generic"; onTriggered: pane.newFile(modelData) }
+                    onObjectAdded: (i, o) => newFileMenu.insertItem(i + 1, o)
+                    onObjectRemoved: (i, o) => newFileMenu.removeItem(o)
+                }
             }
-        }
         GMenuItem { text: "Paste"; iconName: "edit-paste"; shortcutText: Help.shown("Ctrl+V"); enabled: !pane.special; onTriggered: pane.paste(false) }
         GMenuSeparator {}
         GMenuItem { text: "Get Info"; iconName: "documentinfo"; shortcutText: Help.shown("Alt+Return"); enabled: !pane.special; onTriggered: pane.win.showInfo([pane.path]) }
@@ -1306,6 +1312,7 @@ FocusScope {
         GMenuItem { text: "Show Hidden Files"; iconName: "view-hidden|view-visible"; checkable: true; checked: fm.showHidden; shortcutText: Help.shown("Ctrl+H"); onTriggered: pane.win.toggleHidden() }
         GMenuSeparator { visible: pane.inTrash }
         GMenuItem { text: "Empty Trash…"; iconName: "trash-empty"; visible: pane.inTrash; height: visible ? implicitHeight : 0; onTriggered: pane.win.emptyTrash() }
+        }
     }
 
     // Selected item paths for drags (cached per drag start).

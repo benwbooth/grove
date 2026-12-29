@@ -25,7 +25,7 @@ ApplicationWindow {
         currentTab = tabRepeater.count > 0 ? tabRepeater.itemAt(tabBar.currentIndex) : null
     }
     property var activePane: currentTab ? currentTab.activePane : null
-    property bool modalOpen: burnSheet.opened || formatSheet.opened || toolbarSheet.opened || goSheet.opened || shareSheet.opened || commitSheet.opened || versionsSheet.opened || subvolSheet.opened || subvolTopSheet.opened || snapshotsSheet.opened || conflict.opened || confirmSheet.opened || renameSheet.opened || connectSheet.opened || cloudSheet.opened || saveSheet.opened || openWithSheet.opened || aboutSheet.opened
+    property bool modalOpen: burnSheet.opened || formatSheet.opened || toolbarSheet.opened || goSheet.opened || shareSheet.opened || commitSheet.opened || (!!versionsSheet && versionsSheet.opened) || subvolSheet.opened || subvolTopSheet.opened || snapshotsSheet.opened || conflict.opened || confirmSheet.opened || renameSheet.opened || connectSheet.opened || cloudSheet.opened || saveSheet.opened || openWithSheet.opened || aboutSheet.opened
 
     width: 1180
     height: 720
@@ -258,7 +258,7 @@ ApplicationWindow {
             w: Math.round(bw.width), h: Math.round(bw.height),
             max: bw.visibility === Window.Maximized, full: bw.visibility === Window.FullScreen,
             side: side,
-            ql: ql.viewState(),
+            ql: ql ? ql.viewState() : null,
             info: infoWins.map(w => w.path),
             du: duWins.map(w => w.path)
         }
@@ -287,23 +287,29 @@ ApplicationWindow {
                 const row = p.model.rowOf(r.ql.path)
                 if (row >= 0) {
                     p.model.select(row, "set")
-                    ql.pane = p
-                    ql.showItem(p.itemAt(row))
-                    ql.restoreView(r.ql)
+                    const q = ensureQuickLook()
+                    q.pane = p
+                    q.showItem(p.itemAt(row))
+                    q.restoreView(r.ql)
                 }
             }
             bw.restoreExtras = null
         }
     }
+    function ensureQuickLook() {
+        if (!ql) ql = qlComp.createObject(bw)
+        return ql
+    }
     function quickLook(pane) {
-        if (ql.visible) { ql.close(); return }
+        if (ql && ql.visible) { ql.close(); return }
         const it = pane.currentItem()
         if (!it) return
-        ql.pane = pane
-        ql.showItem(it)
+        const q = ensureQuickLook()
+        q.pane = pane
+        q.showItem(it)
     }
     function quickLookFollow(pane) {
-        if (ql.visible && ql.pane === pane) {
+        if (ql && ql.visible && ql.pane === pane) {
             const it = pane.currentItem()
             if (it) ql.showItem(it)
         }
@@ -344,7 +350,8 @@ ApplicationWindow {
             if (r.errors && r.errors.length) toast("error", r.errors.join("\n"))
         })
     }
-    function showVersions(path) { versionsSheet.start(path) }
+    function ensureVersionsSheet() { if (!versionsSheet) versionsSheet = versionsSheetComp.createObject(bw); return versionsSheet }
+    function showVersions(path) { ensureVersionsSheet().start(path) }
     function showSnapshots(path) { snapshotsSheet.start(path) }
     function share(paths) { shareSheet.start(paths) }
     function showText(heading, text, html, tool, action) {
@@ -395,8 +402,10 @@ ApplicationWindow {
     }
     function askCommit(dir, paths) { commitSheet.dir = dir; commitSheet.paths = paths; commitSheet.open() }
 
-    function showSettings() { settingsWin.show(); settingsWin.raise(); settingsWin.requestActivate() }
-    function showHelp(search) { helpWin.query = search || ""; helpWin.show(); helpWin.raise(); helpWin.requestActivate() }
+    function ensureSettingsWin() { if (!settingsWin) settingsWin = settingsWinComp.createObject(bw); return settingsWin }
+    function ensureHelpWin() { if (!helpWin) helpWin = helpWinComp.createObject(bw); return helpWin }
+    function showSettings() { const w = ensureSettingsWin(); w.show(); w.raise(); w.requestActivate() }
+    function showHelp(search) { const w = ensureHelpWin(); w.query = search || ""; w.show(); w.raise(); w.requestActivate() }
 
     Component { id: infoComp; InfoWindow {} }
     Component { id: duComp; DiskUsageWindow {} }
@@ -1170,8 +1179,8 @@ ApplicationWindow {
                 { id: "nexttab", icon: "go-next-view", text: "Show Next Tab", shortcut: k("nexttab"), enabled: tabs.count > 1 },
                 { id: "tearoff", icon: "tab-detach", text: "Move Tab to New Window", enabled: tabs.count > 1 }
             ] },
-            { title: "Help", icon: "help-browser", items: [
-                { id: "help", icon: "help-contents", text: "Grove Help and Keyboard Shortcuts", shortcut: k("help") }
+            { title: "Help", icon: "help-about", items: [
+                { id: "help", icon: "help-about", text: "Grove Help and Keyboard Shortcuts", shortcut: k("help") }
             ] }
         ]
     }
@@ -1356,7 +1365,8 @@ ApplicationWindow {
         ]
     }
     BatchRename { id: renameSheet; app: bw.app; win: bw }
-    VersionsSheet { id: versionsSheet; app: bw.app; win: bw }
+    property var versionsSheet: null
+    Component { id: versionsSheetComp; VersionsSheet { app: bw.app; win: bw } }
     SubvolumeSheet { id: subvolSheet; app: bw.app; win: bw }
     SubvolTopSheet { id: subvolTopSheet; app: bw.app; win: bw }
     SnapshotsSheet { id: snapshotsSheet; app: bw.app; win: bw }
@@ -1430,7 +1440,8 @@ ApplicationWindow {
             }
         ]
     }
-    QuickLook { id: ql; app: bw.app; win: bw }
+    property var ql: null
+    Component { id: qlComp; QuickLook { app: bw.app; win: bw } }
     ViewOptions { id: viewOptions; win: bw; x: bw.width - width - 16; y: Theme.toolbarHeight + 8 }
     function toggleViewOptions() { if (viewOptions.opened) viewOptions.close(); else viewOptions.open() }
     function burn(paths) { if (paths.length) burnSheet.start(paths) }
@@ -1442,8 +1453,10 @@ ApplicationWindow {
     }
     function toggleSelectionMode() { activePane.setSelectionMode(!activePane.selectionMode); activePane.forceActiveFocus() }
     function toggleStacks() { activePane.setStacks(activePane.stacks ? "" : "kind") }
-    SettingsWindow { id: settingsWin; app: bw.app }
-    HelpWindow { id: helpWin; app: bw.app; onChangeShortcuts: { settingsWin.page = "keyboard"; bw.showSettings() } }
+    property var settingsWin: null
+    property var helpWin: null
+    Component { id: settingsWinComp; SettingsWindow { app: bw.app } }
+    Component { id: helpWinComp; HelpWindow { app: bw.app; onChangeShortcuts: { bw.ensureSettingsWin().page = "keyboard"; bw.showSettings() } } }
     Welcome { id: welcome; app: bw.app; win: bw }
 
     // ---------- shortcuts ----------
@@ -1606,7 +1619,7 @@ ApplicationWindow {
         else if (cmd === "clouddump") console.log("grove: cloud " + JSON.stringify({ page: cloudSheet.page, busy: cloudSheet.busy, error: cloudSheet.error, optName: cloudSheet.opt.Name, help0: cloudSheet.helpLines[0], guide: cloudSheet.guide, ex: cloudSheet.examples.length, step: cloudSheet.step }).slice(0, 600))
         else if (cmd === "openrow") { console.warn("grove test item", p.model.get(Number(arg))); p.openRow(Number(arg), false) }
         else if (cmd === "dumpx") { const v = p.viewLoaderItem(); console.warn("grove test x", arg || "", v && v.stripX !== undefined ? v.stripX.toFixed(1) : "?") }
-        else if (cmd === "media") console.warn("grove test media", arg || "", ql.mediaState())
+        else if (cmd === "media") console.warn("grove test media", arg || "", ql ? ql.mediaState() : "")
         // frames=N: grab the window every 16 ms, N times (shot-f00.png...),
         // to see every intermediate state of what the next steps do.
         else if (cmd === "frames") { frameGrab.left = Number(arg) || 30; frameGrab.n = 0; frameGrab.start() }
@@ -1649,7 +1662,7 @@ ApplicationWindow {
         // A viewer's test hook (DocView, DataTable): "qlview=end", "qlview=sort:1:1"...
         else if (cmd === "qlview") {
             const find = (it) => { if (!it || !it.visible) return null; if (typeof it.testAction === "function") return it; for (let i = 0; i < it.children.length; i++) { const f = find(it.children[i]); if (f) return f } return null }
-            const v = find(ql.visible ? ql.contentItem : bw.contentItem)
+            const v = find(ql && ql.visible ? ql.contentItem : bw.contentItem)
             if (v) v.testAction(arg); else console.warn("grove test qlview: no viewer")
         }
         else if (cmd === "info") showInfo([arg])
@@ -1686,13 +1699,14 @@ ApplicationWindow {
         else if (cmd === "toolbar") setSetting("toolbar", arg ? arg.split(",") : [])
         else if (cmd === "customize") toolbarSheet.open()
         else if (cmd === "shortcut") { const i = arg.indexOf(":"); const c = Object.assign({}, app.settings.shortcuts || {}); c[arg.substring(0, i)] = arg.substring(i + 1).split("|"); setSetting("shortcuts", c) }
-        else if (cmd === "record") { settingsWin.page = "keyboard"; showSettings(); settingsWin.record(arg) }
+        else if (cmd === "record") { ensureSettingsWin().page = "keyboard"; showSettings(); settingsWin.record(arg) }
         else if (cmd === "qledit") {
-            ql.editing = arg
-            if (arg === "markup") ql.markupDemo()
-            else { ql.trimFrom(2000, 5000) }
+            const q = ensureQuickLook()
+            q.editing = arg
+            if (arg === "markup") q.markupDemo()
+            else { q.trimFrom(2000, 5000) }
         }
-        else if (cmd === "qlsave") ql.saveEdit(arg)
+        else if (cmd === "qlsave") { if (ql) ql.saveEdit(arg) }
         else if (cmd === "burn") burn(arg ? arg.split(",") : [p.path])
         else if (cmd === "burngo") burnSheet.goImage()
         // Grove Disk Utility: "disks" opens it; "dk=new:ext4:100" etc. go to
@@ -1705,14 +1719,14 @@ ApplicationWindow {
         else if (cmd === "showhiddenplaces") sidebar.showHiddenPlaces = true
         else if (cmd === "columns") setSetting("list_columns", arg.split(","))
         else if (cmd === "tip") { setSetting("preview_tooltips", true); p.testTip = Number(arg) }
-        else if (cmd === "recordkey") settingsWin.recordSeq(arg)
+        else if (cmd === "recordkey") ensureSettingsWin().recordSeq(arg)
         else if (cmd === "pad") { const v = arg.split(",").map(Number); app.grove.testTouchpad(v[0], v[1], v[2], v[3], v[4], v[5], v[6] || 0) }
         else if (cmd === "realclick") { const [x, y] = arg.split(",").map(Number); app.grove.testClick(x, y) }
         else if (cmd === "gitwins") console.warn("grove test gitwins", gitWins.filter(w => w && w.visible).map(w => w.dir).join(","))
         else if (cmd === "realwheelx") { const [x, y, a] = arg.split(",").map(Number); app.grove.testWheelX(x, y, a) }
         else if (cmd === "realwheel") { const [x, y, a, px] = arg.split(",").map(Number); app.grove.testWheel(x, y, a, px || 0) }
         else if (cmd === "key") { const [k, m] = arg.split(":"); app.grove.testKey(Number(k), Number(m || 0), "") }
-        else if (cmd === "settings") { if (arg) settingsWin.page = arg; showSettings() }
+        else if (cmd === "settings") { if (arg) ensureSettingsWin().page = arg; showSettings() }
         else if (cmd === "help") showHelp(arg || "")
         else if (cmd === "connect") connectServer()
         else if (cmd === "connectkind") connectSheet.kind = arg
@@ -1728,7 +1742,7 @@ ApplicationWindow {
         else if (cmd === "snapshots") showSnapshots(arg || p.path)
         else if (cmd === "share") share([arg])
         else if (cmd === "versions") showVersions(arg)
-        else if (cmd === "vview") versionsSheet.testAction(arg)
+        else if (cmd === "vview") ensureVersionsSheet().testAction(arg)
         else if (cmd === "panel") setPanel(arg, true)
         else if (cmd === "group") p.setGroupBy(arg)
         else if (cmd === "viewopts") viewOptions.open()

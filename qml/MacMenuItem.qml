@@ -32,7 +32,7 @@ MenuItem {
     // AppMenu does): else each made a style of its own first and worked
     // everything out twice. A row with neither makes its own, once.
     property MacMenuStyle styleHint: null
-    readonly property MacMenuStyle st: styleHint ? styleHint : menu && menu.macStyle ? menu.macStyle : ownStyle()
+    readonly property MacMenuStyle st: styleHint ? styleHint : menu && menu.macStyle ? menu.macStyle : parent && parent.macStyle ? parent.macStyle : ownStyle()
     readonly property var _own: ({})
     function ownStyle() {
         if (!_own.style)

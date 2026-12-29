@@ -14,20 +14,12 @@ ToolTip {
     padding: 0
     topPadding: 0.001
     leftPadding: 0.001
-    contentItem: GLabel {
-        text: tip.text
-        font.pixelSize: Theme.small
-        wrapMode: Text.Wrap
-        elide: Text.ElideNone
-        leftPadding: 8; rightPadding: 8; topPadding: 4; bottomPadding: 4
-        width: Math.min(implicitWidth, 360)
+    property bool _built: false
+    onVisibleChanged: {
+        if (visible && !_built) {
+            _built = true
+            contentItem = Theme.tipContent.createObject(tip, { tip: tip })
+            background = Theme.tipBg.createObject(tip)
+        }
     }
-    background: Rectangle {
-        radius: 7
-        color: Theme.glassMenu
-        border.color: Theme.glassEdge
-        border.width: 1
-    }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 110 } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 160 } }
 }

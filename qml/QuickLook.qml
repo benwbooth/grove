@@ -370,6 +370,21 @@ Window {
                     onMediaStatusChanged: if (ql.pendingPos >= 0 && (mediaStatus === MediaPlayer.LoadedMedia || mediaStatus === MediaPlayer.BufferedMedia)) { position = ql.pendingPos; ql.pendingPos = -1 }
                 }
                 VideoOutput { id: video; anchors.fill: parent; anchors.bottomMargin: ql.editing === "trim" ? 80 : 44; visible: !!ql.pv.video
+                    Image {
+                        id: qlVideoPoster
+                        anchors.fill: parent
+                        visible: !!ql.pv.video && !!(ql.pv.poster)
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        smooth: true
+                        source: visible && ql.pv.poster ? "file://" + encodeURI(ql.pv.poster).replace(/#/g, "%23") : ""
+                    }
+                    GIcon {
+                        anchors.centerIn: parent
+                        size: 128
+                        name: ql.item ? (ql.item.icon || ql.item.iconName || "video-x-generic") : "video-x-generic"
+                        visible: !!ql.pv.video && qlVideoPoster.status !== Image.Ready
+                    }
                     // Double-click: full screen (again: back).
                     MouseArea { anchors.fill: parent; enabled: ql.editing === ""
                         onClicked: player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play()
@@ -400,33 +415,37 @@ Window {
                         id: trimRange
                         width: parent.width
                         from: 0; to: Math.max(1, player.duration, ql.item ? 1000 * (ql.pv.seconds || 0) : 0)
-                        first.onMoved: player.position = first.value
-                        second.onMoved: player.position = second.value
+                        Connections { target: trimRange.first || null; function onMoved() { if (trimRange.first) player.position = trimRange.first.value } }
+                        Connections { target: trimRange.second || null; function onMoved() { if (trimRange.second) player.position = trimRange.second.value } }
                         background: Rectangle {
                             x: trimRange.leftPadding; y: trimRange.topPadding + trimRange.availableHeight / 2 - 14
                             width: trimRange.availableWidth; height: 28; radius: 6
                             color: Theme.field
                             Rectangle {
-                                x: trimRange.first.visualPosition * parent.width
-                                width: (trimRange.second.visualPosition - trimRange.first.visualPosition) * parent.width
+                                x: (trimRange.first ? trimRange.first.visualPosition : 0) * parent.width
+                                width: ((trimRange.second ? trimRange.second.visualPosition : 1) - (trimRange.first ? trimRange.first.visualPosition : 0)) * parent.width
                                 height: parent.height; radius: 6
                                 color: "transparent"
                                 border.width: 3; border.color: "#ffcc00"
                             }
                             Rectangle { x: player.duration > 0 ? player.position / player.duration * parent.width : 0; width: 2; height: parent.height; color: Theme.fg }
                         }
-                        first.handle: Rectangle { x: trimRange.leftPadding + trimRange.first.visualPosition * (trimRange.availableWidth - width); y: trimRange.topPadding + trimRange.availableHeight / 2 - 15; width: 10; height: 30; radius: 3; color: "#ffcc00" }
-                        second.handle: Rectangle { x: trimRange.leftPadding + trimRange.second.visualPosition * (trimRange.availableWidth - width); y: trimRange.topPadding + trimRange.availableHeight / 2 - 15; width: 10; height: 30; radius: 3; color: "#ffcc00" }
+                        first.handle: Rectangle { x: trimRange.leftPadding + (trimRange.first ? trimRange.first.visualPosition : 0) * (trimRange.availableWidth - width); y: trimRange.topPadding + trimRange.availableHeight / 2 - 15; width: 10; height: 30; radius: 3; color: "#ffcc00" }
+                        second.handle: Rectangle { x: trimRange.leftPadding + (trimRange.second ? trimRange.second.visualPosition : 1) * (trimRange.availableWidth - width); y: trimRange.topPadding + trimRange.availableHeight / 2 - 15; width: 10; height: 30; radius: 3; color: "#ffcc00" }
                         GTip { visible: trimRange.hovered; text: "Drag the yellow handles to the start and end of the part to keep" }
                     }
                     Row {
                         anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 10
-                        GButton { iconName: player.playbackState === MediaPlayer.PlayingState ? "media-playback-pause" : "media-playback-start"; tip: "Play the trimmed part"; onClicked: { if (player.playbackState === MediaPlayer.PlayingState) player.pause(); else { if (player.position < trimRange.first.value || player.position >= trimRange.second.value) player.position = trimRange.first.value; player.play() } } }
+                        GButton { iconName: player.playbackState === MediaPlayer.PlayingState ? "media-playback-pause" : "media-playback-start"; tip: "Play the trimmed part"; onClicked: { if (player.playbackState === MediaPlayer.PlayingState) player.pause(); else { const f = trimRange.first ? trimRange.first.value : 0; const s = trimRange.second ? trimRange.second.value : player.duration; if (player.position < f || player.position >= s) player.position = f; player.play() } } }
                         GLabel {
                             anchors.verticalCenter: parent.verticalCenter
                             color: Theme.fgSecondary
-                            text: "Keep " + fmt(trimRange.first.value) + " – " + fmt(trimRange.second.value) + "  (" + fmt(trimRange.second.value - trimRange.first.value) + ")"
+                            text: {
+                                const f = trimRange.first ? trimRange.first.value : 0
+                                const s = trimRange.second ? trimRange.second.value : 0
+                                return "Keep " + fmt(f) + " – " + fmt(s) + "  (" + fmt(s - f) + ")"
+                            }
                             function fmt(ms) { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2) + "." + Math.floor((ms % 1000) / 100) }
                         }
                     }

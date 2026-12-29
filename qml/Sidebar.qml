@@ -23,7 +23,13 @@ Item {
         if (hide) win.toast("info", "Hidden from the sidebar. Right-click a section heading › Show Hidden Entries brings it back.")
     }
 
-    function reload() { Async.call(app.grove, k => app.grove.places(k), r => sb.places = r) }
+    property string _lastPlacesJson: ""
+    function reload() {
+        Async.call(app.grove, k => app.grove.places(k), r => {
+            const j = JSON.stringify(r || {})
+            if (j !== sb._lastPlacesJson) { sb._lastPlacesJson = j; sb.places = r }
+        })
+    }
     Component.onCompleted: reload()
     Connections {
         target: sb.app.grove
@@ -120,7 +126,7 @@ Item {
         onMenu: if (!customMenu) placeMenu.popup()
         property bool customMenu: false
         width: parent ? parent.width : 0
-        height: Theme.sidebarRow + (total > 0 ? 6 : 0)
+        height: Math.max(Theme.sidebarRow, placeLbl.implicitHeight + 10) + (total > 0 ? 6 : 0)
         readonly property bool current: path !== "" && path === sb.currentPath
         Rectangle {
             anchors.fill: parent
@@ -146,11 +152,15 @@ Item {
             opacity: pl.dim ? 0.5 : 1
         }
         GLabel {
+            id: placeLbl
             x: 42
             width: parent.width - x - (pl.ejectable ? 34 : 14)
             anchors.verticalCenter: parent.verticalCenter
             anchors.verticalCenterOffset: pl.total > 0 ? -3 : 0
             text: pl.label
+            wrapMode: Text.WordWrap
+            elide: Text.ElideNone
+            maximumLineCount: 2
             opacity: pl.dim ? 0.55 : 1
         }
         // Capacity bar.

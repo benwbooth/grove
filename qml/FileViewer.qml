@@ -23,7 +23,7 @@ Item {
     property bool textAsked: false
     onPvChanged: { hexAsked = false; textAsked = false; if (pendingView) Qt.callLater(applyPending) }
     // Whether there's more to show than a thumbnail.
-    readonly property bool rich: ["code", "markdown", "html", "office", "table", "pdf", "media", "image"].indexOf(pv.kind) >= 0 || hexAsked || textAsked || !!pv.convert
+    readonly property bool rich: ["code", "markdown", "html", "office", "table", "pdf", "media", "image", "archive"].indexOf(pv.kind) >= 0 || hexAsked || textAsked || !!pv.convert
     readonly property string thumbSrc: item && item.thumb && path ? "image://thumb/" + encodeURIComponent(path) + "?m=" + (item.mtime || 0) : ""
 
     onItemChanged: Qt.callLater(load)
@@ -283,8 +283,33 @@ Item {
         id: pdfLoader
         anchors.fill: parent
         active: fv.pv.kind === "pdf" && !!fv.pv.paged && fv.active
+        visible: active
         onLoaded: if (fv.pendingView) Qt.callLater(fv.applyPending)
         sourceComponent: PdfPages { src: fv.pv.src || ""; pages: fv.pv.pages || 0; sizes: fv.pv.sizes || []; mtime: fv.item ? fv.item.mtime || 0 : 0 }
+    }
+    ListView {
+        id: fvArchiveList
+        anchors.fill: parent
+        visible: fv.pv.kind === "archive"
+        clip: true
+        model: fv.pv.kind === "archive" ? (fv.pv.entries || []) : []
+        ScrollBar.vertical: GScrollBar {}
+        header: GLabel {
+            text: (fv.pv.total || 0) + " items in this archive" + ((fv.pv.total || 0) > 200 ? " (first 200 shown)" : "")
+            color: Theme.fgSecondary
+            font.pixelSize: Theme.small
+            padding: 8
+            elide: Text.ElideRight
+            width: parent ? parent.width : implicitWidth
+        }
+        delegate: Item {
+            required property var modelData
+            width: ListView.view ? ListView.view.width : 200
+            height: Theme.rowHeight
+            GIcon { id: arcIcon; x: 8 + (modelData.path.split("/").length - 1) * 12; anchors.verticalCenter: parent.verticalCenter; size: 16; name: modelData.dir ? "folder" : "text-x-generic" }
+            GLabel { anchors.left: arcIcon.right; anchors.leftMargin: 6; anchors.right: szArc.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignLeft; elide: Text.ElideRight; text: modelData.path.substring(modelData.path.lastIndexOf("/") + 1) }
+            GLabel { id: szArc; anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.small; text: modelData.dir ? "" : (fv.app ? fv.app.size(modelData.size) : ""); color: Theme.fgSecondary }
+        }
     }
 
     // Music and video: play on request (browsing doesn't start sound).
@@ -303,6 +328,21 @@ Item {
         onMediaStatusChanged: if (fv.pendingPos >= 0 && (mediaStatus === MediaPlayer.LoadedMedia || mediaStatus === MediaPlayer.BufferedMedia)) { position = fv.pendingPos; fv.pendingPos = -1 }
     }
     VideoOutput { id: video; anchors.fill: parent; anchors.bottomMargin: 40; visible: fv.pv.kind === "media" && !!fv.pv.video }
+    Image {
+        id: videoPoster
+        anchors.fill: video
+        visible: fv.pv.kind === "media" && !!fv.pv.video && !!(fv.pv.poster)
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        smooth: true
+        source: visible && fv.pv.poster ? "file://" + encodeURI(fv.pv.poster).replace(/#/g, "%23") : ""
+    }
+    GIcon {
+        anchors.centerIn: video
+        size: Math.max(48, Math.min(video.width, video.height, 140))
+        name: fv.item ? (fv.item.icon || fv.item.iconName || "video-x-generic") : "video-x-generic"
+        visible: fv.pv.kind === "media" && !!fv.pv.video && videoPoster.status !== Image.Ready
+    }
     // Music: the waveform with a moving playhead, above the controls.
     Waveform {
         visible: fv.pv.kind === "media" && !fv.pv.video

@@ -710,8 +710,8 @@ Window {
                 { id: "minimize", icon: "window-minimize", text: "Minimize" },
                 { id: "zoom", icon: "window-maximize", text: "Zoom" }
             ] },
-            { title: "Help", icon: "help-browser", items: [
-                { id: "help", icon: "help-contents", text: "Disk Utility Help and Shortcuts", shortcut: "F1" }
+            { title: "Help", icon: "help-about", items: [
+                { id: "help", icon: "help-about", text: "Disk Utility Help and Shortcuts", shortcut: "F1" }
             ] }
         ]
     }

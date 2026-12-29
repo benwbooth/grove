@@ -279,13 +279,14 @@ Item {
             // background), so it has its contents ready the moment it stops
             // being the last column.
             function loadOwn() {
-                if (isPreview || ownLoaded) return
+                if (isPreview || isLast || ownLoaded) return
                 ownLoaded = true
                 own.applyShowHidden(root.fm.showHidden)
                 own.applyFoldersFirst(root.fm.foldersFirst)
                 own.applySort(root.fm.sortKey || "name", root.fm.descending)
                 own.loadPath(folder)
             }
+            onIsLastChanged: if (!isLast) loadOwn()
             Component.onCompleted: { loadOwn(); swapModel(); if (!isPreview) root.pane.usageFor(folder) }
             // Disk usage mode: this column's folder too.
             Connections {
@@ -377,16 +378,24 @@ Item {
                         radius: 5
                         color: r.selected ? (column.isLast && root.pane.active ? Theme.accent : Theme.selectedInactive) : drop.hovering ? Theme.dropTarget : "transparent"
                     }
-                    UsageBar {
-                        pane: root.pane
-                        path: r.path
+                    Loader {
+                        active: root.pane.usageOn
                         x: 8; width: parent.width - 16
                         height: parent.height - 4
                         anchors.verticalCenter: parent.verticalCenter
+                        sourceComponent: UsageBar { pane: root.pane; path: r.path; anchors.fill: parent }
                     }
                     GIcon { id: ic; x: 12; anchors.verticalCenter: parent.verticalCenter; size: 18; name: r.iconName; opacity: r.hidden || r.cut ? 0.5 : 1 }
-                    GitBadge { status: r.git; anchors.right: ic.right; anchors.bottom: ic.bottom; anchors.margins: -5; scale: 0.7 }
-                    CloudBadge { status: r.cloud; anchors.left: ic.left; anchors.bottom: ic.bottom; anchors.margins: -5; scale: 0.7 }
+                    Loader {
+                        active: r.git !== ""
+                        anchors.right: ic.right; anchors.bottom: ic.bottom; anchors.margins: -5
+                        sourceComponent: GitBadge { status: r.git; scale: 0.7 }
+                    }
+                    Loader {
+                        active: r.cloud !== ""
+                        anchors.left: ic.left; anchors.bottom: ic.bottom; anchors.margins: -5
+                        sourceComponent: CloudBadge { status: r.cloud; scale: 0.7 }
+                    }
                     GLabel {
                         id: colName
                         visible: !r.renaming
@@ -406,16 +415,18 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         sourceComponent: RenameField { pane: root.pane; row: r.index; original: r.name; isDir: r.isDir }
                     }
-                    BranchTag {
+                    Loader {
                         id: colBranch
                         z: 5
-                        visible: !r.renaming && fits
-                        room: sizeLbl.x - 4 - colName.x - colName.width - 6
+                        active: !r.renaming && r.git !== ""
                         anchors.right: sizeLbl.left; anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        maxWidth: 110
-                        status: r.git; path: r.path; pane: root.pane
-                        onAccent: r.selected && column.isLast && root.pane.active
+                        sourceComponent: BranchTag {
+                            room: sizeLbl.x - 4 - colName.x - colName.width - 6
+                            maxWidth: 110
+                            status: r.git; path: r.path; pane: root.pane
+                            onAccent: r.selected && column.isLast && root.pane.active
+                        }
                     }
                     // An archive's size, on its button with the arrow.
                     GLabel {
@@ -426,14 +437,21 @@ Item {
                         font.pixelSize: Theme.small
                         color: r.selected && column.isLast && root.pane.active ? Theme.accentText : Theme.fgSecondary
                     }
-                    UsageSpinner {
+                    Loader {
                         id: usageSpin
-                        running: root.pane.usageOn && root.pane.usagePending(r.path)
+                        active: root.pane.usageOn && root.pane.usagePending(r.path)
                         anchors.right: chevron.left; anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
-                        color: r.selected && column.isLast && root.pane.active ? Theme.accentText : Theme.fgSecondary
+                        sourceComponent: UsageSpinner {
+                            running: true
+                            color: r.selected && column.isLast && root.pane.active ? Theme.accentText : Theme.fgSecondary
+                        }
                     }
-                    TagDots { anchors.right: sizeLbl.left; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter; tags: r.tags; colors: r.tagColors }
+                    Loader {
+                        active: r.tags !== ""
+                        anchors.right: sizeLbl.left; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                        sourceComponent: TagDots { tags: r.tags; colors: r.tagColors }
+                    }
                     // An unopened archive's arrow is a small button: a faint
                     // inset well that lights up under the pointer.
                     Rectangle {
@@ -447,7 +465,6 @@ Item {
                              : Qt.rgba(0, 0, 0, Theme.dark ? 0.18 : 0.05)
                         border.width: 1
                         border.color: arrowMouse.containsMouse ? Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.35) : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0.12)
-                        Behavior on color { ColorAnimation { duration: 90 } }
                     }
                     GLabel {
                         id: chevron

@@ -23,6 +23,12 @@
 ##  18. Titlebar drag (ChromeTitleArea / titlebar down + move + up)
 ##  19. Window close (WindowControls / ChromeButtons close button)
 ##
+##  20. Sidebar show/hide animation
+##  21. Fast file clicks + Text/TOML/Image preview & Modified/Created
+##  22. Real-size 200-file folder click/scroll latency, GridView multi-row & bounded steady-state RSS
+##  23. ALL inline preview surfaces (BottomPreview, ColumnBrowser preview, Gallery, QuickLook) across PDF/Image/ZIP/BenLang/TOML
+##  24. Sidebar Network "Connect to Server..." wrapping (zero premature truncation)
+##
 ## Build & run:
 ##   ben lang build tests/features.ben -o /tmp/grove_features
 ##   BEN_NO_CRASH_UI=1 /tmp/grove_features
@@ -499,6 +505,126 @@ def _write_test_ppm path_s:String -> bool
   match fs.write_text path_s raw
     Ok(_) -> true
     Err(_) -> false
+
+def _write_minimal_pdf path_s:String -> bool
+  # Valid minimal 1-page PDF renderable by pdfinfo / pdftoppm
+  mut p = "%PDF-1.4\n"
+  p += "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+  p += "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+  p += "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n"
+  p += "4 0 obj << /Length 44 >> stream\nBT /F1 18 Tf 40 100 Td (Grove PDF Preview) Tj ET\nendstream endobj\n"
+  p += "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+  p += "xref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000241 00000 n \n0000000335 00000 n \n"
+  p += "trailer << /Size 6 /Root 1 0 R >>\nstartxref\n405\n%%EOF\n"
+  match fs.write_text path_s p
+    Ok(_) -> true
+    Err(_) -> false
+
+def read_pid_rss_kb pid:i64 -> i64
+  if pid <= 0
+    return 0
+  if let Ok(st) = fs.read_text "/proc/$pid/status"
+    for ln in st.lines
+      if ln.starts_with "VmRSS:"
+        rest = ln[6:].trim
+        mut digits = ""
+        mut i: i64 = 0
+        while i < rest.length
+          b = str_byte_at rest i
+          if b >= 48 and b <= 57
+            digits += str_from_byte b
+          elif not digits.is_empty
+            break
+          i += 1
+        if not digits.is_empty
+          return (string.parse_i64 digits) ?? 0
+  0
+
+def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> (ProbeResult, Array[i64])
+  td = match fs.mkdtemp "grove_rss_test_"
+    Ok(d) -> d
+    Err(e) ->
+      return (ProbeResult {
+        cmd: CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" },
+        out_dir: "",
+        crashes: [],
+        js_errors: [],
+        tmp_dir: ""
+      }, [])
+  out_dir = "$td/out"
+  _ = fs.mkdir_p out_dir
+  for sub in ["cfg", "data", "cache", "state", "crashes"]
+    _ = fs.mkdir_p "$td/$sub"
+  spath = "$td/probe.txt"
+  _ = fs.write_text spath "${script_lines.string.join "\n"}\n"
+  # Use `exec "$@"` directly without `timeout` wrapper so `ch.pid` IS the grove process itself!
+  mut cmd = process.Command.new "/bin/sh"
+  _ = cmd.arg "-c"
+  _ = cmd.arg "o=\"\$1\"; e=\"\$2\"; shift 2; exec \"\$@\" >\"\$o\" 2>\"\$e\""
+  _ = cmd.arg "_"
+  _ = cmd.arg "$td/stdout.log"
+  _ = cmd.arg "$td/stderr.log"
+  _ = cmd.arg bin
+  _ = cmd.args app_args
+  for drop_k in ["BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "GROVE_SCREENSHOT", "GROVE_TEST"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_UI_PERF" "1"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/cfg"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_CACHE_HOME" "$td/cache"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  _ = cmd.env "GROVE_NO_DBUS" "1"
+  _ = cmd.env "UIPROBE_SCRIPT" spath
+  _ = cmd.env "UIPROBE_OUT" out_dir
+  _ = cmd.stdin 2
+  mut rss_samples: Array[i64] = []
+  mut rc_val: i64 = -1
+  mut err_extra = ""
+  t_start = os_monotonic_ms ()
+  match cmd.spawn
+    Ok(mut ch) ->
+      mut done = false
+      while not done
+        rkb = read_pid_rss_kb ch.pid
+        if rkb > 0
+          rss_samples.push rkb
+        match ch.try_wait
+          Ok(opt_st) ->
+            match opt_st
+              Some(st) ->
+                rc_val = (st.code ?? -1) as i64
+                done = true
+              None ->
+                if ((os_monotonic_ms ()) - t_start) > timeout_sec * 1000
+                  _ = ch.kill
+                  _ = ch.wait
+                  rc_val = 124
+                  err_extra = "timed out after ${timeout_sec}s"
+                  done = true
+                else
+                  os_sleep_ms 150
+          Err(e) ->
+            rc_val = -1
+            err_extra = e
+            done = true
+    Err(e) ->
+      err_extra = e
+  out_s = (fs.read_text "$td/stdout.log") ?? ""
+  err_s0 = (fs.read_text "$td/stderr.log") ?? ""
+  err_s = if err_extra.is_empty then err_s0 else "$err_extra\n$err_s0"
+  crashes = list_crash_files "$td/crashes"
+  js_errs = extract_js_errors out_s err_s
+  (ProbeResult {
+    cmd: CmdResult { rc: rc_val, stdout: out_s, stderr: err_s },
+    out_dir: out_dir,
+    crashes: crashes,
+    js_errors: js_errs,
+    tmp_dir: td
+  }, rss_samples)
 
 def main -> ()
   repo = env.get_env_or "GROVE_REPO" "/home/ben/src/grove"
@@ -1166,6 +1292,206 @@ def main -> ()
           record_test st "click_fast_and_file_previews" true "BenLang/TOML/Image/Text previews + real timestamps + fast clicks ($perf_spikes polish spikes across 8 clicks)" t21
       cleanup_probe pr21
     _ = fs.remove_tree pv_td
+
+  ## ── 22. Real-size 200-file folder: GridView multi-row + bounded RSS across 24+ clicks/scrolls
+  t22 = os_monotonic_ms ()
+  big_td = match fs.mkdtemp "grove_big200_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if big_td.is_empty
+    record_test st "real_folder_click_scroll_rss_bound" false "mkdtemp failed" t22
+  else
+    mut bi: i64 = 0
+    while bi < 200
+      pad_i = if bi < 10 then "00$bi" else (if bi < 100 then "0$bi" else "$bi")
+      _ = fs.write_text "$big_td/doc_${pad_i}.txt" "Document $pad_i body line 1\nBody line 2\n"
+      bi += 1
+    _ = fs.mkdir_p "$big_td/00_subdir_a"
+    _ = fs.mkdir_p "$big_td/01_subdir_b"
+    mut s22: Array[String] = [
+      "wait 400", "paint", "dump icons_200",
+      "wheel 500 220 -120", "wait 80", "paint",
+      "wheel 500 220 -120", "wait 80", "paint",
+      "wheel 500 220 240", "wait 80", "paint",
+      "key 2 Ctrl", "wait 200", "paint"
+    ]
+    mut ci22: i64 = 0
+    while ci22 < 10
+      cy22 = 120 + (ci22 % 5) * 28
+      s22.push "click 400 $cy22"
+      s22.push "wait 50"
+      s22.push "paint"
+      ci22 += 1
+    s22.push "wheel 500 260 -120"
+    s22.push "wait 60"
+    s22.push "paint"
+    s22.push "wheel 500 260 -120"
+    s22.push "wait 60"
+    s22.push "paint"
+    s22.push "wheel 500 260 240"
+    s22.push "wait 60"
+    s22.push "paint"
+    s22.push "key 3 Ctrl"
+    s22.push "wait 200"
+    s22.push "paint"
+    mut cc22: i64 = 0
+    while cc22 < 10
+      cy22c = 80 + (cc22 % 5) * 28
+      s22.push "click 640 $cy22c"
+      s22.push "wait 50"
+      s22.push "paint"
+      cc22 += 1
+    s22.push "key 4 Ctrl"
+    s22.push "wait 200"
+    s22.push "paint"
+    s22.push "key 2 Ctrl"
+    s22.push "wait 150"
+    s22.push "paint"
+    s22.push "quit"
+    res22 = run_probe_with_rss bin [big_td] s22 60
+    pr22 = res22.0
+    rss22 = res22.1
+    err22 = check_no_crash_and_js st pr22 true
+    if not err22.is_empty
+      record_test st "real_folder_click_scroll_rss_bound" false err22 t22
+    else
+      d22_ico = load_dump pr22.out_dir "icons_200"
+      ico_cells = count_type d22_ico "IconCell"
+      mut peak_kb: i64 = 0
+      for r in rss22
+        if r > peak_kb
+          peak_kb = r
+      mid_kb = if rss22.length >= 4 then rss22[rss22.length / 2] else peak_kb
+      end_kb = if rss22.length >= 1 then rss22[rss22.length - 1] else peak_kb
+      growth_mb = (end_kb - mid_kb) / 1024
+      peak_mb = peak_kb / 1024
+      if ico_cells < 14
+        record_test st "real_folder_click_scroll_rss_bound" false "IconGrid virtualization rendered too few cells ($ico_cells < 14)" t22
+      elif peak_mb > 450
+        record_test st "real_folder_click_scroll_rss_bound" false "RSS exploded to ${peak_mb}MB (>450MB limit)" t22
+      elif growth_mb > 120
+        record_test st "real_folder_click_scroll_rss_bound" false "RSS grew +${growth_mb}MB in second half (mid=${mid_kb / 1024}MB, end=${end_kb / 1024}MB)" t22
+      else
+        record_test st "real_folder_click_scroll_rss_bound" true "200-file folder: IconCells=$ico_cells, peak=${peak_mb}MB, 2nd-half delta=${growth_mb}MB across 24+ clicks/scrolls/views" t22
+    cleanup_probe pr22
+    _ = fs.remove_tree big_td
+
+  ## ── 23. ALL inline preview surfaces (Bottom, Column, Gallery, QuickLook) + PDF/Image/ZIP/Code
+  t23 = os_monotonic_ms ()
+  ip_td = match fs.mkdtemp "grove_inline_pv_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if ip_td.is_empty
+    record_test st "all_inline_previews_and_surfaces" false "mkdtemp failed" t23
+  else
+    _ = _write_minimal_pdf "$ip_td/01_doc.pdf"
+    _ = _write_test_ppm "$ip_td/02_pic.ppm"
+    _ = fs.write_text "$ip_td/03_code.ben" "## Inline BenLang preview\ndef answer -> i64 = 42\n"
+    _ = fs.write_text "$ip_td/arc_src.txt" "hello from inside zip archive\n"
+    _ = run_cli bin ["--headless", "--compress", "$ip_td/04_pack.zip", "$ip_td/arc_src.txt"]
+    _ = fs.remove_file "$ip_td/arc_src.txt"
+    # Locate row coordinates in List View & Column View
+    pr23_loc = run_probe bin [ip_td] [
+      "wait 350", "paint",
+      "key 2 Ctrl", "wait 200", "paint", "dump list_loc",
+      "key 3 Ctrl", "wait 200", "paint", "dump col_loc",
+      "quit"
+    ]
+    d23_list = load_dump pr23_loc.out_dir "list_loc"
+    d23_col = load_dump pr23_loc.out_dir "col_loc"
+    l_pdf = find_text_node d23_list "01_doc.pdf" 0
+    l_ppm = find_text_node d23_list "02_pic.ppm" 0
+    l_zip = find_text_node d23_list "04_pack.zip" 0
+    c_pdf = find_text_node d23_col "01_doc.pdf" 0
+    c_zip = find_text_node d23_col "04_pack.zip" 0
+    cleanup_probe pr23_loc
+    if l_pdf.is_none or l_ppm.is_none or l_zip.is_none or c_pdf.is_none or c_zip.is_none
+      record_test st "all_inline_previews_and_surfaces" false "could not locate fixture rows in List/Column view" t23
+    else
+      lpx = round_i64 ((l_pdf.unwrap.f "x") + 20.0)
+      lpy = round_i64 ((l_pdf.unwrap.f "y") + (l_pdf.unwrap.f "h") * 0.5)
+      lmx = round_i64 ((l_ppm.unwrap.f "x") + 20.0)
+      lmy = round_i64 ((l_ppm.unwrap.f "y") + (l_ppm.unwrap.f "h") * 0.5)
+      lzx = round_i64 ((l_zip.unwrap.f "x") + 20.0)
+      lzy = round_i64 ((l_zip.unwrap.f "y") + (l_zip.unwrap.f "h") * 0.5)
+      cpx = round_i64 ((c_pdf.unwrap.f "x") + 20.0)
+      cpy = round_i64 ((c_pdf.unwrap.f "y") + (c_pdf.unwrap.f "h") * 0.5)
+      czx = round_i64 ((c_zip.unwrap.f "x") + 20.0)
+      czy = round_i64 ((c_zip.unwrap.f "y") + (c_zip.unwrap.f "h") * 0.5)
+      pr23 = run_probe bin [ip_td] [
+        "wait 350", "paint",
+        "key 2 Ctrl", "wait 200", "paint",
+        "click $lpx $lpy", "wait 350", "paint", "dump bot_pdf",
+        "key Space", "wait 350", "paint", "dump ql_pdf",
+        "key Escape", "wait 120", "paint",
+        "click $lmx $lmy", "wait 150", "paint", "dump bot_ppm",
+        "click $lzx $lzy", "wait 200", "paint", "dump bot_zip",
+        "key 3 Ctrl", "wait 200", "paint",
+        "click $cpx $cpy", "wait 350", "paint", "dump col_pdf",
+        "click $czx $czy", "wait 200", "paint", "dump col_zip",
+        "key 4 Ctrl", "wait 250", "paint", "dump gal_view",
+        "quit"
+      ]
+      err23 = check_no_crash_and_js st pr23 true
+      if not err23.is_empty
+        record_test st "all_inline_previews_and_surfaces" false err23 t23
+      else
+        d_bpdf = load_dump pr23.out_dir "bot_pdf"
+        d_qpdf = load_dump pr23.out_dir "ql_pdf"
+        d_bppm = load_dump pr23.out_dir "bot_ppm"
+        d_bzip = load_dump pr23.out_dir "bot_zip"
+        d_cpdf = load_dump pr23.out_dir "col_pdf"
+        d_czip = load_dump pr23.out_dir "col_zip"
+        d_gal = load_dump pr23.out_dir "gal_view"
+        ok_bpdf = (has_visible_image_src d_bpdf "image://pdfpage/" 0) and (_has_text_containing (collect_texts d_bpdf 0) "Page 1 of 1")
+        ok_qpdf = d_qpdf.length >= 2 and (has_visible_image_src d_qpdf "image://pdfpage/" 1) and (_has_text_containing (collect_texts d_qpdf 1) "Page 1 of 1")
+        ok_bppm = has_visible_image_src d_bppm "02_pic.ppm" 0
+        ok_bzip = (_has_text_containing (collect_texts d_bzip 0) "items in this archive") and (_has_text_containing (collect_texts d_bzip 0) "arc_src.txt")
+        ok_cpdf = (has_visible_image_src d_cpdf "image://pdfpage/" 0) and (_has_text_containing (collect_texts d_cpdf 0) "Page 1 of 1")
+        ok_czip = (_has_text_containing (collect_texts d_czip 0) "items in this archive") and (_has_text_containing (collect_texts d_czip 0) "Uncompressed")
+        ok_gal = (count_type d_gal "Gallery") >= 1 and (count_type d_gal "FileViewer") >= 1
+        if not ok_bpdf
+          record_test st "all_inline_previews_and_surfaces" false "BottomPreview PDF failed to render pdfpage image / Page 1 of 1" t23
+        elif not ok_qpdf
+          record_test st "all_inline_previews_and_surfaces" false "QuickLook Space PDF failed to render pdfpage image / Page 1 of 1" t23
+        elif not ok_bppm
+          record_test st "all_inline_previews_and_surfaces" false "BottomPreview image failed to show 02_pic.ppm" t23
+        elif not ok_bzip
+          record_test st "all_inline_previews_and_surfaces" false "BottomPreview ZIP archive listing missing entries" t23
+        elif not ok_cpdf
+          record_test st "all_inline_previews_and_surfaces" false "ColumnBrowser PDF preview failed to render pdfpage image / Page 1 of 1" t23
+        elif not ok_czip
+          record_test st "all_inline_previews_and_surfaces" false "ColumnBrowser ZIP archive preview missing entries/Uncompressed" t23
+        elif not ok_gal
+          record_test st "all_inline_previews_and_surfaces" false "Gallery view missing FileViewer hero preview" t23
+        else
+          record_test st "all_inline_previews_and_surfaces" true "BottomPreview + ColumnBrowser + Gallery + QuickLook verified across PDF/Image/ZIP" t23
+      cleanup_probe pr23
+    _ = fs.remove_tree ip_td
+
+  ## ── 24. Sidebar Network "Connect to Server..." wraps without premature truncation
+  t24 = os_monotonic_ms ()
+  pr24 = run_probe bin [repo] [
+    "wait 350", "paint",
+    "wheel 100 400 -240", "wait 150", "paint", "dump sb_net",
+    "quit"
+  ]
+  err24 = check_no_crash_and_js st pr24 true
+  if not err24.is_empty
+    record_test st "sidebar_network_wrap_no_truncation" false err24 t24
+  else
+    d24 = load_dump pr24.out_dir "sb_net"
+    t24_nodes = collect_texts d24 0
+    has_full = (_has_text_containing t24_nodes "Connect to Server")
+    mut is_trunc = false
+    for tn in t24_nodes
+      if tn.text.starts_with "Connect to Serv" and not (tn.text.contains "Server")
+        is_trunc = true
+    if not has_full or is_trunc
+      record_test st "sidebar_network_wrap_no_truncation" false "Connect to Server label missing or prematurely truncated (has_full=$has_full, trunc=$is_trunc)" t24
+    else
+      record_test st "sidebar_network_wrap_no_truncation" true "Connect to Server rendered cleanly in Sidebar without premature truncation" t24
+  cleanup_probe pr24
 
   ## ── Summary ──────────────────────────────────────────────────────────────
   total = st.passed + st.failed

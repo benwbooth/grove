@@ -19,7 +19,9 @@ AbstractButton {
 
     background: Rectangle {
         radius: b.capsule ? height / 2 : Theme.radius
-        color: b.down || b.checked ? Theme.pressed : b.hovered ? Theme.hover : (b.flat ? "transparent" : Theme.field)
+        color: b.down || b.checked ? Theme.pressed
+             : b.hovered ? (b.flat ? Theme.hover : (Theme.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0, 0, 0, 0.10)))
+             : (b.flat ? "transparent" : Theme.field)
         Behavior on color { ColorAnimation { duration: 90 } }
     }
     contentItem: Item {

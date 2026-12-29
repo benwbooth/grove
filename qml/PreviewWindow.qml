@@ -753,8 +753,8 @@ ApplicationWindow {
                 { id: "t.rectsel", icon: "select-rectangular", text: "Rectangular Selection", checkable: true, checked: tool === "rectsel" },
                 { id: "t.alpha", icon: "draw-eraser", text: "Instant Alpha", checkable: true, checked: tool === "alpha", enabled: img }
             ] },
-            { title: "Help", icon: "help-contents", items: [
-                { id: "help", icon: "help-contents", text: "Grove Preview Help", shortcut: k("help") },
+            { title: "Help", icon: "help-about", items: [
+                { id: "help", icon: "help-about", text: "Grove Preview Help", shortcut: k("help") },
                 { id: "shortcuts", icon: "preferences-desktop-keyboard", text: "Keyboard Shortcuts" }
             ] }
         ]

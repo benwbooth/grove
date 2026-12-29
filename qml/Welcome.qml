@@ -15,7 +15,7 @@ Sheet {
             { icon: "quickview", t: "Quick Look", d: "Select a file and press Space to preview it. Arrow keys move to the next one." },
             { icon: "view-split-left-right", t: "Split view and tabs", d: "F3 shows two folders side by side; drag files between them. Ctrl+T opens a tab." },
             { icon: "edit-undo", t: "Undo anything", d: "Moves, renames, new folders and the Trash can all be undone with Ctrl+Z." },
-            { icon: "help-contents", t: "Help", d: "Hover over a button to see what it does and its shortcut. F1 lists every shortcut." }
+            { icon: "help-about", t: "Help", d: "Hover over a button to see what it does and its shortcut. F1 lists every shortcut." }
         ]
         Row {
             required property var modelData

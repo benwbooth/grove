@@ -10,28 +10,48 @@ Item {
     property var initialSelect: []
     property var initialState: null      // from another window (tab drag) or the session
     property bool split: false
+    property var second: null
     property var activePane: first
     readonly property string title: activePane ? activePane.title : ""
+
+    Component {
+        id: secondComp
+        FolderPane {
+            id: sp
+            win: tp.win
+            visible: tp.split
+            SplitView.preferredWidth: tp.width / 2
+            SplitView.minimumWidth: 200
+            active: tp.activePane === sp && (tp.win ? tp.win.active : true)
+            onActivated: tp.activePane = sp
+        }
+    }
+    function ensureSecond() {
+        if (!second) second = secondComp.createObject(splitView)
+        return second
+    }
 
     function toggleSplit() {
         split = !split
         if (split) {
-            second.navigate(first.path)
-            activePane = second
-            second.forceActiveFocus()
+            const s = ensureSecond()
+            s.navigate(first.path)
+            activePane = s
+            s.forceActiveFocus()
         } else {
             activePane = first
             first.forceActiveFocus()
         }
     }
     function switchPane() {
-        if (!split) return
+        if (!split || !second) return
         activePane = activePane === first ? second : first
         activePane.forceActiveFocus()
     }
-    function otherPane() { return split ? (activePane === first ? second : first) : null }
+    function otherPane() { return split && second ? (activePane === first ? second : first) : null }
 
     SplitView {
+        id: splitView
         anchors.fill: parent
         orientation: Qt.Horizontal
         handle: Rectangle {
@@ -48,21 +68,12 @@ Item {
             onActivated: tp.activePane = first
             focus: true
         }
-        FolderPane {
-            id: second
-            win: tp.win
-            visible: tp.split
-            SplitView.preferredWidth: tp.width / 2
-            SplitView.minimumWidth: 200
-            active: tp.activePane === second && (tp.win ? tp.win.active : true)
-            onActivated: tp.activePane = second
-        }
     }
     // A tint on the inactive pane in split view.
     Rectangle {
-        visible: tp.split
-        x: tp.activePane === first ? second.x : first.x
-        width: tp.activePane === first ? second.width : first.width
+        visible: tp.split && !!tp.second
+        x: tp.activePane === first && tp.second ? tp.second.x : first.x
+        width: tp.activePane === first && tp.second ? tp.second.width : first.width
         height: 2
         color: "transparent"
     }
@@ -75,8 +86,8 @@ Item {
     }
     function tabState() {
         const t = first.tabState()
-        if (split) t.split = second.tabState()
-        t.activeSecond = split && activePane === second
+        if (split && second) t.split = second.tabState()
+        t.activeSecond = split && !!second && activePane === second
         return t
     }
     Component.onCompleted: {
@@ -84,8 +95,9 @@ Item {
             first.restoreTabState(initialState)
             if (initialState.split) {
                 split = true
-                second.restoreTabState(initialState.split)
-                if (initialState.activeSecond) activePane = second
+                const s = ensureSecond()
+                s.restoreTabState(initialState.split)
+                if (initialState.activeSecond) activePane = s
             }
         } else first.navigate(initialPath || win.app.grove.home(), { select: initialSelect })
     }

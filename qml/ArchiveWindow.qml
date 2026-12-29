@@ -427,10 +427,10 @@ Window {
                 spacing: 6
                 GField { id: filterField; width: 180; iconName: "edit-find|search"; clearable: true; placeholderText: "Filter"; tip: "Filter names by words or wildcards: *, ?, [abc], [a-z], [!abc] (Ctrl+F)"; onTextChanged: aw.filter = text
                          Keys.onEscapePressed: { text = ""; list.forceActiveFocus() } }
-                GButton { iconName: "help-contents|help-about"; tip: "Help and shortcuts (F1)"; onClicked: helpMenu.popup() }
+                GButton { iconName: "help-about"; tip: "Help and shortcuts (F1)"; onClicked: helpMenu.popup() }
                 GMenu {
                     id: helpMenu
-                    GMenuItem { text: "Grove Archiver Help"; iconName: "help-contents"; shortcutText: "F1"; onTriggered: helpWin.show() }
+                    GMenuItem { text: "Grove Archiver Help"; iconName: "help-about"; shortcutText: "F1"; onTriggered: helpWin.show() }
                     GMenuItem { text: "Add to Archive…"; iconName: "archive-insert"; tip: "Make a new archive from files you pick"
                         onTriggered: aw.archiver.choose("Add to Archive", { multiple: true, currentFolder: aw.path ? aw.dirOf(aw.path) : aw.grove.home(), acceptLabel: "Choose" }, ps => { if (ps && ps.length) aw.archiver.compressDialog(ps) }) }
                     GMenuItem { text: "New Folder"; iconName: "folder-new"; enabled: aw.writable; shortcutText: "Ctrl+Shift+N"; onTriggered: aw.newFolder() }
