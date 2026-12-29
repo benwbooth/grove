@@ -44,23 +44,39 @@ def _grove_special_text_name low:String -> bool
 def _grove_looks_text path:String -> bool
   if not (fs.path_exists path) or (core_fs.grove_is_dir path)
     return false
-  bs = (fs.read_bytes path) ?? []
-  n = bs.length
-  if n == 0
-    return true
-  mut lim = n
-  if lim > 4096
-    lim = 4096
-  mut ctrl = 0
-  mut i: i64 = 0
-  while i < lim
-    b = bs[i]
-    if b == 0
-      return false
-    if (b < 9 or (b > 13 and b < 32) or b == 127)
-      ctrl += 1
-    i += 1
-  ctrl * 100 <= lim * 2
+  mut is_txt = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_close != 0
+      pstr = ffi.cstr path
+      fd = _sext32 (ffi.call3 fn_open pstr 0 0)
+      ffi.free pstr
+      if fd >= 0
+        buf = ffi.alloc 4096
+        if buf != 0
+          n = ffi.call3 fn_read fd buf 4096
+          if n <= 0
+            is_txt = true
+          else
+            mut ctrl: i64 = 0
+            mut has_nul = false
+            mut i: i64 = 0
+            while i < n
+              b = ffi.read_u8 buf i
+              if b == 0
+                has_nul = true
+                break
+              if b < 9 or (b > 13 and b < 32) or b == 127
+                ctrl += 1
+              i += 1
+            if not has_nul and (ctrl * 100 <= n * 2)
+              is_txt = true
+          ffi.free buf
+        _ = ffi.call1 fn_close fd
+  is_txt
 
 def grove_preview_kind path:String -> String
   if core_fs.grove_is_dir path
@@ -304,15 +320,28 @@ def _grove_guess_content ext:String txt:String -> String
   ""
 
 def _grove_read_head path:String limit:i64 -> String
-  if not (fs.path_exists path) or (core_fs.grove_is_dir path)
+  if limit <= 0 or not (fs.path_exists path) or (core_fs.grove_is_dir path)
     return ""
-  st = core_fs.grove_stat path
-  if st.ok and st.size > limit
-    return ""
-  mut raw = (fs.read_text path) ?? ""
-  if raw.length > limit
-    raw = raw[0:limit]
-  raw
+  mut out = ""
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_close != 0
+      pstr = ffi.cstr path
+      fd = _sext32 (ffi.call3 fn_open pstr 0 0)
+      ffi.free pstr
+      if fd >= 0
+        buf = ffi.alloc (limit + 1)
+        if buf != 0
+          n = ffi.call3 fn_read fd buf limit
+          if n > 0
+            ffi.write_u8 buf n 0
+            out = _read_cstr buf n
+          ffi.free buf
+        _ = ffi.call1 fn_close fd
+  out
 
 def grove_guess_lang path:String -> String
   nm = core_fs.grove_basename path

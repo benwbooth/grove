@@ -31,6 +31,14 @@ static mut G_FOLDER_VIEWS_LOADED: bool = false
 static mut G_CLIP_PATHS: Array[String] = []
 static mut G_CLIP_CUT: bool = false
 static mut G_JOB_SEQ: i64 = 1
+static mut G_UID_CACHE: Dict[i64, String] = Dict.new ()
+
+def _cached_uid_name uid:i64 -> String
+  if G_UID_CACHE.contains uid
+    return G_UID_CACHE[uid]
+  nm = core_fs.grove_uid_name uid
+  G_UID_CACHE[uid] = nm
+  nm
 
 # Per-FolderModel instance state (indexed by slot in FM_OBJS)
 struct FmState
@@ -331,8 +339,12 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   ui_js.obj_put o "tagColors" (ui_js.arr tcols_arr)
   ui_js.obj_put o "note" (ui_js.str "")
   ui_js.obj_put o "git" (ui_js.str git_s)
+  is_th = _is_thumbable e.name e.is_dir
+  if is_th
+    th_uri = "image://thumb/${ui_js.uri_encode e.full_path true}?m=${e.mtime}"
+    ui_canvas.register_image_alias th_uri e.full_path
   ui_js.obj_put o "cut" (ui_js.bool is_cut)
-  ui_js.obj_put o "thumb" (ui_js.bool (_is_thumbable e.name e.is_dir))
+  ui_js.obj_put o "thumb" (ui_js.bool is_th)
   ui_js.obj_put o "row" (ui_js.num (row_i as f64))
   ui_js.obj_put o "broken" (ui_js.bool false)
   ui_js.obj_put o "ext" (ui_js.str e.ext)
@@ -603,6 +615,53 @@ def fm_apply_dirs_only r:ui_js.HostReq -> ui_js.Val
   _fm_rebuild_vis idx
   ui_js.Val.Undef
 
+def _fm_sync_selection idx:i64 prev_sel:Dict[String, bool] -> ()
+  st = FM_STATES[idx]
+  obj = st.obj
+  if not (ui_core.alive obj)
+    return ()
+  mut sel_cnt: i64 = 0
+  mut i: i64 = 0
+  while i < st.vis.length
+    fp = st.vis[i].full_path
+    now_sel = st.selected.contains fp
+    if now_sel
+      sel_cnt += 1
+    was_sel = prev_sel.contains fp
+    if now_sel != was_sel
+      ui_items.set_model_row_prop obj i "selected" (ui_js.bool now_sel)
+    i += 1
+  ui_core.write_raw obj "selectionCount" (ui_js.num (sel_cnt as f64))
+  ui_core.write_raw obj "status" (ui_js.str (_fm_status_text st))
+
+def _fm_sync_row_bool idx:i64 prop:String set_map:Dict[String, bool] prev_map:Dict[String, bool] -> ()
+  st = FM_STATES[idx]
+  obj = st.obj
+  if not (ui_core.alive obj)
+    return ()
+  mut i: i64 = 0
+  while i < st.vis.length
+    fp = st.vis[i].full_path
+    now_v = set_map.contains fp
+    was_v = prev_map.contains fp
+    if now_v != was_v
+      ui_items.set_model_row_prop obj i prop (ui_js.bool now_v)
+    i += 1
+
+def _fm_sync_row_str idx:i64 prop:String str_map:Dict[String, String] prev_map:Dict[String, String] -> ()
+  st = FM_STATES[idx]
+  obj = st.obj
+  if not (ui_core.alive obj)
+    return ()
+  mut i: i64 = 0
+  while i < st.vis.length
+    fp = st.vis[i].full_path
+    now_v = if str_map.contains fp then str_map[fp] else ""
+    was_v = if prev_map.contains fp then prev_map[fp] else ""
+    if now_v != was_v
+      ui_items.set_model_row_prop obj i prop (ui_js.str now_v)
+    i += 1
+
 def fm_select r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   row = ui_js.to_i64 (ui_js.arg r.args 0)
@@ -610,83 +669,122 @@ def fm_select r:ui_js.HostReq -> ui_js.Val
   mut st = FM_STATES[idx]
   if row < 0 or row >= st.vis.length
     return ui_js.Val.Undef
+  prev_sel = st.selected
+  mut next_sel: Dict[String, bool] = Dict.new ()
   p = st.vis[row].full_path
   if mode == "set" or mode.is_empty
-    st.selected = Dict.new ()
-    st.selected[p] = true
+    next_sel[p] = true
     st.anchor_row = row
   elif mode == "toggle"
-    if st.selected.contains p
-      _ = st.selected.remove p
+    for k in prev_sel.keys
+      next_sel[k] = true
+    if next_sel.contains p
+      _ = next_sel.remove p
     else
-      st.selected[p] = true
+      next_sel[p] = true
     st.anchor_row = row
   elif mode == "add"
-    st.selected[p] = true
+    for k in prev_sel.keys
+      next_sel[k] = true
+    next_sel[p] = true
     st.anchor_row = row
   elif mode == "range" or mode == "extend"
-    if mode == "range"
-      st.selected = Dict.new ()
+    if mode == "extend"
+      for k in prev_sel.keys
+        next_sel[k] = true
     a = if st.anchor_row >= 0 then st.anchor_row else row
     lo = math.min_i64 a row
     hi = math.max_i64 a row
     mut k = lo
     while k <= hi and k < st.vis.length
-      st.selected[st.vis[k].full_path] = true
+      next_sel[st.vis[k].full_path] = true
       k += 1
+  st.selected = next_sel
   FM_STATES[idx] = st
   ui_core.write_raw r.h "currentRow" (ui_js.num (row as f64))
-  _fm_rebuild_vis idx
+  _fm_sync_selection idx prev_sel
   ui_js.Val.Undef
 
 def fm_select_all r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   mut st = FM_STATES[idx]
-  st.selected = Dict.new ()
+  prev_sel = st.selected
+  mut next_sel: Dict[String, bool] = Dict.new ()
   for e in st.vis
-    st.selected[e.full_path] = true
+    next_sel[e.full_path] = true
+  st.selected = next_sel
   FM_STATES[idx] = st
-  _fm_rebuild_vis idx
+  _fm_sync_selection idx prev_sel
   ui_js.Val.Undef
 
 def fm_clear_selection r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   mut st = FM_STATES[idx]
+  prev_sel = st.selected
   st.selected = Dict.new ()
   FM_STATES[idx] = st
-  _fm_rebuild_vis idx
+  _fm_sync_selection idx prev_sel
   ui_js.Val.Undef
 
 def fm_invert_selection r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   mut st = FM_STATES[idx]
+  prev_sel = st.selected
   mut nxt: Dict[String, bool] = Dict.new ()
   for e in st.vis
-    if not (st.selected.contains e.full_path)
+    if not (prev_sel.contains e.full_path)
       nxt[e.full_path] = true
   st.selected = nxt
   FM_STATES[idx] = st
-  _fm_rebuild_vis idx
+  _fm_sync_selection idx prev_sel
   ui_js.Val.Undef
 
 def fm_select_paths r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
   mut st = FM_STATES[idx]
-  st.selected = Dict.new ()
+  prev_sel = st.selected
+  mut next_sel: Dict[String, bool] = Dict.new ()
   mut first_row: i64 = -1
   for p in ps
-    st.selected[p] = true
+    next_sel[p] = true
   mut i: i64 = 0
   while i < st.vis.length
-    if st.selected.contains st.vis[i].full_path
+    if next_sel.contains st.vis[i].full_path
       first_row = i
       break
     i += 1
+  st.selected = next_sel
   FM_STATES[idx] = st
   if first_row >= 0
     ui_core.write_raw r.h "currentRow" (ui_js.num (first_row as f64))
-  _fm_rebuild_vis idx
+  _fm_sync_selection idx prev_sel
+  ui_js.Val.Undef
+
+def fm_select_rows r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  additive = ui_js.truthy (ui_js.arg r.args 1)
+  mut st = FM_STATES[idx]
+  prev_sel = st.selected
+  mut next_sel: Dict[String, bool] = Dict.new ()
+  if additive
+    for k in prev_sel.keys
+      next_sel[k] = true
+  j = json.parse raw
+  mut first_row: i64 = -1
+  if j.is_array
+    for it in j.items
+      ri = it.to_i64
+      if ri >= 0 and ri < st.vis.length
+        if first_row < 0
+          first_row = ri
+        next_sel[st.vis[ri].full_path] = true
+  st.selected = next_sel
+  FM_STATES[idx] = st
+  if first_row >= 0
+    ui_core.write_raw r.h "currentRow" (ui_js.num (first_row as f64))
+  _fm_sync_selection idx prev_sel
   ui_js.Val.Undef
 
 def fm_selected_paths r:ui_js.HostReq -> ui_js.Val
@@ -753,11 +851,13 @@ def fm_set_cut_paths r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
   mut st = FM_STATES[idx]
-  st.cut = Dict.new ()
+  prev_cut = st.cut
+  mut next_cut: Dict[String, bool] = Dict.new ()
   for p in ps
-    st.cut[p] = true
+    next_cut[p] = true
+  st.cut = next_cut
   FM_STATES[idx] = st
-  _fm_rebuild_vis idx
+  _fm_sync_row_bool idx "cut" next_cut prev_cut
   ui_js.Val.Undef
 
 def fm_set_git_status r:ui_js.HostReq -> ui_js.Val
@@ -765,12 +865,14 @@ def fm_set_git_status r:ui_js.HostReq -> ui_js.Val
   raw = ui_js.to_str (ui_js.arg r.args 0)
   j = json.parse raw
   mut st = FM_STATES[idx]
-  st.git = Dict.new ()
+  prev_git = st.git
+  mut next_git: Dict[String, String] = Dict.new ()
   if j.is_object
     for k in j.keys
-      st.git[k] = j.s k
+      next_git[k] = j.s k
+  st.git = next_git
   FM_STATES[idx] = st
-  _fm_rebuild_vis idx
+  _fm_sync_row_str idx "git" next_git prev_git
   ui_js.Val.Undef
 
 def fm_set_cloud_status r:ui_js.HostReq -> ui_js.Val
@@ -778,12 +880,14 @@ def fm_set_cloud_status r:ui_js.HostReq -> ui_js.Val
   raw = ui_js.to_str (ui_js.arg r.args 0)
   j = json.parse raw
   mut st = FM_STATES[idx]
-  st.cloud = Dict.new ()
+  prev_cld = st.cloud
+  mut next_cld: Dict[String, String] = Dict.new ()
   if j.is_object
     for k in j.keys
-      st.cloud[k] = j.s k
+      next_cld[k] = j.s k
+  st.cloud = next_cld
   FM_STATES[idx] = st
-  _fm_rebuild_vis idx
+  _fm_sync_row_str idx "cloud" next_cld prev_cld
   ui_js.Val.Undef
 
 def fm_apply_group_by r:ui_js.HostReq -> ui_js.Val
@@ -816,25 +920,71 @@ def fm_noop _r:ui_js.HostReq -> ui_js.Val
 def fm_empty_str _r:ui_js.HostReq -> ui_js.Val
   ui_js.str ""
 
-# ── TextDoc Implementation ────────────────────────────────────────────────────
+# ── TextDoc, TreeDoc & HexDoc Implementations ────────────────────────────────
+
+def _td_languages_json -> String
+  "[\"Plain Text\",\"BenLang\",\"Rust\",\"Python\",\"JavaScript\",\"TypeScript\",\"QML\",\"C\",\"C++\",\"Go\",\"Shell\",\"JSON\",\"TOML\",\"YAML\",\"INI\",\"XML\",\"HTML\",\"CSS\",\"Markdown\",\"SQL\",\"Diff\",\"Nix\",\"Makefile\"]"
 
 def _td_load obj:i64 p:String -> ()
-  lines = core_previews.grove_read_text_lines p 2000
+  if p.is_empty
+    TD_LINES[obj] = []
+    ui_core.write_raw obj "path" (ui_js.str "")
+    ui_core.write_raw obj "lang" (ui_js.str "")
+    ui_core.write_raw obj "detected" (ui_js.str "")
+    ui_core.write_raw obj "lines" (ui_js.num 0.0)
+    ui_core.write_raw obj "maxCols" (ui_js.num 0.0)
+    ui_core.write_raw obj "@rows" (ui_js.arr [])
+    ui_core.notify obj "@rows"
+    ui_core.write_raw obj "count" (ui_js.num 0.0)
+    ui_core.write_raw obj "loading" (ui_js.bool false)
+    return ()
+  chunk = core_previews.grove_read_text_chunk p 0 1200
+  lines = chunk.lines
   TD_LINES[obj] = lines
+  lang = core_previews.grove_guess_lang p
+  mut max_cols: i64 = 0
+  for ln in lines
+    if ln.length > max_cols
+      max_cols = ln.length
+  # Group into 200-line blocks (matching Qt Grove TextDoc so ListView creates 1–6 delegates, not 1000+)
   mut rows: Array[ui_js.Val] = []
   mut i: i64 = 0
   while i < lines.length
+    mut end_i = i + 200
+    if end_i > lines.length
+      end_i = lines.length
+    mut blk_lines: Array[String] = []
+    mut j = i
+    while j < end_i
+      blk_lines.push lines[j]
+      j += 1
+    blk = blk_lines.join "\n"
     o = ui_js.new_obj ()
     ui_js.obj_put o "line" (ui_js.num ((i + 1) as f64))
-    ui_js.obj_put o "text" (ui_js.str lines[i])
-    ui_js.obj_put o "html" (ui_js.str lines[i])
+    ui_js.obj_put o "text" (ui_js.str blk)
+    ui_js.obj_put o "html" (ui_js.str blk)
+    ui_js.obj_put o "rich" (ui_js.bool false)
     rows.push (ui_js.Val.Obj o)
-    i += 1
+    i = end_i
   ui_core.write_raw obj "path" (ui_js.str p)
-  ui_core.write_raw obj "lang" (ui_js.str (core_previews.grove_guess_lang p))
-  ui_core.write_raw obj "@rows" (ui_js.arr rows)
-  ui_core.notify obj "@rows"
-  ui_core.write_raw obj "count" (ui_js.num (lines.length as f64))
+  ui_core.write_raw obj "lang" (ui_js.str lang)
+  ui_core.write_raw obj "detected" (ui_js.str lang)
+  ui_core.write_raw obj "lines" (ui_js.num (lines.length as f64))
+  ui_core.write_raw obj "maxCols" (ui_js.num (max_cols as f64))
+  ui_core.write_raw obj "truncated" (ui_js.bool (not chunk.eof))
+  ui_core.write_raw obj "encoding" (ui_js.str "UTF-8")
+  prev_rows = ui_js.items (ui_core.peek obj "@rows")
+  if prev_rows.length == rows.length and rows.length > 0
+    mut ri: i64 = 0
+    while ri < rows.length
+      ui_items.set_model_row_prop obj ri "text" (ui_js.get rows[ri] "text")
+      ui_items.set_model_row_prop obj ri "html" (ui_js.get rows[ri] "html")
+      ui_items.set_model_row_prop obj ri "rich" (ui_js.bool false)
+      ri += 1
+  else
+    ui_core.write_raw obj "@rows" (ui_js.arr rows)
+    ui_core.notify obj "@rows"
+    ui_core.write_raw obj "count" (ui_js.num (rows.length as f64))
   ui_core.write_raw obj "loading" (ui_js.bool false)
   ui_core.emit obj "loaded" []
 
@@ -842,6 +992,223 @@ def td_load r:ui_js.HostReq -> ui_js.Val
   p = ui_js.to_str (ui_js.arg r.args 0)
   _td_load r.h p
   ui_js.Val.Undef
+
+def td_request_languages r:ui_js.HostReq -> ui_js.Val
+  ui_core.write_raw r.h "languages" (ui_js.str (_td_languages_json ()))
+  ui_js.Val.Undef
+
+def td_choose_syntax r:ui_js.HostReq -> ui_js.Val
+  lang = ui_js.to_str (ui_js.arg r.args 0)
+  ui_core.write_raw r.h "syntax" (ui_js.str lang)
+  ui_js.Val.Undef
+
+# ── TreeDoc (structured TOML/JSON/INI/YAML tree viewer for StructView) ────────
+
+def _tree_row depth:i64 key:String key_kind:String kind:String vkind:String value:String summary:String expandable:bool expanded:bool -> ui_js.Val
+  o = ui_js.new_obj ()
+  ui_js.obj_put o "depth" (ui_js.num (depth as f64))
+  ui_js.obj_put o "key" (ui_js.str key)
+  ui_js.obj_put o "keyKind" (ui_js.str key_kind)
+  ui_js.obj_put o "kind" (ui_js.str kind)
+  ui_js.obj_put o "vkind" (ui_js.str vkind)
+  ui_js.obj_put o "value" (ui_js.str value)
+  ui_js.obj_put o "summary" (ui_js.str summary)
+  ui_js.obj_put o "expandable" (ui_js.bool expandable)
+  ui_js.obj_put o "expanded" (ui_js.bool expanded)
+  ui_js.obj_put o "hit" (ui_js.bool false)
+  ui_js.Val.Obj o
+
+def _tree_push_json inout rows:Array[ui_js.Val] inout val_cnt:i64 depth:i64 key:String key_kind:String v:json.Json -> ()
+  if rows.length >= 400
+    return ()
+  if v.is_object
+    ks = v.keys
+    rows.push (_tree_row depth key key_kind "object" "container" "" "{ ${ks.length} keys }" (ks.length > 0) (depth < 2))
+    if depth < 2
+      for k in ks
+        _tree_push_json rows val_cnt (depth + 1) k "key" (v.get k)
+  elif v.is_array
+    its = v.items
+    rows.push (_tree_row depth key key_kind "array" "container" "" "[ ${its.length} items ]" (its.length > 0) (depth < 2))
+    if depth < 2
+      mut idx: i64 = 0
+      for it in its
+        _tree_push_json rows val_cnt (depth + 1) "[$idx]" "index" it
+        idx += 1
+  elif v.is_bool
+    val_cnt += 1
+    bv = if (v.as_bool ?? false) then "true" else "false"
+    rows.push (_tree_row depth key key_kind "boolean" "boolean" bv "" false false)
+  elif v.is_number
+    val_cnt += 1
+    rows.push (_tree_row depth key key_kind "number" "number" (json.stringify v) "" false false)
+  elif v.is_null
+    val_cnt += 1
+    rows.push (_tree_row depth key key_kind "null" "null" "null" "" false false)
+  else
+    val_cnt += 1
+    mut s = v.to_str
+    if s.length > 160
+      s = s[0:160] + "…"
+    rows.push (_tree_row depth key key_kind "string" "string" "\"$s\"" "" false false)
+
+def _tree_parse_toml_ini raw:String inout rows:Array[ui_js.Val] inout val_cnt:i64 -> ()
+  mut depth: i64 = 0
+  mut cur_sec_idx: i64 = -1
+  mut cur_sec_cnt: i64 = 0
+  for ln in raw.lines
+    if rows.length >= 400
+      break
+    t = ln.trim
+    if t.is_empty or (t.starts_with "#") or (t.starts_with ";")
+      continue
+    if t.starts_with "[[" and t.ends_with "]]" and t.length > 4
+      if cur_sec_idx >= 0 and cur_sec_idx < rows.length
+        _ = ui_js.set rows[cur_sec_idx] "summary" (ui_js.str "{ $cur_sec_cnt keys }")
+      sec = t[2:(t.length - 2)].trim
+      cur_sec_idx = rows.length
+      cur_sec_cnt = 0
+      rows.push (_tree_row 0 sec "key" "table" "container" "" "{ 0 keys }" true true)
+      depth = 1
+      continue
+    if t.starts_with "[" and t.ends_with "]" and t.length > 2
+      if cur_sec_idx >= 0 and cur_sec_idx < rows.length
+        _ = ui_js.set rows[cur_sec_idx] "summary" (ui_js.str "{ $cur_sec_cnt keys }")
+      sec = t[1:(t.length - 1)].trim
+      cur_sec_idx = rows.length
+      cur_sec_cnt = 0
+      rows.push (_tree_row 0 sec "key" "table" "container" "" "{ 0 keys }" true true)
+      depth = 1
+      continue
+    eq = str_index_of t "="
+    if eq > 0
+      k = t[0:eq].trim
+      mut v = t[(eq + 1):].trim
+      mut kind = "string"
+      mut vkind = "string"
+      if v == "true" or v == "false"
+        kind = "boolean"
+        vkind = "boolean"
+      elif (v.starts_with "\"") or (v.starts_with "'")
+        kind = "string"
+        vkind = "string"
+      elif v.starts_with "["
+        kind = "array"
+        vkind = "string"
+      else
+        b0 = if v.length > 0 then str_byte_at v 0 else 0
+        if (b0 >= 48 and b0 <= 57) or b0 == 45
+          kind = "number"
+          vkind = "number"
+      if v.length > 160
+        v = v[0:160] + "…"
+      val_cnt += 1
+      cur_sec_cnt += 1
+      rows.push (_tree_row depth k "key" kind vkind v "" false false)
+  if cur_sec_idx >= 0 and cur_sec_idx < rows.length
+    _ = ui_js.set rows[cur_sec_idx] "summary" (ui_js.str "{ $cur_sec_cnt keys }")
+
+def tree_format_for r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  ext = (core_fs.grove_ext (core_fs.grove_basename p)).to_ascii_lower
+  if ext == "json" or ext == "geojson"
+    return ui_js.str "json"
+  if ext == "toml"
+    return ui_js.str "toml"
+  if ext == "ini" or ext == "cfg" or ext == "conf"
+    return ui_js.str "ini"
+  ui_js.str ""
+
+def tree_load r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  fmt = ui_js.to_str (ui_js.arg r.args 1)
+  ui_core.write_raw r.h "path" (ui_js.str p)
+  ui_core.write_raw r.h "format" (ui_js.str fmt)
+  ui_core.write_raw r.h "error" (ui_js.str "")
+  ui_core.write_raw r.h "errorLine" (ui_js.num 0.0)
+  ui_core.write_raw r.h "errorCol" (ui_js.num 0.0)
+  if p.is_empty or fmt.is_empty
+    ui_core.write_raw r.h "@rows" (ui_js.arr [])
+    ui_core.notify r.h "@rows"
+    ui_core.write_raw r.h "count" (ui_js.num 0.0)
+    ui_core.write_raw r.h "values" (ui_js.num 0.0)
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    return ui_js.Val.Undef
+  raw = core_previews._grove_read_head p 262144
+  mut rows: Array[ui_js.Val] = []
+  mut val_cnt: i64 = 0
+  if fmt == "json"
+    match json.try_parse raw
+      Ok(jv) ->
+        if jv.is_object
+          for k in jv.keys
+            _tree_push_json rows val_cnt 0 k "key" (jv.get k)
+        elif jv.is_array
+          mut idx: i64 = 0
+          for it in jv.items
+            _tree_push_json rows val_cnt 0 "[$idx]" "index" it
+            idx += 1
+      Err(e) ->
+        ui_core.write_raw r.h "error" (ui_js.str e)
+  elif fmt == "toml" or fmt == "ini"
+    _tree_parse_toml_ini raw rows val_cnt
+    if rows.is_empty
+      ui_core.write_raw r.h "error" (ui_js.str "empty")
+  else
+    ui_core.write_raw r.h "error" (ui_js.str "unsupported")
+  ui_core.write_raw r.h "@rows" (ui_js.arr rows)
+  ui_core.notify r.h "@rows"
+  ui_core.write_raw r.h "count" (ui_js.num (rows.length as f64))
+  ui_core.write_raw r.h "values" (ui_js.num (val_cnt as f64))
+  ui_core.write_raw r.h "loading" (ui_js.bool false)
+  ui_core.emit r.h "loaded" []
+  ui_js.Val.Undef
+
+def tree_path_of r:ui_js.HostReq -> ui_js.Val
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  arr_v = ui_core.peek r.h "@rows"
+  xs = ui_js.items arr_v
+  if row >= 0 and row < xs.length
+    return ui_js.str (ui_js.to_str (ui_js.get xs[row] "key"))
+  ui_js.str ""
+
+def tree_full_value r:ui_js.HostReq -> ui_js.Val
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  arr_v = ui_core.peek r.h "@rows"
+  xs = ui_js.items arr_v
+  if row >= 0 and row < xs.length
+    return ui_js.str (ui_js.to_str (ui_js.get xs[row] "value"))
+  ui_js.str ""
+
+def hex_open r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  ui_core.write_raw r.h "path" (ui_js.str p)
+  if p.is_empty or not (fs.path_exists p)
+    ui_core.write_raw r.h "size" (ui_js.num 0.0)
+    ui_core.write_raw r.h "rows" (ui_js.num 0.0)
+    ui_core.write_raw r.h "rowCount" (ui_js.num 0.0)
+    return ui_js.Val.Undef
+  st = core_fs.grove_stat p
+  sz = if st.ok and st.size > 0 then st.size else 0
+  rc = if sz > 0 then (sz + 1023) / 1024 else 0
+  ui_core.write_raw r.h "size" (ui_js.num (sz as f64))
+  ui_core.write_raw r.h "rows" (ui_js.num (rc as f64))
+  ui_core.write_raw r.h "rowCount" (ui_js.num (rc as f64))
+  ui_js.Val.Undef
+
+def hex_request r:ui_js.HostReq -> ui_js.Val
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  p = ui_core.peek_str r.h "path"
+  if p.is_empty or row < 0
+    return ui_js.Val.Undef
+  hc = core_previews.grove_read_hex_chunk p (row * 1024) 64
+  txt = hc.lines.join "\n"
+  ui_core.emit r.h "rowReady" [(ui_js.num (row as f64)), (ui_js.str txt)]
+  ui_js.Val.Undef
+
+def diff_is_patch_name r:ui_js.HostReq -> ui_js.Val
+  p = (ui_js.to_str (ui_js.arg r.args 0)).to_ascii_lower
+  ui_js.bool ((p.ends_with ".diff") or (p.ends_with ".patch"))
 
 # ── Grove Controller Methods ──────────────────────────────────────────────────
 
@@ -1035,24 +1402,28 @@ def g_save_session r:ui_js.HostReq -> ui_js.Val
 def g_info r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   p = ui_js.to_str (ui_js.arg r.args 1)
-  fi = core_previews.grove_inspect_file p false
+  nm = core_fs.grove_basename p
   st = core_fs.grove_stat p
-  is_d = core_fs.grove_is_dir p
-  m = _mime_for_entry fi.name is_d
+  is_d = if st.ok then ((st.mode >> 12) & 15) == 4 else core_fs.grove_is_dir p
+  m = _mime_for_entry nm is_d
+  bt = if st.btime > 0 then st.btime else (if st.ctime > 0 then st.ctime else st.mtime)
   payload = json.obj [
     json.kv "path" p,
-    json.kv "name" fi.name,
+    json.kv "name" nm,
     json.kv "parent" (core_fs.grove_parent_dir p),
     json.kv_bool "isDir" is_d,
     json.kv_bool "isLink" false,
     json.kv "mime" m,
-    json.kv "kind" fi.kind,
-    json.kv "icon" (_icon_for_entry fi.name is_d p),
+    json.kv "kind" (core_fs.grove_kind_label nm is_d),
+    json.kv "icon" (_icon_for_entry nm is_d p),
     json.kv_int "size" st.size,
-    json.kv "sizeText" fi.size_str,
+    json.kv "sizeText" (core_fs.grove_format_size st.size),
+    json.kv_int "mtime" st.mtime,
+    json.kv_int "btime" bt,
     json.kv "modifiedText" (core_fs.grove_format_mtime st.mtime),
+    json.kv "createdText" (core_fs.grove_format_mtime bt),
     json.kv "permissions" (core_fs.grove_mode_str st.mode),
-    json.kv "owner" (core_fs.grove_uid_name st.uid),
+    json.kv "owner" (_cached_uid_name st.uid),
     json.kv_int "mode" (st.mode & 4095),
     "${json.quote "tags"}:[]",
     json.kv_int "rating" 0
@@ -1064,7 +1435,9 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   p = ui_js.to_str (ui_js.arg r.args 1)
   nm = core_fs.grove_basename p
-  if core_fs.grove_is_dir p
+  st = core_fs.grove_stat p
+  is_d = if st.ok then ((st.mode >> 12) & 15) == 4 else core_fs.grove_is_dir p
+  if is_d
     dl = core_fs.grove_read_dir_opts p false "name" false true false
     mut samp: Array[String] = []
     mut k: i64 = 0
@@ -1080,28 +1453,40 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
     ])
     return ui_js.Val.Undef
   pk = core_previews.grove_preview_kind p
-  st = core_fs.grove_stat p
+  ext = (core_fs.grove_ext nm).to_ascii_lower
   m = _mime_for_entry nm false
-  mut qkind = "none"
+  mut qkind = "other"
+  mut img_w: i64 = 0
+  mut img_h: i64 = 0
+  mut is_vid = false
   if pk == "image"
     qkind = "image"
+    dims = ui_canvas.image_dimensions p
+    if dims.length >= 2
+      img_w = dims[0]
+      img_h = dims[1]
   elif pk == "pdf"
     qkind = "pdf"
+  elif pk == "markdown"
+    qkind = "markdown"
+  elif ext == "html" or ext == "htm" or ext == "xhtml"
+    qkind = "html"
   elif pk == "text" or pk == "code"
-    qkind = "text"
-  elif pk == "audio"
-    qkind = "audio"
-  elif pk == "video"
-    qkind = "video"
-  elif pk == "archive"
-    qkind = "archive"
+    qkind = "code"
+  elif pk == "av" or pk == "audio" or pk == "video"
+    qkind = "media"
+    is_vid = ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v"
   _emit_async r.h key (json.obj [
     json.kv "kind" qkind,
+    json.kv "src" p,
     json.kv "name" nm,
     json.kv "mime" m,
     json.kv "kindText" (core_fs.grove_kind_label nm false),
     json.kv_int "size" st.size,
     json.kv "sizeText" (core_fs.grove_format_size st.size),
+    json.kv_int "width" img_w,
+    json.kv_int "height" img_h,
+    json.kv_bool "video" is_vid,
     json.kv "url" "file://$p"
   ])
   ui_js.Val.Undef
@@ -1351,6 +1736,14 @@ def _reg_aux_types -> ()
   ui_core.register_type "TextDoc" "ListModel" false [
     ui_core.prop "path" "string" (ui_js.str ""),
     ui_core.prop "lang" "string" (ui_js.str ""),
+    ui_core.prop "syntax" "string" (ui_js.str ""),
+    ui_core.prop "detected" "string" (ui_js.str ""),
+    ui_core.prop "languages" "string" (ui_js.str (_td_languages_json ())),
+    ui_core.prop "lines" "int" (ui_js.num 0.0),
+    ui_core.prop "maxCols" "int" (ui_js.num 0.0),
+    ui_core.prop "family" "string" (ui_js.str "sans-serif"),
+    ui_core.prop "pixel" "real" (ui_js.num 13.0),
+    ui_core.prop "pageWidth" "real" (ui_js.num 600.0),
     ui_core.prop "loading" "bool" (ui_js.bool false),
     ui_core.prop "error" "string" (ui_js.str ""),
     ui_core.prop "truncated" "bool" (ui_js.bool false),
@@ -1361,30 +1754,44 @@ def _reg_aux_types -> ()
   ]
   ui_core.type_signal "TextDoc" "loaded" []
   ui_core.native_method "TextDoc" "load" td_load
-  ui_core.native_method "TextDoc" "setSyntax" g_noop
+  ui_core.native_method "TextDoc" "requestLanguages" td_request_languages
+  ui_core.native_method "TextDoc" "chooseSyntax" td_choose_syntax
+  ui_core.native_method "TextDoc" "setSyntax" td_choose_syntax
   ui_core.native_method "TextDoc" "search" g_noop
   ui_core.native_method "TextDoc" "nextMatch" g_ret_zero
   ui_core.native_method "TextDoc" "prevMatch" g_ret_zero
-  ui_core.native_method "TextDoc" "languages" g_ret_empty_arr_str
 
   # HexDoc
   ui_core.register_type "HexDoc" "QtObject" false [
     ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "dark" "bool" (ui_js.bool true),
     ui_core.prop "size" "real" (ui_js.num 0.0),
+    ui_core.prop "rows" "int" (ui_js.num 0.0),
     ui_core.prop "rowCount" "int" (ui_js.num 0.0),
     ui_core.prop "loading" "bool" (ui_js.bool false)
   ]
-  ui_core.native_method "HexDoc" "load" g_noop
+  ui_core.type_signal "HexDoc" "rowReady" ["row", "html"]
+  ui_core.native_method "HexDoc" "open" hex_open
+  ui_core.native_method "HexDoc" "load" hex_open
+  ui_core.native_method "HexDoc" "request" hex_request
   ui_core.native_method "HexDoc" "slice" g_ret_empty_str
 
   # DiffDoc (QAbstractListModel)
   ui_core.register_type "DiffDoc" "ListModel" false [
+    ui_core.prop "split" "bool" (ui_js.bool false),
+    ui_core.prop "files" "int" (ui_js.num 0.0),
+    ui_core.prop "added" "int" (ui_js.num 0.0),
+    ui_core.prop "removed" "int" (ui_js.num 0.0),
+    ui_core.prop "maxNumber" "int" (ui_js.num 0.0),
     ui_core.prop "loading" "bool" (ui_js.bool false),
     ui_core.prop "error" "string" (ui_js.str ""),
     ui_core.prop "summary" "string" (ui_js.str ""),
     ui_core.prop "hunkCount" "int" (ui_js.num 0.0)
   ]
   ui_core.type_signal "DiffDoc" "loaded" []
+  ui_core.native_method "DiffDoc" "load" g_noop
+  ui_core.native_method "DiffDoc" "isPatchName" diff_is_patch_name
+  ui_core.native_method "DiffDoc" "plain" g_ret_empty_str
   ui_core.native_method "DiffDoc" "loadFiles" g_noop
   ui_core.native_method "DiffDoc" "loadPatch" g_noop
   ui_core.native_method "DiffDoc" "hunkRow" g_ret_zero
@@ -1392,16 +1799,36 @@ def _reg_aux_types -> ()
   # TreeDoc (QAbstractListModel)
   ui_core.register_type "TreeDoc" "ListModel" false [
     ui_core.prop "path" "string" (ui_js.str ""),
+    ui_core.prop "format" "string" (ui_js.str ""),
     ui_core.prop "loading" "bool" (ui_js.bool false),
     ui_core.prop "error" "string" (ui_js.str ""),
-    ui_core.prop "kind" "string" (ui_js.str "")
+    ui_core.prop "errorLine" "int" (ui_js.num 0.0),
+    ui_core.prop "errorCol" "int" (ui_js.num 0.0),
+    ui_core.prop "kind" "string" (ui_js.str ""),
+    ui_core.prop "values" "int" (ui_js.num 0.0),
+    ui_core.prop "searching" "bool" (ui_js.bool false),
+    ui_core.prop "hitCount" "int" (ui_js.num 0.0),
+    ui_core.prop "hitTotal" "int" (ui_js.num 0.0)
   ]
   ui_core.type_signal "TreeDoc" "loaded" []
-  ui_core.native_method "TreeDoc" "load" g_noop
+  ui_core.type_signal "TreeDoc" "copied" ["what"]
+  ui_core.type_signal "TreeDoc" "searchDone" []
+  ui_core.type_signal "TreeDoc" "modelReset" []
+  ui_core.native_method "TreeDoc" "formatFor" tree_format_for
+  ui_core.native_method "TreeDoc" "load" tree_load
   ui_core.native_method "TreeDoc" "toggle" g_noop
+  ui_core.native_method "TreeDoc" "setOpen" g_noop
   ui_core.native_method "TreeDoc" "expandAll" g_noop
   ui_core.native_method "TreeDoc" "collapseAll" g_noop
   ui_core.native_method "TreeDoc" "setFilter" g_noop
+  ui_core.native_method "TreeDoc" "search" g_noop
+  ui_core.native_method "TreeDoc" "nextHit" g_ret_zero
+  ui_core.native_method "TreeDoc" "hitNumber" g_ret_zero
+  ui_core.native_method "TreeDoc" "parentRow" g_ret_zero
+  ui_core.native_method "TreeDoc" "pathOf" tree_path_of
+  ui_core.native_method "TreeDoc" "fullValue" tree_full_value
+  ui_core.native_method "TreeDoc" "valueLonger" g_ret_false
+  ui_core.native_method "TreeDoc" "copy" g_noop
 
   # TableData (QAbstractListModel)
   ui_core.register_type "TableData" "ListModel" false [
@@ -1574,7 +2001,7 @@ pub def register_grove -> ()
   ui_core.native_method "FolderModel" "clearSelection" fm_clear_selection
   ui_core.native_method "FolderModel" "invertSelection" fm_invert_selection
   ui_core.native_method "FolderModel" "selectPaths" fm_select_paths
-  ui_core.native_method "FolderModel" "selectRows" fm_noop
+  ui_core.native_method "FolderModel" "selectRows" fm_select_rows
   ui_core.native_method "FolderModel" "selectedPaths" fm_selected_paths
   ui_core.native_method "FolderModel" "isSelected" fm_is_selected
   ui_core.native_method "FolderModel" "findPrefix" fm_find_prefix

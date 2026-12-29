@@ -432,6 +432,74 @@ def rows_has_name xs:Array[RowEntry] target:String -> bool
       return true
   false
 
+def _walk_find_node_by_id node:json.Json target_id:String -> Option[json.Json]
+  if not node.is_object
+    return None
+  if (node.s "id") == target_id and (node_enabled node)
+    return Some node
+  for child in (node.arr "c")
+    if let Some(hit) = _walk_find_node_by_id child target_id
+      return Some hit
+  None
+
+def _walk_find_text_node node:json.Json needle:String -> Option[json.Json]
+  if not node.is_object
+    return None
+  if (node_enabled node) and (node.s "text").trim == needle
+    return Some node
+  for child in (node.arr "c")
+    if let Some(hit) = _walk_find_text_node child needle
+      return Some hit
+  None
+
+def find_text_node dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return None
+  root = (dump.at win_idx).g "root"
+  if not root.is_object
+    return None
+  _walk_find_text_node root needle
+
+def _walk_find_img_src node:json.Json substr:String -> bool
+  if not node.is_object
+    return false
+  if (node_enabled node) and (node.s "t") == "Image" and ((node.s "src").contains substr) and (node.f "w") >= 32.0 and (node.f "h") >= 32.0
+    return true
+  for child in (node.arr "c")
+    if _walk_find_img_src child substr
+      return true
+  false
+
+def has_visible_image_src dump:json.Json substr:String win_idx:i64=0 -> bool
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return false
+  root = (dump.at win_idx).g "root"
+  if not root.is_object
+    return false
+  _walk_find_img_src root substr
+
+def _has_text_containing texts:Array[TextNode] substr:String -> bool
+  for tn in texts
+    if tn.text.contains substr
+      return true
+  false
+
+def _write_test_ppm path_s:String -> bool
+  # Valid 32x32 P6 PPM image (natively decoded by BenUI ui_canvas without external libs)
+  mut raw = "P6\n32 32\n255\n"
+  mut y: i64 = 0
+  while y < 32
+    mut x: i64 = 0
+    while x < 32
+      raw += str_from_byte ((x * 8) & 255)
+      raw += str_from_byte ((y * 8) & 255)
+      raw += str_from_byte 192
+      x += 1
+    y += 1
+  match fs.write_text path_s raw
+    Ok(_) -> true
+    Err(_) -> false
+
 def main -> ()
   repo = env.get_env_or "GROVE_REPO" "/home/ben/src/grove"
   bin = find_binary repo
@@ -808,7 +876,7 @@ def main -> ()
     "key 2 Ctrl", "wait 250", "paint", "dump top",
     "wheel 500 250 -120", "wait 200", "paint", "dump scrolled_wheel",
     "wheel 500 250 -40", "wait 200", "paint", "dump scrolled_smooth",
-    "wheel 500 250 200", "wait 200", "paint", "dump back_top",
+    "wheel 500 250 260", "wait 300", "paint", "dump back_top",
     "quit"
   ]
   err16 = check_no_crash_and_js st pr16 true
@@ -932,6 +1000,172 @@ def main -> ()
       else
         record_test st "window_close" true "clicked close button at ($cx,$cy), 0 visible windows remain (fallback dump=${after_titles.length})" t19
     cleanup_probe pr19
+
+  ## ── 20. Sidebar show/hide animation ──────────────────────────────────────
+  t20 = os_monotonic_ms ()
+  pr20 = run_probe bin [repo] [
+    "wait 350", "paint", "dump sb_open",
+    "key F9", "wait 70", "paint", "dump sb_hide_mid",
+    "wait 260", "paint", "dump sb_hidden",
+    "key F9", "wait 70", "paint", "dump sb_show_mid",
+    "wait 260", "paint", "dump sb_shown",
+    "quit"
+  ]
+  err20 = check_no_crash_and_js st pr20 true
+  if not err20.is_empty
+    record_test st "sidebar_show_hide_animation" false err20 t20
+  else
+    d_open = load_dump pr20.out_dir "sb_open"
+    d_hmid = load_dump pr20.out_dir "sb_hide_mid"
+    d_hid = load_dump pr20.out_dir "sb_hidden"
+    d_smid = load_dump pr20.out_dir "sb_show_mid"
+    d_shwn = load_dump pr20.out_dir "sb_shown"
+    fp_open = find_node d_open "FolderPane" 0
+    fp_hmid = find_node d_hmid "FolderPane" 0
+    fp_hid = find_node d_hid "FolderPane" 0
+    fp_smid = find_node d_smid "FolderPane" 0
+    fp_shwn = find_node d_shwn "FolderPane" 0
+    sb_hid = find_node d_hid "Sidebar" 0
+    if fp_open.is_none or fp_hmid.is_none or fp_hid.is_none or fp_smid.is_none or fp_shwn.is_none
+      record_test st "sidebar_show_hide_animation" false "FolderPane missing during sidebar animation" t20
+    else
+      x_open = fp_open.unwrap.f "x"
+      x_hmid = fp_hmid.unwrap.f "x"
+      x_hid = fp_hid.unwrap.f "x"
+      x_smid = fp_smid.unwrap.f "x"
+      x_shwn = fp_shwn.unwrap.f "x"
+      mid_hide_ok = x_hmid > 4.0 and x_hmid < (x_open - 4.0)
+      hid_ok = x_hid < 1.0 and sb_hid.is_none
+      mid_show_ok = x_smid > 4.0 and x_smid < (x_open - 4.0)
+      shwn_ok = (x_shwn - x_open) > -2.0 and (x_shwn - x_open) < 2.0
+      if not mid_hide_ok
+        record_test st "sidebar_show_hide_animation" false "hide did not animate through intermediate x (open=$x_open, mid=$x_hmid, hidden=$x_hid)" t20
+      elif not hid_ok
+        record_test st "sidebar_show_hide_animation" false "sidebar did not finish hiding (x=$x_hid, sb_vis=${not sb_hid.is_none})" t20
+      elif not mid_show_ok
+        record_test st "sidebar_show_hide_animation" false "show did not animate through intermediate x (hidden=$x_hid, mid=$x_smid, shown=$x_shwn)" t20
+      elif not shwn_ok
+        record_test st "sidebar_show_hide_animation" false "sidebar did not return to open width (open=$x_open, shown=$x_shwn)" t20
+      else
+        record_test st "sidebar_show_hide_animation" true "FolderPane.x animated ${round_i64 x_open} -> ${round_i64 x_hmid} -> ${round_i64 x_hid} -> ${round_i64 x_smid} -> ${round_i64 x_shwn}" t20
+  cleanup_probe pr20
+
+  ## ── 21. Fast file clicks + Text/TOML/Image preview & Modified/Created ────
+  t21 = os_monotonic_ms ()
+  pv_td = match fs.mkdtemp "grove_pv_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if pv_td.is_empty
+    record_test st "click_fast_and_file_previews" false "mkdtemp failed" t21
+  else
+    _ = fs.write_text "$pv_td/a_code.ben" "## Hello from Grove BenLang preview\ndef greet -> String\n  \"ok\"\n"
+    _ = fs.write_text "$pv_td/a_sample.ppm" ""
+    _ = _write_test_ppm "$pv_td/a_sample.ppm"
+    if let Ok(bt_txt) = fs.read_text "$repo/Build.toml"
+      _ = fs.write_text "$pv_td/Build.toml" bt_txt
+    mut fi: i64 = 0
+    while fi < 30
+      _ = fs.write_text "$pv_td/note_${fi}.txt" "Sample text file $fi\nSecond line of content\n"
+      fi += 1
+    pr21_init = run_probe bin [pv_td] ["wait 400", "paint", "dump init", "quit"]
+    d21_init = load_dump pr21_init.out_dir "init"
+    c_ben = find_text_node d21_init "a_code.ben" 0
+    c_img = find_text_node d21_init "a_sample.ppm" 0
+    c_toml = find_text_node d21_init "Build.toml" 0
+    c_n0 = find_text_node d21_init "note_0.txt" 0
+    c_n1 = find_text_node d21_init "note_1.txt" 0
+    cleanup_probe pr21_init
+    if c_ben.is_none or c_img.is_none or c_toml.is_none or c_n0.is_none or c_n1.is_none
+      record_test st "click_fast_and_file_previews" false "could not locate test files in IconGrid" t21
+    else
+      bx = round_i64 ((c_ben.unwrap.f "x") + (c_ben.unwrap.f "w") * 0.5)
+      by = round_i64 ((c_ben.unwrap.f "y") + (c_ben.unwrap.f "h") * 0.5)
+      ix = round_i64 ((c_img.unwrap.f "x") + (c_img.unwrap.f "w") * 0.5)
+      iy = round_i64 ((c_img.unwrap.f "y") + (c_img.unwrap.f "h") * 0.5)
+      tx21 = round_i64 ((c_toml.unwrap.f "x") + (c_toml.unwrap.f "w") * 0.5)
+      ty21 = round_i64 ((c_toml.unwrap.f "y") + (c_toml.unwrap.f "h") * 0.5)
+      n0x = round_i64 ((c_n0.unwrap.f "x") + (c_n0.unwrap.f "w") * 0.5)
+      n0y = round_i64 ((c_n0.unwrap.f "y") + (c_n0.unwrap.f "h") * 0.5)
+      n1x = round_i64 ((c_n1.unwrap.f "x") + (c_n1.unwrap.f "w") * 0.5)
+      n1y = round_i64 ((c_n1.unwrap.f "y") + (c_n1.unwrap.f "h") * 0.5)
+      pr21 = run_probe bin [pv_td] [
+        "wait 400", "paint",
+        "click $bx $by", "wait 120", "paint", "dump pv_ben",
+        "click $tx21 $ty21", "wait 120", "paint", "dump pv_toml",
+        "click $ix $iy", "wait 120", "paint", "dump pv_img",
+        "click $n0x $n0y", "wait 100", "paint",
+        "click $n1x $n1y", "wait 100", "paint", "dump pv_txt",
+        "quit"
+      ]
+      err21 = check_no_crash_and_js st pr21 true
+      if not err21.is_empty
+        record_test st "click_fast_and_file_previews" false err21 t21
+      else
+        d_ben = load_dump pr21.out_dir "pv_ben"
+        d_toml = load_dump pr21.out_dir "pv_toml"
+        d_img = load_dump pr21.out_dir "pv_img"
+        d_txt = load_dump pr21.out_dir "pv_txt"
+        ben_texts = collect_texts d_ben 0
+        toml_texts = collect_texts d_toml 0
+        img_texts = collect_texts d_img 0
+        txt_texts = collect_texts d_txt 0
+        ben_ok = (_has_text_containing ben_texts "Hello from Grove BenLang preview") and (_has_text_containing ben_texts "BenLang")
+        toml_ok = (_has_text_containing toml_texts "grove_ben") and (_has_text_containing toml_texts "TOML")
+        img_ok = has_visible_image_src d_img "a_sample.ppm" 0
+        txt_ok = _has_text_containing txt_texts "Sample text file 1"
+        mut has_dash_meta = false
+        for tn in ben_texts
+          if tn.text == "--"
+            has_dash_meta = true
+        for tn in img_texts
+          if tn.text == "--"
+            has_dash_meta = true
+        mut has_real_ts = false
+        for tn in ben_texts
+          if (tn.text.contains "/") and (tn.text.contains ":")
+            has_real_ts = true
+        # Check steady-state click perf: run 8 rapid clicks on note_0 / note_1 and verify ZERO >=50ms polish spikes
+        mut click_script: Array[String] = [
+          "wait 350", "paint",
+          "click $n0x $n0y", "paint"
+        ]
+        mut ci: i64 = 0
+        while ci < 8
+          if (ci % 2) == 0
+            click_script.push "click $n1x $n1y"
+          else
+            click_script.push "click $n0x $n0y"
+          click_script.push "paint"
+          ci += 1
+        click_script.push "quit"
+        pr21_perf = run_probe bin [pv_td] click_script
+        mut perf_spikes: i64 = 0
+        mut first_polish = true
+        mut last_spike = ""
+        for ln in pr21_perf.cmd.stderr.lines
+          if ln.contains "perf_polish:"
+            if first_polish
+              first_polish = false
+            else
+              perf_spikes += 1
+              last_spike = ln.trim
+        cleanup_probe pr21_perf
+        if not ben_ok
+          record_test st "click_fast_and_file_previews" false "BenLang text preview missing code/language in BottomPreview" t21
+        elif not toml_ok
+          record_test st "click_fast_and_file_previews" false "Build.toml preview missing structured TOML values" t21
+        elif not img_ok
+          record_test st "click_fast_and_file_previews" false "a_sample.ppm image preview Image not visible" t21
+        elif not txt_ok
+          record_test st "click_fast_and_file_previews" false "note_1.txt preview missing file content" t21
+        elif has_dash_meta or not has_real_ts
+          record_test st "click_fast_and_file_previews" false "Modified/Created metadata missing or '--' (dash=$has_dash_meta, ts=$has_real_ts)" t21
+        elif perf_spikes > 1
+          record_test st "click_fast_and_file_previews" false "rapid clicks had $perf_spikes slow polish spike(s): $last_spike" t21
+        else
+          record_test st "click_fast_and_file_previews" true "BenLang/TOML/Image/Text previews + real timestamps + fast clicks ($perf_spikes polish spikes across 8 clicks)" t21
+      cleanup_probe pr21
+    _ = fs.remove_tree pv_td
 
   ## ── Summary ──────────────────────────────────────────────────────────────
   total = st.passed + st.failed

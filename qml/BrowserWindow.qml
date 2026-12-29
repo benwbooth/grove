@@ -17,6 +17,9 @@ ApplicationWindow {
     readonly property bool chooserMode: false
     property bool sidebarShown: true
     property int sidebarWidth: app.settings.sidebar_width > 0 ? app.settings.sidebar_width : Math.round(200 * Theme.pt)
+    property real sidebarReveal: sidebarShown ? 1 : 0
+    Behavior on sidebarReveal { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    readonly property real sidebarSlot: (sidebarWidth + 16) * sidebarReveal
     property var currentTab: null
     function syncCurrentTab() {
         currentTab = tabRepeater.count > 0 ? tabRepeater.itemAt(tabBar.currentIndex) : null
@@ -444,9 +447,10 @@ ApplicationWindow {
         Sidebar {
             id: sidebar
             win: bw
-            visible: bw.sidebarShown
+            visible: bw.sidebarReveal > 0.005
+            opacity: Math.min(1, bw.sidebarReveal * 1.35)
             // Below the toolbar, which spans the whole window.
-            x: 8; y: Theme.toolbarHeight
+            x: 8 - (bw.sidebarWidth + 16) * (1 - bw.sidebarReveal); y: Theme.toolbarHeight
             width: bw.sidebarWidth
             height: parent.height - y - 8
             currentPath: bw.activePane ? bw.activePane.path : ""
@@ -455,13 +459,13 @@ ApplicationWindow {
             id: foldersPanel
             win: bw
             visible: !!bw.app.settings.folders_panel
-            x: bw.sidebarShown ? sidebar.x + sidebar.width + 8 : 8
+            x: Math.max(8, bw.sidebarSlot)
             y: Theme.toolbarHeight
             width: Math.round(220 * Theme.pt)
             height: parent.height - y - 8
         }
         MouseArea {
-            visible: bw.sidebarShown
+            visible: bw.sidebarShown && bw.sidebarReveal > 0.98
             x: sidebar.x + sidebar.width
             y: sidebar.y
             width: 8
@@ -476,7 +480,7 @@ ApplicationWindow {
 
         Item {
             id: main
-            x: (bw.sidebarShown ? sidebar.x + sidebar.width + 8 : 0) + (foldersPanel.visible ? foldersPanel.width + 8 : 0)
+            x: bw.sidebarSlot + (foldersPanel.visible ? foldersPanel.width + 8 : 0)
             width: parent.width - x
             height: parent.height
 

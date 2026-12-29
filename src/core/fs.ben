@@ -11,6 +11,8 @@ struct StatMeta
   size: i64
   blocks: i64
   mtime: i64
+  btime: i64
+  ctime: i64
 
 struct GroveDirEntry
   name: String
@@ -240,38 +242,82 @@ def grove_free_space path:String -> Array[i64]
     return [0, 0]
   [avail_b, total_b]
 
-def _stat_call path:String sym:String -> StatMeta
+static mut G_STAT_INITED: bool = false
+static mut G_FN_STATX: i64 = 0
+static mut G_FN_STAT: i64 = 0
+static mut G_FN_LSTAT: i64 = 0
+
+def _ensure_stat_syms -> ()
+  if G_STAT_INITED
+    return ()
+  G_STAT_INITED = true
+  unsafe
+    h = ffi.dlopen ""
+    G_FN_STATX = ffi.dlsym h "statx"
+    G_FN_STAT = ffi.dlsym h "stat"
+    G_FN_LSTAT = ffi.dlsym h "lstat"
+
+def _stat_call path:String follow_links:bool -> StatMeta
   if path.is_empty
-    return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0 }
+    return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
+  _ensure_stat_syms ()
   mut ok = false
   mut mode: i64 = 0
   mut uid: i64 = 0
   mut sz: i64 = 0
   mut blks: i64 = 0
   mut mt: i64 = 0
+  mut bt: i64 = 0
+  mut ct: i64 = 0
   unsafe
-    h = ffi.dlopen ""
-    fn_st = ffi.dlsym h sym
-    if fn_st != 0
-      buf = ffi.alloc 160
+    if G_FN_STATX != 0
+      buf = ffi.alloc 256
       if buf != 0
-        ffi.memset buf 0 160
-        rc = (ffi.call2 fn_st (ffi.cstr path) buf) & 4294967295
+        ffi.memset buf 0 256
+        flags = if follow_links then 0 else 256
+        pstr = ffi.cstr path
+        rc = (ffi.call5 G_FN_STATX -100 pstr flags 4095 buf) & 4294967295
+        ffi.free pstr
         if rc == 0
           ok = true
-          mode = (ffi.read_i32 buf 24) & 4294967295
-          uid = (ffi.read_i32 buf 28) & 4294967295
-          sz = ffi.read_i64 buf 48
-          blks = ffi.read_i64 buf 64
-          mt = ffi.read_i64 buf 88
+          mask = (ffi.read_i32 buf 0) & 4294967295
+          uid = (ffi.read_i32 buf 20) & 4294967295
+          mode = (ffi.read_i32 buf 28) & 65535
+          sz = ffi.read_i64 buf 40
+          blks = ffi.read_i64 buf 48
+          if (mask & 2048) != 0
+            bt = ffi.read_i64 buf 80
+          ct = ffi.read_i64 buf 96
+          mt = ffi.read_i64 buf 112
+          if bt <= 0
+            bt = if ct > 0 then ct else mt
         ffi.free buf
-  StatMeta { ok: ok, mode: mode, uid: uid, size: sz, blocks: blks, mtime: mt }
+    if not ok
+      fn_st = if follow_links then G_FN_STAT else G_FN_LSTAT
+      if fn_st != 0
+        buf = ffi.alloc 160
+        if buf != 0
+          ffi.memset buf 0 160
+          pstr = ffi.cstr path
+          rc = (ffi.call2 fn_st pstr buf) & 4294967295
+          ffi.free pstr
+          if rc == 0
+            ok = true
+            mode = (ffi.read_i32 buf 24) & 4294967295
+            uid = (ffi.read_i32 buf 28) & 4294967295
+            sz = ffi.read_i64 buf 48
+            blks = ffi.read_i64 buf 64
+            mt = ffi.read_i64 buf 88
+            ct = ffi.read_i64 buf 104
+            bt = if ct > 0 then ct else mt
+          ffi.free buf
+  StatMeta { ok: ok, mode: mode, uid: uid, size: sz, blocks: blks, mtime: mt, btime: bt, ctime: ct }
 
 def grove_stat path:String -> StatMeta
-  _stat_call path "stat"
+  _stat_call path true
 
 def grove_lstat path:String -> StatMeta
-  _stat_call path "lstat"
+  _stat_call path false
 
 def _bit_ch mode:i64 mask:i64 ch:String -> String
   if (mode & mask) != 0

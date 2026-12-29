@@ -20,10 +20,11 @@ Item {
     readonly property real paintedWidth: front === 0 ? a.paintedWidth : b.paintedWidth
 
     onSourceChanged: {
-        const back = front === 0 ? b : a
+        const wantFront = front === 0 ? 1 : 0
+        const back = wantFront === 1 ? b : a
         if (source == "") { a.source = ""; b.source = ""; return }
         back.source = source
-        if (back.status === Image.Ready) front = 1 - front
+        if (back.status === Image.Ready) front = wantFront
     }
     component Pic: Image {
         anchors.fill: parent
