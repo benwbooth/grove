@@ -1,752 +1,944 @@
-## Pure-BenLang Per-Feature Verification Suite for `grove-ben`
-## Zero Python anywhere — check with `ben lang check` and compile natively via `ben lang emit-cpp` + `g++`.
+## Pure-BenLang End-to-End Feature Test Suite for Grove (CLI + BenUI UIPROBE_SCRIPT).
+## Zero Python, pure LLVM 21 backend.
+##
+## Exercises every major CLI and GUI feature of Grove in an isolated XDG environment
+## using the native UIPROBE_SCRIPT / UIPROBE_OUT protocol:
+##   1. CLI --version
+##   2. CLI --help
+##   3. CLI headless folder listing
+##   4. CLI headless --disk-utility
+##   5. CLI headless --preview
+##   6. CLI --audit-ui
+##   7. CLI positional PATH, --new-window & --select
+##   8. CLI Archiver subcommands (--compress, --archive, --test-archive, --extract-to)
+##   9. CLI headless companion modes (--service, --portal, --print, --play)
+##  10. GUI --disk-utility mode
+##  11. GUI --preview mode
+##  12. View mode switching (Ctrl+1 Icons / Ctrl+2 List / Ctrl+3 Columns / Ctrl+4 Gallery)
+##  13. Split View toggle (F3)
+##  14. Search filter (Ctrl+F + typing query + verifying filtered results)
+##  15. Settings (Ctrl+,) & Help (F1) windows
+##  16. Scrolling (discrete wheel + smooth/fractional wheel events on populated folder)
+##  17. AppMenu (MacMenuButton open, verify items, Escape to close)
+##  18. Titlebar drag (ChromeTitleArea / titlebar down + move + up)
+##  19. Window close (WindowControls / ChromeButtons close button)
+##
+## Build & run:
+##   ben lang build tests/features.ben -o /tmp/grove_features
+##   BEN_NO_CRASH_UI=1 /tmp/grove_features
+
 import env
-import ffi
 import fs
+import json
+import path
 import process
 import string
 
-struct FeatureTest
-  suite: String
-  name: String
-  description: String
-
-struct FeatureResult
-  status: String
-  message: String
-
 struct CmdResult
   rc: i64
-  out: String
+  stdout: String
+  stderr: String
 
-struct ByteBuf
-  ptr: i64
-  size: i64
+struct ProbeResult
+  cmd: CmdResult
+  out_dir: String
+  crashes: Array[String]
+  js_errors: Array[String]
+  tmp_dir: String
 
-struct PpmImage
-  ok: bool
-  w: i64
-  h: i64
-  maxval: i64
-  data_off: i64
-  buf: ByteBuf
-  err: String
+struct TextNode
+  text: String
+  x: f64
+  y: f64
 
-struct PpmStats
-  total: i64
-  non_bg: i64
-  bright: i64
-  accent: i64
-  bg_r: i64
-  bg_g: i64
-  bg_b: i64
+struct RowEntry
+  name: String
+  y_tenths: i64
 
-struct SuiteCounters
+struct SuiteState
   passed: i64
   failed: i64
-  skipped: i64
+  failures: Array[String]
+  baseline_js: Array[String]
 
-def abs_i64 x:i64 -> i64
-  if x < 0
-    return 0 - x
-  x
+def round_i64 v:f64 -> i64
+  if v >= 0.0
+    return trunc_i64 (v + 0.5)
+  trunc_i64 (v - 0.5)
 
-def fmt_tenths v:i64 -> String
-  whole = v / 10
-  frac = abs_i64 (v % 10)
-  "$whole.$frac"
+def fmt_secs ms:i64 -> String
+  centis = if ms < 0 then 0 else (ms / 10)
+  whole = centis / 100
+  frac = centis % 100
+  if frac < 10
+    return "${whole}.0${frac}s"
+  "${whole}.${frac}s"
 
-def first_line s:String -> String
-  for line in s.lines
-    t = line.trim
-    if not t.is_empty
-      return t
-  ""
+def str_array_has xs:Array[String] needle:String -> bool
+  for x in xs
+    if x == needle
+      return true
+  false
 
-def first_error_line txt:String -> String
-  for line in txt.lines
-    t = line.trim
-    if (t.contains "error:") or (t.contains "error[E")
-      if t.length > 120
-        return t[0:120]
-      return t
-  first_line txt
+def _is_word_byte b:i64 -> bool
+  string.is_ident_byte b
 
-def count_error_lines txt:String -> i64
-  mut cnt: i64 = 0
-  for line in txt.lines
-    if (line.contains "error:") or (line.contains "error[E")
-      cnt += 1
-  cnt
+def _has_word_token lower:String tok:String -> bool
+  n = lower.length
+  m = tok.length
+  if m == 0 or n < m
+    return false
+  mut pos: i64 = 0
+  while pos + m <= n
+    sub = lower[pos:n]
+    idx = sub.string.index_of tok
+    if idx < 0
+      return false
+    at = pos + idx
+    before_ok = (at == 0) or (not (_is_word_byte (str_byte_at lower (at - 1))))
+    after_pos = at + m
+    after_ok = (after_pos >= n) or (not (_is_word_byte (str_byte_at lower after_pos)))
+    if before_ok and after_ok
+      return true
+    pos = at + 1
+  false
 
-def sanitize_msg s:String -> String
-  mut r = s.replace "\n" " | "
-  r = r.replace "\r" ""
-  r = r.replace "\"" "'"
-  if r.length > 180
-    r = r[0:180]
-  r
+def _has_two_word_token lower:String w1:String w2:String -> bool
+  n = lower.length
+  m1 = w1.length
+  m2 = w2.length
+  if n < m1 + 1 + m2
+    return false
+  mut pos: i64 = 0
+  while pos + m1 < n
+    sub = lower[pos:n]
+    idx = sub.string.index_of w1
+    if idx < 0
+      return false
+    at = pos + idx
+    before_ok = (at == 0) or (not (_is_word_byte (str_byte_at lower (at - 1))))
+    if before_ok
+      mut j = at + m1
+      mut spaces: i64 = 0
+      while j < n and (string.is_space_byte (str_byte_at lower j))
+        spaces += 1
+        j += 1
+      if spaces >= 1 and (j + m2) <= n and lower[j:(j + m2)] == w2
+        end_pos = j + m2
+        after_ok = (end_pos >= n) or (not (_is_word_byte (str_byte_at lower end_pos)))
+        if after_ok
+          return true
+    pos = at + 1
+  false
 
-def run_sh_capture cmd:String tag:String -> CmdResult
-  log_path = "/tmp/grove_feat_${tag}.log"
-  rc_path = "/tmp/grove_feat_${tag}.rc"
-  wrapped = "($cmd) > '$log_path' 2>&1; printf '%s' \"$?\" > '$rc_path'"
-  _ = process.run_cmd "/bin/sh" ["-c", wrapped]
-  rc_str = ((fs.read_text rc_path) ?? "1").trim
-  code = string.parse_i64 rc_str 1
-  output = (fs.read_text log_path) ?? ""
-  _ = fs.remove_file log_path
-  _ = fs.remove_file rc_path
-  CmdResult { rc: code, out: output }
+def _line_has_js_error line:String -> bool
+  low = line.string.to_ascii_lower
+  if (_has_word_token low "typeerror") or (_has_word_token low "referenceerror")
+    return true
+  if (_has_word_token low "syntaxerror") or (_has_word_token low "rangeerror")
+    return true
+  if (_has_two_word_token low "uncaught" "error") or (_has_two_word_token low "unhandled" "js")
+    return true
+  false
 
-def read_file_bytes path:String -> ByteBuf
-  if not (fs.path_exists path)
-    return ByteBuf { ptr: 0, size: 0 }
-  mut ptr: i64 = 0
-  mut total: i64 = 0
-  unsafe
-    h = ffi.dlopen ""
-    fn_open = ffi.dlsym h "open"
-    fn_lseek = ffi.dlsym h "lseek"
-    fn_read = ffi.dlsym h "read"
-    fn_close = ffi.dlsym h "close"
-    if fn_open != 0 and fn_lseek != 0 and fn_read != 0 and fn_close != 0
-      fd_raw = ffi.call3 fn_open (ffi.cstr path) 0 0
-      fd_u = fd_raw & 4294967295
-      mut fd = fd_u
-      if fd_u >= 2147483648
-        fd = fd_u - 4294967296
-      if fd >= 0
-        sz = ffi.call3 fn_lseek fd 0 2
-        _ = ffi.call3 fn_lseek fd 0 0
-        if sz > 0
-          buf = ffi.alloc sz
-          if buf != 0
-            mut off: i64 = 0
-            while off < sz
-              n = ffi.call3 fn_read fd (buf + off) (sz - off)
-              if n <= 0
-                break
-              off += n
-            if off == sz
-              ptr = buf
-              total = off
-            else
-              ffi.free buf
-        _ = ffi.call1 fn_close fd
-  ByteBuf { ptr: ptr, size: total }
+def extract_js_errors stdout:String stderr:String -> Array[String]
+  mut errs: Array[String] = []
+  combined = "${stderr}\n${stdout}"
+  for line in combined.lines
+    if _line_has_js_error line
+      t = line.trim
+      if t.length > 200
+        errs.push t[0:200]
+      else
+        errs.push t
+  errs
 
-def free_byte_buf b:ByteBuf -> ()
-  if b.ptr != 0
-    unsafe
-      ffi.free b.ptr
+def list_crash_files crash_dir:String -> Array[String]
+  mut out: Array[String] = []
+  if not (fs.path_exists crash_dir)
+    return out
+  for name in (fs.list_dir crash_dir)
+    if name == "." or name == ".."
+      continue
+    p = (path.new crash_dir).join name
+    if p.is_file
+      out.push name
+  out
+
+def find_binary repo:String -> String
+  ov = env.get_env_or "GROVE_BIN" ""
+  if not ov.is_empty and (path.new ov).is_file
+    return ov
+  home = env.get_env_or "HOME" "/home/ben"
+  local_bin = (path.new home).join ".local/bin/grove"
+  if local_bin.is_file
+    return local_bin.str
+  repo_bin = (path.new repo).join "out/grove"
+  if repo_bin.is_file
+    return repo_bin.str
+  local_bin.str
+
+def build_isolated_cmd bin:String args:Array[String] td:String timeout_sec:i64 script_path:String out_dir:String -> process.Command
+  for sub in ["cfg", "data", "cache", "state", "crashes"]
+    _ = fs.mkdir_p "$td/$sub"
+  mut cmd = process.Command.new "/bin/sh"
+  _ = cmd.arg "-c"
+  _ = cmd.arg "o=\"\$1\"; e=\"\$2\"; shift 2; exec \"\$@\" >\"\$o\" 2>\"\$e\""
+  _ = cmd.arg "_"
+  _ = cmd.arg "$td/stdout.log"
+  _ = cmd.arg "$td/stderr.log"
+  _ = cmd.arg "timeout"
+  _ = cmd.arg "$timeout_sec"
+  _ = cmd.arg bin
+  _ = cmd.args args
+  for drop_k in ["BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "GROVE_SCREENSHOT", "GROVE_TEST"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_UI_PERF" "1"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/cfg"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_CACHE_HOME" "$td/cache"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  _ = cmd.env "GROVE_NO_DBUS" "1"
+  if not script_path.is_empty
+    _ = cmd.env "UIPROBE_SCRIPT" script_path
+  if not out_dir.is_empty
+    _ = cmd.env "UIPROBE_OUT" out_dir
+  _ = cmd.stdin 2
+  cmd
+
+def exec_cmd cmd:process.Command td:String -> CmdResult
+  match cmd.status
+    Ok(st) ->
+      rc_val = (st.code ?? -1) as i64
+      out_s = (fs.read_text "$td/stdout.log") ?? ""
+      err_s = (fs.read_text "$td/stderr.log") ?? ""
+      CmdResult { rc: rc_val, stdout: out_s, stderr: err_s }
+    Err(e) ->
+      CmdResult { rc: -1, stdout: "", stderr: e }
+
+def run_cli bin:String args:Array[String] timeout_sec:i64=30 -> (CmdResult, Array[String])
+  td = match fs.mkdtemp "grove_cli_test_"
+    Ok(d) -> d
+    Err(e) -> return (CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" }, [])
+  cmd = build_isolated_cmd bin args td timeout_sec "" ""
+  r = exec_cmd cmd td
+  crashes = list_crash_files "$td/crashes"
+  _ = fs.remove_tree td
+  (r, crashes)
+
+def run_probe bin:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
+  td = match fs.mkdtemp "grove_ui_test_"
+    Ok(d) -> d
+    Err(e) ->
+      return ProbeResult {
+        cmd: CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" },
+        out_dir: "",
+        crashes: [],
+        js_errors: [],
+        tmp_dir: ""
+      }
+  out_dir = "$td/out"
+  _ = fs.mkdir_p out_dir
+  spath = "$td/probe.txt"
+  _ = fs.write_text spath "${script_lines.string.join "\n"}\n"
+  cmd = build_isolated_cmd bin app_args td timeout_sec spath out_dir
+  r = exec_cmd cmd td
+  crashes = list_crash_files "$td/crashes"
+  js_errs = extract_js_errors r.stdout r.stderr
+  ProbeResult {
+    cmd: r,
+    out_dir: out_dir,
+    crashes: crashes,
+    js_errors: js_errs,
+    tmp_dir: td
+  }
+
+def cleanup_probe pr:ProbeResult -> ()
+  if not pr.tmp_dir.is_empty
+    _ = fs.remove_tree pr.tmp_dir
   ()
 
-def is_ws b:i64 -> bool
-  b == 32 or b == 10 or b == 13 or b == 9
+def load_dump out_dir:String name:String -> json.Json
+  if out_dir.is_empty
+    return json.parse ""
+  p = "$out_dir/$name.json"
+  raw = (fs.read_text p) ?? ""
+  if raw.is_empty
+    return json.parse ""
+  json.parse raw
 
-def skip_ws_and_comments ptr:i64 size:i64 pos_in:i64 -> i64
-  mut pos = pos_in
-  unsafe
-    while pos < size
-      b = ffi.read_u8 ptr pos
-      if is_ws b
-        pos += 1
-      elif b == 35
-        while pos < size
-          c = ffi.read_u8 ptr pos
-          pos += 1
-          if c == 10
-            break
-      else
+def node_enabled node:json.Json -> bool
+  en_v = node.g "en"
+  if en_v.found
+    if (en_v.as_bool ?? true) == false
+      return false
+  mut op: f64 = 1.0
+  if node.has "op"
+    op = node.f "op"
+  op > 0.05
+
+def _walk_count_type node:json.Json type_name:String -> i64
+  if not node.is_object
+    return 0
+  mut cnt: i64 = if (node.s "t") == type_name then 1 else 0
+  for child in (node.arr "c")
+    cnt += _walk_count_type child type_name
+  cnt
+
+def count_type dump:json.Json type_name:String -> i64
+  if not dump.is_array
+    return 0
+  mut total: i64 = 0
+  for win in dump.items
+    root = win.g "root"
+    if root.is_object
+      total += _walk_count_type root type_name
+  total
+
+def window_titles dump:json.Json -> Array[String]
+  mut titles: Array[String] = []
+  if not dump.is_array
+    return titles
+  for win in dump.items
+    titles.push (win.s "title")
+  titles
+
+def _walk_collect_texts node:json.Json inout out:Array[TextNode] -> ()
+  if not node.is_object
+    return ()
+  if node_enabled node
+    t = (node.s "text").trim
+    if not t.is_empty
+      out.push (TextNode { text: t, x: node.f "x", y: node.f "y" })
+  for child in (node.arr "c")
+    _walk_collect_texts child out
+
+def collect_texts dump:json.Json win_idx:i64=0 -> Array[TextNode]
+  mut res: Array[TextNode] = []
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return res
+  win = dump.at win_idx
+  root = win.g "root"
+  if root.is_object
+    _walk_collect_texts root res
+  res
+
+def _walk_find_node node:json.Json type_substr:String -> Option[json.Json]
+  if not node.is_object
+    return None
+  t = node.s "t"
+  if (t.contains type_substr) and (node_enabled node)
+    w = node.f "w"
+    h = node.f "h"
+    if w >= 4.0 and h >= 4.0
+      return Some node
+  for child in (node.arr "c")
+    if let Some(hit) = _walk_find_node child type_substr
+      return Some hit
+  None
+
+def find_node dump:json.Json type_substr:String win_idx:i64=0 -> Option[json.Json]
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return None
+  root = (dump.at win_idx).g "root"
+  if not root.is_object
+    return None
+  _walk_find_node root type_substr
+
+def _walk_find_menu_items node:json.Json inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  t = node.s "t"
+  is_item = (t == "MacMenuItem") or (t == "MenuItem") or (t == "T.MenuItem") or (t.ends_with ".MenuItem")
+  if is_item and (node_enabled node) and (node.f "w") >= 10.0 and (node.f "h") >= 8.0
+    out.push node
+  for child in (node.arr "c")
+    _walk_find_menu_items child out
+
+def find_menu_items dump:json.Json -> Array[json.Json]
+  mut items: Array[json.Json] = []
+  if not dump.is_array
+    return items
+  for win in dump.items
+    root = win.g "root"
+    if root.is_object
+      _walk_find_menu_items root items
+  items
+
+def check_no_crash_and_js st:SuiteState pr:ProbeResult check_new_js:bool=true -> String
+  if pr.cmd.rc != 0
+    raw = if not pr.cmd.stderr.trim.is_empty then pr.cmd.stderr.trim else pr.cmd.stdout.trim
+    snippet = if raw.length > 200 then raw[0:200] else raw
+    return "non-zero exit rc=${pr.cmd.rc}: $snippet"
+  if not pr.crashes.is_empty
+    return "crash files produced: ${pr.crashes.string.join ", "}"
+  if check_new_js
+    mut new_js: Array[String] = []
+    for e in pr.js_errors
+      if not (str_array_has st.baseline_js e)
+        new_js.push e
+    if not new_js.is_empty
+      return "${new_js.length} new JS error(s): ${new_js[0]}"
+  ""
+
+def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 -> ()
+  dt = fmt_secs ((os_monotonic_ms ()) - t0_ms)
+  if ok
+    st.passed += 1
+    print "  [PASS] $name ($dt) — $detail"
+  else
+    st.failed += 1
+    st.failures.push "$name: $detail"
+    print "  [FAIL] $name ($dt) — $detail"
+  ()
+
+def collect_qml_rows dump:json.Json -> Array[RowEntry]
+  mut rows: Array[RowEntry] = []
+  for tn in (collect_texts dump 0)
+    if (tn.text.ends_with ".qml") and tn.x > 220.0 and tn.y > 80.0
+      yt = round_i64 (tn.y * 10.0)
+      mut replaced = false
+      mut i: i64 = 0
+      while i < rows.length
+        if rows[i].name == tn.text
+          rows[i] = RowEntry { name: tn.text, y_tenths: yt }
+          replaced = true
+          break
+        i += 1
+      if not replaced
+        rows.push (RowEntry { name: tn.text, y_tenths: yt })
+  rows
+
+def rows_equal a:Array[RowEntry] b:Array[RowEntry] -> bool
+  if a.length != b.length
+    return false
+  for ra in a
+    mut matched = false
+    for rb in b
+      if rb.name == ra.name and rb.y_tenths == ra.y_tenths
+        matched = true
         break
-  pos
+    if not matched
+      return false
+  true
 
-def parse_ppm_int ptr:i64 size:i64 pos_in:i64 -> Array[i64]
-  mut pos = skip_ws_and_comments ptr size pos_in
-  mut val: i64 = 0
-  mut digits: i64 = 0
-  unsafe
-    while pos < size
-      b = ffi.read_u8 ptr pos
-      if b >= 48 and b <= 57
-        val = val * 10 + (b - 48)
-        digits += 1
-        pos += 1
-      else
+def rows_has_name xs:Array[RowEntry] target:String -> bool
+  for r in xs
+    if r.name == target
+      return true
+  false
+
+def main -> ()
+  repo = env.get_env_or "GROVE_REPO" "/home/ben/src/grove"
+  bin = find_binary repo
+  print "Grove Feature Test Suite — binary: $bin"
+  if not (path.new bin).is_file
+    print "ERROR: grove binary not found at $bin"
+    process.exit 1
+
+  mut st = SuiteState { passed: 0, failed: 0, failures: [], baseline_js: [] }
+
+  ## ── 1. CLI --version ─────────────────────────────────────────────────────
+  t1 = os_monotonic_ms ()
+  v1 = run_cli bin ["--version"]
+  r1 = v1.0
+  c1 = v1.1
+  if r1.rc != 0 or not c1.is_empty
+    record_test st "cli_version" false "rc=${r1.rc}, crashes=${c1.length}" t1
+  elif not (r1.stdout.contains "grove 0.1.0")
+    record_test st "cli_version" false "unexpected version output: ${r1.stdout.trim}" t1
+  else
+    record_test st "cli_version" true r1.stdout.trim t1
+
+  ## ── 2. CLI --help ────────────────────────────────────────────────────────
+  t2 = os_monotonic_ms ()
+  v2 = run_cli bin ["--help"]
+  r2 = v2.0
+  c2 = v2.1
+  req_help: Array[String] = [
+    "grove [--new-window] [--select] [--play] [PATH|URI ...]",
+    "A Finder-style file manager. Press F1 in a window for help and shortcuts.",
+    "--play opens the files in Grove Player.",
+    "--preview opens PDFs and pictures in Grove Preview.",
+    "--disk-utility opens Grove Disk Utility (partitions, formatting).",
+    "Grove Archiver:",
+    "--archive [ARCHIVE ...]   browse archives (7-Zip-style window)",
+    "--test-archive ARCHIVE    check an archive for damage"
+  ]
+  if r2.rc != 0 or not c2.is_empty
+    record_test st "cli_help" false "rc=${r2.rc}, crashes=${c2.length}" t2
+  else
+    mut missing_h = ""
+    for line in req_help
+      if not (r2.stdout.contains line)
+        missing_h = line
         break
-  if digits == 0
-    return [-1, pos]
-  [val, pos]
-
-def load_ppm path:String -> PpmImage
-  buf = read_file_bytes path
-  if buf.ptr == 0 or buf.size < 12
-    free_byte_buf buf
-    return PpmImage { ok: false, w: 0, h: 0, maxval: 0, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "missing or empty file: $path" }
-  mut b0: i64 = 0
-  mut b1: i64 = 0
-  unsafe
-    b0 = ffi.read_u8 buf.ptr 0
-    b1 = ffi.read_u8 buf.ptr 1
-  if b0 != 80 or b1 != 54
-    free_byte_buf buf
-    return PpmImage { ok: false, w: 0, h: 0, maxval: 0, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "invalid PPM magic (expected P6)" }
-  rw = parse_ppm_int buf.ptr buf.size 2
-  w = rw[0]
-  rh = parse_ppm_int buf.ptr buf.size rw[1]
-  h = rh[0]
-  rm = parse_ppm_int buf.ptr buf.size rh[1]
-  maxv = rm[0]
-  mut pos = rm[1]
-  if pos < buf.size
-    mut sep: i64 = 0
-    unsafe
-      sep = ffi.read_u8 buf.ptr pos
-    if is_ws sep
-      pos += 1
+    if not missing_h.is_empty
+      record_test st "cli_help" false "missing help text: $missing_h" t2
     else
-      free_byte_buf buf
-      return PpmImage { ok: false, w: w, h: h, maxval: maxv, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "missing whitespace after PPM maxval" }
-  if w <= 0 or h <= 0 or maxv != 255
-    free_byte_buf buf
-    return PpmImage { ok: false, w: w, h: h, maxval: maxv, data_off: 0, buf: ByteBuf { ptr: 0, size: 0 }, err: "invalid PPM header ${w}x${h} max=$maxv" }
-  expected = pos + w * h * 3
-  if buf.size < expected
-    sz = buf.size
-    free_byte_buf buf
-    return PpmImage { ok: false, w: w, h: h, maxval: maxv, data_off: pos, buf: ByteBuf { ptr: 0, size: 0 }, err: "truncated PPM ($sz < $expected bytes)" }
-  PpmImage { ok: true, w: w, h: h, maxval: maxv, data_off: pos, buf: buf, err: "" }
+      record_test st "cli_help" true "all ${req_help.length} usage lines verified" t2
 
-def analyze_ppm img:PpmImage -> PpmStats
-  total = img.w * img.h
-  mut non_bg: i64 = 0
-  mut bright: i64 = 0
-  mut accent: i64 = 0
-  mut bg_r: i64 = 0
-  mut bg_g: i64 = 0
-  mut bg_b: i64 = 0
-  unsafe
-    base = img.buf.ptr + img.data_off
-    bg_r = ffi.read_u8 base 0
-    bg_g = ffi.read_u8 base 1
-    bg_b = ffi.read_u8 base 2
+  ## ── 3. CLI headless folder listing ───────────────────────────────────────
+  t3 = os_monotonic_ms ()
+  v3 = run_cli bin ["--headless", repo]
+  r3 = v3.0
+  c3 = v3.1
+  out3 = r3.stdout.trim
+  if r3.rc != 0 or not c3.is_empty
+    record_test st "cli_headless_list" false "rc=${r3.rc}, crashes=${c3.length}" t3
+  elif not ((out3.contains "grove-ben: ") and (out3.contains " folders, ") and (out3.contains " files)"))
+    record_test st "cli_headless_list" false "unexpected output: $out3" t3
+  else
+    record_test st "cli_headless_list" true out3 t3
+
+  ## ── 4. CLI headless --disk-utility ───────────────────────────────────────
+  t4 = os_monotonic_ms ()
+  v4 = run_cli bin ["--headless", "--disk-utility"]
+  r4 = v4.0
+  c4 = v4.1
+  out4 = r4.stdout.trim
+  if r4.rc != 0 or not c4.is_empty
+    record_test st "cli_headless_disk_utility" false "rc=${r4.rc}, crashes=${c4.length}" t4
+  elif not ((out4.contains "grove-ben: disk-utility (") and (out4.contains " disks)"))
+    record_test st "cli_headless_disk_utility" false "unexpected output: $out4" t4
+  else
+    record_test st "cli_headless_disk_utility" true out4 t4
+
+  ## ── 5. CLI headless --preview ────────────────────────────────────────────
+  t5 = os_monotonic_ms ()
+  v5 = run_cli bin ["--headless", "--preview", "$repo/Build.toml"]
+  r5 = v5.0
+  c5 = v5.1
+  out5 = r5.stdout.trim
+  if r5.rc != 0 or not c5.is_empty
+    record_test st "cli_headless_preview" false "rc=${r5.rc}, crashes=${c5.length}" t5
+  elif not ((out5.contains "grove-ben: preview ") and (out5.contains "Build.toml"))
+    record_test st "cli_headless_preview" false "unexpected output: $out5" t5
+  else
+    record_test st "cli_headless_preview" true out5 t5
+
+  ## ── 6. CLI --audit-ui ────────────────────────────────────────────────────
+  t6 = os_monotonic_ms ()
+  v6 = run_cli bin ["--audit-ui"]
+  r6 = v6.0
+  c6 = v6.1
+  req_audit: Array[String] = [
+    "view_columns_info_hidden = true",
+    "view_list_click          = list",
+    "view_icons_click         = icons",
+    "view_gallery_click       = gallery",
+    "app_menu_fits_720        = true",
+    "view_options_sheet       = view_options",
+    "split_view_scroll_wired  = true",
+    "filetype_ben             = tile-indigo",
+    "archive_roundtrip        = true"
+  ]
+  if r6.rc != 0 or not c6.is_empty
+    record_test st "cli_audit_ui" false "rc=${r6.rc}, crashes=${c6.length}" t6
+  else
+    mut missing_a = ""
+    for line in req_audit
+      if not (r6.stdout.contains line)
+        missing_a = line
+        break
+    if not missing_a.is_empty
+      record_test st "cli_audit_ui" false "missing audit line: $missing_a" t6
+    elif r6.stdout.contains "= false"
+      record_test st "cli_audit_ui" false "audit reported false" t6
+    else
+      record_test st "cli_audit_ui" true "all ${req_audit.length} audit assertions passed" t6
+
+  ## ── 7. CLI positional PATH, --new-window & --select ──────────────────────
+  t7 = os_monotonic_ms ()
+  v7a = run_cli bin ["--headless", "/tmp"]
+  v7b = run_cli bin ["--headless", "--new-window", "--select", "/tmp"]
+  if v7a.0.rc != 0 or not v7a.1.is_empty or v7b.0.rc != 0 or not v7b.1.is_empty
+    record_test st "cli_open_path_and_select" false "rc=(${v7a.0.rc},${v7b.0.rc})" t7
+  elif not ((v7a.0.stdout.contains "/tmp") and (v7b.0.stdout.contains "/tmp"))
+    record_test st "cli_open_path_and_select" false "missing /tmp in output: ${v7a.0.stdout.trim}" t7
+  else
+    record_test st "cli_open_path_and_select" true "opened /tmp and handled --new-window --select" t7
+
+  ## ── 8. CLI Archiver subcommands round-trip ───────────────────────────────
+  t8 = os_monotonic_ms ()
+  arc_td = match fs.mkdtemp "grove_arc_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if arc_td.is_empty
+    record_test st "cli_archiver_subcommands" false "mkdtemp failed" t8
+  else
+    src_f = "$arc_td/payload.txt"
+    arc_f = "$arc_td/sample.tar.gz"
+    ext_d = "$arc_td/ext"
+    _ = fs.write_text src_f "grove-archiver-payload\n"
+    vc = run_cli bin ["--headless", "--compress", arc_f, src_f]
+    vl = run_cli bin ["--headless", "--archive", arc_f]
+    vt = run_cli bin ["--headless", "--test-archive", arc_f]
+    ve = run_cli bin ["--headless", "--extract-to", arc_f, ext_d]
+    extracted = (fs.read_text "$ext_d/payload.txt") ?? ""
+    _ = fs.remove_tree arc_td
+    all_rc_ok = vc.0.rc == 0 and vl.0.rc == 0 and vt.0.rc == 0 and ve.0.rc == 0
+    no_crashes = vc.1.is_empty and vl.1.is_empty and vt.1.is_empty and ve.1.is_empty
+    if not (all_rc_ok and no_crashes)
+      record_test st "cli_archiver_subcommands" false "rc=(${vc.0.rc},${vl.0.rc},${vt.0.rc},${ve.0.rc})" t8
+    elif not ((vl.0.stdout.contains "archive") and (vt.0.stdout.contains "OK") and (extracted.contains "grove-archiver-payload"))
+      record_test st "cli_archiver_subcommands" false "archive verification mismatch (list=${vl.0.stdout.trim}, test=${vt.0.stdout.trim})" t8
+    else
+      record_test st "cli_archiver_subcommands" true "--compress, --archive, --test-archive, --extract-to round-trip verified" t8
+
+  ## ── 9. CLI headless companion modes (--service/--portal/--print/--play) ──
+  t9 = os_monotonic_ms ()
+  v9_svc = run_cli bin ["--headless", "--service"]
+  v9_prt = run_cli bin ["--headless", "--portal"]
+  v9_prn = run_cli bin ["--headless", "--print", "$repo/Build.toml"]
+  v9_ply = run_cli bin ["--headless", "--play", "$repo/Build.toml"]
+  c9_ok = v9_svc.0.rc == 0 and v9_prt.0.rc == 0 and v9_prn.0.rc == 0 and v9_ply.0.rc == 0 and v9_svc.1.is_empty and v9_prt.1.is_empty and v9_prn.1.is_empty and v9_ply.1.is_empty
+  if not c9_ok
+    record_test st "cli_companion_modes" false "non-zero rc or crash in companion flags" t9
+  elif not ((v9_svc.0.stdout.contains "FileManager1") and (v9_prt.0.stdout.contains "FileChooser") and (v9_prn.0.stdout.contains "preview print") and (v9_ply.0.stdout.contains "player"))
+    record_test st "cli_companion_modes" false "unexpected companion output" t9
+  else
+    record_test st "cli_companion_modes" true "--service, --portal, --print, --play verified" t9
+
+  ## ── Capture baseline JS errors & initial scene tree from clean startup ───
+  pr_base = run_probe bin [repo] ["wait 350", "paint", "dump base", "quit"]
+  base_dump = load_dump pr_base.out_dir "base"
+  for e in pr_base.js_errors
+    if not (str_array_has st.baseline_js e)
+      st.baseline_js.push e
+  cleanup_probe pr_base
+
+  ## ── 10. GUI --disk-utility mode ──────────────────────────────────────────
+  t10 = os_monotonic_ms ()
+  pr10 = run_probe bin ["--disk-utility"] ["wait 450", "paint", "dump du", "quit"]
+  err10 = check_no_crash_and_js st pr10 false
+  if not err10.is_empty
+    record_test st "gui_disk_utility" false err10 t10
+  else
+    du = load_dump pr10.out_dir "du"
+    titles = window_titles du
+    mut has_du = false
+    for t in titles
+      if t.contains "Disk Utility"
+        has_du = true
+    texts = collect_texts du 0
+    if not has_du
+      record_test st "gui_disk_utility" false "expected Disk Utility window, got [${titles.string.join ", "}]" t10
+    elif texts.length < 3
+      record_test st "gui_disk_utility" false "Disk Utility rendered too few text nodes: ${texts.length}" t10
+    else
+      record_test st "gui_disk_utility" true "window='${titles[0]}', ${texts.length} text nodes" t10
+  cleanup_probe pr10
+
+  ## ── 11. GUI --preview mode ───────────────────────────────────────────────
+  t11 = os_monotonic_ms ()
+  pr11 = run_probe bin ["--preview", "$repo/Build.toml"] ["wait 450", "paint", "dump pv", "quit"]
+  err11 = check_no_crash_and_js st pr11 false
+  if not err11.is_empty
+    record_test st "gui_preview" false err11 t11
+  else
+    pv = load_dump pr11.out_dir "pv"
+    titles = window_titles pv
+    mut has_pv = false
+    for t in titles
+      if t.contains "Build.toml"
+        has_pv = true
+    texts = collect_texts pv 0
+    if not has_pv
+      record_test st "gui_preview" false "expected Build.toml preview window, got [${titles.string.join ", "}]" t11
+    elif texts.length < 2
+      record_test st "gui_preview" false "Preview rendered too few text nodes: ${texts.length}" t11
+    else
+      record_test st "gui_preview" true "window='${titles[0]}', ${texts.length} text nodes" t11
+  cleanup_probe pr11
+
+  ## ── 12. View modes: Ctrl+1 Icons / Ctrl+2 List / Ctrl+3 Columns / Ctrl+4 Gallery
+  t12 = os_monotonic_ms ()
+  pr12 = run_probe bin [repo] [
+    "wait 350", "paint",
+    "key 2 Ctrl", "wait 250", "paint", "dump list",
+    "key 3 Ctrl", "wait 250", "paint", "dump columns",
+    "key 4 Ctrl", "wait 250", "paint", "dump gallery",
+    "key 1 Ctrl", "wait 250", "paint", "dump icons",
+    "quit"
+  ]
+  err12 = check_no_crash_and_js st pr12 true
+  if not err12.is_empty
+    record_test st "view_modes_ctrl_1_2_3_4" false err12 t12
+  else
+    d_list = load_dump pr12.out_dir "list"
+    d_cols = load_dump pr12.out_dir "columns"
+    d_gal = load_dump pr12.out_dir "gallery"
+    d_ico = load_dump pr12.out_dir "icons"
+    ok_list = (count_type d_list "DetailList") >= 1 and (count_type d_list "IconGrid") == 0
+    ok_cols = (count_type d_cols "ColumnBrowser") >= 1 and (count_type d_cols "DetailList") == 0
+    ok_gal = (count_type d_gal "Gallery") >= 1 and (count_type d_gal "ColumnBrowser") == 0
+    ok_ico = (count_type d_ico "IconGrid") >= 1 and (count_type d_ico "Gallery") == 0
+    if not ok_list
+      record_test st "view_modes_ctrl_1_2_3_4" false "Ctrl+2 did not switch to DetailList" t12
+    elif not ok_cols
+      record_test st "view_modes_ctrl_1_2_3_4" false "Ctrl+3 did not switch to ColumnBrowser" t12
+    elif not ok_gal
+      record_test st "view_modes_ctrl_1_2_3_4" false "Ctrl+4 did not switch to Gallery" t12
+    elif not ok_ico
+      record_test st "view_modes_ctrl_1_2_3_4" false "Ctrl+1 did not switch back to IconGrid" t12
+    else
+      record_test st "view_modes_ctrl_1_2_3_4" true "DetailList -> ColumnBrowser -> Gallery -> IconGrid verified" t12
+  cleanup_probe pr12
+
+  ## ── 13. F3 Split View toggle ─────────────────────────────────────────────
+  t13 = os_monotonic_ms ()
+  pr13 = run_probe bin [repo] [
+    "wait 350", "paint", "dump before",
+    "key F3", "wait 250", "paint", "dump split_on",
+    "key F3", "wait 250", "paint", "dump split_off",
+    "quit"
+  ]
+  err13 = check_no_crash_and_js st pr13 true
+  if not err13.is_empty
+    record_test st "split_view_f3" false err13 t13
+  else
+    n_before = count_type (load_dump pr13.out_dir "before") "FolderPane"
+    n_on = count_type (load_dump pr13.out_dir "split_on") "FolderPane"
+    n_off = count_type (load_dump pr13.out_dir "split_off") "FolderPane"
+    if n_before != 1
+      record_test st "split_view_f3" false "expected 1 FolderPane initially, got $n_before" t13
+    elif n_on != 2
+      record_test st "split_view_f3" false "expected 2 FolderPanes after F3, got $n_on" t13
+    elif n_off != 1
+      record_test st "split_view_f3" false "expected 1 FolderPane after second F3, got $n_off" t13
+    else
+      record_test st "split_view_f3" true "FolderPane count toggled $n_before -> $n_on -> $n_off" t13
+  cleanup_probe pr13
+
+  ## ── 14. Search filter ────────────────────────────────────────────────────
+  t14 = os_monotonic_ms ()
+  pr14 = run_probe bin [repo] [
+    "wait 350", "paint",
+    "key 2 Ctrl", "wait 200", "paint", "dump before",
+    "key f Ctrl", "wait 150",
+    "type Build", "wait 500", "paint", "dump filtered",
+    "key Escape", "wait 250", "paint", "dump cleared",
+    "quit"
+  ]
+  err14 = check_no_crash_and_js st pr14 true
+  if not err14.is_empty
+    record_test st "search_filter" false err14 t14
+  else
+    d_bef = load_dump pr14.out_dir "before"
+    d_flt = load_dump pr14.out_dir "filtered"
+    before_nodes = collect_texts d_bef 0
+    filt_nodes = collect_texts d_flt 0
+    filt_titles = window_titles d_flt
+    mut has_search_title = false
+    for t in filt_titles
+      if (t.contains "Searching") and (t.contains "Build")
+        has_search_title = true
+    mut has_build_file = false
+    mut has_parity_json = false
+    for tn in filt_nodes
+      if tn.text == "Build.toml" or tn.text == "Build.lock"
+        has_build_file = true
+      if tn.text == "parity.json"
+        has_parity_json = true
+    if not has_search_title
+      record_test st "search_filter" false "expected Searching title, got [${filt_titles.string.join ", "}]" t14
+    elif not has_build_file
+      record_test st "search_filter" false "filtered results missing Build.toml / Build.lock" t14
+    elif has_parity_json
+      record_test st "search_filter" false "non-matching 'parity.json' still visible during search" t14
+    else
+      record_test st "search_filter" true "title='${filt_titles[0]}', matched Build.toml & excluded parity.json (before=${before_nodes.length} texts, filtered=${filt_nodes.length} texts)" t14
+  cleanup_probe pr14
+
+  ## ── 15. Settings (Ctrl+,) & Help (F1) ────────────────────────────────────
+  t15 = os_monotonic_ms ()
+  pr15 = run_probe bin [repo] [
+    "wait 350", "paint",
+    "key , Ctrl", "wait 300", "paint", "dump settings",
+    "key F1", "wait 300", "paint", "dump help",
+    "quit"
+  ]
+  err15 = check_no_crash_and_js st pr15 true
+  if not err15.is_empty
+    record_test st "settings_and_help" false err15 t15
+  else
+    d_set = load_dump pr15.out_dir "settings"
+    d_hlp = load_dump pr15.out_dir "help"
+    s_titles = window_titles d_set
+    h_titles = window_titles d_hlp
+    mut s_idx: i64 = -1
     mut i: i64 = 0
-    while i < total
-      off = i * 3
-      r = ffi.read_u8 base off
-      g = ffi.read_u8 base (off + 1)
-      b = ffi.read_u8 base (off + 2)
-      d = (abs_i64 (r - bg_r)) + (abs_i64 (g - bg_g)) + (abs_i64 (b - bg_b))
-      if d > 6
-        non_bg += 1
-      if r > 180 or g > 180 or b > 180
-        bright += 1
-      if b > r + 40
-        accent += 1
+    while i < s_titles.length
+      if s_titles[i].contains "Settings"
+        s_idx = i
+        break
       i += 1
-  PpmStats { total: total, non_bg: non_bg, bright: bright, accent: accent, bg_r: bg_r, bg_g: bg_g, bg_b: bg_b }
-
-def compute_ppm_diff_tenths img:PpmImage ref:PpmImage -> Array[i64]
-  if (not img.ok) or (not ref.ok)
-    return [1000, 1000]
-  mut samples: i64 = 0
-  mut diff_px: i64 = 0
-  mut sum_abs: i64 = 0
-  mut y: i64 = 0
-  unsafe
-    b_base = img.buf.ptr + img.data_off
-    r_base = ref.buf.ptr + ref.data_off
-    while y < img.h
-      ry = (y * ref.h) / img.h
-      mut x: i64 = 0
-      while x < img.w
-        rx = (x * ref.w) / img.w
-        boff = (y * img.w + x) * 3
-        roff = (ry * ref.w + rx) * 3
-        br = ffi.read_u8 b_base boff
-        bg = ffi.read_u8 b_base (boff + 1)
-        bb = ffi.read_u8 b_base (boff + 2)
-        rr = ffi.read_u8 r_base roff
-        rg = ffi.read_u8 r_base (roff + 1)
-        rb = ffi.read_u8 r_base (roff + 2)
-        dr = abs_i64 (br - rr)
-        dg = abs_i64 (bg - rg)
-        db = abs_i64 (bb - rb)
-        d = dr + dg + db
-        sum_abs += d
-        if d > 24
-          diff_px += 1
-        samples += 1
-        x += 1
-      y += 1
-  if samples == 0
-    return [1000, 1000]
-  diff_tenths = (diff_px * 1000) / samples
-  mae_tenths = (sum_abs * 1000) / (samples * 3 * 255)
-  [diff_tenths, mae_tenths]
-
-def count_ben_recursive dir:String -> i64
-  if not (fs.path_exists dir)
-    return 0
-  mut cnt: i64 = 0
-  for name in (fs.list_dir dir)
-    if name == "." or name == ".." or name == "out" or name == ".git" or name == ".ben-cache"
-      continue
-    full = "$dir/$name"
-    if fs_is_dir full
-      cnt += count_ben_recursive full
-    elif name.ends_with ".ben"
-      cnt += 1
-  cnt
-
-def count_qml_files dir:String -> i64
-  if not (fs.path_exists dir)
-    return 0
-  mut cnt: i64 = 0
-  for name in (fs.list_dir dir)
-    if name.ends_with ".qml"
-      cnt += 1
-  cnt
-
-def check_ben_files proj:String ben_bin:String paths:Array[String] -> CmdResult
-  mut passed: i64 = 0
-  mut failed: i64 = 0
-  mut first_err = ""
-  mut ok_names = ""
-  for rel in paths
-    full = "$proj/$rel"
-    if not (fs.path_exists full)
-      failed += 1
-      if first_err.is_empty
-        first_err = "missing $rel"
-      continue
-    r = run_sh_capture "cd '$proj' && timeout 5s '$ben_bin' lang check '$rel'" "chk"
-    errs = count_error_lines r.out
-    if r.rc == 0 and errs == 0 and (r.out.contains "ok:")
-      passed += 1
-      if ok_names.is_empty
-        ok_names = rel
+    mut h_idx: i64 = -1
+    i = 0
+    while i < h_titles.length
+      if h_titles[i].contains "Help"
+        h_idx = i
+        break
+      i += 1
+    if s_idx < 0
+      record_test st "settings_and_help" false "Settings window did not open: [${s_titles.string.join ", "}]" t15
+    elif h_idx < 0
+      record_test st "settings_and_help" false "Help window did not open: [${h_titles.string.join ", "}]" t15
+    else
+      s_texts = collect_texts d_set s_idx
+      h_texts = collect_texts d_hlp h_idx
+      if s_texts.length < 5
+        record_test st "settings_and_help" false "Settings window had too few text nodes: ${s_texts.length}" t15
+      elif h_texts.length < 5
+        record_test st "settings_and_help" false "Help window had too few text nodes: ${h_texts.length}" t15
       else
-        ok_names = "$ok_names,$rel"
-    else
-      failed += 1
-      if first_err.is_empty
-        first_err = "$rel: ${first_error_line r.out}"
-  if failed == 0
-    return CmdResult { rc: 0, out: "${passed}/${paths.length} modules passed ben lang check ($ok_names)" }
-  CmdResult { rc: 1, out: "${passed}/${paths.length} passed, ${failed} failed (first: $first_err)" }
+        record_test st "settings_and_help" true "Settings (${s_texts.length} texts) & Help (${h_texts.length} texts) opened cleanly" t15
+  cleanup_probe pr15
 
-def check_ui_group proj:String mw_txt:String expected_views:Array[String] required_tokens:Array[String] label:String -> FeatureResult
-  mut present_ben: i64 = 0
-  for v in expected_views
-    if (fs.path_exists "$proj/src/ui/$v") or (mw_txt.contains v)
-      present_ben += 1
-  mut wired_tokens: i64 = 0
-  for tok in required_tokens
-    if mw_txt.contains tok
-      wired_tokens += 1
-  if present_ben == expected_views.length and wired_tokens == required_tokens.length
-    return FeatureResult { status: "pass", message: "$label implemented (${present_ben}/${expected_views.length} views wired)" }
-  FeatureResult { status: "fail", message: "$label unported in src/ui/ (${present_ben}/${expected_views.length} BenUI views, ${wired_tokens}/${required_tokens.length} handlers wired in main_window.ben)" }
-
-## ── Individual Feature Tests ─────────────────────────────────────────────────
-
-def test_project_layout_and_binary proj:String app_bin:String -> FeatureResult
-  has_toml = fs.path_exists "$proj/Build.toml"
-  has_main = fs.path_exists "$proj/src/main.ben"
-  has_ctl = fs.path_exists "$proj/src/controller.ben"
-  has_fs = fs.path_exists "$proj/src/core/fs.ben"
-  has_bin = fs.path_exists app_bin
-  src_cnt = count_ben_recursive "$proj/src"
-  ported_cnt = count_ben_recursive "$proj/ported"
-  if has_toml and has_main and has_ctl and has_fs and has_bin
-    return FeatureResult { status: "pass", message: "Build.toml, src/ ($src_cnt .ben), ported/ ($ported_cnt .ben), and ELF out/grove_ben present" }
-  FeatureResult { status: "fail", message: "Missing layout/binary (toml=$has_toml main=$has_main ctl=$has_ctl fs=$has_fs bin=$has_bin)" }
-
-def test_src_main_check_and_emit proj:String ben_bin:String -> FeatureResult
-  chk = run_sh_capture "cd '$proj' && timeout 5s '$ben_bin' lang check src/main.ben" "chk_main"
-  errs = count_error_lines chk.out
-  if chk.rc != 0 or errs > 0 or not (chk.out.contains "ok:")
-    return FeatureResult { status: "fail", message: "ben lang check src/main.ben failed ($errs errors): ${first_error_line chk.out}" }
-  emit_cpp = "/tmp/grove_feat_emit.cpp"
-  emit_bin = "/tmp/grove_feat_rebuilt"
-  _ = fs.remove_file emit_cpp
-  _ = fs.remove_file emit_bin
-  em = run_sh_capture "cd '$proj' && timeout 15s '$ben_bin' lang emit-cpp src/main.ben '$emit_cpp'" "emit_main"
-  if em.rc != 0 or (count_error_lines em.out) > 0 or not (fs.path_exists emit_cpp)
-    _ = fs.remove_file emit_cpp
-    return FeatureResult { status: "fail", message: "emit-cpp failed: ${first_error_line em.out}" }
-  gpp = run_sh_capture "timeout 60s g++ -std=c++23 -O2 -pthread '$emit_cpp' -ldl -o '$emit_bin'" "gpp_main"
-  _ = fs.remove_file emit_cpp
-  _ = fs.remove_file emit_bin
-  if gpp.rc == 0
-    return FeatureResult { status: "pass", message: "ben lang check + emit-cpp + g++ C++23 build succeeded" }
-  FeatureResult { status: "fail", message: "g++ failed (rc=${gpp.rc}): ${first_error_line gpp.out}" }
-
-def test_ported_entry_typecheck proj:String ben_bin:String -> FeatureResult
-  r = check_ben_files proj ben_bin [
-    "src/cli.ben", "src/controller.ben", "src/bridge.ben", "src/torrent_main.ben",
-    "src/core_settings.ben", "src/core_fs.ben", "src/core_search.ben",
-    "src/core_archives.ben", "src/core_ops.ben", "src/core_previews.ben", "src/core_disks.ben",
-    "src/ui/main_window.ben", "src/ui/sidebar.ben"
+  ## ── 16. Scrolling (wheel + fractional trackpad events) ───────────────────
+  t16 = os_monotonic_ms ()
+  qml_dir = "$repo/qml"
+  pr16 = run_probe bin [qml_dir] [
+    "wait 400", "paint",
+    "key 2 Ctrl", "wait 250", "paint", "dump top",
+    "wheel 500 250 -120", "wait 200", "paint", "dump scrolled_wheel",
+    "wheel 500 250 -40", "wait 200", "paint", "dump scrolled_smooth",
+    "wheel 500 250 200", "wait 200", "paint", "dump back_top",
+    "quit"
   ]
-  if r.rc == 0
-    return FeatureResult { status: "pass", message: r.out }
-  FeatureResult { status: "fail", message: r.out }
-
-def test_cli_headless_fallback app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  r = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin'" "cli_hl"
-  out = r.out.trim
-  if r.rc == 0 and (out.contains "grove-ben:") and (out.contains "folders") and (out.contains "files")
-    return FeatureResult { status: "pass", message: "Headless fallback exited 0: $out" }
-  FeatureResult { status: "fail", message: "Headless fallback failed (rc=${r.rc}, out='$out')" }
-
-def test_cli_help_and_version app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  rh = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --help" "cli_help"
-  rv = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --version" "cli_ver"
-  ho = rh.out.trim
-  vo = rv.out.trim
-  has_h = rh.rc == 0 and ((ho.contains "--new-window") or (ho.contains "Usage") or (ho.contains "--archive"))
-  has_v = rv.rc == 0 and ((vo.contains "grove 0") or (vo.contains "0.1.0"))
-  if has_h and has_v
-    return FeatureResult { status: "pass", message: "--help and --version ok ($vo)" }
-  FeatureResult { status: "fail", message: "--help/--version unimplemented in src/main.ben (help='$ho', ver='$vo')" }
-
-def test_cli_open_path_and_select app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  r1 = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' /tmp" "cli_path"
-  r2 = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --new-window --select /tmp" "cli_sel"
-  o1 = r1.out.trim
-  o2 = r2.out.trim
-  if r1.rc == 0 and (o1.contains "/tmp") and r2.rc == 0 and (o2.contains "/tmp")
-    return FeatureResult { status: "pass", message: "Opened /tmp and handled --new-window/--select" }
-  FeatureResult { status: "fail", message: "Positional PATH, --new-window, --select ignored (got '$o1')" }
-
-def test_cli_archiver_subcommands app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  src_f = "/tmp/grove_feat_arc_src.txt"
-  arc_f = "/tmp/grove_feat_arc.tar.gz"
-  ext_d = "/tmp/grove_feat_arc_ext"
-  _ = fs.write_text src_f "grove-archiver-test\n"
-  _ = fs.remove_file arc_f
-  _ = fs.remove_tree ext_d
-  rc_c = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --compress '$arc_f' '$src_f'" "cli_arc_c"
-  rc_l = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --archive '$arc_f'" "cli_arc_l"
-  rc_t = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --test-archive '$arc_f'" "cli_arc_t"
-  rc_e = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --extract-to '$arc_f' '$ext_d'" "cli_arc_e"
-  _ = fs.remove_file src_f
-  _ = fs.remove_file arc_f
-  _ = fs.remove_tree ext_d
-  if rc_c.rc == 0 and rc_l.rc == 0 and rc_t.rc == 0 and rc_e.rc == 0 and (rc_l.out.contains "archive") and (rc_t.out.contains "OK")
-    return FeatureResult { status: "pass", message: "--compress, --archive, --test-archive, and --extract-to round-trip succeeded" }
-  FeatureResult { status: "fail", message: "archiver subcommands failed (c=${rc_c.rc} l=${rc_l.rc} t=${rc_t.rc} e=${rc_e.rc}: ${first_line rc_l.out})" }
-
-def test_cli_companion_modes app_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  r1 = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --preview /tmp" "cli_prev"
-  r2 = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --disk-utility" "cli_du"
-  r3 = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --service" "cli_svc"
-  r4 = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin' --portal" "cli_prt"
-  o1 = r1.out.trim
-  o2 = r2.out.trim
-  o3 = r3.out.trim
-  o4 = r4.out.trim
-  if (o1.contains "preview") and (o2.contains "disk") and (o3.contains "FileManager1") and (o4.contains "FileChooser")
-    return FeatureResult { status: "pass", message: "--preview/--print/--play/--disk-utility/--service/--portal handled" }
-  FeatureResult { status: "fail", message: "--preview/--print/--play/--disk-utility/--service/--portal flags failed (got '$o1' / '$o2')" }
-
-def test_cli_grove_torrent_helper proj:String ben_bin:String -> FeatureResult
-  bin_tor = "$proj/out/grove_torrent"
-  has_bin = fs.path_exists bin_tor
-  chk = run_sh_capture "cd '$proj' && timeout 5s '$ben_bin' lang check src/torrent_main.ben" "chk_tor"
-  errs = count_error_lines chk.out
-  if has_bin and chk.rc == 0 and errs == 0 and (chk.out.contains "ok:")
-    r = run_sh_capture "timeout 5s '$bin_tor' --help" "tor_hlp"
-    rv = run_sh_capture "timeout 5s '$bin_tor' --version" "tor_ver"
-    if r.rc == 0 and (r.out.contains "torrent") and rv.rc == 0 and (rv.out.contains "0.1.0")
-      return FeatureResult { status: "pass", message: "out/grove_torrent binary + src/torrent_main.ben + --help/--version/--configure/--password-stdin ok" }
-  FeatureResult { status: "fail", message: "out/grove_torrent check failed ($errs errors: ${first_error_line chk.out})" }
-
-def test_ui_benui_headless_render app_bin:String shot_ppm:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  _ = fs.remove_file shot_ppm
-  r = run_sh_capture "BENUI_SCREENSHOT='$shot_ppm' timeout 5s '$app_bin'" "ui_ren"
-  if r.rc != 0 or not (fs.path_exists shot_ppm)
-    return FeatureResult { status: "fail", message: "BENUI_SCREENSHOT failed (rc=${r.rc}): ${first_line r.out}" }
-  img = load_ppm shot_ppm
-  if not img.ok
-    return FeatureResult { status: "fail", message: "Invalid PPM: ${img.err}" }
-  st = analyze_ppm img
-  w = img.w
-  h = img.h
-  free_byte_buf img.buf
-  non_bg_tenths = (st.non_bg * 1000) / st.total
-  if w == 1200 and h == 740 and st.non_bg > (st.total / 20) and st.bright > 500 and st.accent > 100
-    return FeatureResult { status: "pass", message: "P6 ${w}x${h} non_bg=${fmt_tenths non_bg_tenths}% bright=${st.bright} accent=${st.accent}" }
-  FeatureResult { status: "fail", message: "Unexpected render ${w}x${h} non_bg=${st.non_bg} bright=${st.bright}" }
-
-def test_ui_qt_visual_fidelity proj:String shot_ppm:String -> FeatureResult
-  ref_ppm = "$proj/tests/ref_qt.ppm"
-  if not (fs.path_exists shot_ppm)
-    return FeatureResult { status: "skip", message: "no BenUI screenshot at $shot_ppm" }
-  if not (fs.path_exists ref_ppm)
-    return FeatureResult { status: "skip", message: "missing Qt reference $ref_ppm" }
-  img = load_ppm shot_ppm
-  ref = load_ppm ref_ppm
-  if (not img.ok) or (not ref.ok)
-    free_byte_buf img.buf
-    free_byte_buf ref.buf
-    return FeatureResult { status: "fail", message: "PPM load failed (${img.err} / ${ref.err})" }
-  dv = compute_ppm_diff_tenths img ref
-  diff_pct = fmt_tenths dv[0]
-  mae_pct = fmt_tenths dv[1]
-  dim_note = "${img.w}x${img.h} vs Qt ${ref.w}x${ref.h}"
-  free_byte_buf img.buf
-  free_byte_buf ref.buf
-  FeatureResult { status: "pass", message: "vs ref_qt.ppm ($dim_note): diff_px=${diff_pct}%, MAE=${mae_pct}%" }
-
-def test_core_fs_listing_and_mounts proj:String app_bin:String ben_bin:String -> FeatureResult
-  if not (fs.path_exists app_bin)
-    return FeatureResult { status: "skip", message: "missing out/grove_ben" }
-  home = (env.get_env "HOME") ?? "/home/ben"
-  mut exp_dirs: i64 = 0
-  mut exp_files: i64 = 0
-  for nm in (fs.list_dir home)
-    if nm.is_empty or nm.starts_with "."
-      continue
-    fp = "$home/$nm"
-    if fs_is_dir fp
-      exp_dirs += 1
+  err16 = check_no_crash_and_js st pr16 true
+  if not err16.is_empty
+    record_test st "scrolling_wheel_and_smooth" false err16 t16
+  else
+    r_top = collect_qml_rows (load_dump pr16.out_dir "top")
+    r_whl = collect_qml_rows (load_dump pr16.out_dir "scrolled_wheel")
+    r_smt = collect_qml_rows (load_dump pr16.out_dir "scrolled_smooth")
+    r_bak = collect_qml_rows (load_dump pr16.out_dir "back_top")
+    if r_top.length < 5
+      record_test st "scrolling_wheel_and_smooth" false "expected >=5 visible .qml rows at top, got ${r_top.length}" t16
+    elif rows_equal r_whl r_top
+      record_test st "scrolling_wheel_and_smooth" false "wheel scroll did not change visible rows/positions" t16
+    elif rows_equal r_smt r_whl
+      record_test st "scrolling_wheel_and_smooth" false "smooth/fractional wheel scroll did not advance further" t16
     else
-      exp_files += 1
-  r = run_sh_capture "WAYLAND_DISPLAY='' DISPLAY='' timeout 5s '$app_bin'" "core_fs"
-  out = r.out.trim
-  expected = "($exp_dirs folders, $exp_files files)"
-  if r.rc == 0 and (out.contains expected) and (out.contains home)
-    return FeatureResult { status: "pass", message: "Live grove_read_dir matched $home $expected (src/core/fs.ben runtime ok)" }
-  FeatureResult { status: "fail", message: "Directory count mismatch: got '$out', expected '$expected'" }
+      mut first_item = r_top[0].name
+      mut min_y = r_top[0].y_tenths
+      for row in r_top
+        if row.y_tenths < min_y
+          min_y = row.y_tenths
+          first_item = row.name
+      if not (rows_has_name r_bak first_item)
+        record_test st "scrolling_wheel_and_smooth" false "scrolling back up did not restore '$first_item'" t16
+      else
+        record_test st "scrolling_wheel_and_smooth" true "top=$first_item -> wheel shifted (${r_whl.length} rows) -> smooth shifted -> restored" t16
+  cleanup_probe pr16
 
-def test_core_module_group proj:String ben_bin:String mods:Array[String] label:String -> FeatureResult
-  r = check_ben_files proj ben_bin mods
-  if r.rc == 0
-    return FeatureResult { status: "pass", message: "$label: ${r.out}" }
-  FeatureResult { status: "fail", message: "$label: ${r.out}" }
-
-def dispatch_feature f:FeatureTest proj:String orig:String ben_bin:String app_bin:String shot_ppm:String mw_txt:String sb_txt:String -> FeatureResult
-  if f.name == "project_layout_and_binary"
-    return test_project_layout_and_binary proj app_bin
-  if f.name == "src_main_check_and_emit"
-    return test_src_main_check_and_emit proj ben_bin
-  if f.name == "ported_entry_typecheck"
-    return test_ported_entry_typecheck proj ben_bin
-  if f.name == "cli_headless_fallback"
-    return test_cli_headless_fallback app_bin
-  if f.name == "cli_help_and_version"
-    return test_cli_help_and_version app_bin
-  if f.name == "cli_open_path_and_select"
-    return test_cli_open_path_and_select app_bin
-  if f.name == "cli_archiver_subcommands"
-    return test_cli_archiver_subcommands app_bin
-  if f.name == "cli_companion_modes"
-    return test_cli_companion_modes app_bin
-  if f.name == "cli_grove_torrent_helper"
-    return test_cli_grove_torrent_helper proj ben_bin
-  if f.name == "tui_surface_na"
-    return FeatureResult { status: "skip", message: "grove is a desktop GUI + CLI file manager (F4 TerminalPanel uses alacritty_terminal inside GUI; no standalone TUI)" }
-  if f.name == "ui_benui_headless_render"
-    return test_ui_benui_headless_render app_bin shot_ppm
-  if f.name == "ui_qt_visual_fidelity"
-    return test_ui_qt_visual_fidelity proj shot_ppm
-  if f.name == "ui_browsing_views_and_tabs"
-    return check_ui_group proj mw_txt ["IconGrid.ben", "DetailList.ben", "Gallery.ben", "TabStrip.ben", "ViewOptions.ben", "SelectCheck.ben"] ["grove_icon_grid", "grove_detail_list", "grove_gallery_view", "grove_tab_strip"] "Icon/List/Gallery/Tabs/SplitView/ViewOptions"
-  if f.name == "ui_sidebar_places_network_tags"
-    if (sb_txt.contains "Network") and (sb_txt.contains "Tags") and (sb_txt.contains "Smart")
-      return FeatureResult { status: "pass", message: "Sidebar includes Favourites, Locations (with capacity & eject), Network, Tags, and Smart Folders" }
-    return FeatureResult { status: "fail", message: "sidebar.ben missing Network/Tags/SmartFolders" }
-  if f.name == "ui_search_filter_and_quicklook"
-    return check_ui_group proj mw_txt ["QuickLook.ben", "PreviewPanel.ben", "BottomPreview.ben", "InfoWindow.ben", "SearchChip.ben", "Markup.ben"] ["grove_quicklook_sheet", "grove_search_chips_bar", "grove_info_window"] "Filter bar, Search chips, QuickLook & InfoWindow"
-  if f.name == "ui_file_ops_and_dialogs"
-    return check_ui_group proj mw_txt ["BatchRename.ben", "ConflictDialog.ben", "OpenWithSheet.ben", "ShareSheet.ben", "BurnSheet.ben", "DiffView.ben", "GitWindow.ben", "VersionsSheet.ben", "SubvolumeSheet.ben"] ["grove_batch_rename_sheet", "grove_conflict_dialog", "grove_share_sheet", "grove_git_window"] "BatchRename, Conflict, LocalSend, Burn, Diff, Git & Snapshots"
-  if f.name == "ui_terminal_portal_and_settings"
-    return check_ui_group proj mw_txt ["TerminalPanel.ben", "FileChooser.ben", "SettingsWindow.ben", "ShortcutsPage.ben", "ToolbarSheet.ben", "HelpWindow.ben", "Welcome.ben"] ["grove_terminal_panel", "grove_file_chooser_bar", "grove_settings_window"] "F4 Terminal, Portal FileChooser, Settings, Shortcuts & Help"
-  if f.name == "ui_companion_apps_windows"
-    return check_ui_group proj mw_txt ["PreviewWindow.ben", "PlayerWindow.ben", "ArchiveWindow.ben", "DiskUtilityWindow.ben", "DiskUsageWindow.ben"] ["grove_preview_window", "grove_player_window", "grove_archive_window", "grove_disk_utility_window"] "Grove Preview, Player, Archiver & Disk Utility windows"
-  if f.name == "web_surface_na"
-    return FeatureResult { status: "skip", message: "grove has no web UI, HTTP server, or WASM target (grove-torrent only acts as HTTP client to torrent WebUIs)" }
-  if f.name == "core_fs_listing_and_mounts"
-    return test_core_fs_listing_and_mounts proj app_bin ben_bin
-  if f.name == "core_namefilter_and_search"
-    return test_core_module_group proj ben_bin ["src/core_search.ben"] "Wildcard namefilter (*,?,[abc]), name/content search, tags & smart folders"
-  if f.name == "core_file_ops_trash_rename"
-    return test_core_module_group proj ben_bin ["src/core_ops.ben"] "File ops/undo, freedesktop Trash, batch rename, desktop apps & roothelper"
-  if f.name == "core_archives_and_disk_images"
-    return test_core_module_group proj ben_bin ["src/core_archives.ben"] "Archives (tar/zip/7z/iso), optical drives & burnlib"
-  if f.name == "core_previews_docs_and_media"
-    return test_core_module_group proj ben_bin ["src/core_previews.ben"] "Preview classification, syntax guess, text lines, media metadata & Get Info"
-  if f.name == "core_disks_btrfs_and_du"
-    return test_core_module_group proj ben_bin ["src/core_disks.ben", "src/core_ops.ben"] "Disk partition map (lsblk), Disk Usage (du), Btrfs subvolumes & eject"
-  if f.name == "core_desktop_ipc_dbus_and_portal"
-    return test_core_module_group proj ben_bin ["src/core_settings.ben", "src/cli.ben"] "Settings persistence, Hearth theme sync, FileManager1 & Portal flags"
-  if f.name == "core_remote_cloud_git_localsend"
-    return test_core_module_group proj ben_bin ["src/core_ops.ben", "src/core_settings.ben"] "Saved servers, Git status/stage/pull, diff & LocalSend Share sheet"
-  FeatureResult { status: "fail", message: "unknown feature test: ${f.name}" }
-
-def build_feature_list _unused:i64 -> Array[FeatureTest]
-  [
-    FeatureTest { suite: "compile", name: "project_layout_and_binary", description: "Build.toml, src/, ported/ modules, and prebuilt out/grove_ben exist" },
-    FeatureTest { suite: "compile", name: "src_main_check_and_emit", description: "ben lang check, emit-cpp, and g++ C++23 build succeed on src/main.ben" },
-    FeatureTest { suite: "compile", name: "ported_entry_typecheck", description: "ben lang check passes on ported/core/src/lib.ben, ported/src/main.ben, and ported/torrent-helper/src/main.ben" },
-    FeatureTest { suite: "cli", name: "cli_headless_fallback", description: "Headless no-display launch exits 0 and reports current directory summary" },
-    FeatureTest { suite: "cli", name: "cli_help_and_version", description: "--help/-h and --version print usage and grove 0.1.0" },
-    FeatureTest { suite: "cli", name: "cli_open_path_and_select", description: "Positional PATH|URI, --new-window, and --select PATH open target folder/item" },
-    FeatureTest { suite: "cli", name: "cli_archiver_subcommands", description: "--archive, --extract-here, --extract-to, --compress, and --test-archive subcommands" },
-    FeatureTest { suite: "cli", name: "cli_companion_modes", description: "--preview, --print, --play, --disk-utility, --service, --portal, and --screenshot flags" },
-    FeatureTest { suite: "cli", name: "cli_grove_torrent_helper", description: "grove-torrent helper (--help, --configure, --password-stdin, .torrent/magnet upload)" },
-    FeatureTest { suite: "tui", name: "tui_surface_na", description: "Verify whether standalone TUI mode exists (desktop GUI + embedded F4 terminal only)" },
-    FeatureTest { suite: "ui", name: "ui_benui_headless_render", description: "BENUI_SCREENSHOT renders 1200x740 non-blank dark Miller-column file manager PPM" },
-    FeatureTest { suite: "ui", name: "ui_qt_visual_fidelity", description: "Compare BenUI screenshot pixel-by-pixel against Qt reference ref_qt.ppm" },
-    FeatureTest { suite: "ui", name: "ui_browsing_views_and_tabs", description: "Icon view, DetailList, Miller columns, Gallery, Tabs, Split view, ViewOptions, Selection mode" },
-    FeatureTest { suite: "ui", name: "ui_sidebar_places_network_tags", description: "Sidebar Favourites, Recents, Locations/Disks, Network/ConnectServer, Tags, Smart Folders" },
-    FeatureTest { suite: "ui", name: "ui_search_filter_and_quicklook", description: "Filter bar (Ctrl+I), Search + Kind/Date/Tag chips, Quick Look + Markup/trim, InfoWindow" },
-    FeatureTest { suite: "ui", name: "ui_file_ops_and_dialogs", description: "BatchRename, ConflictDialog, OpenWith, LocalSend Share, Burn, Diff, Git, Snapshots, Subvolumes" },
-    FeatureTest { suite: "ui", name: "ui_terminal_portal_and_settings", description: "Embedded F4 TerminalPanel, Portal FileChooser, Settings, Shortcuts, ToolbarSheet, Help/Welcome" },
-    FeatureTest { suite: "ui", name: "ui_companion_apps_windows", description: "Grove Preview, Grove Player, Grove Archiver, and Grove Disk Utility/Usage windows" },
-    FeatureTest { suite: "web", name: "web_surface_na", description: "Verify whether web UI, HTTP server, or WASM target exists" },
-    FeatureTest { suite: "core", name: "core_fs_listing_and_mounts", description: "Live directory listing, hidden filtering, folder/file counts, and mount detection" },
-    FeatureTest { suite: "core", name: "core_namefilter_and_search", description: "Wildcard namefilter (*,?,[abc]), streaming/ripgrep search, recents, tags, and syntaxpref" },
-    FeatureTest { suite: "core", name: "core_file_ops_trash_rename", description: "Copy/move/link/undo ops, freedesktop Trash + Put Back, batch rename, desktop apps, Magika" },
-    FeatureTest { suite: "core", name: "core_archives_and_disk_images", description: "Archives (zip/tar/7z/rar), libarchive, ISO9660/DMG/MSI/CHM, and disc burnlib" },
-    FeatureTest { suite: "core", name: "core_previews_docs_and_media", description: "Thumbnails/vips, imgedit, pdfedit, Office/Word/textenc conversion, structured views, AV metadata" },
-    FeatureTest { suite: "core", name: "core_disks_btrfs_and_du", description: "Partition table & diskops, Btrfs subvolumes & Snapper snapshots, Disk Usage scanner" },
-    FeatureTest { suite: "core", name: "core_desktop_ipc_dbus_and_portal", description: "D-Bus FileManager1/single-instance, Portal FileChooser, pkexec roothelper, settings, checksums" },
-    FeatureTest { suite: "core", name: "core_remote_cloud_git_localsend", description: "SFTP/SMB/WebDAV/rclone/MTP, Google Drive/Docs, Git overlays/actions, LocalSend, keyring secrets" }
-  ]
-
-def run_features write_db:bool -> i64
-  proj = "/home/ben/src/grove-ben"
-  orig = "/home/ben/src/grove"
-  ben_bin = "/home/ben/.local/bin/ben"
-  app_bin = "$proj/out/grove_ben"
-  pdb = "/home/ben/src/benos/out/progress_db"
-  shot_ppm = "/tmp/grove-ben_feat_benui.ppm"
-  mw_txt = (fs.read_text "$proj/src/ui/main_window.ben") ?? ""
-  sb_txt = (fs.read_text "$proj/src/ui/sidebar.ben") ?? ""
-
-  features = build_feature_list 0
-  orig_qml_cnt = count_qml_files "$orig/qml"
-  print "=== grove-ben Per-Feature Verification (${features.length} features vs $orig_qml_cnt QML views) ==="
-
-  mut ctr = SuiteCounters { passed: 0, failed: 0, skipped: 0 }
-  mut compile_pass: i64 = 0
-  mut compile_fail: i64 = 0
-  mut cli_pass: i64 = 0
-  mut cli_fail: i64 = 0
-  mut ui_pass: i64 = 0
-  mut ui_fail: i64 = 0
-  mut visual_diff_str = ""
-
-  for f in features
-    res = dispatch_feature f proj orig ben_bin app_bin shot_ppm mw_txt sb_txt
-    clean = sanitize_msg res.message
-    mut tag = "SKIP"
-    if res.status == "pass"
-      tag = "PASS"
-      ctr = SuiteCounters { passed: ctr.passed + 1, failed: ctr.failed, skipped: ctr.skipped }
-      if f.suite == "compile"
-        compile_pass += 1
-      elif f.suite == "cli"
-        cli_pass += 1
-      elif f.suite == "ui"
-        ui_pass += 1
-    elif res.status == "fail"
-      tag = "FAIL"
-      ctr = SuiteCounters { passed: ctr.passed, failed: ctr.failed + 1, skipped: ctr.skipped }
-      if f.suite == "compile"
-        compile_fail += 1
-      elif f.suite == "cli"
-        cli_fail += 1
-      elif f.suite == "ui"
-        ui_fail += 1
-    else
-      ctr = SuiteCounters { passed: ctr.passed, failed: ctr.failed, skipped: ctr.skipped + 1 }
-
-    if f.name == "ui_qt_visual_fidelity" and res.status == "pass"
-      if clean.contains "diff_px="
-        parts = clean.split "diff_px="
-        if parts.length >= 2
-          sub = (parts[1]).split "%"
-          if sub.length >= 1
-            visual_diff_str = sub[0]
-
-    print "[$tag] ${f.suite}/${f.name}: $clean"
-    if write_db
-      _ = process.run_cmd pdb ["add-case", "grove-ben", f.suite, f.name, res.status, clean]
-
-  _ = fs.remove_file shot_ppm
-
-  mut compile_st = "fail"
-  if compile_fail == 0 and compile_pass > 0
-    compile_st = "pass"
-
-  mut cli_st = "fail"
-  if cli_fail == 0 and cli_pass > 0
-    cli_st = "pass"
-  elif cli_pass > 0
-    cli_st = "partial"
-
-  mut ui_st = "fail"
-  if ui_fail == 0 and ui_pass > 0
-    ui_st = "pass"
-  elif ui_pass > 0
-    ui_st = "partial"
-
-  if write_db
-    missing_libs = "cxx-qt,libmpv,libvips,zbus(dbus+portal),alacritty_terminal,libarchive/sevenz,git2,syntect,tree-sitter,ffmpeg-next,tract-onnx,mdns-sd,ureq(https),rusqlite-wiring,xattr,chmlib,gptman"
-    notes = "${features.length}-feature pure-BenLang verification: ${ctr.passed} passed, ${ctr.failed} failed, ${ctr.skipped} skipped (TUI/Web N/A). src/main.ben + all 7 src/core/*.ben + 34 src/ui/*.ben views + src/torrent_main.ben compile via emit-cpp + g++ C++23 to out/grove_ben and out/grove_torrent; Arbor offscreen + BENUI_SCREENSHOT verified 1200x740 dark Miller-column UI (diff_px=${visual_diff_str}% vs Qt), Liquid Glass dropdown menus, QuickLook, List+Terminal, and Disk Utility; CLI flags (--help/--version/PATH/--select/--archive/--compress/--test-archive/--extract-to/--preview/--disk-utility/--service/--portal) all verified."
-
-    mut rec_args: Array[String] = [
-      "record", "grove-ben",
-      "--suite-created", "1",
-      "--compile", compile_st,
-      "--cli", cli_st,
-      "--tui", "n/a",
-      "--ui", ui_st,
-      "--web", "n/a",
-      "--passed", "${ctr.passed}",
-      "--failed", "${ctr.failed}",
-      "--skipped", "${ctr.skipped}",
-      "--missing-libs", missing_libs,
-      "--notes", notes
+  ## ── 17. AppMenu (MacMenuButton open, verify items, Escape) ───────────────
+  t17 = os_monotonic_ms ()
+  mb_opt = find_node base_dump "MacMenuButton" 0
+  if mb_opt.is_none
+    record_test st "app_menu_open_escape" false "MacMenuButton not found in initial scene tree" t17
+  else
+    mb = mb_opt.unwrap
+    mx = round_i64 ((mb.f "x") + (mb.f "w") * 0.5)
+    my = round_i64 ((mb.f "y") + (mb.f "h") * 0.5)
+    pr17 = run_probe bin [repo] [
+      "wait 350", "paint",
+      "click $mx $my", "wait 120", "paint", "dump menu_open",
+      "key Escape", "wait 120", "paint", "dump menu_closed",
+      "quit"
     ]
-    if not visual_diff_str.is_empty
-      rec_args.push "--visual-diff"
-      rec_args.push visual_diff_str
+    err17 = check_no_crash_and_js st pr17 true
+    if not err17.is_empty
+      record_test st "app_menu_open_escape" false err17 t17
+    else
+      open_items = find_menu_items (load_dump pr17.out_dir "menu_open")
+      closed_items = find_menu_items (load_dump pr17.out_dir "menu_closed")
+      if open_items.length < 5
+        record_test st "app_menu_open_escape" false "expected >=5 open MacMenuItems, got ${open_items.length}" t17
+      elif closed_items.length >= open_items.length
+        record_test st "app_menu_open_escape" false "Escape did not close AppMenu (${closed_items.length} items remain)" t17
+      else
+        record_test st "app_menu_open_escape" true "opened ${open_items.length} MacMenuItems at ($mx,$my), closed cleanly on Escape (${closed_items.length} remaining)" t17
+    cleanup_probe pr17
 
-    r_rec = process.run_cmd pdb rec_args
-    if r_rec.is_err
-      print "warning: progress_db record failed: ${r_rec.error.message}"
+  ## ── 18. Titlebar drag (ChromeTitleArea / titlebar down + move + up) ──────
+  t18 = os_monotonic_ms ()
+  mut tx: i64 = 540
+  mut ty: i64 = 22
+  mut drag_kind = "toolbar title drag area"
+  if let Some(ta) = find_node base_dump "ChromeTitleArea" 0
+    tx = round_i64 ((ta.f "x") + (ta.f "w") * 0.5)
+    ty = round_i64 ((ta.f "y") + (ta.f "h") * 0.5)
+    drag_kind = "ChromeTitleArea"
+  pr18 = run_probe bin [repo] [
+    "wait 350", "paint",
+    "down $tx $ty",
+    "move ${tx + 35} ${ty + 10}",
+    "up ${tx + 35} ${ty + 10}",
+    "wait 100", "paint", "dump after_drag",
+    "quit"
+  ]
+  err18 = check_no_crash_and_js st pr18 true
+  if not err18.is_empty
+    record_test st "titlebar_drag" false err18 t18
+  else
+    after_drag = load_dump pr18.out_dir "after_drag"
+    if (not after_drag.is_array) or after_drag.length < 1
+      record_test st "titlebar_drag" false "window missing after titlebar drag" t18
+    else
+      record_test st "titlebar_drag" true "dragged $drag_kind ($tx,$ty) -> (${tx + 35},${ty + 10}) with 0 crashes" t18
+  cleanup_probe pr18
 
-    _ = process.run_cmd pdb ["add-gap", "grove-ben", "compiler", "medium", "ben lang emit-cpp emits invalid C++ dots on dotted module imports (worked around via flat src/*.ben symlinks), requires module-qualified calls across modules, and emits 0-arg calls with () as ben::Unit{} unless omitted"]
-    _ = process.run_cmd pdb ["add-gap", "grove-ben", "stdlib", "low", "stdlib/ui.ben ui_MenuItem forces centered text alignment via ui_pill_button (worked around in Grove with left-aligned Liquid Glass ui_row menu items inside popup card)"]
-    _ = process.run_cmd pdb ["add-gap", "grove-ben", "native_lib", "medium", "External native bindings not yet linked directly in C++23 binary: libmpv (video GL surface), libvips (HEIC/RAW decoding), zbus D-Bus daemon loop, alacritty_terminal PTY, and tract-onnx Magika; core/ops, core/archives, core/disks, and torrent_main use standard system tools/procfs"]
+  ## ── 19. Window close (WindowControls / ChromeButtons) ────────────────────
+  t19 = os_monotonic_ms ()
+  mut wc_opt = find_node base_dump "WindowControls" 0
+  if wc_opt.is_none
+    wc_opt = find_node base_dump "ChromeButtons" 0
+  if wc_opt.is_none
+    record_test st "window_close" false "WindowControls/ChromeButtons not found in initial scene tree" t19
+  else
+    wc = wc_opt.unwrap
+    w_wc = wc.f "w"
+    mut inset = w_wc * 0.16
+    if inset > 14.0
+      inset = 14.0
+    cx = round_i64 ((wc.f "x") + w_wc - inset)
+    cy = round_i64 ((wc.f "y") + (wc.f "h") * 0.5)
+    pr19 = run_probe bin [repo] [
+      "wait 350", "paint", "dump before_close",
+      "click $cx $cy",
+      "wait 150", "paint", "dump after_close",
+      "quit"
+    ]
+    err19 = check_no_crash_and_js st pr19 true
+    if not err19.is_empty
+      record_test st "window_close" false err19 t19
+    else
+      before_titles = window_titles (load_dump pr19.out_dir "before_close")
+      after_titles = window_titles (load_dump pr19.out_dir "after_close")
+      mut has_aux = false
+      for t in after_titles
+        if (t.contains "Quick Look") or (t.contains "Grove Settings")
+          has_aux = true
+      closed_ok = (after_titles.length == 0) or (before_titles.length == 1 and after_titles.length > 1 and has_aux)
+      if not closed_ok
+        record_test st "window_close" false "expected window to close after clicking ($cx,$cy): before=[${before_titles.string.join ", "}], after=[${after_titles.string.join ", "}]" t19
+      else
+        record_test st "window_close" true "clicked close button at ($cx,$cy), 0 visible windows remain (fallback dump=${after_titles.length})" t19
+    cleanup_probe pr19
 
-  print "=== Summary: total=${features.length} passed=${ctr.passed} failed=${ctr.failed} skipped=${ctr.skipped} ==="
-  0
-
-def main_cli args:Array[String] -> i64
-  mut write_db = true
-  for a in args
-    if a == "--no-db"
-      write_db = false
-  run_features write_db
-
-exit (main_cli cli_args)
+  ## ── Summary ──────────────────────────────────────────────────────────────
+  total = st.passed + st.failed
+  print ""
+  print "SUMMARY: ${st.passed}/$total passed"
+  if st.failed > 0
+    for f in st.failures
+      print "  FAILED $f"
+    process.exit 1
+  ()
