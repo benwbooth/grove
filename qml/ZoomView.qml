@@ -64,6 +64,7 @@ Item {
     }
     // Ctrl+wheel: zoom around the pointer.
     WheelHandler {
+        orientation: Qt.Vertical
         acceptedModifiers: Qt.ControlModifier
         acceptedDevices: PointerDevice.AllDevices
         onWheel: (e) => {
@@ -74,9 +75,11 @@ Item {
     // Zoomed in: scrolling pans (both directions; Shift: sideways).
     WheelHandler {
         enabled: zv.zoomed
-        acceptedModifiers: Qt.NoModifier | Qt.ShiftModifier
+        orientation: Qt.Vertical
+        acceptedModifiers: Qt.KeyboardModifierMask
         acceptedDevices: PointerDevice.AllDevices
         onWheel: (e) => {
+            if (e.modifiers & Qt.ControlModifier) { e.accepted = false; return }
             let dx = e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0 ? e.pixelDelta.x : e.angleDelta.x / 2
             let dy = e.pixelDelta.x !== 0 || e.pixelDelta.y !== 0 ? e.pixelDelta.y : e.angleDelta.y / 2
             if (e.modifiers & Qt.ShiftModifier) { dx = dy; dy = 0 }
@@ -86,6 +89,7 @@ Item {
     WheelHandler {
         enabled: zv.zoomed
         orientation: Qt.Horizontal
+        acceptedModifiers: Qt.NoModifier
         acceptedDevices: PointerDevice.AllDevices
         onWheel: (e) => zv.panBy(e.pixelDelta.x !== 0 ? e.pixelDelta.x : e.angleDelta.x / 2, 0)
     }

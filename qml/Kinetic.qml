@@ -7,7 +7,7 @@ import QtQuick
 //  - Touchpad (pixel deltas): the content follows the fingers 1:1; the
 //    release speed is a smoothed average of the last moves (so the jitter
 //    of lifting the fingers can't stutter or reverse it), then it glides
-//    with constant deceleration. Momentum the system already sends
+//    with content-scaled deceleration. Momentum the system already sends
 //    (ScrollMomentum phase) is followed as is, with no second glide.
 //  - Mouse wheel (angle deltas): each notch eases to a destination over
 //    0.1-0.2 s; a notch mid-glide extends the destination and keeps the
@@ -23,7 +23,7 @@ QtObject {
 
     property real velocity: 0          // px/s, positive = towards the end
     property real maximumVelocity: 9000
-    property real deceleration: 2300   // px/s² (Chrome's fling)
+    property real deceleration: 2300   // base px/s² (scaled by scrollable range)
     property bool wheelAnimating: false
     property real wheelTarget: 0
     property real wheelStart: 0
@@ -39,6 +39,12 @@ QtObject {
         return horizontal ? target.originX + Math.max(0, target.contentWidth - target.width)
                           : target.originY + Math.max(0, target.contentHeight - target.height)
     }
+    // Scale glide distance gracefully with scrollable content height/width:
+    // short lists settle crisply, long directories glide further.
+    function contentScale() {
+        const span = Math.max(1, maxPos() - minPos())
+        return Math.max(0.7, Math.min(1.5, Math.sqrt(span / 2400)))
+    }
     function moveTo(p) {
         const c = Math.max(minPos(), Math.min(maxPos(), p))
         if (horizontal) target.contentX = c; else target.contentY = c
@@ -48,9 +54,8 @@ QtObject {
         lastPixelTime = 0; pixelVelocity = 0
     }
 
-    // The first few wheel events always go to the log (journal), so a
-    // misdetected device shows up; GROVE_WHEEL_DEBUG=1 logs more.
-    property int debugLeft: Theme.wheelDebug ? 40 : 4
+    // GROVE_WHEEL_DEBUG=1 logs wheel events for diagnosing devices.
+    property int debugLeft: Theme.wheelDebug ? 40 : 0
     function wheel(e) {
         if (!target) return
         if (debugLeft > 0) {
@@ -61,7 +66,9 @@ QtObject {
         }
         const ang = horizontal ? e.angleDelta.x : e.angleDelta.y
         const pix = horizontal ? e.pixelDelta.x : e.pixelDelta.y
-        const touchpad = pix !== 0 || (e.device && e.device.type === PointerDevice.TouchPad)
+        const isDeviceTouchpad = !!(e.device && e.device.type === PointerDevice.TouchPad)
+        const isDeviceMouse = !!(e.device && e.device.type === PointerDevice.Mouse)
+        const touchpad = isDeviceTouchpad || (!isDeviceMouse && pix !== 0)
         if (touchpad) {
             // Fingers lifted (Qt's ScrollEnd, no amount): glide now.
             if (pix === 0 && ang === 0) {
@@ -91,7 +98,8 @@ QtObject {
         } else {
             pixelVelocity = delta * 60
         }
-        pixelVelocity = Math.max(-maximumVelocity, Math.min(maximumVelocity, pixelVelocity))
+        const maxV = maximumVelocity * Math.min(1.25, contentScale())
+        pixelVelocity = Math.max(-maxV, Math.min(maxV, pixelVelocity))
         lastPixelTime = now
         release.restart()
     }
@@ -104,14 +112,16 @@ QtObject {
     }
 
     function start(steps) {
-        const delta = -steps * notch
+        const scale = contentScale()
+        const stepPx = notch * Math.max(1.0, Math.min(1.45, scale))
+        const delta = -steps * stepPx
         const cur = pos()
         if (!enabled) { stop(); moveTo(cur + delta); return }
         const pending = wheelAnimating ? wheelTarget - cur : 0
         const origin = pending * delta > 0 ? wheelTarget : cur
         wheelTarget = Math.max(minPos(), Math.min(maxPos(), origin + delta))
         release.stop(); lastPixelTime = 0; pixelVelocity = 0
-        if (wheelTarget === cur) { stop(); return }
+        if (Math.abs(wheelTarget - cur) < 0.5) { stop(); return }
         const dist = Math.abs(wheelTarget - cur)
         wheelDuration = Math.max(6, Math.min(12, 14 - dist / 60)) / 60
         wheelStartVelocity = wheelAnimating && velocity * (wheelTarget - cur) > 0 ? velocity : 0
@@ -131,12 +141,12 @@ QtObject {
     function advance(frameTime) {
         if (!target) { stop(); return }
         if (wheelAnimating) {
-            wheelElapsed += Math.max(0, frameTime)
+            wheelElapsed += Math.max(0, Math.min(0.05, frameTime))
             const t = Math.min(1, wheelElapsed / wheelDuration)
             const c = curve(t)
             moveTo(c.position)
             velocity = t === 1 ? 0 : c.velocity
-            if (t === 1 || pos() === minPos() || pos() === maxPos()) stop()
+            if (t === 1 || (velocity < 0 && pos() <= minPos()) || (velocity > 0 && pos() >= maxPos())) stop()
             return
         }
         const dt = Math.min(0.05, frameTime)
@@ -144,7 +154,8 @@ QtObject {
         const next = Math.max(minPos(), Math.min(maxPos(), pos() + velocity * dt))
         const hit = next === pos() && ((velocity < 0 && next <= minPos()) || (velocity > 0 && next >= maxPos()))
         moveTo(next)
-        const speed = Math.max(0, Math.abs(velocity) - deceleration * dt)
+        const effDecel = deceleration / contentScale()
+        const speed = Math.max(0, Math.abs(velocity) - effDecel * dt)
         velocity = Math.sign(velocity) * speed
         if (hit || speed < 1) stop()
     }

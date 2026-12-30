@@ -82,6 +82,7 @@ Item {
         clip: true
         reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
+        interactive: false
         ScrollBar.horizontal: GScrollBar {}
         delegate: Item {
             id: t
@@ -120,12 +121,15 @@ Item {
         Kinetic { id: kinetic; target: strip; horizontal: true; notch: 120 }
         // The filmstrip only scrolls sideways: an up/down wheel moves it too.
         WheelHandler {
-            acceptedDevices: PointerDevice.AllDevices
             orientation: Qt.Horizontal
+            acceptedDevices: PointerDevice.AllDevices
+            acceptedModifiers: Qt.NoModifier
             onWheel: (e) => { if (e.angleDelta.y === 0 && e.pixelDelta.y === 0) kinetic.wheel(e) }
         }
         WheelHandler {
+            orientation: Qt.Vertical
             acceptedDevices: PointerDevice.AllDevices
+            acceptedModifiers: Qt.NoModifier
             onWheel: (e) => kinetic.wheel({ device: e.device, isEndEvent: e.isEndEvent, phase: e.phase, modifiers: e.modifiers,
                 angleDelta: Qt.point(e.angleDelta.x || e.angleDelta.y, 0), pixelDelta: Qt.point(e.pixelDelta.x || e.pixelDelta.y, 0) })
         }

@@ -490,6 +490,7 @@ Window {
                     model: map.segs.length
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: GScrollBar {}
+                    KineticWheel { flickable: rows; notch: Theme.rowHeight * 3 }
                     delegate: Rectangle {
                         id: row
                         required property int index
@@ -585,11 +586,14 @@ Window {
                     PushButton { text: dk.applying ? "Stop After This Step" : "Apply"; primary: !dk.applying; enabled: dk.applying || dk.planError === ""; tip: dk.applying ? "Finish the current step, then stop (a step can't stop half way without losing data)" : "Carry out all pending operations, in order (Ctrl+Return)"; onClicked: dk.applying ? dk.app.grove.diskCancel() : dk.applyAll() }
                 }
                 ListView {
+                    id: planStepsList
                     x: 12; y: 38
                     width: parent.width - 24; height: parent.height - y - (dk.applying ? 30 : 8)
                     clip: true
                     visible: dk.pending > 0
+                    boundsBehavior: Flickable.StopAtBounds
                     model: dk.plan && dk.plan.steps ? dk.plan.steps : []
+                    KineticWheel { flickable: planStepsList }
                     delegate: Row {
                         required property var modelData
                         required property int index

@@ -410,6 +410,7 @@ Item {
                 contentHeight: wholeText.contentHeight
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: GScrollBar {}
+                KineticWheel { flickable: wholeFlick }
                 TextEdit {
                     id: wholeText
                     width: wholeFlick.width

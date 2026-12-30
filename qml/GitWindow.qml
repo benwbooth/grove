@@ -196,6 +196,7 @@ Window {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: GScrollBar {}
+                    KineticWheel { flickable: files; notch: Theme.rowHeight * 3 }
                     readonly property var sections: [
                         { which: "conflicts", title: "Conflicts", tip: "Changed on both sides of a merge: fix the file, then stage it" },
                         { which: "staged", title: "Staged Changes", tip: "What the next commit will hold" },
@@ -327,8 +328,11 @@ Window {
                             border.width: msg.activeFocus ? 2 : 0
                             border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6)
                             ScrollView {
+                                id: commitMsgScroll
                                 anchors.fill: parent
                                 anchors.margins: 2
+                                ScrollBar.vertical: GScrollBar {}
+                                KineticWheel { flickable: commitMsgScroll.contentItem }
                                 TextArea {
                                     id: msg
                                     placeholderText: "Commit message (Ctrl+Enter commits)"

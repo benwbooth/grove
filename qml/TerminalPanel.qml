@@ -79,8 +79,18 @@ Item {
     }
     MouseArea {
         anchors.fill: parent
+        property real wheelAccum: 0
         onPressed: keys.forceActiveFocus()
-        onWheel: (w) => session.scroll(Math.round(w.angleDelta.y / 40))
+        onWheel: (w) => {
+            const linePx = Math.max(8, tp.cellH * 0.5)
+            wheelAccum += (w.pixelDelta.y !== 0 ? w.pixelDelta.y / linePx : w.angleDelta.y / 40)
+            const lines = wheelAccum > 0 ? Math.floor(wheelAccum) : Math.ceil(wheelAccum)
+            if (lines !== 0) {
+                wheelAccum -= lines
+                session.scroll(lines)
+            }
+            if (w.isEndEvent === true || w.phase === Qt.ScrollEnd) wheelAccum = 0
+        }
     }
     GButton {
         anchors.right: parent.right; anchors.rightMargin: 6

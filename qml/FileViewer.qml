@@ -293,7 +293,9 @@ Item {
         visible: fv.pv.kind === "archive"
         clip: true
         model: fv.pv.kind === "archive" ? (fv.pv.entries || []) : []
+        boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: GScrollBar {}
+        KineticWheel { flickable: fvArchiveList; notch: Theme.rowHeight * 3 }
         header: GLabel {
             text: (fv.pv.total || 0) + " items in this archive" + ((fv.pv.total || 0) > 200 ? " (first 200 shown)" : "")
             color: Theme.fgSecondary

@@ -22,10 +22,11 @@ Item {
                  angleDelta: Qt.point(e.angleDelta.y, 0), pixelDelta: Qt.point(e.pixelDelta.y, 0) }
     }
     WheelHandler {
+        orientation: Qt.Vertical
         acceptedDevices: PointerDevice.AllDevices
         acceptedModifiers: Qt.KeyboardModifierMask
         onWheel: (e) => {
-            if (e.modifiers & Qt.ControlModifier) return
+            if (e.modifiers & Qt.ControlModifier) { e.accepted = false; return }
             if (e.modifiers & Qt.ShiftModifier) { if (pw.sideways) kh.wheel(pw.shifted(e)); return }
             kv.wheel(e)
             if (pw.sideways && (e.angleDelta.x !== 0 || e.pixelDelta.x !== 0)) kh.wheel(e)
@@ -35,6 +36,9 @@ Item {
         acceptedDevices: PointerDevice.AllDevices
         acceptedModifiers: Qt.KeyboardModifierMask
         orientation: Qt.Horizontal
-        onWheel: (e) => { if (pw.sideways && e.angleDelta.y === 0 && e.pixelDelta.y === 0) kh.wheel(e) }
+        onWheel: (e) => {
+            if (e.modifiers & Qt.ControlModifier) { e.accepted = false; return }
+            if (pw.sideways && e.angleDelta.y === 0 && e.pixelDelta.y === 0) kh.wheel(e)
+        }
     }
 }

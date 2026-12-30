@@ -95,7 +95,7 @@ Item {
         else if (colKinetic) colKinetic.wheel(ev)
     }
     // Over the preview column (no list to scroll): sideways only.
-    WheelHandler { acceptedDevices: PointerDevice.AllDevices; acceptedModifiers: Qt.KeyboardModifierMask; onWheel: (e) => root.routeWheel(e, null) }
+    WheelHandler { orientation: Qt.Vertical; acceptedDevices: PointerDevice.AllDevices; acceptedModifiers: Qt.KeyboardModifierMask; onWheel: (e) => root.routeWheel(e, null) }
     // WheelHandler only takes its own orientation (vertical by default), so a
     // purely sideways swipe needs a horizontal one; diagonal events already
     // reach the vertical handler, so this one only takes pure sideways ones.
@@ -224,7 +224,7 @@ Item {
             // Wheel on the column (not inside the list, whose own scrolling is
             // off): smooth scrolling with momentum, as in the other views.
             Kinetic { id: colKinetic; target: lv; notch: 66 }
-            WheelHandler { acceptedDevices: PointerDevice.AllDevices; acceptedModifiers: Qt.KeyboardModifierMask; onWheel: (e) => root.routeWheel(e, colKinetic) }
+            WheelHandler { orientation: Qt.Vertical; acceptedDevices: PointerDevice.AllDevices; acceptedModifiers: Qt.KeyboardModifierMask; onWheel: (e) => root.routeWheel(e, colKinetic) }
             WheelHandler { acceptedDevices: PointerDevice.AllDevices; acceptedModifiers: Qt.KeyboardModifierMask; orientation: Qt.Horizontal
                            onWheel: (e) => { if (e.angleDelta.y === 0 && e.pixelDelta.y === 0) root.routeWheel(e, colKinetic) } }
             readonly property bool isPreview: folder === ""

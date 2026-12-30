@@ -556,6 +556,8 @@ Window {
                 flickableDirection: Flickable.HorizontalAndVerticalFlick
                 ScrollBar.vertical: GScrollBar {}
                 ScrollBar.horizontal: GScrollBar {}
+                KineticWheel { flickable: list; notch: Theme.rowHeight * 3 }
+                KineticWheel { flickable: list; horizontal: true; notch: 80 }
                 delegate: Rectangle {
                     id: row
                     required property var modelData
@@ -708,9 +710,13 @@ Window {
             readonly property real total: { let t = 0; for (const i of (lst.items || [])) t += i.size; return t }
             readonly property int nfiles: (lst.items || []).filter(i => !i.isDir).length
             Flickable {
+                id: factsFlick
                 anchors.fill: parent; anchors.margins: 14
                 contentHeight: facts.height
                 clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: GScrollBar {}
+                KineticWheel { flickable: factsFlick }
                 Column {
                     id: facts
                     width: parent.width

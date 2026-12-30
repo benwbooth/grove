@@ -316,7 +316,32 @@ def _q_hdl_41 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
 def _q_hdl_42 _q_ctx:i64 _q_scope:i64 _q_args:Array[ui_js.Val] -> ui_js.Val
   _q_env = _q_env_root ()
   ui_js.obj_put _q_env "w" (ui_js.arg _q_args 0)
-  (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "session") "scroll" [(ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "round" [(ui_js.div (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "angleDelta") "y") (ui_js.num 40.0))])])
+  ui_js.obj_put _q_env "linePx" (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "max" [(ui_js.num 8.0), (ui_js.mul (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "tp") "cellH") (ui_js.num 0.5))])
+  mut _q_t17 = _q_env_get _q_ctx _q_scope _q_env "wheelAccum"
+  mut _q_t18 = ui_js.Val.Undef
+  if ui_js.truthy (ui_js.sne (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "pixelDelta") "y") (ui_js.num 0.0))
+    _q_t18 = (ui_js.div (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "pixelDelta") "y") (_q_env_get _q_ctx _q_scope _q_env "linePx"))
+  else
+    _q_t18 = (ui_js.div (ui_js.get (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "angleDelta") "y") (ui_js.num 40.0))
+  _q_t17 = _q_env_set _q_ctx _q_scope _q_env "wheelAccum" (ui_js.add _q_t17 _q_t18)
+  _ = _q_t17
+  mut _q_t19 = ui_js.Val.Undef
+  if ui_js.truthy (ui_js.gt (_q_env_get _q_ctx _q_scope _q_env "wheelAccum") (ui_js.num 0.0))
+    _q_t19 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "floor" [(_q_env_get _q_ctx _q_scope _q_env "wheelAccum")])
+  else
+    _q_t19 = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "Math") "ceil" [(_q_env_get _q_ctx _q_scope _q_env "wheelAccum")])
+  ui_js.obj_put _q_env "lines" _q_t19
+  if ui_js.truthy (ui_js.sne (_q_env_get _q_ctx _q_scope _q_env "lines") (ui_js.num 0.0))
+    mut _q_t20 = _q_env_get _q_ctx _q_scope _q_env "wheelAccum"
+    _q_t20 = _q_env_set _q_ctx _q_scope _q_env "wheelAccum" (ui_js.sub _q_t20 (_q_env_get _q_ctx _q_scope _q_env "lines"))
+    _ = _q_t20
+    _ = (ui_js.call_method (_q_env_get _q_ctx _q_scope _q_env "session") "scroll" [(_q_env_get _q_ctx _q_scope _q_env "lines")])
+  mut _q_t21 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "isEndEvent") (ui_js.bool true))
+  if not (ui_js.truthy _q_t21)
+    _q_t21 = (ui_js.seq (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "w") "phase") (ui_js.get (_q_env_get _q_ctx _q_scope _q_env "Qt") "ScrollEnd"))
+  if ui_js.truthy _q_t21
+    _ = (_q_env_set _q_ctx _q_scope _q_env "wheelAccum" (ui_js.num 0.0))
+  ui_js.Val.Undef
 
 def _q_bind_43 _q_ctx:i64 _q_scope:i64 -> ui_js.Val
   _q_env = _q_env_root ()
@@ -363,6 +388,7 @@ def build_TerminalPanel _q_req:ui_core.BuildReq -> i64
   _q_o13 = ui_core.child "Item" _q_ctx _q_o0
   ui_core.set_id _q_ctx "keys" _q_o13
   _q_o14 = ui_core.child "MouseArea" _q_ctx _q_o0
+  _ = ui_core.declare _q_o14 "wheelAccum" "real" (ui_js.num 0.0)
   _q_o15 = ui_core.child "GButton" _q_ctx _q_o0
   ui_core.defer_bindings_begin ()
   ui_core.bind _q_o0 "folder" (fn () -> ui_js.Val = _q_bind_9 _q_ctx _q_o0)
@@ -410,6 +436,7 @@ def build_TerminalPanel _q_req:ui_core.BuildReq -> i64
   ui_core.set_value _q_o13 "focus" (ui_js.bool true)
   _q_t16 = ui_core.attached _q_o13 "Keys"
   ui_core.on _q_t16 "pressed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_39 _q_ctx _q_o13 _q_args)
+  ui_core.set_value _q_o14 "wheelAccum" (ui_js.num 0.0)
   ui_core.bind_sub _q_o14 "anchors" "fill" (fn () -> ui_js.Val = _q_bind_40 _q_ctx _q_o14)
   ui_core.on _q_o14 "pressed" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_41 _q_ctx _q_o14 _q_args)
   ui_core.on _q_o14 "wheel" (fn (_q_args:Array[ui_js.Val]) -> ui_js.Val = _q_hdl_42 _q_ctx _q_o14 _q_args)

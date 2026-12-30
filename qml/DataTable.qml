@@ -209,6 +209,7 @@ Item {
             model: dt.tableList
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: GScrollBar {}
+            KineticWheel { flickable: tableView; notch: Theme.rowHeight * 3 }
             delegate: Rectangle {
                 id: trow
                 required property var modelData
@@ -719,6 +720,8 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: GScrollBar {}
             ScrollBar.horizontal: GScrollBar {}
+            KineticWheel { flickable: schemaFlick }
+            KineticWheel { flickable: schemaFlick; horizontal: true; notch: 80 }
             TextEdit {
                 id: schemaText
                 x: 12; y: 10
@@ -825,6 +828,7 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: GScrollBar {}
+            KineticWheel { flickable: cellFlick }
             TextEdit {
                 id: cellEdit
                 width: cellFlick.width - 12

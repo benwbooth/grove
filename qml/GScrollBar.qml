@@ -1,36 +1,42 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// macOS overlay scroll bar: a thin rounded thumb over the content that
-// shows while scrolling and fades out ~1 s after it stops; hovering it
-// widens the thumb and shows a faint track, and it can be dragged or
-// clicked like any scroll bar. Attach as `ScrollBar.vertical: GScrollBar {}`.
+// macOS overlay scroll bar: a thin rounded thumb pinned to the right edge
+// (vertical) or bottom edge (horizontal) of its Flickable that appears while
+// scrolling and fades out ~1 s after it stops. Attach as `ScrollBar.vertical: GScrollBar {}`.
 ScrollBar {
     id: sb
-    // Shown while the view scrolls (content moves) or the bar is in use.
     property bool recent: false
-    readonly property bool shown: size < 1 && (recent || hovered || pressed)
+    readonly property bool isVert: orientation !== Qt.Horizontal
+    readonly property bool shown: size < 0.999 && (active || recent || hovered || pressed)
 
     policy: ScrollBar.AsNeeded
     minimumSize: 0.04
-    padding: 2
+    padding: 0
     hoverEnabled: true
-    implicitWidth: vertical ? (hovered || pressed ? 15 : 11) : 100
-    implicitHeight: vertical ? 100 : (hovered || pressed ? 15 : 11)
-    Behavior on implicitWidth { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-    Behavior on implicitHeight { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+    z: 20
+
+    // Pin to the Flickable's viewport edge (BenUI's Flickable does not auto-anchor
+    // ScrollBar.vertical/horizontal children).
+    x: isVert ? (parent ? Math.max(0, parent.width - width - 2) : 0) : 2
+    y: isVert ? 2 : (parent ? Math.max(0, parent.height - height - 2) : 0)
+    width: isVert ? (hovered || pressed ? 13 : 9) : (parent ? Math.max(0, parent.width - 4) : 100)
+    height: isVert ? (parent ? Math.max(0, parent.height - 4) : 100) : (hovered || pressed ? 13 : 9)
+    implicitWidth: isVert ? (hovered || pressed ? 13 : 9) : 100
+    implicitHeight: isVert ? 100 : (hovered || pressed ? 13 : 9)
 
     opacity: shown ? 1 : 0
-    // Appear at once, fade out slowly (macOS: ~0.3 s fade after ~1 s idle).
     Behavior on opacity { NumberAnimation { duration: sb.shown ? 80 : 320 } }
-    visible: size < 1
+    visible: size < 0.999
 
     Timer { id: idle; interval: 1000; onTriggered: sb.recent = false }
     function poke() { recent = true; idle.restart() }
     onPositionChanged: if (!pressed) poke()
+    onActiveChanged: if (active) poke()
     onPressedChanged: poke()
 
     background: Rectangle {
+        anchors.fill: parent
         radius: Math.min(width, height) / 2
         color: Theme.dark ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04)
         border.color: Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.06)
@@ -38,11 +44,18 @@ ScrollBar {
         opacity: sb.hovered || sb.pressed ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 120 } }
     }
-    contentItem: Rectangle {
-        implicitWidth: 7
-        implicitHeight: 7
-        radius: Math.min(width, height) / 2
-        color: Theme.dark ? Qt.rgba(1, 1, 1, sb.pressed ? 0.62 : 0.45)
-                          : Qt.rgba(0, 0, 0, sb.pressed ? 0.55 : 0.4)
+    contentItem: Item {
+        anchors.fill: parent
+        Rectangle {
+            readonly property real travel: Math.max(0.0001, 1.0 - sb.size)
+            readonly property real frac: Math.max(0, Math.min(1, sb.position / travel))
+            x: sb.isVert ? 1 : Math.round(frac * Math.max(0, parent.width - width))
+            y: sb.isVert ? Math.round(frac * Math.max(0, parent.height - height)) : 1
+            width: sb.isVert ? Math.max(5, parent.width - 2) : Math.max(28, Math.round(sb.size * parent.width))
+            height: sb.isVert ? Math.max(28, Math.round(sb.size * parent.height)) : Math.max(5, parent.height - 2)
+            radius: Math.min(width, height) / 2
+            color: Theme.dark ? Qt.rgba(1, 1, 1, sb.pressed ? 0.65 : 0.48)
+                              : Qt.rgba(0, 0, 0, sb.pressed ? 0.58 : 0.42)
+        }
     }
 }

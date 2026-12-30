@@ -643,7 +643,7 @@ Window {
                 }
             }
 
-            KineticWheel { flickable: kwList364; visible: kwList364.visible }
+            KineticWheel { flickable: kwList364; enabled: kwList364.visible }
             ListView {
                 id: kwList364
                 anchors.fill: parent

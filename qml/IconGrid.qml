@@ -245,13 +245,16 @@ Item {
         onReleased: { active = false; bandRect.visible = false; autoScroll.dy = 0 }
         onDoubleClicked: (m) => { if (m.button === Qt.LeftButton && pane.app.settings.double_click_up) pane.goUp() }
     }
-    Timer {
+    FrameAnimation {
         id: autoScroll
         property int dy: 0
         running: dy !== 0
-        interval: 16
-        repeat: true
-        onTriggered: { const f = root.flick; f.contentY = Math.max(f.originY, Math.min(f.contentY + dy, f.originY + Math.max(0, f.contentHeight - f.height))) }
+        onTriggered: {
+            const f = root.flick
+            const dt = Math.min(0.05, Math.max(0, frameTime))
+            const step = dy * (dt * 60)
+            f.contentY = Math.max(f.originY, Math.min(f.contentY + step, f.originY + Math.max(0, f.contentHeight - f.height)))
+        }
     }
 
     // ---------- plain grid ----------
@@ -438,12 +441,16 @@ Item {
     function testPixelWheel(n) { kinetic.wheel({ device: { type: PointerDevice.Mouse, name: "test" }, pixelDelta: Qt.point(0, -15 * n), angleDelta: Qt.point(0, 0) }) }
     function testSwipe(n) { for (let i = 0; i < n; i++) kinetic.wheel({ device: { type: PointerDevice.TouchPad, name: "test" }, isEndEvent: true, pixelDelta: Qt.point(0, -40), angleDelta: Qt.point(0, -320) }) }
     Kinetic { id: kinetic; target: root.flick; notch: root.cellH * 0.6; onTargetChanged: stop() }
-    WheelHandler { acceptedDevices: PointerDevice.AllDevices;
+    WheelHandler {
+        orientation: Qt.Vertical
+        acceptedDevices: PointerDevice.AllDevices
         acceptedModifiers: Qt.NoModifier
         onWheel: (e) => kinetic.wheel(e)
     }
     PointHandler { acceptedButtons: Qt.AllButtons; onActiveChanged: if (active) kinetic.stop() }
-    WheelHandler { acceptedDevices: PointerDevice.AllDevices;
+    WheelHandler {
+        orientation: Qt.Vertical
+        acceptedDevices: PointerDevice.AllDevices
         acceptedModifiers: Qt.ControlModifier
         onWheel: (e) => root.pane.zoom(e.angleDelta.y > 0 ? 1 : -1)
     }

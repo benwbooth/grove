@@ -326,6 +326,7 @@ Item {
         clip: true
         model: sb.win.cur ? (sb.win.cur.bookmarks || []) : []
         ScrollBar.vertical: GScrollBar {}
+        KineticWheel { flickable: marks }
         delegate: Item {
             required property var modelData
             width: marks.width
