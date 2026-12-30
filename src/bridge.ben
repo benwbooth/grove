@@ -14,6 +14,7 @@ import math
 import path
 import process
 import string
+import ui
 import ui_canvas
 import ui_core
 import ui_items
@@ -34,6 +35,53 @@ static mut G_JOB_SEQ: i64 = 1
 static mut G_UID_CACHE: Dict[i64, String] = Dict.new ()
 static mut G_TOOL_CACHE: Dict[String, String] = Dict.new ()
 static mut G_PDF_INFO_CACHE: Dict[String, String] = Dict.new ()
+static mut G_HEADLESS_FLAG: i64 = -1
+
+struct GroveAsyncDone
+  obj: i64
+  key: String
+  payload: String
+  cache_key: String
+  cache_val: String
+
+struct PvPdfDone
+  cache_key: String
+  png_path: String
+  err: String
+
+struct PvReqParsed
+  ok: bool
+  kind: String
+  path: String
+  page: i64
+  px: i64
+  rev: i64
+  password: String
+
+struct CupsPrinter
+  name: String
+  info: String
+  location: String
+  model: String
+  state: i64
+
+static mut G_ASYNC_DONE: Option[Channel[GroveAsyncDone]] = None
+static mut G_ASYNC_PENDING: i64 = 0
+static mut G_ASYNC_TIMER: i64 = -1
+static mut PV_PDF_DONE: Option[Channel[PvPdfDone]] = None
+static mut PV_PDF_CACHE: Dict[String, String] = Dict.new ()
+static mut PV_PDF_ERR: Dict[String, String] = Dict.new ()
+static mut PV_PDF_INFLIGHT: Dict[String, bool] = Dict.new ()
+static mut PV_CANVAS_REQ: Dict[i64, String] = Dict.new ()
+static mut PV_REQ_PARSE_CACHE: Dict[String, PvReqParsed] = Dict.new ()
+
+def _is_headless_mode -> bool
+  if G_HEADLESS_FLAG < 0
+    up = (env.get_env "UIPROBE_SCRIPT") ?? ""
+    sh = (env.get_env "BENUI_SCREENSHOT") ?? ""
+    gs = (env.get_env "GROVE_SCREENSHOT") ?? ""
+    G_HEADLESS_FLAG = if (not up.is_empty) or (not sh.is_empty) or (not gs.is_empty) then 1 else 0
+  G_HEADLESS_FLAG != 0
 
 def _find_tool name:String -> String
   if G_TOOL_CACHE.contains name
@@ -46,6 +94,10 @@ def _find_tool name:String -> String
     if fs.path_exists cand
       G_TOOL_CACHE[name] = cand
       return cand
+  sys_cand = "/run/current-system/sw/bin/$name"
+  if fs.path_exists sys_cand
+    G_TOOL_CACHE[name] = sys_cand
+    return sys_cand
   # Fallback: look up Nix store binary directly when running outside Nix wrapper PATH
   mut hint = name
   if name == "pdftoppm" or name == "pdfinfo"
@@ -54,6 +106,8 @@ def _find_tool name:String -> String
     hint = "ffmpeg"
   elif name == "unzip"
     hint = "unzip-"
+  elif name == "lpstat" or name == "lpoptions" or name == "lp"
+    hint = "cups-"
   if fs.path_exists "/nix/store"
     for ent in fs.list_dir "/nix/store"
       if ent.contains hint and not (ent.ends_with ".drv")
@@ -167,34 +221,50 @@ def _pdf_info_cached p:String mtime:i64 -> String
     pw = 612.0
   if ph < 50.0
     ph = 792.0
-  res = "{\"pages\":$pages,\"sizes\":[[${pw as i64},${ph as i64}]]}"
+  mut sz_arr: Array[String] = []
+  mut si: i64 = 0
+  sz_pair = "[${pw as i64},${ph as i64}]"
+  while si < pages
+    sz_arr.push sz_pair
+    si += 1
+  res = "{\"pages\":$pages,\"sizes\":${json.arr sz_arr}}"
   G_PDF_INFO_CACHE[ckey] = res
   res
 
-def _render_pdf_page_png pdf_path:String page_num:i64 mtime_s:String req_w:i64 -> String
-  if pdf_path.is_empty or not (fs.path_exists pdf_path)
-    return ""
-  tool = _find_tool "pdftoppm"
-  if tool.is_empty
+def _clamp_pdf_render_w req_w:i64 -> i64
+  mut rw = if req_w > 0 then req_w else 800
+  math.max_i64 320 (math.min_i64 2400 (((rw + 159) / 160) * 160))
+
+def _render_pdf_page_png_with_tool tool:String pdf_path:String page_num:i64 mtime_s:String req_w:i64 password:String -> String
+  if pdf_path.is_empty or tool.is_empty or not (fs.path_exists pdf_path)
     return ""
   cache_dir = "/tmp/grove-pdfcache"
   _ = fs.mkdir_p cache_dir
   pg = if page_num > 0 then page_num else 1
-  mut rw = if req_w > 0 then req_w else 800
-  rw = math.max_i64 320 (math.min_i64 1440 (((rw + 159) / 160) * 160))
-  h = _simple_hash_hex "$pdf_path|$mtime_s|$pg|$rw"
+  rw = _clamp_pdf_render_w req_w
+  h = _simple_hash_hex "$pdf_path|$mtime_s|$pg|$rw|$password"
   prefix = "$cache_dir/pg_$h"
   out_png = "${prefix}.png"
   if fs.path_exists out_png
     return out_png
+  mut args: Array[String] = ["-png", "-f", "$pg", "-l", "$pg", "-scale-to-x", "$rw", "-scale-to-y", "-1", "-singlefile"]
+  if not password.is_empty
+    args.push "-upw"
+    args.push password
+  args.push pdf_path
+  args.push prefix
   mut cmd = process.Command.new tool
-  _ = cmd.args ["-png", "-f", "$pg", "-l", "$pg", "-scale-to-x", "$rw", "-scale-to-y", "-1", "-singlefile", pdf_path, prefix]
+  _ = cmd.args args
   match cmd.output
     Ok(_) -> ()
     Err(_) -> ()
   if fs.path_exists out_png
     return out_png
   ""
+
+def _render_pdf_page_png pdf_path:String page_num:i64 mtime_s:String req_w:i64 -> String
+  tool = _find_tool "pdftoppm"
+  _render_pdf_page_png_with_tool tool pdf_path page_num mtime_s req_w ""
 
 def _grove_video_poster p:String mtime:i64 -> String
   if p.is_empty or not (fs.path_exists p)
@@ -306,6 +376,8 @@ def _on_grove_obj_destroyed obj:i64 -> ()
     FM_OBJ_TO_IDX.delete obj
   if TD_LINES.contains obj
     TD_LINES.delete obj
+  if PV_CANVAS_REQ.contains obj
+    PV_CANVAS_REQ.delete obj
 
 def _cached_uid_name uid:i64 -> String
   if G_UID_CACHE.contains uid
@@ -2071,6 +2143,726 @@ def g_write_text r:ui_js.HostReq -> ui_js.Val
   _ = fs.write_text p txt
   ui_js.Val.Undef
 
+# ── Non-blocking Async Job Pump & Grove Preview Backend ──────────────────────
+
+def _ensure_async_channels -> ()
+  if G_ASYNC_DONE.is_none
+    ch: Channel[GroveAsyncDone] = channel 256
+    G_ASYNC_DONE = Some ch
+  if PV_PDF_DONE.is_none
+    pch: Channel[PvPdfDone] = channel 256
+    PV_PDF_DONE = Some pch
+
+def _on_async_timer -> ui_js.Val
+  _drain_grove_async ()
+  ui_js.Val.Undef
+
+def _ensure_async_pump -> ()
+  _ensure_async_channels ()
+  if G_ASYNC_TIMER < 0 or not (ui_core.alive G_ASYNC_TIMER)
+    tm = ui_core.create "Timer" (ui_core.root_ctx ()) -1
+    if tm >= 0
+      ui_core.write_raw tm "interval" (ui_js.num 16.0)
+      ui_core.write_raw tm "repeat" (ui_js.bool true)
+      ui_core.write_raw tm "running" (ui_js.bool false)
+      ui_core.on tm "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_async_timer ())
+      G_ASYNC_TIMER = tm
+  if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and not (ui_core.peek_bool G_ASYNC_TIMER "running")
+    ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool true)
+
+def _drain_grove_async -> ()
+  mut any = false
+  if let Some(ch) = G_ASYNC_DONE
+    while let Some(res) = ch.try_recv
+      if G_ASYNC_PENDING > 0
+        G_ASYNC_PENDING -= 1
+      if not res.cache_key.is_empty
+        G_PDF_INFO_CACHE[res.cache_key] = res.cache_val
+      _emit_async res.obj res.key res.payload
+      any = true
+  if let Some(pch) = PV_PDF_DONE
+    while let Some(pres) = pch.try_recv
+      PV_PDF_INFLIGHT.delete pres.cache_key
+      if not pres.png_path.is_empty
+        PV_PDF_CACHE[pres.cache_key] = pres.png_path
+        PV_PDF_ERR.delete pres.cache_key
+      else
+        PV_PDF_ERR[pres.cache_key] = if pres.err.is_empty then "Could not render PDF page" else pres.err
+      any = true
+  if _is_headless_mode ()
+    if ui_canvas.image_drain_async ()
+      any = true
+  if any
+    ui_core.mark_dirty ()
+  if G_ASYNC_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0
+    if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and (ui_core.peek_bool G_ASYNC_TIMER "running")
+      ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool false)
+
+# ── CUPS Printer Discovery (`pvPrinters`) & Printing (`pvPrint`) ─────────────
+
+def _map_ppd_media_name tok:String -> String
+  if tok == "Letter" or tok == "na_letter_8.5x11in"
+    return "na_letter_8.5x11in"
+  if tok == "Legal" or tok == "na_legal_8.5x14in"
+    return "na_legal_8.5x14in"
+  if tok == "A4" or tok == "iso_a4_210x297mm"
+    return "iso_a4_210x297mm"
+  if tok == "A5" or tok == "iso_a5_148x210mm"
+    return "iso_a5_148x210mm"
+  if tok == "A3" or tok == "iso_a3_297x420mm"
+    return "iso_a3_297x420mm"
+  if tok == "4x6" or tok == "Photo4x6" or tok == "na_index-4x6_4x6in"
+    return "na_index-4x6_4x6in"
+  tok
+
+def _media_dims_mm100 name:String -> Array[i64]
+  if name == "na_letter_8.5x11in"
+    return [21590, 27940]
+  if name == "na_legal_8.5x14in"
+    return [21590, 35560]
+  if name == "iso_a4_210x297mm"
+    return [21000, 29700]
+  if name == "iso_a5_148x210mm"
+    return [14800, 21000]
+  if name == "iso_a3_297x420mm"
+    return [29700, 42000]
+  if name == "na_index-4x6_4x6in"
+    return [10160, 15240]
+  [0, 0]
+
+def _discover_cups_printers lpstat_bin:String lpoptions_bin:String -> String
+  if lpstat_bin.is_empty
+    return "[]"
+  mut default_name = ""
+  mut cmd_d = process.Command.new lpstat_bin
+  _ = cmd_d.arg "-d"
+  match cmd_d.output
+    Ok(out) ->
+      if out.status.success
+        for ln in out.stdout.lines
+          cpos = str_index_of ln ":"
+          if cpos >= 0
+            cand = ln[(cpos + 1):].trim
+            if not cand.is_empty
+              default_name = cand
+              break
+    Err(_) -> ()
+
+  mut printers: Array[CupsPrinter] = []
+  mut cmd_p = process.Command.new lpstat_bin
+  _ = cmd_p.args ["-l", "-p"]
+  match cmd_p.output
+    Ok(out) ->
+      if out.status.success
+        for ln in out.stdout.lines
+          if ln.starts_with "printer "
+            rest = ln[8:].trim
+            sp = str_index_of rest " "
+            pname = if sp > 0 then rest[0:sp].trim else rest
+            if not pname.is_empty
+              low_r = rest.to_ascii_lower
+              mut st: i64 = 3
+              if (low_r.contains "disabled") or (low_r.contains "stopped")
+                st = 5
+              elif (low_r.contains "now printing") or (low_r.contains "printing")
+                st = 4
+              printers.push (CupsPrinter { name: pname, info: "", location: "", model: "", state: st })
+          elif printers.length > 0
+            t = ln.trim
+            idx = printers.length - 1
+            if t.starts_with "Description:"
+              printers[idx].info = t[12:].trim
+            elif t.starts_with "Location:"
+              printers[idx].location = t[9:].trim
+            elif t.starts_with "MakeModel:"
+              printers[idx].model = t[10:].trim
+            elif t.starts_with "Model:"
+              printers[idx].model = t[6:].trim
+    Err(_) -> ()
+
+  mut out_items: Array[String] = []
+  mut pi: i64 = 0
+  while pi < printers.length
+    p = printers[pi]
+    mut is_color = true
+    mut is_duplex = false
+    mut default_media = ""
+    mut media_arr: Array[String] = []
+    mut seen_media: Dict[String, bool] = Dict.new ()
+    if not lpoptions_bin.is_empty
+      mut cmd_o = process.Command.new lpoptions_bin
+      _ = cmd_o.args ["-p", p.name, "-l"]
+      match cmd_o.output
+        Ok(out) ->
+          if out.status.success
+            for ln in out.stdout.lines
+              colon = str_index_of ln ":"
+              if colon <= 0
+                continue
+              key_part = ln[0:colon].trim
+              val_part = ln[(colon + 1):].trim
+              slash = str_index_of key_part "/"
+              opt_name = if slash > 0 then key_part[0:slash].trim else key_part
+              if opt_name == "PageSize" or opt_name == "media"
+                for raw_tok in val_part.split " "
+                  tok0 = raw_tok.trim
+                  if tok0.is_empty
+                    continue
+                  is_def = tok0.starts_with "*"
+                  tok = if is_def then tok0[1:] else tok0
+                  if tok.is_empty or (tok.starts_with "Custom.") or tok == "Custom"
+                    continue
+                  mname = _map_ppd_media_name tok
+                  if is_def
+                    default_media = mname
+                  if not (seen_media.contains mname)
+                    seen_media[mname] = true
+                    dims = _media_dims_mm100 mname
+                    media_arr.push (json.obj [
+                      json.kv "name" mname,
+                      json.kv_int "w" dims[0],
+                      json.kv_int "l" dims[1]
+                    ])
+              elif opt_name == "ColorModel" or opt_name == "print-color-mode"
+                low_v = val_part.to_ascii_lower
+                is_color = (low_v.contains "rgb") or (low_v.contains "color") or (low_v.contains "cmyk")
+              elif opt_name == "Duplex" or opt_name == "sides"
+                low_v = val_part.to_ascii_lower
+                is_duplex = (low_v.contains "duplexnotumble") or (low_v.contains "duplextumble") or (low_v.contains "two-sided")
+        Err(_) -> ()
+    if media_arr.length == 0
+      media_arr.push (json.obj [json.kv "name" "na_letter_8.5x11in", json.kv_int "w" 21590, json.kv_int "l" 27940])
+      media_arr.push (json.obj [json.kv "name" "iso_a4_210x297mm", json.kv_int "w" 21000, json.kv_int "l" 29700])
+      default_media = "na_letter_8.5x11in"
+    elif default_media.is_empty
+      default_media = "na_letter_8.5x11in"
+    is_def_p = (not default_name.is_empty and p.name == default_name) or (default_name.is_empty and pi == 0)
+    out_items.push (json.obj [
+      json.kv "name" p.name,
+      json.kv "info" p.info,
+      json.kv "location" p.location,
+      json.kv "model" p.model,
+      json.kv_int "state" p.state,
+      json.kv_bool "default" is_def_p,
+      json.kv_bool "color" is_color,
+      json.kv_bool "duplex" is_duplex,
+      "${json.quote "media"}:${json.arr media_arr}",
+      json.kv "defaultMedia" default_media
+    ])
+    pi += 1
+  json.arr out_items
+
+def _worker_pv_printers ch:Channel[GroveAsyncDone] obj_h:i64 key:String lpstat_bin:String lpoptions_bin:String -> i64
+  payload = _discover_cups_printers lpstat_bin lpoptions_bin
+  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
+  ui.ui_wake_ui ()
+  0
+
+def g_pv_printers r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  if key.is_empty
+    return ui_js.Val.Undef
+  _ensure_async_pump ()
+  lpstat_bin = _find_tool "lpstat"
+  lpoptions_bin = _find_tool "lpoptions"
+  obj_h = r.h
+  if let Some(ch) = G_ASYNC_DONE
+    G_ASYNC_PENDING += 1
+    _ = spawn (fn () -> i64 = _worker_pv_printers ch obj_h key lpstat_bin lpoptions_bin)
+  ui_js.Val.Undef
+
+def _parse_lp_job_id stdout_s:String -> i64
+  # Example: "request id is Canon_MF660C-92 (1 file(s))"
+  for ln in stdout_s.lines
+    t = ln.trim
+    pref = "request id is "
+    if t.starts_with pref
+      rest = t[pref.length:].trim
+      sp = str_index_of rest " "
+      tok = if sp > 0 then rest[0:sp] else rest
+      mut last_dash: i64 = -1
+      mut i: i64 = 0
+      while i < tok.length
+        if (str_byte_at tok i) == 45
+          last_dash = i
+        i += 1
+      if last_dash >= 0 and (last_dash + 1) < tok.length
+        jid = _parse_pos_int tok[(last_dash + 1):] 0
+        if jid > 0
+          return jid
+  0
+
+def _run_cups_print lp_bin:String dry_run:bool job_json:String -> String
+  mut j = json.empty_obj ()
+  match json.try_parse job_json
+    Ok(v) -> j = v
+    Err(_) -> return json.obj [json.kv "error" "Invalid print job JSON"]
+  if not j.is_object
+    return json.obj [json.kv "error" "Invalid print job payload"]
+  printer = (j.s "printer").trim
+  file_path = (j.s "path").trim
+  mut title = (j.s "title").trim
+  if title.is_empty
+    title = core_fs.grove_basename file_path
+  if title.is_empty
+    title = "Document"
+  if printer.is_empty
+    return json.obj [json.kv "error" "No printer selected"]
+  if file_path.is_empty or not (fs.path_exists file_path)
+    return json.obj [json.kv "error" "File not found: $file_path"]
+  if lp_bin.is_empty and not dry_run
+    return json.obj [json.kv "error" "CUPS lp command not found"]
+  mut lp_args: Array[String] = ["-d", printer, "-t", title]
+  opts = j.get "options"
+  if opts.is_object
+    for k in opts.keys
+      vj = opts.get k
+      v = if vj.is_string then vj.to_str else (json.stringify vj)
+      if v.is_empty
+        continue
+      if k == "copies"
+        nc = _parse_pos_int v 0
+        if nc >= 1
+          lp_args.push "-n"
+          lp_args.push "$nc"
+      else
+        lp_args.push "-o"
+        lp_args.push "$k=$v"
+  lp_args.push "--"
+  lp_args.push file_path
+  if dry_run
+    cmd_s = "lp " + (lp_args.join " ")
+    return json.obj [json.kv_int "job" 0, json.kv_bool "dryRun" true, json.kv "cmd" cmd_s]
+  mut cmd = process.Command.new lp_bin
+  _ = cmd.args lp_args
+  match cmd.output
+    Ok(out) ->
+      if out.status.success
+        jid = _parse_lp_job_id out.stdout
+        return json.obj [json.kv_int "job" jid]
+      mut err_s = out.stderr.trim
+      if err_s.is_empty
+        err_s = out.stdout.trim
+      if err_s.is_empty
+        err_s = "lp failed with exit code ${out.status.raw_code}"
+      return json.obj [json.kv "error" err_s]
+    Err(e) ->
+      return json.obj [json.kv "error" "Failed to run lp: $e"]
+
+def _worker_pv_print ch:Channel[GroveAsyncDone] obj_h:i64 key:String lp_bin:String dry_run:bool job_json:String -> i64
+  payload = _run_cups_print lp_bin dry_run job_json
+  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
+  ui.ui_wake_ui ()
+  0
+
+def g_pv_print r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  job_json = ui_js.to_str (ui_js.arg r.args 1)
+  if key.is_empty
+    return ui_js.Val.Undef
+  _ensure_async_pump ()
+  lp_bin = _find_tool "lp"
+  dry_run = ((env.get_env "GROVE_PRINT_DRY_RUN") ?? "") == "1"
+  obj_h = r.h
+  if let Some(ch) = G_ASYNC_DONE
+    G_ASYNC_PENDING += 1
+    _ = spawn (fn () -> i64 = _worker_pv_print ch obj_h key lp_bin dry_run job_json)
+  ui_js.Val.Undef
+
+# ── Preview Document / Image / Text Metadata (`pvInfo`) ──────────────────────
+
+def _pv_text_mode ext:String pk:String -> String
+  if ext == "svg" or ext == "svgz"
+    return ""
+  if ext == "md" or ext == "markdown" or ext == "mdown" or ext == "mkd"
+    return "markdown"
+  if ext == "html" or ext == "htm" or ext == "xhtml"
+    return "html"
+  if ext == "txt" or ext == "json" or ext == "toml" or ext == "yaml" or ext == "yml" or ext == "xml" or ext == "csv" or ext == "tsv" or ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "mjs" or ext == "cjs" or ext == "ts" or ext == "tsx" or ext == "jsx" or ext == "c" or ext == "h" or ext == "cc" or ext == "cpp" or ext == "hpp" or ext == "qml" or ext == "sh" or ext == "bash" or ext == "zsh" or ext == "fish" or ext == "css" or ext == "scss" or ext == "less" or ext == "nix" or ext == "log" or ext == "ini" or ext == "cfg" or ext == "conf" or ext == "env" or ext == "sql" or ext == "go" or ext == "java" or ext == "kt" or ext == "swift" or ext == "rb" or ext == "php" or ext == "lua" or ext == "zig" or ext == "diff" or ext == "patch" or ext == "desktop" or ext == "service" or ext == "srt" or ext == "vtt"
+    return "code"
+  if pk == "markdown"
+    return "markdown"
+  if pk == "text" or pk == "code"
+    return "code"
+  ""
+
+def _probe_pdf_info pdfinfo_bin:String p:String password:String -> (bool, String)
+  if pdfinfo_bin.is_empty
+    # Graceful fallback if pdfinfo unavailable
+    return (false, json.obj [
+      json.kv "kind" "pdf",
+      json.kv_bool "isPdf" true,
+      json.kv_int "pages" 1,
+      "${json.quote "sizes"}:[[612,792]]",
+      json.kv_bool "encrypted" false,
+      json.kv_bool "locked" false
+    ])
+  mut args: Array[String] = []
+  if not password.is_empty
+    args.push "-upw"
+    args.push password
+  args.push p
+  mut cmd = process.Command.new pdfinfo_bin
+  _ = cmd.args args
+  mut pages: i64 = 1
+  mut pw: f64 = 612.0
+  mut ph: f64 = 792.0
+  mut encrypted = false
+  match cmd.output
+    Ok(out) ->
+      if not out.status.success
+        low_err = (out.stderr + " " + out.stdout).to_ascii_lower
+        if (low_err.contains "incorrect password") or (low_err.contains "password") or (low_err.contains "encrypted")
+          return (false, json.obj [
+            json.kv "kind" "pdf",
+            json.kv_bool "isPdf" true,
+            json.kv_bool "encrypted" true,
+            json.kv_bool "locked" true
+          ])
+        mut em = out.stderr.trim
+        if em.is_empty
+          em = "Could not open PDF"
+        return (false, json.obj [json.kv "error" em])
+      for ln in out.stdout.lines
+        t = ln.trim
+        if t.starts_with "Pages:"
+          pages = _parse_pos_int t[6:] 1
+        elif t.starts_with "Encrypted:"
+          ev = t[10:].trim.to_ascii_lower
+          if ev.starts_with "yes"
+            encrypted = true
+        elif t.starts_with "Page size:"
+          rest = t[10:].trim
+          xpos = str_index_of rest "x"
+          if xpos > 0
+            pw = _parse_pos_f64_str rest[0:xpos] 612.0
+            ph = _parse_pos_f64_str rest[(xpos + 1):] 792.0
+    Err(e) ->
+      return (false, json.obj [json.kv "error" "Failed to run pdfinfo: $e"])
+
+  if pages < 1
+    pages = 1
+  if pw < 50.0
+    pw = 612.0
+  if ph < 50.0
+    ph = 792.0
+
+  mut page_ws: Array[i64] = []
+  mut page_hs: Array[i64] = []
+  mut pi: i64 = 0
+  while pi < pages
+    page_ws.push (pw as i64)
+    page_hs.push (ph as i64)
+    pi += 1
+
+  # Query per-page sizes for multi-page PDFs (bounded to avoid slow runs on huge books)
+  if pages > 1 and pages <= 200
+    mut args2: Array[String] = ["-f", "1", "-l", "$pages"]
+    if not password.is_empty
+      args2.push "-upw"
+      args2.push password
+    args2.push p
+    mut cmd2 = process.Command.new pdfinfo_bin
+    _ = cmd2.args args2
+    match cmd2.output
+      Ok(out2) ->
+        if out2.status.success
+          for ln in out2.stdout.lines
+            t = ln.trim
+            if t.starts_with "Page "
+              spos = str_index_of t "size:"
+              if spos > 5
+                pnum = _parse_pos_int t[5:spos] 0
+                if pnum >= 1 and pnum <= pages
+                  rest = t[(spos + 5):].trim
+                  xpos = str_index_of rest "x"
+                  if xpos > 0
+                    cw = _parse_pos_f64_str rest[0:xpos] pw
+                    ch = _parse_pos_f64_str rest[(xpos + 1):] ph
+                    if cw >= 50.0 and ch >= 50.0
+                      page_ws[pnum - 1] = cw as i64
+                      page_hs[pnum - 1] = ch as i64
+      Err(_) -> ()
+
+  mut sizes_json: Array[String] = []
+  mut si: i64 = 0
+  while si < pages
+    sizes_json.push "[${page_ws[si]},${page_hs[si]}]"
+    si += 1
+
+  res = json.obj [
+    json.kv "kind" "pdf",
+    json.kv_bool "isPdf" true,
+    json.kv_int "pages" pages,
+    "${json.quote "sizes"}:${json.arr sizes_json}",
+    json.kv_bool "encrypted" encrypted,
+    json.kv_bool "locked" false
+  ]
+  (true, res)
+
+def _worker_pv_pdf_info ch:Channel[GroveAsyncDone] obj_h:i64 key:String pdfinfo_bin:String p:String password:String ckey:String -> i64
+  res = _probe_pdf_info pdfinfo_bin p password
+  ck = if res.0 then ckey else ""
+  cv = if res.0 then res.1 else ""
+  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload: res.1, cache_key: ck, cache_val: cv })
+  ui.ui_wake_ui ()
+  0
+
+def _enqueue_async_reply obj_h:i64 key:String payload:String -> ()
+  _ensure_async_pump ()
+  if let Some(ch) = G_ASYNC_DONE
+    G_ASYNC_PENDING += 1
+    _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
+    ui.ui_wake_ui ()
+
+def g_pv_info r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  password = ui_js.to_str (ui_js.arg r.args 2)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if p.is_empty or not (fs.path_exists p)
+    _enqueue_async_reply r.h key (json.obj [json.kv "error" "File not found"])
+    return ui_js.Val.Undef
+  nm = core_fs.grove_basename p
+  ext = (core_fs.grove_ext nm).to_ascii_lower
+  st = core_fs.grove_stat p
+  if ext == "pdf" or ext == "ai"
+    ckey = "pv|$p|${st.mtime}|$password"
+    if G_PDF_INFO_CACHE.contains ckey
+      _enqueue_async_reply r.h key G_PDF_INFO_CACHE[ckey]
+      return ui_js.Val.Undef
+    _ensure_async_pump ()
+    pdfinfo_bin = _find_tool "pdfinfo"
+    obj_h = r.h
+    if let Some(ch) = G_ASYNC_DONE
+      G_ASYNC_PENDING += 1
+      _ = spawn (fn () -> i64 = _worker_pv_pdf_info ch obj_h key pdfinfo_bin p password ckey)
+    return ui_js.Val.Undef
+  pk = core_previews.grove_preview_kind p
+  tmode = _pv_text_mode ext pk
+  if not tmode.is_empty
+    _enqueue_async_reply r.h key (json.obj [
+      json.kv "kind" "text",
+      json.kv "mode" tmode,
+      json.kv_int "bytes" st.size
+    ])
+    return ui_js.Val.Undef
+  dims = ui_canvas.image_probe_dimensions p
+  mut iw: i64 = if dims.length >= 1 then dims[0] else 0
+  mut ih: i64 = if dims.length >= 2 then dims[1] else 0
+  if iw <= 0 or ih <= 0
+    dims2 = ui_canvas.image_dimensions p
+    if dims2.length >= 2
+      iw = dims2[0]
+      ih = dims2[1]
+  if iw > 0 and ih > 0
+    has_alpha = ext == "png" or ext == "webp" or ext == "gif" or ext == "svg" or ext == "svgz" or ext == "ico" or ext == "avif" or ext == "tiff" or ext == "tif"
+    _enqueue_async_reply r.h key (json.obj [
+      json.kv "kind" "image",
+      json.kv_int "w" iw,
+      json.kv_int "h" ih,
+      json.kv_bool "alpha" has_alpha
+    ])
+  else
+    _enqueue_async_reply r.h key (json.obj [json.kv "error" "Could not read image dimensions"])
+  ui_js.Val.Undef
+
+# ── PvCanvas: Real Image & PDF Page Renderer ─────────────────────────────────
+
+def _parse_pv_req req_str:String -> PvReqParsed
+  if PV_REQ_PARSE_CACHE.contains req_str
+    return PV_REQ_PARSE_CACHE[req_str]
+  mut parsed = PvReqParsed { ok: false, kind: "", path: "", page: 0, px: 800, rev: 0, password: "" }
+  if not req_str.is_empty
+    match json.try_parse req_str
+      Ok(j) ->
+        if j.is_object
+          parsed = PvReqParsed {
+            ok: true,
+            kind: j.s "kind",
+            path: j.s "path",
+            page: j.i "page",
+            px: j.i "px",
+            rev: j.i "rev",
+            password: j.s "password"
+          }
+      Err(_) -> ()
+  if PV_REQ_PARSE_CACHE.length > 512
+    PV_REQ_PARSE_CACHE = Dict.new ()
+  PV_REQ_PARSE_CACHE[req_str] = parsed
+  parsed
+
+def _pv_pdf_cache_key p:String mtime:i64 pg1:i64 rw:i64 rev:i64 pw:String -> String
+  "$p|$mtime|$pg1|$rw|$rev|$pw"
+
+def _worker_pv_pdf_render pch:Channel[PvPdfDone] ckey:String pdftoppm_bin:String p:String pg1:i64 mtime_s:String rw:i64 pw:String -> i64
+  png_p = _render_pdf_page_png_with_tool pdftoppm_bin p pg1 mtime_s rw pw
+  err_s = if png_p.is_empty then "Could not render PDF page" else ""
+  _ = pch.send (PvPdfDone { cache_key: ckey, png_path: png_p, err: err_s })
+  ui.ui_wake_ui ()
+  0
+
+def _pv_request_pdf_render ckey:String p:String pg1:i64 mtime_s:String rw:i64 pw:String -> ()
+  if PV_PDF_CACHE.contains ckey or PV_PDF_INFLIGHT.contains ckey
+    return ()
+  _ensure_async_pump ()
+  pdftoppm_bin = _find_tool "pdftoppm"
+  if pdftoppm_bin.is_empty
+    PV_PDF_ERR[ckey] = "pdftoppm not found"
+    ui_core.mark_dirty ()
+    return ()
+  if let Some(pch) = PV_PDF_DONE
+    PV_PDF_INFLIGHT[ckey] = true
+    _ = spawn (fn () -> i64 = _worker_pv_pdf_render pch ckey pdftoppm_bin p pg1 mtime_s rw pw)
+
+def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
+  if not (ui_core.alive item)
+    return ui_js.Val.Undef
+  req_str = ui_core.peek_str item "request"
+  if PV_CANVAS_REQ.contains item and PV_CANVAS_REQ[item] == req_str
+    return ui_js.Val.Undef
+  PV_CANVAS_REQ[item] = req_str
+  if req_str.is_empty
+    ui_core.write_raw item "ready" (ui_js.bool false)
+    ui_core.write_raw item "error" (ui_js.str "")
+    ui_core.write_raw item "imageWidth" (ui_js.num 0.0)
+    ui_core.write_raw item "imageHeight" (ui_js.num 0.0)
+    ui_core.mark_dirty ()
+    return ui_js.Val.Undef
+  pr = _parse_pv_req req_str
+  if not pr.ok or pr.path.is_empty
+    ui_core.write_raw item "ready" (ui_js.bool false)
+    ui_core.write_raw item "error" (ui_js.str "Invalid preview request")
+    ui_core.mark_dirty ()
+    return ui_js.Val.Undef
+  if not (fs.path_exists pr.path)
+    ui_core.write_raw item "ready" (ui_js.bool false)
+    ui_core.write_raw item "error" (ui_js.str "File not found")
+    ui_core.mark_dirty ()
+    return ui_js.Val.Undef
+  ui_core.write_raw item "error" (ui_js.str "")
+  if pr.kind == "image"
+    low_p = pr.path.to_ascii_lower
+    is_svg = (low_p.ends_with ".svg") or (low_p.ends_with ".svgz")
+    rw = if is_svg and pr.px > 0 then pr.px else 0
+    if ui_canvas.image_has_cached pr.path rw rw
+      ui_core.write_raw item "ready" (ui_js.bool true)
+    else
+      ui_core.write_raw item "ready" (ui_js.bool false)
+      if not (_is_headless_mode ())
+        ui_canvas.image_request_async pr.path rw rw
+    ui_core.mark_dirty ()
+  elif pr.kind == "pdf"
+    st = core_fs.grove_stat pr.path
+    pg1 = if pr.page >= 0 then pr.page + 1 else 1
+    rw = _clamp_pdf_render_w pr.px
+    ckey = _pv_pdf_cache_key pr.path st.mtime pg1 rw pr.rev pr.password
+    if PV_PDF_CACHE.contains ckey and (fs.path_exists PV_PDF_CACHE[ckey])
+      png_p = PV_PDF_CACHE[ckey]
+      if ui_canvas.image_has_cached png_p 0 0
+        ui_core.write_raw item "ready" (ui_js.bool true)
+      else
+        ui_core.write_raw item "ready" (ui_js.bool false)
+        if not (_is_headless_mode ())
+          ui_canvas.image_request_async png_p 0 0
+    else
+      ui_core.write_raw item "ready" (ui_js.bool false)
+      _pv_request_pdf_render ckey pr.path pg1 "${st.mtime}" rw pr.password
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
+
+def init_pv_canvas obj:i64 -> ()
+  ui_core.on obj "requestChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_pv_canvas_request_changed obj)
+
+def paint_pv_canvas item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  ix = (sx + 0.5) as i64
+  iy = (sy + 0.5) as i64
+  iw = (w + 0.5) as i64
+  ih = (h + 0.5) as i64
+  if iw <= 0 or ih <= 0
+    return ()
+  _drain_grove_async ()
+  req_str = ui_core.peek_str item "request"
+  if req_str.is_empty
+    if ui_core.peek_bool item "ready"
+      ui_core.write_raw item "ready" (ui_js.bool false)
+    return ()
+  if not (PV_CANVAS_REQ.contains item) or PV_CANVAS_REQ[item] != req_str
+    _ = _on_pv_canvas_request_changed item
+  pr = _parse_pv_req req_str
+  if not pr.ok or pr.path.is_empty
+    return ()
+  if not (fs.path_exists pr.path)
+    if (ui_core.peek_str item "error") != "File not found"
+      ui_core.write_raw item "error" (ui_js.str "File not found")
+    if ui_core.peek_bool item "ready"
+      ui_core.write_raw item "ready" (ui_js.bool false)
+    return ()
+
+  mut draw_path = ""
+  if pr.kind == "image"
+    draw_path = pr.path
+  elif pr.kind == "pdf"
+    st = core_fs.grove_stat pr.path
+    pg1 = if pr.page >= 0 then pr.page + 1 else 1
+    rw = _clamp_pdf_render_w pr.px
+    ckey = _pv_pdf_cache_key pr.path st.mtime pg1 rw pr.rev pr.password
+    if PV_PDF_CACHE.contains ckey and (fs.path_exists PV_PDF_CACHE[ckey])
+      draw_path = PV_PDF_CACHE[ckey]
+    elif PV_PDF_ERR.contains ckey
+      emsg = PV_PDF_ERR[ckey]
+      if (ui_core.peek_str item "error") != emsg
+        ui_core.write_raw item "error" (ui_js.str emsg)
+      if ui_core.peek_bool item "ready"
+        ui_core.write_raw item "ready" (ui_js.bool false)
+      return ()
+    else
+      if not (PV_PDF_INFLIGHT.contains ckey)
+        _pv_request_pdf_render ckey pr.path pg1 "${st.mtime}" rw pr.password
+      return ()
+  else
+    return ()
+
+  sc_img = math.max_i64 1 (ui_canvas.canvas_scale cid)
+  low_dp = draw_path.to_ascii_lower
+  is_svg = (low_dp.ends_with ".svg") or (low_dp.ends_with ".svgz")
+  req_w_i = if is_svg then iw * sc_img else 0
+  req_h_i = if is_svg then ih * sc_img else 0
+  headless = _is_headless_mode ()
+  if not headless
+    if not (ui_canvas.image_has_cached draw_path req_w_i req_h_i)
+      ui_canvas.image_request_async draw_path req_w_i req_h_i
+      if ui_core.peek_bool item "ready"
+        ui_core.write_raw item "ready" (ui_js.bool false)
+      return ()
+
+  op = ui_core.fast_opacity item
+  op255 = math.max_i64 0 (math.min_i64 255 (((op * 255.0) + 0.5) as i64))
+  if op255 <= 0
+    return ()
+
+  # Draw fitted into (ix, iy, iw, ih) using PreserveAspectFit (fill_mode = 1)
+  ui.ui_draw_image_ex cid draw_path ix iy iw ih 1 0 op255 req_w_i req_h_i
+
+  dims = ui_canvas.image_probe_dimensions draw_path
+  mut dw: i64 = if dims.length >= 1 then dims[0] else 0
+  mut dh: i64 = if dims.length >= 2 then dims[1] else 0
+  if dw > 0 and dh > 0
+    if ((ui_core.peek_num item "imageWidth") as i64) != dw
+      ui_core.write_raw item "imageWidth" (ui_js.num (dw as f64))
+    if ((ui_core.peek_num item "imageHeight") as i64) != dh
+      ui_core.write_raw item "imageHeight" (ui_js.num (dh as f64))
+    if not (ui_core.peek_str item "error").is_empty
+      ui_core.write_raw item "error" (ui_js.str "")
+    if not (ui_core.peek_bool item "ready")
+      ui_core.write_raw item "ready" (ui_js.bool true)
+  else
+    if (ui_core.peek_str item "error").is_empty
+      ui_core.write_raw item "error" (ui_js.str "Could not decode image")
+    if ui_core.peek_bool item "ready"
+      ui_core.write_raw item "ready" (ui_js.bool false)
+
 def g_async_empty_obj r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   if not key.is_empty
@@ -2100,6 +2892,112 @@ def g_ret_empty_arr_str _r:ui_js.HostReq -> ui_js.Val
 
 def g_noop _r:ui_js.HostReq -> ui_js.Val
   ui_js.Val.Undef
+
+def init_range_slider o:i64 -> ()
+  n1 = ui_core.create "RangeSliderNode" -1 o
+  n2 = ui_core.create "RangeSliderNode" -1 o
+  ui_core.write_raw n1 "value" (ui_js.num 0.0)
+  ui_core.write_raw n2 "value" (ui_js.num 1.0)
+  ui_core.write_raw o "first" (ui_js.ref n1)
+  ui_core.write_raw o "second" (ui_js.ref n2)
+  ui_core.write_raw o "implicitWidth" (ui_js.num 200.0)
+  ui_core.write_raw o "implicitHeight" (ui_js.num 20.0)
+  if (ui_core.peek_num o "height") <= 0.0
+    ui_core.write_raw o "height" (ui_js.num 20.0)
+
+def _range_slider_val_at item:i64 lx:f64 -> f64
+  w = math.max_f64 16.0 (ui_core.peek_num item "width")
+  pad = 7.0
+  span = math.max_f64 1.0 (w - pad * 2.0)
+  t = math.max_f64 0.0 (math.min_f64 1.0 ((lx - pad) / span))
+  lo = ui_core.peek_num item "from"
+  hi = ui_core.peek_num item "to"
+  if hi <= lo then lo else lo + t * (hi - lo)
+
+def _range_slider_update_drag item:i64 lx:f64 -> ()
+  n1 = ui_core.peek_ref item "first"
+  n2 = ui_core.peek_ref item "second"
+  if n1 < 0 or n2 < 0 or not (ui_core.alive n1) or not (ui_core.alive n2)
+    return ()
+  v = _range_slider_val_at item lx
+  if ui_core.peek_bool n1 "pressed"
+    v2 = ui_core.peek_num n2 "value"
+    clamped = math.min_f64 v v2
+    ui_core.set_value n1 "value" (ui_js.num clamped)
+    ui_core.emit n1 "moved" []
+    ui_core.mark_dirty ()
+  elif ui_core.peek_bool n2 "pressed"
+    v1 = ui_core.peek_num n1 "value"
+    clamped = math.max_f64 v v1
+    ui_core.set_value n2 "value" (ui_js.num clamped)
+    ui_core.emit n2 "moved" []
+    ui_core.mark_dirty ()
+
+def range_slider_pointer item:i64 kind:i64 lx:f64 _ly:f64 btn:i64 -> bool
+  if btn != 1
+    return false
+  n1 = ui_core.peek_ref item "first"
+  n2 = ui_core.peek_ref item "second"
+  if n1 < 0 or n2 < 0 or not (ui_core.alive n1) or not (ui_core.alive n2)
+    return false
+  if kind == 0
+    w = math.max_f64 16.0 (ui_core.peek_num item "width")
+    lo = ui_core.peek_num item "from"
+    hi = ui_core.peek_num item "to"
+    rng = if hi > lo then hi - lo else 1.0
+    t1 = math.max_f64 0.0 (math.min_f64 1.0 (((ui_core.peek_num n1 "value") - lo) / rng))
+    t2 = math.max_f64 0.0 (math.min_f64 1.0 (((ui_core.peek_num n2 "value") - lo) / rng))
+    pad = 7.0
+    span = math.max_f64 1.0 (w - pad * 2.0)
+    x1 = pad + t1 * span
+    x2 = pad + t2 * span
+    pick1 = (math.abs (lx - x1)) <= (math.abs (lx - x2))
+    ui_core.set_value n1 "pressed" (ui_js.bool pick1)
+    ui_core.set_value n2 "pressed" (ui_js.bool (not pick1))
+    _range_slider_update_drag item lx
+    return true
+  elif kind == 1
+    _range_slider_update_drag item lx
+    return true
+  elif kind == 2
+    ui_core.set_value n1 "pressed" (ui_js.bool false)
+    ui_core.set_value n2 "pressed" (ui_js.bool false)
+    ui_core.mark_dirty ()
+    return true
+  false
+
+def paint_range_slider item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
+  if w < 8.0 or h < 4.0
+    return ()
+  n1 = ui_core.peek_ref item "first"
+  n2 = ui_core.peek_ref item "second"
+  lo = ui_core.peek_num item "from"
+  hi = ui_core.peek_num item "to"
+  rng = if hi > lo then hi - lo else 1.0
+  v1 = if n1 >= 0 and ui_core.alive n1 then ui_core.peek_num n1 "value" else lo
+  v2 = if n2 >= 0 and ui_core.alive n2 then ui_core.peek_num n2 "value" else hi
+  t1 = math.max_f64 0.0 (math.min_f64 1.0 ((v1 - lo) / rng))
+  t2 = math.max_f64 0.0 (math.min_f64 1.0 ((v2 - lo) / rng))
+  pad = 7.0
+  span = math.max_f64 1.0 (w - pad * 2.0)
+  cy = (sy + h * 0.5 + 0.5) as i64
+  tx0 = (sx + pad + 0.5) as i64
+  tw = math.max_i64 2 ((span + 0.5) as i64)
+  # Track background
+  ui.ui_fill_rect cid tx0 (cy - 2) tw 4 2 110 112 120 140
+  # Active range fill
+  x1 = sx + pad + t1 * span
+  x2 = sx + pad + t2 * span
+  ax0 = (math.min_f64 x1 x2 + 0.5) as i64
+  aw = math.max_i64 2 (((math.abs (x2 - x1)) + 0.5) as i64)
+  ui.ui_fill_rect cid ax0 (cy - 2) aw 4 2 99 102 241 255
+  # Left & right circular handles
+  h1x = (x1 + 0.5) as i64
+  h2x = (x2 + 0.5) as i64
+  ui.ui_fill_rect cid (h1x - 6) (cy - 6) 12 12 6 235 237 242 255
+  ui.ui_stroke_rect_w cid (h1x - 6) (cy - 6) 12 12 6 1 60 64 74 220
+  ui.ui_fill_rect cid (h2x - 6) (cy - 6) 12 12 6 235 237 242 255
+  ui.ui_stroke_rect_w cid (h2x - 6) (cy - 6) 12 12 6 1 60 64 74 220
 
 # ── Type Registration ─────────────────────────────────────────────────────────
 
@@ -2221,14 +3119,22 @@ def _reg_aux_types -> ()
   ui_core.native_method "TableData" "setFilter" g_noop
   ui_core.native_method "TableData" "rowJson" g_ret_empty_arr_str
 
-  # PvCanvas
+  # PvCanvas (real image & PDF page renderer)
   ui_core.register_type "PvCanvas" "Item" true [
+    ui_core.prop "request" "string" (ui_js.str ""),
+    ui_core.prop "ready" "bool" (ui_js.bool false),
+    ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "imageWidth" "int" (ui_js.num 0.0),
+    ui_core.prop "imageHeight" "int" (ui_js.num 0.0),
+    ui_core.prop "smooth" "bool" (ui_js.bool true),
     ui_core.prop "source" "string" (ui_js.str ""),
     ui_core.prop "page" "int" (ui_js.num 0.0),
     ui_core.prop "zoom" "real" (ui_js.num 1.0),
     ui_core.prop "rotation" "int" (ui_js.num 0.0)
   ]
+  ui_core.type_init "PvCanvas" init_pv_canvas
   ui_core.native_method "PvCanvas" "render" g_noop
+  ui_scene.register_painter "PvCanvas" paint_pv_canvas
 
   # TerminalSession
   ui_core.register_type "TerminalSession" "QtObject" false [
@@ -2329,16 +3235,29 @@ def _reg_aux_types -> ()
     ui_core.prop "active" "bool" (ui_js.bool false),
     ui_core.prop "activeScale" "real" (ui_js.num 1.0)
   ]
+  ui_core.register_type "RangeSliderNode" "QtObject" false [
+    ui_core.prop "value" "real" (ui_js.num 0.0),
+    ui_core.prop "pressed" "bool" (ui_js.bool false),
+    ui_core.prop "hovered" "bool" (ui_js.bool false)
+  ]
+  ui_core.type_signal "RangeSliderNode" "moved" []
   ui_core.register_type "RangeSlider" "Item" true [
     ui_core.prop "from" "real" (ui_js.num 0.0),
-    ui_core.prop "to" "real" (ui_js.num 1.0)
+    ui_core.prop "to" "real" (ui_js.num 1.0),
+    ui_core.prop "hovered" "bool" (ui_js.bool false),
+    ui_core.prop "first" "var" (ui_js.Val.Null),
+    ui_core.prop "second" "var" (ui_js.Val.Null)
   ]
+  ui_core.type_init "RangeSlider" init_range_slider
+  ui_scene.register_painter "RangeSlider" paint_range_slider
+  ui_scene.register_pointer_handler "RangeSlider" range_slider_pointer
 
 pub def register_grove -> ()
   if G_REGISTERED
     return ()
   G_REGISTERED = true
   ui_core.add_destroy_hook _on_grove_obj_destroyed
+  ui_scene.add_wake_hook (fn () -> () = _drain_grove_async ())
   ui_canvas.register_image_provider "image://pdfpage/" _grove_pdfpage_provider
   ui_canvas.register_image_provider "image://thumb/" _grove_thumb_provider
 
@@ -2460,6 +3379,9 @@ pub def register_grove -> ()
   ui_core.native_method "Grove" "grabWindows" g_grab_windows
   ui_core.native_method "Grove" "quitApp" g_quit_app
   ui_core.native_method "Grove" "writeText" g_write_text
+  ui_core.native_method "Grove" "pvInfo" g_pv_info
+  ui_core.native_method "Grove" "pvPrinters" g_pv_printers
+  ui_core.native_method "Grove" "pvPrint" g_pv_print
 
   # Additional Grove methods wired cleanly to async replies / safe defaults
   for m_obj in [
@@ -2469,7 +3391,7 @@ pub def register_grove -> ()
     "gitOverview", "googleSignIn", "googleSignOut", "googleStatus", "markupSave",
     "mediaTrim", "mountDevice", "mountImage", "officePdf", "playerProbe",
     "playerScreenRecording", "pvAnnots", "pvCopyRegion", "pvExportImage",
-    "pvExportPage", "pvImagesPdf", "pvInfo", "pvLinks", "pvPrint", "pvPrinters",
+    "pvExportPage", "pvImagesPdf", "pvLinks",
     "pvSavePdf", "pvSearch", "pvSelect", "pvSetSignatures", "pvSignatures",
     "pvWidgets", "quickAction", "rcloneDelete", "rcloneStep", "renameApply",
     "renamePreview", "repoChanges", "restoreSubvolume", "restoreTrash",

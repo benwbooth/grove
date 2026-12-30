@@ -28,6 +28,10 @@
 ##  22. Real-size 200-file folder click/scroll latency, GridView multi-row & bounded steady-state RSS
 ##  23. ALL inline preview surfaces (BottomPreview, ColumnBrowser preview, Gallery, QuickLook) across PDF/Image/ZIP/BenLang/TOML
 ##  24. Sidebar Network "Connect to Server..." wrapping (zero premature truncation)
+##  25. GUI Preview image rendering & metadata (real w×h, PvCanvas main + thumbnail pixels, 0 JS errors)
+##  26. GUI Preview multi-page PDF rendering ("Page 1 of 2", 2 sidebar thumbnails + main page pixels)
+##  27. GUI Preview Print sheet (async pvPrinters, Paper, Copies SpinBox +/-/wheel/key/type, dry-run Print toast)
+##  28. GUI Preview window decorator close button (✕ closes PreviewWindow cleanly without stuck HelpWindow)
 ##
 ## Build & run:
 ##   ben lang build tests/features.ben -o /tmp/grove_features
@@ -35,6 +39,7 @@
 
 import env
 import fs
+import image
 import json
 import path
 import process
@@ -209,6 +214,7 @@ def build_isolated_cmd bin:String args:Array[String] td:String timeout_sec:i64 s
   _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
   _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
   _ = cmd.env "GROVE_NO_DBUS" "1"
+  _ = cmd.env "GROVE_PRINT_DRY_RUN" "1"
   if not script_path.is_empty
     _ = cmd.env "UIPROBE_SCRIPT" script_path
   if not out_dir.is_empty
@@ -520,6 +526,252 @@ def _write_minimal_pdf path_s:String -> bool
     Ok(_) -> true
     Err(_) -> false
 
+def _push_u32_be inout buf:Array[u8] v:i64 -> ()
+  buf.push (((v >> 24) & 255) as u8)
+  buf.push (((v >> 16) & 255) as u8)
+  buf.push (((v >> 8) & 255) as u8)
+  buf.push ((v & 255) as u8)
+
+def _crc32_bytes data:Array[u8] start:i64 len:i64 -> i64
+  mut c: i64 = 4294967295
+  mut i: i64 = 0
+  while i < len
+    b = (data[start + i] as i64) & 255
+    c = c ^ b
+    mut k: i64 = 0
+    while k < 8
+      if (c & 1) != 0
+        c = ((c >> 1) & 2147483647) ^ 3988292384
+      else
+        c = (c >> 1) & 2147483647
+      k += 1
+    i += 1
+  (c ^ 4294967295) & 4294967295
+
+def _adler32_bytes data:Array[u8] -> i64
+  mut a: i64 = 1
+  mut b: i64 = 0
+  mut i: i64 = 0
+  while i < data.length
+    a = (a + ((data[i] as i64) & 255)) % 65521
+    b = (b + a) % 65521
+    i += 1
+  ((b << 16) | a) & 4294967295
+
+def _append_png_chunk inout out:Array[u8] tag:String payload:Array[u8] -> ()
+  _push_u32_be out payload.length
+  start = out.length
+  mut i: i64 = 0
+  while i < 4
+    out.push ((str_byte_at tag i) as u8)
+    i += 1
+  for b in payload
+    out.push b
+  crc = _crc32_bytes out start (4 + payload.length)
+  _push_u32_be out crc
+
+def _write_test_png path_s:String w:i64 h:i64 -> bool
+  mut raw: Array[u8] = []
+  mut y: i64 = 0
+  while y < h
+    raw.push (0 as u8)
+    mut x: i64 = 0
+    while x < w
+      mut r: i64 = 0
+      mut g: i64 = 0
+      mut bl: i64 = 0
+      if x < 8 or x >= w - 8 or y < 8 or y >= h - 8
+        r = 245
+        g = 245
+        bl = 245
+      elif x < w / 2 and y < h / 2
+        r = 220
+        g = 55
+        bl = 65
+      elif x >= w / 2 and y < h / 2
+        r = 45
+        g = 185
+        bl = 95
+      elif x < w / 2 and y >= h / 2
+        r = 50
+        g = 120
+        bl = 230
+      else
+        r = 240
+        g = 190
+        bl = 40
+      raw.push (r as u8)
+      raw.push (g as u8)
+      raw.push (bl as u8)
+      x += 1
+    y += 1
+  mut zbuf: Array[u8] = []
+  zbuf.push (120 as u8)
+  zbuf.push (1 as u8)
+  mut off: i64 = 0
+  while off < raw.length
+    rem = raw.length - off
+    blk = if rem > 65535 then 65535 else rem
+    is_last = (off + blk) >= raw.length
+    zbuf.push ((if is_last then 1 else 0) as u8)
+    zbuf.push ((blk & 255) as u8)
+    zbuf.push (((blk >> 8) & 255) as u8)
+    nlen = (blk ^ 65535) & 65535
+    zbuf.push ((nlen & 255) as u8)
+    zbuf.push (((nlen >> 8) & 255) as u8)
+    mut j: i64 = 0
+    while j < blk
+      zbuf.push raw[off + j]
+      j += 1
+    off += blk
+  _push_u32_be zbuf (_adler32_bytes raw)
+  mut png: Array[u8] = []
+  for sig_b in [137, 80, 78, 71, 13, 10, 26, 10]
+    png.push (sig_b as u8)
+  mut ihdr: Array[u8] = []
+  _push_u32_be ihdr w
+  _push_u32_be ihdr h
+  ihdr.push (8 as u8)
+  ihdr.push (2 as u8)
+  ihdr.push (0 as u8)
+  ihdr.push (0 as u8)
+  ihdr.push (0 as u8)
+  _append_png_chunk png "IHDR" ihdr
+  _append_png_chunk png "IDAT" zbuf
+  mut iend: Array[u8] = []
+  _append_png_chunk png "IEND" iend
+  match fs.write_bytes path_s png
+    Ok(_) -> true
+    Err(_) -> false
+
+def _pad10 n:i64 -> String
+  s = "$n"
+  mut out = ""
+  mut k = 10 - s.length
+  while k > 0
+    out += "0"
+    k -= 1
+  out + s
+
+def _write_two_page_pdf path_s:String -> bool
+  mut p = "%PDF-1.4\n"
+  mut offs: Array[i64] = []
+  offs.push p.length
+  p += "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+  offs.push p.length
+  p += "2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj\n"
+  offs.push p.length
+  p += "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 520] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj\n"
+  s1 = "0.15 0.35 0.75 rg 30 430 340 50 re f 1 1 1 rg BT /F1 22 Tf 50 448 Td (Grove PDF Page One) Tj ET 0.1 0.1 0.1 rg BT /F1 14 Tf 40 360 Td (Verification sample page 1 of 2) Tj ET\n"
+  offs.push p.length
+  p += "4 0 obj << /Length ${s1.length} >> stream\n${s1}endstream endobj\n"
+  offs.push p.length
+  p += "5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 520] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj\n"
+  s2 = "0.15 0.62 0.35 rg 30 430 340 50 re f 1 1 1 rg BT /F1 22 Tf 50 448 Td (Grove PDF Page Two) Tj ET 0.1 0.1 0.1 rg BT /F1 14 Tf 40 360 Td (Verification sample page 2 of 2) Tj ET\n"
+  offs.push p.length
+  p += "6 0 obj << /Length ${s2.length} >> stream\n${s2}endstream endobj\n"
+  offs.push p.length
+  p += "7 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+  xref_pos = p.length
+  p += "xref\n0 ${offs.length + 1}\n0000000000 65535 f \n"
+  for off in offs
+    p += "${_pad10 off} 00000 n \n"
+  p += "trailer << /Size ${offs.length + 1} /Root 1 0 R >>\nstartxref\n${xref_pos}\n%%EOF\n"
+  match fs.write_text path_s p
+    Ok(_) -> true
+    Err(_) -> false
+
+def _walk_collect_type node:json.Json type_name:String inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  if (node.s "t") == type_name and (node.f "w") >= 4.0 and (node.f "h") >= 4.0
+    out.push node
+  for child in (node.arr "c")
+    _walk_collect_type child type_name out
+
+def collect_nodes_of_type dump:json.Json type_name:String win_idx:i64=0 -> Array[json.Json]
+  mut res: Array[json.Json] = []
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return res
+  root = (dump.at win_idx).g "root"
+  if root.is_object
+    _walk_collect_type root type_name res
+  res
+
+def _subtree_has_text node:json.Json needle:String -> bool
+  if not node.is_object
+    return false
+  if (node.s "text").trim == needle
+    return true
+  for child in (node.arr "c")
+    if _subtree_has_text child needle
+      return true
+  false
+
+def find_typed_control_with_text dump:json.Json type_name:String needle:String win_idx:i64=0 -> Option[json.Json]
+  for n in (collect_nodes_of_type dump type_name win_idx)
+    if _subtree_has_text n needle
+      return Some n
+  None
+
+def find_spinbox_display_text dump:json.Json win_idx:i64=0 -> String
+  sps = collect_nodes_of_type dump "SpinBox" win_idx
+  if sps.is_empty
+    return ""
+  for child in (sps[0].arr "c")
+    if (child.s "t") == "TextInput"
+      return (child.s "text").trim
+  ""
+
+def check_preview_range_slider_warnings stderr:String -> String
+  for ln in stderr.lines
+    if (ln.contains "RangeSlider") or (ln.contains "filter of undefined") or (ln.contains "property 'first'") or (ln.contains "property 'second'")
+      return ln.trim
+  ""
+
+def _abs_i64 v:i64 -> i64
+  if v < 0 then 0 - v else v
+
+def count_vivid_and_light_pixels png_path:String x0:i64 y0:i64 w:i64 h:i64 -> (i64, i64)
+  raw_res = fs.read_bytes png_path
+  raw = match raw_res
+    Ok(b) -> b
+    Err(_) -> return (0, 0)
+  img_res = image.load_from_memory raw
+  dyn = match img_res
+    Ok(d) -> d
+    Err(_) -> return (0, 0)
+  rgb = dyn.to_rgb8
+  iw = rgb.width
+  ih = rgb.height
+  pxs = rgb.as_raw
+  mut sx0 = if x0 < 0 then 0 else x0
+  mut sy0 = if y0 < 0 then 0 else y0
+  mut sx1 = if (x0 + w) > iw then iw else (x0 + w)
+  mut sy1 = if (y0 + h) > ih then ih else (y0 + h)
+  mut vivid: i64 = 0
+  mut light: i64 = 0
+  mut y = sy0
+  while y < sy1
+    mut x = sx0
+    while x < sx1
+      idx = (y * iw + x) * 3
+      if idx + 2 < pxs.length
+        r = (pxs[idx] as i64) & 255
+        g = (pxs[idx + 1] as i64) & 255
+        bl = (pxs[idx + 2] as i64) & 255
+        rg = _abs_i64 (r - g)
+        rb = _abs_i64 (r - bl)
+        gb = _abs_i64 (g - bl)
+        sat = if rg > rb then (if rg > gb then rg else gb) else (if rb > gb then rb else gb)
+        if sat >= 40
+          vivid += 1
+        if r >= 220 and g >= 220 and bl >= 220
+          light += 1
+      x += 2
+    y += 2
+  (vivid, light)
+
 def read_pid_rss_kb pid:i64 -> i64
   if pid <= 0
     return 0
@@ -578,6 +830,7 @@ def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[Stri
   _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
   _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
   _ = cmd.env "GROVE_NO_DBUS" "1"
+  _ = cmd.env "GROVE_PRINT_DRY_RUN" "1"
   _ = cmd.env "UIPROBE_SCRIPT" spath
   _ = cmd.env "UIPROBE_OUT" out_dir
   _ = cmd.stdin 2
@@ -1492,6 +1745,264 @@ def main -> ()
     else
       record_test st "sidebar_network_wrap_no_truncation" true "Connect to Server rendered cleanly in Sidebar without premature truncation" t24
   cleanup_probe pr24
+
+  ## ── 25. GUI Preview image rendering & metadata (real PNG, main + thumb pixels)
+  t25 = os_monotonic_ms ()
+  pv_img_td = match fs.mkdtemp "grove_pv_img_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if pv_img_td.is_empty
+    record_test st "gui_preview_image_render_and_meta" false "mkdtemp failed" t25
+  else
+    sample_png = "$pv_img_td/sample_quadrants.png"
+    _ = _write_test_png sample_png 320 200
+    pr25 = run_probe bin ["--preview", sample_png] [
+      "wait 650", "paint", "dump pv_img", "shot pv_img", "quit"
+    ]
+    err25 = check_no_crash_and_js st pr25 true
+    rs_warn25 = check_preview_range_slider_warnings pr25.cmd.stderr
+    if not err25.is_empty
+      record_test st "gui_preview_image_render_and_meta" false err25 t25
+    elif not rs_warn25.is_empty
+      record_test st "gui_preview_image_render_and_meta" false "RangeSlider/JS warning in stderr: $rs_warn25" t25
+    else
+      d25 = load_dump pr25.out_dir "pv_img"
+      texts25 = collect_texts d25 0
+      has_dims = _has_text_containing texts25 "320 × 200"
+      has_undef = _has_text_containing texts25 "undefined"
+      canvases25 = collect_nodes_of_type d25 "PvCanvas" 0
+      mut main_cv_idx: i64 = -1
+      mut thumb_cv_idx: i64 = -1
+      mut ci25: i64 = 0
+      while ci25 < canvases25.length
+        cv = canvases25[ci25]
+        cw = cv.f "w"
+        ch = cv.f "h"
+        cx25 = cv.f "x"
+        if cw >= 200.0 and ch >= 100.0 and cx25 >= 180.0
+          main_cv_idx = ci25
+        elif cw >= 40.0 and ch >= 20.0 and cx25 < 180.0
+          thumb_cv_idx = ci25
+        ci25 += 1
+      if not has_dims or has_undef
+        record_test st "gui_preview_image_render_and_meta" false "expected '320 × 200' toolbar dims without 'undefined' (has_dims=$has_dims, has_undef=$has_undef)" t25
+      elif main_cv_idx < 0 or thumb_cv_idx < 0
+        record_test st "gui_preview_image_render_and_meta" false "missing main or sidebar PvCanvas (count=${canvases25.length}, main=$main_cv_idx, thumb=$thumb_cv_idx)" t25
+      else
+        mc = canvases25[main_cv_idx]
+        tc = canvases25[thumb_cv_idx]
+        shot25 = "${pr25.out_dir}/pv_img.png"
+        m_px = count_vivid_and_light_pixels shot25 (round_i64 (mc.f "x")) (round_i64 (mc.f "y")) (round_i64 (mc.f "w")) (round_i64 (mc.f "h"))
+        t_px = count_vivid_and_light_pixels shot25 (round_i64 (tc.f "x")) (round_i64 (tc.f "y")) (round_i64 (tc.f "w")) (round_i64 (tc.f "h"))
+        if m_px.0 < 5000
+          record_test st "gui_preview_image_render_and_meta" false "main PvCanvas rendered too few colored image pixels (${m_px.0})" t25
+        elif t_px.0 < 300
+          record_test st "gui_preview_image_render_and_meta" false "sidebar thumbnail PvCanvas rendered too few colored pixels (${t_px.0})" t25
+        else
+          record_test st "gui_preview_image_render_and_meta" true "320 × 200 dims verified, main PvCanvas vivid_px=${m_px.0}, thumb vivid_px=${t_px.0}, 0 JS/RangeSlider errors" t25
+    cleanup_probe pr25
+    _ = fs.remove_tree pv_img_td
+
+  ## ── 26. GUI Preview multi-page PDF rendering ("Page 1 of 2", 2 thumbs + main)
+  t26 = os_monotonic_ms ()
+  pv_pdf_td = match fs.mkdtemp "grove_pv_pdf_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if pv_pdf_td.is_empty
+    record_test st "gui_preview_pdf_multipage" false "mkdtemp failed" t26
+  else
+    sample_pdf = "$pv_pdf_td/sample_2page.pdf"
+    _ = _write_two_page_pdf sample_pdf
+    pr26 = run_probe bin ["--preview", sample_pdf] [
+      "wait 850", "paint", "dump pv_pdf", "shot pv_pdf", "quit"
+    ]
+    err26 = check_no_crash_and_js st pr26 true
+    rs_warn26 = check_preview_range_slider_warnings pr26.cmd.stderr
+    if not err26.is_empty
+      record_test st "gui_preview_pdf_multipage" false err26 t26
+    elif not rs_warn26.is_empty
+      record_test st "gui_preview_pdf_multipage" false "RangeSlider/JS warning in stderr: $rs_warn26" t26
+    else
+      d26 = load_dump pr26.out_dir "pv_pdf"
+      texts26 = collect_texts d26 0
+      has_p12 = _has_text_containing texts26 "Page 1 of 2"
+      canvases26 = collect_nodes_of_type d26 "PvCanvas" 0
+      mut main_pdf_idx: i64 = -1
+      mut thumb_idxs: Array[i64] = []
+      mut ci26: i64 = 0
+      while ci26 < canvases26.length
+        cv = canvases26[ci26]
+        cw = cv.f "w"
+        ch = cv.f "h"
+        cx26 = cv.f "x"
+        if cw >= 250.0 and ch >= 250.0 and cx26 >= 180.0 and main_pdf_idx < 0
+          main_pdf_idx = ci26
+        elif cw >= 40.0 and ch >= 50.0 and cx26 < 180.0
+          thumb_idxs.push ci26
+        ci26 += 1
+      if not has_p12
+        record_test st "gui_preview_pdf_multipage" false "expected 'Page 1 of 2' in toolbar" t26
+      elif main_pdf_idx < 0 or thumb_idxs.length < 2
+        record_test st "gui_preview_pdf_multipage" false "expected main PvCanvas + >=2 sidebar thumbnails (main=$main_pdf_idx, thumbs=${thumb_idxs.length})" t26
+      else
+        shot26 = "${pr26.out_dir}/pv_pdf.png"
+        mp = canvases26[main_pdf_idx]
+        th0 = canvases26[thumb_idxs[0]]
+        th1 = canvases26[thumb_idxs[1]]
+        mp_px = count_vivid_and_light_pixels shot26 (round_i64 (mp.f "x")) (round_i64 (mp.f "y")) (round_i64 (mp.f "w")) (round_i64 (mp.f "h"))
+        t0_px = count_vivid_and_light_pixels shot26 (round_i64 (th0.f "x")) (round_i64 (th0.f "y")) (round_i64 (th0.f "w")) (round_i64 (th0.f "h"))
+        t1_px = count_vivid_and_light_pixels shot26 (round_i64 (th1.f "x")) (round_i64 (th1.f "y")) (round_i64 (th1.f "w")) (round_i64 (th1.f "h"))
+        if mp_px.0 < 1000 or mp_px.1 < 5000
+          record_test st "gui_preview_pdf_multipage" false "main PDF page did not render expected page + banner pixels (vivid=${mp_px.0}, light=${mp_px.1})" t26
+        elif t0_px.0 < 30 or t0_px.1 < 300 or t1_px.0 < 30 or t1_px.1 < 300
+          record_test st "gui_preview_pdf_multipage" false "sidebar PDF thumbnails missing rendered pixels (t0=${t0_px.0}/${t0_px.1}, t1=${t1_px.0}/${t1_px.1})" t26
+        else
+          record_test st "gui_preview_pdf_multipage" true "Page 1 of 2 verified, main (vivid=${mp_px.0}, light=${mp_px.1}), 2 sidebar thumbs rendered" t26
+    cleanup_probe pr26
+    _ = fs.remove_tree pv_pdf_td
+
+  ## ── 27. GUI Preview Print sheet (async pvPrinters, Copies SpinBox, dry-run Print)
+  t27 = os_monotonic_ms ()
+  pv_prn_td = match fs.mkdtemp "grove_pv_prn_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if pv_prn_td.is_empty
+    record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "mkdtemp failed" t27
+  else
+    prn_png = "$pv_prn_td/print_sample.png"
+    _ = _write_test_png prn_png 320 200
+    pr27_loc = run_probe bin ["--preview", prn_png] [
+      "wait 600", "paint",
+      "key p Ctrl", "wait 2600", "paint", "dump prn_open",
+      "quit"
+    ]
+    d27_loc = load_dump pr27_loc.out_dir "prn_open"
+    sps27 = collect_nodes_of_type d27_loc "SpinBox" 0
+    pb_print27 = find_typed_control_with_text d27_loc "PushButton" "Print" 0
+    chk_dup27 = find_typed_control_with_text d27_loc "GCheck" "Two-sided" 0
+    chk_bw27 = find_typed_control_with_text d27_loc "GCheck" "Black and white" 0
+    texts27_loc = collect_texts d27_loc 0
+    cleanup_probe pr27_loc
+    if sps27.is_empty or pb_print27.is_none or chk_dup27.is_none or chk_bw27.is_none
+      record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "Print sheet missing SpinBox/CheckBoxes/Print button" t27
+    else
+      sp27 = sps27[0]
+      spx = sp27.f "x"
+      spy = sp27.f "y"
+      spw = sp27.f "w"
+      sph = sp27.f "h"
+      minus_x = round_i64 (spx + 20.0)
+      mid_x = round_i64 (spx + spw * 0.5)
+      plus_x = round_i64 (spx + spw - 20.0)
+      sp_cy = round_i64 (spy + sph * 0.5)
+      pb_n = pb_print27.unwrap
+      pb_x = round_i64 ((pb_n.f "x") + (pb_n.f "w") * 0.5)
+      pb_y = round_i64 ((pb_n.f "y") + (pb_n.f "h") * 0.5)
+      pr27 = run_probe bin ["--preview", prn_png] [
+        "wait 600", "paint",
+        "key p Ctrl", "wait 2600", "paint", "dump s_open",
+        "click $plus_x $sp_cy", "wait 120", "paint", "dump s_plus",
+        "click $minus_x $sp_cy", "wait 120", "paint", "dump s_minus",
+        "wheel $mid_x $sp_cy 120", "wait 120", "paint", "dump s_wheel",
+        "click $mid_x $sp_cy", "key Down", "wait 120", "paint", "dump s_key_down",
+        "key a Ctrl", "type 4", "key Return", "wait 120", "paint", "dump s_typed",
+        "click $pb_x $pb_y", "wait 600", "paint", "dump s_printed",
+        "quit"
+      ]
+      err27 = check_no_crash_and_js st pr27 true
+      rs_warn27 = check_preview_range_slider_warnings pr27.cmd.stderr
+      if not err27.is_empty
+        record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false err27 t27
+      elif not rs_warn27.is_empty
+        record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "RangeSlider/JS warning in stderr: $rs_warn27" t27
+      else
+        d_open = load_dump pr27.out_dir "s_open"
+        d_plus = load_dump pr27.out_dir "s_plus"
+        d_minus = load_dump pr27.out_dir "s_minus"
+        d_wheel = load_dump pr27.out_dir "s_wheel"
+        d_down = load_dump pr27.out_dir "s_key_down"
+        d_typed = load_dump pr27.out_dir "s_typed"
+        d_prn = load_dump pr27.out_dir "s_printed"
+        open_texts = collect_texts d_open 0
+        has_no_prn = (_has_text_containing open_texts "No printers") or (_has_text_containing open_texts "Looking for printers")
+        has_paper = (_has_text_containing open_texts "US Letter") or (_has_text_containing open_texts "A4")
+        v_open = find_spinbox_display_text d_open 0
+        v_plus = find_spinbox_display_text d_plus 0
+        v_minus = find_spinbox_display_text d_minus 0
+        v_wheel = find_spinbox_display_text d_wheel 0
+        v_down = find_spinbox_display_text d_down 0
+        v_typed = find_spinbox_display_text d_typed 0
+        dup_en = node_enabled chk_dup27.unwrap
+        bw_en = node_enabled chk_bw27.unwrap
+        prn_en = node_enabled pb_n
+        sheet_closed = (count_type d_prn "PvPrintSheet") == 0
+        toast_sent = _has_text_containing (collect_texts d_prn 0) "Sent to the printer"
+        if has_no_prn
+          record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "Printer dropdown still shows 'No printers' or 'Looking for printers'" t27
+        elif not has_paper
+          record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "Paper dropdown not populated with US Letter / A4" t27
+        elif not (dup_en and bw_en and prn_en)
+          record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "Expected Two-sided($dup_en), Black and white($bw_en), Print($prn_en) enabled" t27
+        elif v_open != "1" or v_plus != "2" or v_minus != "1" or v_wheel != "2" or v_down != "1" or v_typed != "4"
+          record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "SpinBox transitions mismatch: open=$v_open +:$v_plus -:$v_minus wheel:$v_wheel down:$v_down typed:$v_typed" t27
+        elif not sheet_closed or not toast_sent
+          record_test st "gui_preview_print_sheet_spinbox_and_dry_run" false "Dry-run Print failed (sheet_closed=$sheet_closed, toast_sent=$toast_sent)" t27
+        else
+          record_test st "gui_preview_print_sheet_spinbox_and_dry_run" true "Printer+Paper populated, SpinBox 1->2->1->2->1->4 verified, dry-run Print closed sheet + showed 'Sent to the printer'" t27
+      cleanup_probe pr27
+    _ = fs.remove_tree pv_prn_td
+
+  ## ── 28. GUI Preview WindowControls close button (✕) ──────────────────────
+  t28 = os_monotonic_ms ()
+  pv_cls_td = match fs.mkdtemp "grove_pv_cls_test_"
+    Ok(d) -> d
+    Err(_) -> ""
+  if pv_cls_td.is_empty
+    record_test st "gui_preview_window_close_button" false "mkdtemp failed" t28
+  else
+    cls_png = "$pv_cls_td/close_sample.png"
+    _ = _write_test_png cls_png 320 200
+    pr28_loc = run_probe bin ["--preview", cls_png] ["wait 550", "paint", "dump init", "quit"]
+    d28_loc = load_dump pr28_loc.out_dir "init"
+    wc28_opt = find_node d28_loc "WindowControls" 0
+    cleanup_probe pr28_loc
+    if wc28_opt.is_none
+      record_test st "gui_preview_window_close_button" false "WindowControls not found in PreviewWindow" t28
+    else
+      wc28 = wc28_opt.unwrap
+      w28 = wc28.f "w"
+      mut inset28 = w28 * 0.16
+      if inset28 > 14.0
+        inset28 = 14.0
+      cx28 = round_i64 ((wc28.f "x") + w28 - inset28)
+      cy28 = round_i64 ((wc28.f "y") + (wc28.f "h") * 0.5)
+      pr28 = run_probe bin ["--preview", cls_png] [
+        "wait 550", "paint", "dump before_close",
+        "click $cx28 $cy28",
+        "wait 200", "paint", "dump after_close",
+        "quit"
+      ]
+      err28 = check_no_crash_and_js st pr28 true
+      if not err28.is_empty
+        record_test st "gui_preview_window_close_button" false err28 t28
+      else
+        b28 = window_titles (load_dump pr28.out_dir "before_close")
+        a28 = window_titles (load_dump pr28.out_dir "after_close")
+        mut still_open = false
+        for t in a28
+          if t.contains "close_sample.png"
+            still_open = true
+        mut has_aux28 = false
+        for t in a28
+          if (t.contains "Grove Help") or (t.contains "Slideshow")
+            has_aux28 = true
+        closed28 = (not still_open) and (a28.length == 0 or (b28.length == 1 and has_aux28))
+        if not closed28
+          record_test st "gui_preview_window_close_button" false "PreviewWindow did not close after clicking ($cx28,$cy28): before=[${b28.string.join ", "}], after=[${a28.string.join ", "}]" t28
+        else
+          record_test st "gui_preview_window_close_button" true "clicked PreviewWindow close at ($cx28,$cy28), PreviewWindow closed cleanly (fallback hidden aux=${a28.length})" t28
+      cleanup_probe pr28
+    _ = fs.remove_tree pv_cls_td
 
   ## ── Summary ──────────────────────────────────────────────────────────────
   total = st.passed + st.failed

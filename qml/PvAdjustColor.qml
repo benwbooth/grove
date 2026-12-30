@@ -9,7 +9,7 @@ Popup {
     id: ac
     property var win
     readonly property var doc: win.cur && win.cur.kind === "image" ? win.cur : null
-    readonly property var a: doc ? doc.img.adjust : ({})
+    readonly property var a: doc && doc.img ? doc.img.adjust : ({})
     property var info: ({})
     width: Math.round(300 * Theme.pt)
     padding: 14
