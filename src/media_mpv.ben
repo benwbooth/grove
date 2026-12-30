@@ -1,0 +1,813 @@
+## Native libmpv.so.2 FFI playback engine for Grove (MpvPlayer, MpvJob, MediaPlayer).
+## All libmpv calls run on dedicated background worker threads — zero UI thread blocking.
+import env
+import ffi
+import fs
+import json
+import math
+import string
+import ui
+import ui_core
+import ui_js
+
+# ── Shared libmpv FFI Helpers ─────────────────────────────────────────────────
+
+static mut MPV_LIB_CACHE: i64 = 0
+static mut MPV_LIB_PROBED: bool = false
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _alloc_cstr s:String -> i64
+  mut ptr: i64 = 0
+  unsafe
+    ptr = ffi.alloc (s.length + 1)
+    if ptr != 0
+      mut i: i64 = 0
+      while i < s.length
+        ffi.write_u8 ptr i (str_byte_at s i)
+        i += 1
+      ffi.write_u8 ptr s.length 0
+  ptr
+
+def _read_cstr ptr:i64 max_len:i64 -> String
+  if ptr == 0
+    return ""
+  mut out = ""
+  unsafe
+    mut i: i64 = 0
+    while i < max_len
+      b = ffi.read_u8 ptr i
+      if b == 0
+        break
+      out += str_from_byte b
+      i += 1
+  out
+
+pub def mpv_open_lib -> i64
+  if MPV_LIB_PROBED
+    return MPV_LIB_CACHE
+  MPV_LIB_PROBED = true
+  names = ["libmpv.so.2", "libmpv.so.1", "libmpv.so"]
+  unsafe
+    self_h = ffi.dlopen ""
+    if self_h != 0 and (ffi.dlsym self_h "mpv_create") != 0
+      MPV_LIB_CACHE = self_h
+      return self_h
+    if fs.path_exists "/ben/store"
+      for ent in fs.list_dir "/ben/store"
+        if ent.starts_with "mpv-"
+          for nm in names
+            p = "/ben/store/$ent/lib/$nm"
+            if fs.path_exists p
+              h = ffi.dlopen p
+              if h != 0
+                MPV_LIB_CACHE = h
+                return h
+    for nm in names
+      h = ffi.dlopen nm
+      if h != 0
+        MPV_LIB_CACHE = h
+        return h
+    for dir in ["/run/current-system/sw/lib", "/etc/profiles/per-user/ben/lib", "/usr/lib", "/usr/lib64"]
+      for nm in names
+        p = "$dir/$nm"
+        if fs.path_exists p
+          h = ffi.dlopen p
+          if h != 0
+            MPV_LIB_CACHE = h
+            return h
+    if fs.path_exists "/nix/store"
+      for ent in fs.list_dir "/nix/store"
+        if (ent.contains "-mpv-") and not (ent.ends_with ".drv")
+          for nm in names
+            p = "/nix/store/$ent/lib/$nm"
+            if fs.path_exists p
+              h = ffi.dlopen p
+              if h != 0
+                MPV_LIB_CACHE = h
+                return h
+  0
+
+def _ensure_c_locale -> ()
+  unsafe
+    libc = ffi.dlopen ""
+    fn_setloc = ffi.dlsym libc "setlocale"
+    if fn_setloc != 0
+      # LC_NUMERIC = 1 on Linux glibc (required by libmpv)
+      _ = ffi.call2 fn_setloc 1 (ffi.cstr "C")
+
+def _mpv_set_opt lib_h:i64 ctx:i64 name:String val:String -> ()
+  if lib_h == 0 or ctx == 0
+    return ()
+  unsafe
+    fn_so = ffi.dlsym lib_h "mpv_set_option_string"
+    if fn_so != 0
+      pn = _alloc_cstr name
+      pv = _alloc_cstr val
+      if pn != 0 and pv != 0
+        _ = ffi.call3 fn_so ctx pn pv
+      if pn != 0
+        ffi.free pn
+      if pv != 0
+        ffi.free pv
+
+def _mpv_set_prop lib_h:i64 ctx:i64 name:String val:String -> i64
+  if lib_h == 0 or ctx == 0
+    return -1
+  mut rc: i64 = -1
+  unsafe
+    fn_sp = ffi.dlsym lib_h "mpv_set_property_string"
+    if fn_sp != 0
+      pn = _alloc_cstr name
+      pv = _alloc_cstr val
+      if pn != 0 and pv != 0
+        rc = _sext32 (ffi.call3 fn_sp ctx pn pv)
+      if pn != 0
+        ffi.free pn
+      if pv != 0
+        ffi.free pv
+  rc
+
+def _mpv_get_prop lib_h:i64 ctx:i64 name:String -> String
+  if lib_h == 0 or ctx == 0
+    return ""
+  mut out = ""
+  unsafe
+    fn_gp = ffi.dlsym lib_h "mpv_get_property_string"
+    fn_fr = ffi.dlsym lib_h "mpv_free"
+    if fn_gp != 0
+      pn = _alloc_cstr name
+      if pn != 0
+        res_ptr = ffi.call2 fn_gp ctx pn
+        ffi.free pn
+        if res_ptr != 0
+          out = _read_cstr res_ptr 4096
+          if fn_fr != 0
+            _ = ffi.call1 fn_fr res_ptr
+  out
+
+def _mpv_exec_cmd lib_h:i64 ctx:i64 args:Array[String] -> i64
+  if lib_h == 0 or ctx == 0 or args.is_empty
+    return -1
+  mut rc: i64 = -1
+  unsafe
+    fn_cmd = ffi.dlsym lib_h "mpv_command"
+    if fn_cmd != 0
+      n = args.length
+      argv = ffi.alloc ((n + 1) * 8)
+      if argv != 0
+        mut ptrs: Array[i64] = []
+        mut i: i64 = 0
+        while i < n
+          cp = _alloc_cstr args[i]
+          ptrs.push cp
+          ffi.write_i64 argv (i * 8) cp
+          i += 1
+        ffi.write_i64 argv (n * 8) 0
+        rc = _sext32 (ffi.call2 fn_cmd ctx argv)
+        for cp in ptrs
+          if cp != 0
+            ffi.free cp
+        ffi.free argv
+  rc
+
+def _mpv_destroy lib_h:i64 ctx:i64 -> ()
+  if lib_h == 0 or ctx == 0
+    return ()
+  unsafe
+    fn_td = ffi.dlsym lib_h "mpv_terminate_destroy"
+    if fn_td != 0
+      _ = ffi.call1 fn_td ctx
+
+def _parse_f64_or s:String dflt:f64 -> f64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut i: i64 = 0
+  mut neg = false
+  if (str_byte_at t 0) == 45
+    neg = true
+    i = 1
+  mut whole: f64 = 0.0
+  mut frac: f64 = 0.0
+  mut fdiv: f64 = 1.0
+  mut in_frac = false
+  mut got = false
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      got = true
+      d = (b - 48) as f64
+      if in_frac
+        frac = frac * 10.0 + d
+        fdiv = fdiv * 10.0
+      else
+        whole = whole * 10.0 + d
+    elif b == 46 and not in_frac
+      in_frac = true
+    else
+      break
+    i += 1
+  if not got
+    return dflt
+  v = whole + (frac / fdiv)
+  if neg then -v else v
+
+def _parse_i64_or s:String dflt:i64 -> i64
+  (_parse_f64_or s (dflt as f64)) as i64
+
+def _is_dummy_mode -> bool
+  not ((env.get_env "GROVE_MPV_DUMMY") ?? "").is_empty or not ((env.get_env "UIPROBE_SCRIPT") ?? "").is_empty or not ((env.get_env "BENUI_SCREENSHOT") ?? "").is_empty or not ((env.get_env "GROVE_SCREENSHOT") ?? "").is_empty
+
+# ── Async Command / Update Channels ──────────────────────────────────────────
+
+struct MpvCmd
+  kind: i64          # 0=command, 1=set_prop, 2=stop_and_destroy, 3=job_stop(keep=val=="1")
+  name: String
+  val: String
+  args: Array[String]
+
+struct MpvPlayerUpdate
+  obj: i64
+  kind: i64          # 0=props, 1=event, 2=log, 3=handle
+  handle: i64
+  paused: bool
+  position: f64
+  duration: f64
+  volume: f64
+  muted: bool
+  speed: f64
+  eof: bool
+  idle: bool
+  seekable: bool
+  buffering: bool
+  title: String
+  path: String
+  video_w: i64
+  video_h: i64
+  aid: i64
+  sid: i64
+  rotate: i64
+  ev_name: String
+  ev_data: String
+
+struct MpvJobUpdate
+  obj: i64
+  running: bool
+  progress: f64
+  position: f64
+  done: bool
+  ok: bool
+  error: String
+  output: String
+
+struct MediaPlayerUpdate
+  obj: i64
+  playback_state: i64   # 0=Stopped, 1=Playing, 2=Paused
+  media_status: i64     # 0=NoMedia, 1=Loading, 2=Loaded, 5=Buffered, 6=EndOfMedia
+  position_ms: f64
+  duration_ms: f64
+
+static mut MPV_P_UPDATES: Option[Channel[MpvPlayerUpdate]] = None
+static mut MPV_J_UPDATES: Option[Channel[MpvJobUpdate]] = None
+static mut MP_UPDATES: Option[Channel[MediaPlayerUpdate]] = None
+
+static mut MPV_P_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new ()
+static mut MPV_J_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new ()
+static mut MP_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new ()
+static mut MP_STATE_PLAYING: Dict[i64, i64] = Dict.new ()
+static mut MP_LAST_SOURCE: Dict[i64, String] = Dict.new ()
+
+def _ensure_mpv_channels -> ()
+  if MPV_P_UPDATES.is_none
+    c: Channel[MpvPlayerUpdate] = channel 256
+    MPV_P_UPDATES = Some c
+  if MPV_J_UPDATES.is_none
+    jc: Channel[MpvJobUpdate] = channel 256
+    MPV_J_UPDATES = Some jc
+  if MP_UPDATES.is_none
+    mc: Channel[MediaPlayerUpdate] = channel 256
+    MP_UPDATES = Some mc
+
+# ── MpvPlayer Background Worker ──────────────────────────────────────────────
+
+def _mpv_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvPlayerUpdate] dummy:bool -> i64
+  lib_h = mpv_open_lib ()
+  mut ctx: i64 = 0
+  if lib_h != 0
+    _ensure_c_locale ()
+    unsafe
+      fn_cr = ffi.dlsym lib_h "mpv_create"
+      fn_in = ffi.dlsym lib_h "mpv_initialize"
+      if fn_cr != 0 and fn_in != 0
+        c = ffi.call0 fn_cr
+        if c != 0
+          _mpv_set_opt lib_h c "terminal" "no"
+          _mpv_set_opt lib_h c "config" "no"
+          _mpv_set_opt lib_h c "idle" "yes"
+          _mpv_set_opt lib_h c "keep-open" "yes"
+          _mpv_set_opt lib_h c "ytdl" "yes"
+          _mpv_set_opt lib_h c "audio-client-name" "Grove Player"
+          _mpv_set_opt lib_h c "hwdec" "auto-safe"
+          if dummy
+            _mpv_set_opt lib_h c "ao" "null"
+            _mpv_set_opt lib_h c "vo" "null"
+          else
+            _mpv_set_opt lib_h c "vo" "libmpv"
+          rc = _sext32 (ffi.call1 fn_in c)
+          if rc == 0
+            ctx = c
+          else
+            _mpv_destroy lib_h c
+  _ = upd_ch.send (MpvPlayerUpdate {
+    obj, kind: 3, handle: ctx,
+    paused: true, position: 0.0, duration: 0.0, volume: 100.0, muted: false, speed: 1.0,
+    eof: false, idle: true, seekable: false, buffering: false,
+    title: "", path: "", video_w: 0, video_h: 0, aid: 0, sid: 0, rotate: 0,
+    ev_name: "", ev_data: ""
+  })
+  ui.ui_wake_ui ()
+
+  mut running = true
+  mut prev_path = ""
+  mut prev_eof = false
+  mut prev_idle = true
+  mut ticks: i64 = 0
+  while running
+    mut got_cmd = false
+    while let Some(cmd) = cmd_ch.try_recv
+      got_cmd = true
+      if cmd.kind == 2
+        running = false
+        break
+      elif cmd.kind == 0
+        rc = _mpv_exec_cmd lib_h ctx cmd.args
+        if rc < 0 and ctx != 0
+          _ = upd_ch.send (MpvPlayerUpdate {
+            obj, kind: 1, handle: ctx,
+            paused: true, position: 0.0, duration: 0.0, volume: 100.0, muted: false, speed: 1.0,
+            eof: false, idle: true, seekable: false, buffering: false,
+            title: "", path: "", video_w: 0, video_h: 0, aid: 0, sid: 0, rotate: 0,
+            ev_name: "command-error", ev_data: "{\"error\":\"mpv command failed ($rc)\"}"
+          })
+          ui.ui_wake_ui ()
+      elif cmd.kind == 1
+        _ = _mpv_set_prop lib_h ctx cmd.name cmd.val
+    if not running
+      break
+    if ctx != 0 and (got_cmd or (ticks % 2 == 0))
+      cur_idle = (_mpv_get_prop lib_h ctx "idle-active") == "yes"
+      cur_paused = (_mpv_get_prop lib_h ctx "pause") == "yes"
+      cur_pos = _parse_f64_or (_mpv_get_prop lib_h ctx "time-pos") 0.0
+      cur_dur = _parse_f64_or (_mpv_get_prop lib_h ctx "duration") 0.0
+      cur_vol = _parse_f64_or (_mpv_get_prop lib_h ctx "volume") 100.0
+      cur_muted = (_mpv_get_prop lib_h ctx "mute") == "yes"
+      cur_spd = _parse_f64_or (_mpv_get_prop lib_h ctx "speed") 1.0
+      cur_eof = (_mpv_get_prop lib_h ctx "eof-reached") == "yes"
+      cur_seek = (_mpv_get_prop lib_h ctx "seekable") == "yes"
+      cur_buf = (_mpv_get_prop lib_h ctx "paused-for-cache") == "yes"
+      cur_title = _mpv_get_prop lib_h ctx "media-title"
+      cur_path = _mpv_get_prop lib_h ctx "path"
+      cur_vw = _parse_i64_or (_mpv_get_prop lib_h ctx "width") 0
+      cur_vh = _parse_i64_or (_mpv_get_prop lib_h ctx "height") 0
+      cur_aid = _parse_i64_or (_mpv_get_prop lib_h ctx "aid") 0
+      cur_sid = _parse_i64_or (_mpv_get_prop lib_h ctx "sid") 0
+      cur_rot = _parse_i64_or (_mpv_get_prop lib_h ctx "video-params/rotate") 0
+      if not cur_path.is_empty and cur_path != prev_path
+        prev_path = cur_path
+        _ = upd_ch.send (MpvPlayerUpdate {
+          obj, kind: 1, handle: ctx,
+          paused: cur_paused, position: cur_pos, duration: cur_dur, volume: cur_vol, muted: cur_muted, speed: cur_spd,
+          eof: cur_eof, idle: cur_idle, seekable: cur_seek, buffering: cur_buf,
+          title: cur_title, path: cur_path, video_w: cur_vw, video_h: cur_vh, aid: cur_aid, sid: cur_sid, rotate: cur_rot,
+          ev_name: "file-loaded", ev_data: "{}"
+        })
+      if cur_eof and not prev_eof
+        _ = upd_ch.send (MpvPlayerUpdate {
+          obj, kind: 1, handle: ctx,
+          paused: cur_paused, position: cur_pos, duration: cur_dur, volume: cur_vol, muted: cur_muted, speed: cur_spd,
+          eof: cur_eof, idle: cur_idle, seekable: cur_seek, buffering: cur_buf,
+          title: cur_title, path: cur_path, video_w: cur_vw, video_h: cur_vh, aid: cur_aid, sid: cur_sid, rotate: cur_rot,
+          ev_name: "end-file", ev_data: "{\"reason\":\"eof\"}"
+        })
+      prev_eof = cur_eof
+      if not cur_idle or not prev_idle or got_cmd
+        _ = upd_ch.send (MpvPlayerUpdate {
+          obj, kind: 0, handle: ctx,
+          paused: cur_paused, position: cur_pos, duration: cur_dur, volume: cur_vol, muted: cur_muted, speed: cur_spd,
+          eof: cur_eof, idle: cur_idle, seekable: cur_seek, buffering: cur_buf,
+          title: cur_title, path: cur_path, video_w: cur_vw, video_h: cur_vh, aid: cur_aid, sid: cur_sid, rotate: cur_rot,
+          ev_name: "", ev_data: ""
+        })
+        ui.ui_wake_ui ()
+      prev_idle = cur_idle
+    ticks += 1
+    os_sleep_ms 50
+  if ctx != 0
+    _mpv_destroy lib_h ctx
+  0
+
+def _ensure_mpv_player_worker obj:i64 -> Channel[MpvCmd]
+  _ensure_mpv_channels ()
+  if MPV_P_CHANS.contains obj
+    return MPV_P_CHANS[obj]
+  cmd_ch: Channel[MpvCmd] = channel 64
+  MPV_P_CHANS[obj] = cmd_ch
+  dummy = _is_dummy_mode ()
+  if let Some(upd_ch) = MPV_P_UPDATES
+    _ = spawn (fn () -> i64 = _mpv_player_worker obj cmd_ch upd_ch dummy)
+  cmd_ch
+
+pub def init_mpv_player obj:i64 -> ()
+  # Lazy-start libmpv worker on first command/setProp so instantiating PlayerWindow never blocks startup
+  _ = obj
+
+pub def mpv_player_command r:ui_js.HostReq -> ui_js.Val
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  j = json.parse raw
+  mut args: Array[String] = []
+  if j.is_array
+    for it in j.items
+      if it.is_string
+        args.push it.to_str
+      else
+        args.push (json.stringify it)
+  elif not raw.is_empty
+    args.push raw
+  if args.is_empty
+    return ui_js.Val.Undef
+  # Mirror immediate pause/path intent locally for responsive UI while worker executes
+  if args[0] == "loadfile" and args.length >= 2
+    ui_core.write_raw r.h "path" (ui_js.str args[1])
+    ui_core.write_raw r.h "idle" (ui_js.bool false)
+    ui_core.write_raw r.h "eof" (ui_js.bool false)
+  elif args[0] == "stop"
+    ui_core.write_raw r.h "idle" (ui_js.bool true)
+    ui_core.write_raw r.h "paused" (ui_js.bool true)
+  ch = _ensure_mpv_player_worker r.h
+  _ = ch.send (MpvCmd { kind: 0, name: "", val: "", args })
+  ui_js.Val.Undef
+
+pub def mpv_player_set_prop r:ui_js.HostReq -> ui_js.Val
+  nm = ui_js.to_str (ui_js.arg r.args 0)
+  val = ui_js.to_str (ui_js.arg r.args 1)
+  if nm.is_empty
+    return ui_js.Val.Undef
+  # Immediate optimistic property reflection
+  if nm == "pause"
+    ui_core.write_raw r.h "paused" (ui_js.bool (val == "yes" or val == "true" or val == "1"))
+  elif nm == "mute"
+    ui_core.write_raw r.h "muted" (ui_js.bool (val == "yes" or val == "true" or val == "1"))
+  elif nm == "volume"
+    ui_core.write_raw r.h "volume" (ui_js.num (_parse_f64_or val 100.0))
+  elif nm == "speed"
+    ui_core.write_raw r.h "speed" (ui_js.num (_parse_f64_or val 1.0))
+  elif nm == "video-rotate"
+    ui_core.write_raw r.h "rotate" (ui_js.num ((_parse_i64_or val 0) as f64))
+  elif nm == "audio-device"
+    ui_core.write_raw r.h "audioDevice" (ui_js.str val)
+  ch = _ensure_mpv_player_worker r.h
+  _ = ch.send (MpvCmd { kind: 1, name: nm, val, args: [] })
+  ui_js.Val.Undef
+
+# ── MpvJob: Background libmpv Encoding / Recording Worker ────────────────────
+
+def _mpv_job_worker obj:i64 spec_str:String cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvJobUpdate] -> i64
+  j = json.parse spec_str
+  input = j.s "input"
+  output = j.s "output"
+  length_s = j.f "length"
+  if input.is_empty or output.is_empty
+    _ = upd_ch.send (MpvJobUpdate { obj, running: false, progress: 0.0, position: 0.0, done: true, ok: false, error: "Missing input or output path", output })
+    ui.ui_wake_ui ()
+    return 0
+  lib_h = mpv_open_lib ()
+  if lib_h == 0
+    _ = upd_ch.send (MpvJobUpdate { obj, running: false, progress: 0.0, position: 0.0, done: true, ok: false, error: "libmpv is not installed", output })
+    ui.ui_wake_ui ()
+    return 0
+  _ensure_c_locale ()
+  mut ctx: i64 = 0
+  unsafe
+    fn_cr = ffi.dlsym lib_h "mpv_create"
+    fn_in = ffi.dlsym lib_h "mpv_initialize"
+    if fn_cr != 0 and fn_in != 0
+      c = ffi.call0 fn_cr
+      if c != 0
+        _mpv_set_opt lib_h c "terminal" "no"
+        _mpv_set_opt lib_h c "config" "no"
+        _mpv_set_opt lib_h c "idle" "no"
+        _mpv_set_opt lib_h c "ytdl" "yes"
+        _mpv_set_opt lib_h c "audio-display" "no"
+        _mpv_set_opt lib_h c "o" output
+        opts = j.get "options"
+        if opts.is_object
+          for k in opts.keys
+            ov = opts.get k
+            sv = if ov.is_string then ov.to_str else (json.stringify ov)
+            _mpv_set_opt lib_h c k sv
+        rc = _sext32 (ffi.call1 fn_in c)
+        if rc == 0
+          ctx = c
+        else
+          _mpv_destroy lib_h c
+  if ctx == 0
+    _ = upd_ch.send (MpvJobUpdate { obj, running: false, progress: 0.0, position: 0.0, done: true, ok: false, error: "Could not initialize libmpv encoder", output })
+    ui.ui_wake_ui ()
+    return 0
+
+  rc_load = _mpv_exec_cmd lib_h ctx ["loadfile", input]
+  if rc_load < 0
+    _mpv_destroy lib_h ctx
+    _ = upd_ch.send (MpvJobUpdate { obj, running: false, progress: 0.0, position: 0.0, done: true, ok: false, error: "Could not load input media", output })
+    ui.ui_wake_ui ()
+    return 0
+
+  mut cancelled = false
+  mut stopped = false
+  mut started_play = false
+  mut loops: i64 = 0
+  while not stopped
+    while let Some(cmd) = cmd_ch.try_recv
+      if cmd.kind == 3 or cmd.kind == 2
+        keep = cmd.val == "1"
+        cancelled = not keep
+        _ = _mpv_exec_cmd lib_h ctx ["quit"]
+        stopped = true
+        break
+    if stopped
+      break
+    pos_s = _mpv_get_prop lib_h ctx "time-pos"
+    idle_s = _mpv_get_prop lib_h ctx "idle-active"
+    eof_s = _mpv_get_prop lib_h ctx "eof-reached"
+    if not pos_s.is_empty
+      started_play = true
+      p = _parse_f64_or pos_s 0.0
+      prog = if length_s > 0.0 then math.max_f64 0.0 (math.min_f64 1.0 (p / length_s)) else 0.0
+      _ = upd_ch.send (MpvJobUpdate { obj, running: true, progress: prog, position: p, done: false, ok: false, error: "", output })
+      ui.ui_wake_ui ()
+    if eof_s == "yes" or (started_play and idle_s == "yes") or (loops > 60 and pos_s.is_empty and idle_s == "yes")
+      break
+    loops += 1
+    os_sleep_ms 100
+
+  _mpv_destroy lib_h ctx
+  mut out_ok = false
+  if not cancelled and (fs.path_exists output)
+    # Verify non-empty output
+    out_ok = (fs.file_size output) > 0
+  if not out_ok
+    _ = fs.remove_file output
+  err_msg = if cancelled then "" else if out_ok then "" else "Nothing was written."
+  _ = upd_ch.send (MpvJobUpdate { obj, running: false, progress: if out_ok then 1.0 else 0.0, position: 0.0, done: true, ok: out_ok, error: err_msg, output })
+  ui.ui_wake_ui ()
+  0
+
+pub def mpv_job_start r:ui_js.HostReq -> ui_js.Val
+  if MPV_J_CHANS.contains r.h
+    return ui_js.bool false
+  spec = ui_js.to_str (ui_js.arg r.args 0)
+  _ensure_mpv_channels ()
+  cmd_ch: Channel[MpvCmd] = channel 16
+  MPV_J_CHANS[r.h] = cmd_ch
+  ui_core.write_raw r.h "position" (ui_js.num 0.0)
+  ui_core.write_raw r.h "progress" (ui_js.num 0.0)
+  ui_core.write_raw r.h "running" (ui_js.bool true)
+  obj_h = r.h
+  if let Some(upd_ch) = MPV_J_UPDATES
+    _ = spawn (fn () -> i64 = _mpv_job_worker obj_h spec cmd_ch upd_ch)
+  ui_js.bool true
+
+pub def mpv_job_stop r:ui_js.HostReq -> ui_js.Val
+  keep = ui_js.truthy (ui_js.arg r.args 0)
+  if MPV_J_CHANS.contains r.h
+    ch = MPV_J_CHANS[r.h]
+    _ = ch.send (MpvCmd { kind: 3, name: "", val: if keep then "1" else "0", args: [] })
+  ui_js.Val.Undef
+
+# ── MediaPlayer: QuickLook / FileViewer Audio+Video Backend via libmpv ───────
+
+def _strip_file_scheme s:String -> String
+  if s.starts_with "file://"
+    return ui_js.uri_decode s[7:]
+  s
+
+def _media_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MediaPlayerUpdate] dummy:bool -> i64
+  lib_h = mpv_open_lib ()
+  mut ctx: i64 = 0
+  if lib_h != 0
+    _ensure_c_locale ()
+    unsafe
+      fn_cr = ffi.dlsym lib_h "mpv_create"
+      fn_in = ffi.dlsym lib_h "mpv_initialize"
+      if fn_cr != 0 and fn_in != 0
+        c = ffi.call0 fn_cr
+        if c != 0
+          _mpv_set_opt lib_h c "terminal" "no"
+          _mpv_set_opt lib_h c "config" "no"
+          _mpv_set_opt lib_h c "idle" "yes"
+          _mpv_set_opt lib_h c "keep-open" "yes"
+          _mpv_set_opt lib_h c "vo" "null"
+          _mpv_set_opt lib_h c "video" "no"
+          _mpv_set_opt lib_h c "audio-client-name" "Grove Preview"
+          if dummy
+            _mpv_set_opt lib_h c "ao" "null"
+          else
+            _mpv_set_opt lib_h c "ao" "pipewire,pulse,alsa"
+          rc = _sext32 (ffi.call1 fn_in c)
+          if rc == 0
+            ctx = c
+          else
+            _mpv_destroy lib_h c
+  mut running = true
+  mut active_play = false
+  mut loaded_src = ""
+  while running
+    while let Some(cmd) = cmd_ch.try_recv
+      if cmd.kind == 2
+        running = false
+        break
+      elif cmd.kind == 0
+        if cmd.name == "play"
+          src = _strip_file_scheme cmd.val
+          if not src.is_empty and src != loaded_src
+            loaded_src = src
+            _ = _mpv_exec_cmd lib_h ctx ["loadfile", src, "replace"]
+          _ = _mpv_set_prop lib_h ctx "pause" "no"
+          active_play = true
+        elif cmd.name == "pause"
+          _ = _mpv_set_prop lib_h ctx "pause" "yes"
+          active_play = false
+        elif cmd.name == "stop"
+          _ = _mpv_exec_cmd lib_h ctx ["stop"]
+          loaded_src = ""
+          active_play = false
+        elif cmd.name == "seek"
+          _ = _mpv_exec_cmd lib_h ctx ["seek", cmd.val, "absolute"]
+    if not running
+      break
+    if ctx != 0 and active_play
+      pos_s = _parse_f64_or (_mpv_get_prop lib_h ctx "time-pos") 0.0
+      dur_s = _parse_f64_or (_mpv_get_prop lib_h ctx "duration") 0.0
+      eof = (_mpv_get_prop lib_h ctx "eof-reached") == "yes"
+      pstate = if eof then 0 else 1
+      mstat = if eof then 6 else 5
+      if eof
+        active_play = false
+      _ = upd_ch.send (MediaPlayerUpdate { obj, playback_state: pstate, media_status: mstat, position_ms: pos_s * 1000.0, duration_ms: dur_s * 1000.0 })
+      ui.ui_wake_ui ()
+    os_sleep_ms 100
+  if ctx != 0
+    _mpv_destroy lib_h ctx
+  0
+
+def _ensure_media_player_worker obj:i64 -> Channel[MpvCmd]
+  _ensure_mpv_channels ()
+  if MP_CHANS.contains obj
+    return MP_CHANS[obj]
+  cmd_ch: Channel[MpvCmd] = channel 64
+  MP_CHANS[obj] = cmd_ch
+  dummy = _is_dummy_mode ()
+  if let Some(upd_ch) = MP_UPDATES
+    _ = spawn (fn () -> i64 = _media_player_worker obj cmd_ch upd_ch dummy)
+  cmd_ch
+
+def _on_media_source_changed obj:i64 -> ui_js.Val
+  src = ui_core.peek_str obj "source"
+  if src.is_empty
+    MP_LAST_SOURCE[obj] = ""
+    MP_STATE_PLAYING[obj] = 0
+    ui_core.write_raw obj "playbackState" (ui_js.num 0.0)
+    ui_core.write_raw obj "mediaStatus" (ui_js.num 0.0)
+    ui_core.write_raw obj "position" (ui_js.num 0.0)
+    if MP_CHANS.contains obj
+      _ = MP_CHANS[obj].send (MpvCmd { kind: 0, name: "stop", val: "", args: [] })
+  else
+    MP_LAST_SOURCE[obj] = src
+    ui_core.write_raw obj "mediaStatus" (ui_js.num 2.0)
+  ui_js.Val.Undef
+
+pub def init_media_player obj:i64 -> ()
+  ui_core.on obj "sourceChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_media_source_changed obj)
+
+pub def media_player_play r:ui_js.HostReq -> ui_js.Val
+  src = ui_core.peek_str r.h "source"
+  if src.is_empty
+    return ui_js.Val.Undef
+  MP_STATE_PLAYING[r.h] = 1
+  ui_core.write_raw r.h "playbackState" (ui_js.num 1.0)
+  ui_core.write_raw r.h "mediaStatus" (ui_js.num 5.0)
+  ch = _ensure_media_player_worker r.h
+  _ = ch.send (MpvCmd { kind: 0, name: "play", val: src, args: [] })
+  ui_js.Val.Undef
+
+pub def media_player_pause r:ui_js.HostReq -> ui_js.Val
+  MP_STATE_PLAYING[r.h] = 2
+  ui_core.write_raw r.h "playbackState" (ui_js.num 2.0)
+  if MP_CHANS.contains r.h
+    _ = MP_CHANS[r.h].send (MpvCmd { kind: 0, name: "pause", val: "", args: [] })
+  ui_js.Val.Undef
+
+pub def media_player_stop r:ui_js.HostReq -> ui_js.Val
+  MP_STATE_PLAYING[r.h] = 0
+  ui_core.write_raw r.h "playbackState" (ui_js.num 0.0)
+  ui_core.write_raw r.h "position" (ui_js.num 0.0)
+  if MP_CHANS.contains r.h
+    _ = MP_CHANS[r.h].send (MpvCmd { kind: 0, name: "stop", val: "", args: [] })
+  ui_js.Val.Undef
+
+# ── Lifecycle Drain & Destroy Cleanup ────────────────────────────────────────
+
+pub def drain_mpv_updates -> bool
+  mut any = false
+  if let Some(ch) = MPV_P_UPDATES
+    while let Some(u) = ch.try_recv
+      if not (ui_core.alive u.obj)
+        continue
+      any = true
+      if u.kind == 3
+        ui_core.write_raw u.obj "handle" (ui_js.num (u.handle as f64))
+      elif u.kind == 1
+        ui_core.emit u.obj "mpvEvent" [(ui_js.str u.ev_name), (ui_js.str u.ev_data)]
+      elif u.kind == 2
+        ui_core.emit u.obj "logMessage" [(ui_js.str u.ev_name), (ui_js.str u.ev_data)]
+      else
+        ui_core.write_raw u.obj "paused" (ui_js.bool u.paused)
+        ui_core.write_raw u.obj "position" (ui_js.num u.position)
+        ui_core.write_raw u.obj "duration" (ui_js.num u.duration)
+        ui_core.write_raw u.obj "volume" (ui_js.num u.volume)
+        ui_core.write_raw u.obj "muted" (ui_js.bool u.muted)
+        ui_core.write_raw u.obj "speed" (ui_js.num u.speed)
+        ui_core.write_raw u.obj "eof" (ui_js.bool u.eof)
+        ui_core.write_raw u.obj "idle" (ui_js.bool u.idle)
+        ui_core.write_raw u.obj "seekable" (ui_js.bool u.seekable)
+        ui_core.write_raw u.obj "buffering" (ui_js.bool u.buffering)
+        if not u.title.is_empty
+          ui_core.write_raw u.obj "title" (ui_js.str u.title)
+        if not u.path.is_empty
+          ui_core.write_raw u.obj "path" (ui_js.str u.path)
+        ui_core.write_raw u.obj "videoWidth" (ui_js.num (u.video_w as f64))
+        ui_core.write_raw u.obj "videoHeight" (ui_js.num (u.video_h as f64))
+        ui_core.write_raw u.obj "hasVideo" (ui_js.bool (u.video_w > 0 and u.video_h > 0))
+        ui_core.write_raw u.obj "aid" (ui_js.num (u.aid as f64))
+        ui_core.write_raw u.obj "sid" (ui_js.num (u.sid as f64))
+        ui_core.write_raw u.obj "rotate" (ui_js.num (u.rotate as f64))
+
+  if let Some(jch) = MPV_J_UPDATES
+    while let Some(ju) = jch.try_recv
+      if not (ui_core.alive ju.obj)
+        continue
+      any = true
+      ui_core.write_raw ju.obj "position" (ui_js.num ju.position)
+      ui_core.write_raw ju.obj "progress" (ui_js.num ju.progress)
+      ui_core.write_raw ju.obj "running" (ui_js.bool ju.running)
+      if ju.done
+        if MPV_J_CHANS.contains ju.obj
+          MPV_J_CHANS.delete ju.obj
+        ui_core.emit ju.obj "finished" [(ui_js.bool ju.ok), (ui_js.str ju.error), (ui_js.str ju.output)]
+
+  if let Some(mch) = MP_UPDATES
+    while let Some(mu) = mch.try_recv
+      if not (ui_core.alive mu.obj)
+        continue
+      any = true
+      ui_core.write_raw mu.obj "playbackState" (ui_js.num (mu.playback_state as f64))
+      ui_core.write_raw mu.obj "mediaStatus" (ui_js.num (mu.media_status as f64))
+      ui_core.write_raw mu.obj "position" (ui_js.num mu.position_ms)
+      if mu.duration_ms > 0.0
+        ui_core.write_raw mu.obj "duration" (ui_js.num mu.duration_ms)
+  any
+
+pub def mpv_destroy obj:i64 -> ()
+  if MPV_P_CHANS.contains obj
+    _ = MPV_P_CHANS[obj].send (MpvCmd { kind: 2, name: "", val: "", args: [] })
+    MPV_P_CHANS.delete obj
+  if MPV_J_CHANS.contains obj
+    _ = MPV_J_CHANS[obj].send (MpvCmd { kind: 2, name: "", val: "0", args: [] })
+    MPV_J_CHANS.delete obj
+  if MP_CHANS.contains obj
+    _ = MP_CHANS[obj].send (MpvCmd { kind: 2, name: "", val: "", args: [] })
+    MP_CHANS.delete obj
+  if MP_STATE_PLAYING.contains obj
+    MP_STATE_PLAYING.delete obj
+  if MP_LAST_SOURCE.contains obj
+    MP_LAST_SOURCE.delete obj
+
+pub def register_media_player_globals -> ()
+  ns = ui_js.new_obj ()
+  ui_js.obj_put ns "StoppedState" (ui_js.num 0.0)
+  ui_js.obj_put ns "PlayingState" (ui_js.num 1.0)
+  ui_js.obj_put ns "PausedState" (ui_js.num 2.0)
+  ui_js.obj_put ns "NoMedia" (ui_js.num 0.0)
+  ui_js.obj_put ns "LoadingMedia" (ui_js.num 1.0)
+  ui_js.obj_put ns "LoadedMedia" (ui_js.num 2.0)
+  ui_js.obj_put ns "StalledMedia" (ui_js.num 3.0)
+  ui_js.obj_put ns "BufferingMedia" (ui_js.num 4.0)
+  ui_js.obj_put ns "BufferedMedia" (ui_js.num 5.0)
+  ui_js.obj_put ns "EndOfMedia" (ui_js.num 6.0)
+  ui_js.obj_put ns "InvalidMedia" (ui_js.num 7.0)
+  ui_js.set_global "MediaPlayer" (ui_js.Val.Obj ns)

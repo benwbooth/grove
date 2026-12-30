@@ -1,0 +1,2160 @@
+## Grove document viewers: TreeDoc, DiffDoc, TableData, HexDoc, and TextDoc search.
+## Matches upstream Rust src/{treedoc,diffdoc,table,hexdoc,textdoc}.rs behavior.
+import core_fs
+import core_previews
+import ffi
+import fs
+import json
+import math
+import string
+import ui_core
+import ui_items
+import ui_js
+import wayland
+
+# ── Shared Helpers ────────────────────────────────────────────────────────────
+
+def _html_escape s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 38
+      out += "&amp;"
+    elif b == 60
+      out += "&lt;"
+    elif b == 62
+      out += "&gt;"
+    elif b == 34
+      out += "&quot;"
+    else
+      out += str_from_byte b
+    i += 1
+  out
+
+def _parse_int_str s:String dflt:i64 -> i64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut i: i64 = 0
+  mut neg = false
+  if (str_byte_at t 0) == 45
+    neg = true
+    i = 1
+  elif (str_byte_at t 0) == 43
+    i = 1
+  mut v: i64 = 0
+  mut got = false
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      v = v * 10 + (b - 48)
+      got = true
+    else
+      break
+    i += 1
+  if not got
+    return dflt
+  if neg then -v else v
+
+def _try_parse_f64 s:String -> (bool, f64)
+  t = s.trim
+  if t.is_empty
+    return (false, 0.0)
+  mut i: i64 = 0
+  mut neg = false
+  b0 = str_byte_at t 0
+  if b0 == 45
+    neg = true
+    i = 1
+  elif b0 == 43
+    i = 1
+  mut whole: f64 = 0.0
+  mut frac: f64 = 0.0
+  mut fdiv: f64 = 1.0
+  mut in_frac = false
+  mut digits: i64 = 0
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      d = (b - 48) as f64
+      digits += 1
+      if in_frac
+        frac = frac * 10.0 + d
+        fdiv = fdiv * 10.0
+      else
+        whole = whole * 10.0 + d
+    elif b == 46 and not in_frac
+      in_frac = true
+    elif b == 44 and not in_frac and digits > 0
+      # allow thousands separator commas if followed by digits
+      ()
+    else
+      return (false, 0.0)
+    i += 1
+  if digits == 0
+    return (false, 0.0)
+  res = whole + (frac / fdiv)
+  (true, if neg then -res else res)
+
+def _str_cmp_ci a:String b:String -> i64
+  al = a.to_ascii_lower
+  bl = b.to_ascii_lower
+  if al < bl
+    return -1
+  if al > bl
+    return 1
+  0
+
+def _find_substr_from hay:String needle:String start:i64 -> i64
+  if needle.is_empty or start < 0 or start > hay.length
+    return -1
+  if start == 0
+    return str_index_of hay needle
+  sub = hay[start:]
+  pos = str_index_of sub needle
+  if pos < 0
+    return -1
+  start + pos
+
+# ── TextDoc Search State & Implementation ─────────────────────────────────────
+
+struct TextMatch
+  line: i64
+  col: i64
+  len: i64
+
+static mut TD_SEARCH_QUERY: Dict[i64, String] = Dict.new ()
+static mut TD_SEARCH_MATCHES: Dict[i64, Array[TextMatch]] = Dict.new ()
+
+pub def td_clear_state obj:i64 -> ()
+  if TD_SEARCH_QUERY.contains obj
+    TD_SEARCH_QUERY.delete obj
+  if TD_SEARCH_MATCHES.contains obj
+    TD_SEARCH_MATCHES.delete obj
+
+pub def td_search_lines obj:i64 lines:Array[String] query:String -> i64
+  q = query.trim
+  TD_SEARCH_QUERY[obj] = q
+  mut matches: Array[TextMatch] = []
+  if not q.is_empty
+    qlow = q.to_ascii_lower
+    qlen = qlow.length
+    mut li: i64 = 0
+    while li < lines.length and matches.length < 50000
+      llow = lines[li].to_ascii_lower
+      mut pos: i64 = 0
+      while pos < llow.length and matches.length < 50000
+        found = _find_substr_from llow qlow pos
+        if found < 0
+          break
+        matches.push (TextMatch { line: li, col: found, len: qlen })
+        pos = found + (if qlen > 0 then qlen else 1)
+      li += 1
+  TD_SEARCH_MATCHES[obj] = matches
+  cnt = matches.length
+  if ui_core.alive obj
+    ui_core.write_raw obj "matchCount" (ui_js.num (cnt as f64))
+    ui_core.write_raw obj "matchIndex" (ui_js.num (if cnt > 0 then 0.0 else -1.0))
+  cnt
+
+pub def td_match_line obj:i64 idx:i64 -> i64
+  if not (TD_SEARCH_MATCHES.contains obj)
+    return -1
+  ms = TD_SEARCH_MATCHES[obj]
+  if idx < 0 or idx >= ms.length
+    return -1
+  ms[idx].line
+
+# ── HexDoc: Real File Byte Slice & Formatted HTML Row ────────────────────────
+
+def _hex_nib n:i64 -> String
+  match n & 15
+    0 -> "0"
+    1 -> "1"
+    2 -> "2"
+    3 -> "3"
+    4 -> "4"
+    5 -> "5"
+    6 -> "6"
+    7 -> "7"
+    8 -> "8"
+    9 -> "9"
+    10 -> "a"
+    11 -> "b"
+    12 -> "c"
+    13 -> "d"
+    14 -> "e"
+    _ -> "f"
+
+def _hex_b b:i64 -> String
+  (_hex_nib ((b >> 4) & 15)) <> (_hex_nib (b & 15))
+
+def _hex_off8 v:i64 -> String
+  (_hex_b ((v >> 24) & 255)) <> (_hex_b ((v >> 16) & 255)) <> (_hex_b ((v >> 8) & 255)) <> (_hex_b (v & 255))
+
+def _read_file_bytes path:String offset:i64 count:i64 -> Array[i64]
+  mut out: Array[i64] = []
+  if path.is_empty or count <= 0 or offset < 0 or (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return out
+  mut want = count
+  if want > 65536
+    want = 65536
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_lseek = ffi.dlsym libc "lseek"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_lseek != 0 and fn_close != 0
+      fd_raw = ffi.call3 fn_open (ffi.cstr path) 0 0
+      fd_u = fd_raw & 4294967295
+      fd = if fd_u >= 2147483648 then fd_u - 4294967296 else fd_u
+      if fd >= 0
+        _ = ffi.call3 fn_lseek fd offset 0
+        buf = ffi.alloc want
+        if buf != 0
+          mut got: i64 = 0
+          while got < want
+            n = ffi.call3 fn_read fd (buf + got) (want - got)
+            if n <= 0
+              break
+            got += n
+          mut i: i64 = 0
+          while i < got
+            out.push (ffi.read_u8 buf i)
+            i += 1
+          ffi.free buf
+        _ = ffi.call1 fn_close fd
+  out
+
+pub def hex_format_row_html offset:i64 bytes:Array[i64] dark:bool -> String
+  if bytes.is_empty
+    return ""
+  off_c = if dark then "#7f8794" else "#8a8f98"
+  hex_c = if dark then "#e6e6e6" else "#1d1d1f"
+  zero_c = if dark then "#5a606b" else "#b0b4ba"
+  txt_c = if dark then "#8fc1ff" else "#2a62c9"
+  mut lines: Array[String] = []
+  mut i: i64 = 0
+  while i < bytes.length
+    mut ln = "<span style=\"color:$off_c\">${_hex_off8 (offset + i)}</span>  "
+    mut asc = ""
+    mut j: i64 = 0
+    while j < 16
+      if j == 8
+        ln += " "
+      if i + j < bytes.length
+        b = bytes[i + j]
+        c = if b == 0 then zero_c else hex_c
+        ln += "<span style=\"color:$c\">${_hex_b b}</span> "
+        if b == 60
+          asc += "&lt;"
+        elif b == 62
+          asc += "&gt;"
+        elif b == 38
+          asc += "&amp;"
+        elif b >= 32 and b <= 126
+          asc += str_from_byte b
+        else
+          asc += "·"
+      else
+        ln += "   "
+      j += 1
+    ln += " <span style=\"color:$off_c\">|</span><span style=\"color:$txt_c\">$asc</span><span style=\"color:$off_c\">|</span>"
+    lines.push ln
+    i += 16
+  "<pre style=\"margin:0\">${lines.join "\n"}</pre>"
+
+pub def hex_format_slice_plain offset:i64 bytes:Array[i64] -> String
+  if bytes.is_empty
+    return ""
+  mut lines: Array[String] = []
+  mut i: i64 = 0
+  while i < bytes.length
+    mut ln = "${_hex_off8 (offset + i)}  "
+    mut asc = ""
+    mut j: i64 = 0
+    while j < 16
+      if j == 8
+        ln += " "
+      if i + j < bytes.length
+        b = bytes[i + j]
+        ln += "${_hex_b b} "
+        if b >= 32 and b <= 126
+          asc += str_from_byte b
+        else
+          asc += "."
+      else
+        ln += "   "
+      j += 1
+    lines.push "$ln |$asc|"
+    i += 16
+  lines.join "\n"
+
+pub def hex_request r:ui_js.HostReq -> ui_js.Val
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  p = ui_core.peek_str r.h "path"
+  dark = ui_core.peek_bool r.h "dark"
+  if p.is_empty or row < 0
+    return ui_js.Val.Undef
+  off = row * 1024
+  bs = _read_file_bytes p off 1024
+  html = hex_format_row_html off bs dark
+  ui_core.emit r.h "rowReady" [(ui_js.num (row as f64)), (ui_js.str html)]
+  ui_js.Val.Undef
+
+pub def hex_slice r:ui_js.HostReq -> ui_js.Val
+  p = ui_core.peek_str r.h "path"
+  off = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut len = ui_js.to_i64 (ui_js.arg r.args 1)
+  if len <= 0
+    len = 256
+  if p.is_empty or off < 0
+    return ui_js.str ""
+  bs = _read_file_bytes p off len
+  ui_js.str (hex_format_slice_plain off bs)
+
+# ── TreeDoc: Arena Tree for JSON, YAML, TOML, XML, INI ───────────────────────
+
+struct TreeNode
+  parent: i64
+  children: Array[i64]
+  key: String
+  key_kind: String
+  kind: String
+  vkind: String
+  value: String
+  display: String
+  summary: String
+  expandable: bool
+
+struct TreeVisRow
+  node: i64
+  depth: i64
+
+struct TreeState
+  obj: i64
+  path: String
+  format: String
+  nodes: Array[TreeNode]
+  root: i64
+  open: Dict[i64, bool]
+  hits: Dict[i64, bool]
+  vis: Array[TreeVisRow]
+  hit_rows: Array[i64]
+  values_count: i64
+
+static mut TREE_STATES: Array[TreeState] = []
+static mut TREE_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+
+def _tree_ensure obj:i64 -> i64
+  if TREE_OBJ_TO_IDX.contains obj
+    return TREE_OBJ_TO_IDX[obj]
+  idx = TREE_STATES.length
+  TREE_STATES.push (TreeState {
+    obj,
+    path: "",
+    format: "",
+    nodes: [],
+    root: -1,
+    open: Dict.new (),
+    hits: Dict.new (),
+    vis: [],
+    hit_rows: [],
+    values_count: 0
+  })
+  TREE_OBJ_TO_IDX[obj] = idx
+  idx
+
+pub def tree_destroy obj:i64 -> ()
+  if TREE_OBJ_TO_IDX.contains obj
+    idx = TREE_OBJ_TO_IDX[obj]
+    if idx >= 0 and idx < TREE_STATES.length
+      TREE_STATES[idx].nodes = []
+      TREE_STATES[idx].open = Dict.new ()
+      TREE_STATES[idx].hits = Dict.new ()
+      TREE_STATES[idx].vis = []
+      TREE_STATES[idx].hit_rows = []
+      TREE_STATES[idx].obj = -1
+    TREE_OBJ_TO_IDX.delete obj
+
+def _tree_add_node inout nodes:Array[TreeNode] parent:i64 key:String key_kind:String kind:String vkind:String value:String display:String summary:String expandable:bool -> i64
+  nid = nodes.length
+  nodes.push (TreeNode {
+    parent,
+    children: [],
+    key,
+    key_kind,
+    kind,
+    vkind,
+    value,
+    display,
+    summary,
+    expandable
+  })
+  if parent >= 0 and parent < nid
+    nodes[parent].children.push nid
+  nid
+
+def _tree_trunc s:String lim:i64 -> String
+  if s.length <= lim
+    return s
+  s[0:lim] + "…"
+
+def _tree_clean_oneline s:String -> String
+  mut out = s.replace "\r\n" " "
+  out = out.replace "\n" " "
+  out = out.replace "\t" " "
+  out
+
+def _tree_build_json inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 key:String key_kind:String v:json.Json -> i64
+  if v.is_object
+    ks = v.keys
+    sum = "{ ${ks.length} ${if ks.length == 1 then "key" else "keys"} }"
+    nid = _tree_add_node nodes parent key key_kind "object" "container" "" "" sum (ks.length > 0)
+    for k in ks
+      _ = _tree_build_json nodes val_cnt nid k "key" (v.get k)
+    return nid
+  if v.is_array
+    its = v.items
+    sum = "[ ${its.length} ${if its.length == 1 then "item" else "items"} ]"
+    nid = _tree_add_node nodes parent key key_kind "array" "container" "" "" sum (its.length > 0)
+    mut idx: i64 = 0
+    for it in its
+      _ = _tree_build_json nodes val_cnt nid "[$idx]" "index" it
+      idx += 1
+    return nid
+  val_cnt += 1
+  if v.is_bool
+    bv = if (v.as_bool ?? false) then "true" else "false"
+    return _tree_add_node nodes parent key key_kind "boolean" "boolean" bv bv "" false
+  if v.is_number
+    nv = json.stringify v
+    return _tree_add_node nodes parent key key_kind "number" "number" nv nv "" false
+  if v.is_null
+    return _tree_add_node nodes parent key key_kind "null" "null" "null" "null" "" false
+  sv = v.to_str
+  disp = "\"${_tree_trunc (_tree_clean_oneline sv) 160}\""
+  _tree_add_node nodes parent key key_kind "string" "string" sv disp "" false
+
+def _tree_classify_scalar raw_v:String -> (String, String, String, String)
+  v = raw_v.trim
+  if v.is_empty or v == "null" or v == "~"
+    return ("null", "null", "null", "null")
+  if v == "true" or v == "false"
+    return ("boolean", "boolean", v, v)
+  if (v.starts_with "\"") and (v.ends_with "\"") and v.length >= 2
+    inner = v[1:(v.length - 1)]
+    return ("string", "string", inner, "\"${_tree_trunc (_tree_clean_oneline inner) 160}\"")
+  if (v.starts_with "'") and (v.ends_with "'") and v.length >= 2
+    inner = v[1:(v.length - 1)]
+    return ("string", "string", inner, "\"${_tree_trunc (_tree_clean_oneline inner) 160}\"")
+  nf = _try_parse_f64 v
+  if nf.0
+    return ("number", "number", v, v)
+  ("string", "string", v, "\"${_tree_trunc (_tree_clean_oneline v) 160}\"")
+
+def _tree_strip_inline_comment s:String -> String
+  mut in_dq = false
+  mut in_sq = false
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 34 and not in_sq
+      in_dq = not in_dq
+    elif b == 39 and not in_dq
+      in_sq = not in_sq
+    elif b == 35 and not in_dq and not in_sq
+      if i == 0 or (str_byte_at s (i - 1)) == 32 or (str_byte_at s (i - 1)) == 9
+        return s[0:i].trim
+    i += 1
+  s.trim
+
+def _tree_parse_toml_ini raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+  root = _tree_add_node nodes -1 "" "special" "table" "container" "" "" "" true
+  mut cur_sec = root
+  mut sec_map: Dict[String, i64] = Dict.new ()
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or (t.starts_with "#") or (t.starts_with ";")
+      continue
+    if t.starts_with "[[" and t.ends_with "]]" and t.length > 4
+      sec = t[2:(t.length - 2)].trim
+      cur_sec = _tree_add_node nodes root sec "key" "table" "container" "" "" "{ 0 keys }" true
+      continue
+    if t.starts_with "[" and t.ends_with "]" and t.length > 2
+      sec = t[1:(t.length - 1)].trim
+      if sec_map.contains sec
+        cur_sec = sec_map[sec]
+      else
+        cur_sec = _tree_add_node nodes root sec "key" "table" "container" "" "" "{ 0 keys }" true
+        sec_map[sec] = cur_sec
+      continue
+    eq = str_index_of t "="
+    if eq > 0
+      k = t[0:eq].trim
+      v_raw = _tree_strip_inline_comment t[(eq + 1):]
+      if v_raw.starts_with "[" and v_raw.ends_with "]" and v_raw.length >= 2
+        inner = v_raw[1:(v_raw.length - 1)].trim
+        arr_id = _tree_add_node nodes cur_sec k "key" "array" "container" "" "" "[ 0 items ]" false
+        if not inner.is_empty
+          parts = inner.split ","
+          mut ai: i64 = 0
+          for pt in parts
+            ps = pt.trim
+            if not ps.is_empty
+              cls = _tree_classify_scalar ps
+              val_cnt += 1
+              _ = _tree_add_node nodes arr_id "[$ai]" "index" cls.0 cls.1 cls.2 cls.3 "" false
+              ai += 1
+          nodes[arr_id].expandable = ai > 0
+          nodes[arr_id].summary = "[ $ai ${if ai == 1 then "item" else "items"} ]"
+      else
+        cls = _tree_classify_scalar v_raw
+        val_cnt += 1
+        _ = _tree_add_node nodes cur_sec k "key" cls.0 cls.1 cls.2 cls.3 "" false
+  # Update section summaries
+  mut ni: i64 = 0
+  while ni < nodes.length
+    if nodes[ni].vkind == "container" and nodes[ni].kind == "table" and ni != root
+      cnt = nodes[ni].children.length
+      nodes[ni].expandable = cnt > 0
+      nodes[ni].summary = "{ $cnt ${if cnt == 1 then "key" else "keys"} }"
+    ni += 1
+  nodes[root].summary = "{ ${nodes[root].children.length} keys }"
+  root
+
+def _count_leading_spaces s:String -> i64
+  mut n: i64 = 0
+  while n < s.length
+    b = str_byte_at s n
+    if b == 32
+      n += 1
+    elif b == 9
+      n += 2
+    else
+      break
+  n
+
+def _tree_parse_yaml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+  root = _tree_add_node nodes -1 "" "special" "object" "container" "" "" "" true
+  # Stack of (indent, node_id)
+  mut stk_ind: Array[i64] = [-1]
+  mut stk_nid: Array[i64] = [root]
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or (t.starts_with "#") or t == "---" or t == "..."
+      continue
+    ind = _count_leading_spaces ln
+    while stk_ind.length > 1 and stk_ind[stk_ind.length - 1] >= ind
+      _ = stk_ind.pop ()
+      _ = stk_nid.pop ()
+    parent = stk_nid[stk_nid.length - 1]
+    if t.starts_with "- " or t == "-"
+      idx = nodes[parent].children.length
+      rest = if t.length > 2 then t[2:].trim else ""
+      if rest.is_empty
+        nid = _tree_add_node nodes parent "[$idx]" "index" "object" "container" "" "" "{ 0 keys }" true
+        stk_ind.push ind
+        stk_nid.push nid
+      else
+        col = str_index_of rest ":"
+        if col > 0 and ((col + 1) == rest.length or (str_byte_at rest (col + 1)) == 32)
+          item_id = _tree_add_node nodes parent "[$idx]" "index" "object" "container" "" "" "{ 0 keys }" true
+          k = rest[0:col].trim
+          vr = _tree_strip_inline_comment rest[(col + 1):]
+          if vr.is_empty
+            sub_id = _tree_add_node nodes item_id k "key" "object" "container" "" "" "{ 0 keys }" true
+            stk_ind.push (ind + 2)
+            stk_nid.push sub_id
+          else
+            cls = _tree_classify_scalar vr
+            val_cnt += 1
+            _ = _tree_add_node nodes item_id k "key" cls.0 cls.1 cls.2 cls.3 "" false
+            stk_ind.push ind
+            stk_nid.push item_id
+        else
+          vr = _tree_strip_inline_comment rest
+          cls = _tree_classify_scalar vr
+          val_cnt += 1
+          _ = _tree_add_node nodes parent "[$idx]" "index" cls.0 cls.1 cls.2 cls.3 "" false
+    else
+      col = str_index_of t ":"
+      if col > 0
+        k = t[0:col].trim
+        vr = _tree_strip_inline_comment t[(col + 1):]
+        if vr.is_empty
+          nid = _tree_add_node nodes parent k "key" "object" "container" "" "" "{ 0 keys }" true
+          stk_ind.push ind
+          stk_nid.push nid
+        elif vr.starts_with "[" and vr.ends_with "]" and vr.length >= 2
+          arr_id = _tree_add_node nodes parent k "key" "array" "container" "" "" "[ 0 items ]" false
+          inner = vr[1:(vr.length - 1)].trim
+          if not inner.is_empty
+            mut ai: i64 = 0
+            for pt in inner.split ","
+              ps = pt.trim
+              if not ps.is_empty
+                cls = _tree_classify_scalar ps
+                val_cnt += 1
+                _ = _tree_add_node nodes arr_id "[$ai]" "index" cls.0 cls.1 cls.2 cls.3 "" false
+                ai += 1
+            nodes[arr_id].expandable = ai > 0
+            nodes[arr_id].summary = "[ $ai ${if ai == 1 then "item" else "items"} ]"
+        else
+          cls = _tree_classify_scalar vr
+          val_cnt += 1
+          _ = _tree_add_node nodes parent k "key" cls.0 cls.1 cls.2 cls.3 "" false
+  # Fix container kinds & summaries
+  mut ni: i64 = 0
+  while ni < nodes.length
+    if nodes[ni].vkind == "container" and ni != root
+      cnt = nodes[ni].children.length
+      nodes[ni].expandable = cnt > 0
+      if cnt > 0 and nodes[nodes[ni].children[0]].key_kind == "index"
+        nodes[ni].kind = "array"
+        nodes[ni].summary = "[ $cnt ${if cnt == 1 then "item" else "items"} ]"
+      else
+        nodes[ni].summary = "{ $cnt ${if cnt == 1 then "key" else "keys"} }"
+    ni += 1
+  root
+
+def _tree_parse_xml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+  root = _tree_add_node nodes -1 "" "special" "element" "container" "" "" "" true
+  mut stk: Array[i64] = [root]
+  mut i: i64 = 0
+  n = raw.length
+  while i < n
+    lt = _find_substr_from raw "<" i
+    if lt < 0
+      break
+    if lt > i
+      txt = raw[i:lt].trim
+      if not txt.is_empty and stk.length > 1
+        val_cnt += 1
+        cur = stk[stk.length - 1]
+        if nodes[cur].value.is_empty
+          nodes[cur].value = txt
+          nodes[cur].display = _tree_trunc (_tree_clean_oneline txt) 160
+        else
+          _ = _tree_add_node nodes cur "#text" "special" "string" "string" txt (_tree_trunc (_tree_clean_oneline txt) 160) "" false
+    gt = _find_substr_from raw ">" (lt + 1)
+    if gt < 0
+      break
+    tag_inner = raw[(lt + 1):gt].trim
+    i = gt + 1
+    if tag_inner.is_empty or (tag_inner.starts_with "?") or (tag_inner.starts_with "!")
+      continue
+    if tag_inner.starts_with "/"
+      if stk.length > 1
+        _ = stk.pop ()
+      continue
+    self_close = tag_inner.ends_with "/"
+    body = if self_close then tag_inner[0:(tag_inner.length - 1)].trim else tag_inner
+    sp = str_index_of body " "
+    tag_name = if sp > 0 then body[0:sp].trim else body
+    attr_part = if sp > 0 then body[(sp + 1):].trim else ""
+    cur_p = stk[stk.length - 1]
+    nid = _tree_add_node nodes cur_p tag_name "element" "element" "container" "" "" "" false
+    # Parse simple key="val" attributes
+    mut ai: i64 = 0
+    while ai < attr_part.length
+      eq = _find_substr_from attr_part "=" ai
+      if eq < 0
+        break
+      ak = attr_part[ai:eq].trim
+      mut qi = eq + 1
+      while qi < attr_part.length and (str_byte_at attr_part qi) == 32
+        qi += 1
+      if qi < attr_part.length
+        qch = str_byte_at attr_part qi
+        if qch == 34 or qch == 39
+          qstr = str_from_byte qch
+          qend = _find_substr_from attr_part qstr (qi + 1)
+          if qend > qi
+            av = attr_part[(qi + 1):qend]
+            val_cnt += 1
+            _ = _tree_add_node nodes nid ak "attr" "string" "string" av "\"${_tree_trunc av 160}\"" "" false
+            ai = qend + 1
+            continue
+      break
+    if not self_close
+      stk.push nid
+  mut ni: i64 = 0
+  while ni < nodes.length
+    if ni != root and nodes[ni].kind == "element"
+      cnt = nodes[ni].children.length
+      if cnt > 0
+        nodes[ni].expandable = true
+        nodes[ni].vkind = "container"
+        nodes[ni].summary = "< $cnt ${if cnt == 1 then "child" else "children"} >"
+      else
+        nodes[ni].expandable = false
+        nodes[ni].vkind = "string"
+        if nodes[ni].display.is_empty and not nodes[ni].value.is_empty
+          nodes[ni].display = nodes[ni].value
+    ni += 1
+  root
+
+def _tree_collect_vis st:TreeState node:i64 depth:i64 inout out:Array[TreeVisRow] cap:i64 -> ()
+  if out.length >= cap or node < 0 or node >= st.nodes.length
+    return ()
+  nd = st.nodes[node]
+  if node == st.root
+    for ch in nd.children
+      _tree_collect_vis st ch 0 out cap
+    return ()
+  out.push (TreeVisRow { node, depth })
+  if nd.expandable and (st.open.contains node)
+    for ch in nd.children
+      _tree_collect_vis st ch (depth + 1) out cap
+
+def _tree_rebuild_rows idx:i64 -> ()
+  mut st = TREE_STATES[idx]
+  mut vis: Array[TreeVisRow] = []
+  if st.root >= 0 and st.root < st.nodes.length
+    _tree_collect_vis st st.root 0 vis 5000
+  mut rows: Array[ui_js.Val] = []
+  mut hit_rows: Array[i64] = []
+  mut ri: i64 = 0
+  while ri < vis.length
+    vr = vis[ri]
+    nd = st.nodes[vr.node]
+    is_exp = nd.expandable and (st.open.contains vr.node)
+    is_hit = st.hits.contains vr.node
+    if is_hit
+      hit_rows.push ri
+    o = ui_js.new_obj ()
+    ui_js.obj_put o "depth" (ui_js.num (vr.depth as f64))
+    ui_js.obj_put o "key" (ui_js.str nd.key)
+    ui_js.obj_put o "keyKind" (ui_js.str nd.key_kind)
+    ui_js.obj_put o "kind" (ui_js.str nd.kind)
+    ui_js.obj_put o "vkind" (ui_js.str nd.vkind)
+    ui_js.obj_put o "value" (ui_js.str nd.display)
+    ui_js.obj_put o "summary" (ui_js.str nd.summary)
+    ui_js.obj_put o "expandable" (ui_js.bool nd.expandable)
+    ui_js.obj_put o "expanded" (ui_js.bool is_exp)
+    ui_js.obj_put o "hit" (ui_js.bool is_hit)
+    ui_js.obj_put o "node" (ui_js.num (vr.node as f64))
+    rows.push (ui_js.Val.Obj o)
+    ri += 1
+  st.vis = vis
+  st.hit_rows = hit_rows
+  TREE_STATES[idx] = st
+  obj = st.obj
+  if ui_core.alive obj
+    ui_core.write_raw obj "@rows" (ui_js.arr rows)
+    ui_core.notify obj "@rows"
+    ui_core.write_raw obj "count" (ui_js.num (rows.length as f64))
+    ui_core.emit obj "modelReset" []
+
+def _tree_open_subtree inout st:TreeState nid:i64 open_flag:bool deep:bool inout budget:i64 -> ()
+  if nid < 0 or nid >= st.nodes.length or budget <= 0
+    return ()
+  nd = st.nodes[nid]
+  if not nd.expandable
+    return ()
+  if open_flag
+    st.open[nid] = true
+    budget -= nd.children.length
+  else
+    if st.open.contains nid
+      st.open.delete nid
+  if deep
+    for ch in nd.children
+      if budget <= 0
+        break
+      _tree_open_subtree st ch open_flag true budget
+
+def _tree_serialize_node st:TreeState nid:i64 -> String
+  if nid < 0 or nid >= st.nodes.length
+    return ""
+  nd = st.nodes[nid]
+  if nd.vkind != "container"
+    if nd.vkind == "string"
+      return json.quote nd.value
+    return nd.value
+  if nd.kind == "array"
+    mut arr: Array[String] = []
+    for ch in nd.children
+      arr.push (_tree_serialize_node st ch)
+    return json.arr arr
+  mut pairs: Array[String] = []
+  for ch in nd.children
+    ck = st.nodes[ch].key
+    pairs.push "${json.quote ck}:${_tree_serialize_node st ch}"
+  json.obj pairs
+
+def _tree_node_path st:TreeState nid:i64 -> String
+  if nid < 0 or nid >= st.nodes.length or nid == st.root
+    return ""
+  mut parts: Array[String] = []
+  mut cur = nid
+  while cur >= 0 and cur != st.root
+    nd = st.nodes[cur]
+    if st.format == "xml"
+      if nd.key_kind == "attr"
+        parts.push "/@${nd.key}"
+      else
+        parts.push "/${nd.key}"
+    else
+      if nd.key_kind == "index"
+        parts.push nd.key
+      else
+        parts.push ".${nd.key}"
+    cur = nd.parent
+  mut out = ""
+  mut i = parts.length - 1
+  while i >= 0
+    out += parts[i]
+    i -= 1
+  if st.format != "xml" and (out.starts_with ".")
+    out = out[1:]
+  out
+
+pub def tree_format_for r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  ext = (core_fs.grove_ext (core_fs.grove_basename p)).to_ascii_lower
+  if ext == "json" or ext == "geojson" or ext == "jsonc"
+    return ui_js.str "json"
+  if ext == "yaml" or ext == "yml"
+    return ui_js.str "yaml"
+  if ext == "toml"
+    return ui_js.str "toml"
+  if ext == "xml" or ext == "xsl" or ext == "xslt" or ext == "plist" or ext == "xaml" or ext == "rss" or ext == "atom"
+    return ui_js.str "xml"
+  if ext == "ini" or ext == "cfg" or ext == "conf" or ext == "properties" or ext == "desktop" or ext == "service" or ext == "editorconfig" or ext == "gitconfig"
+    return ui_js.str "ini"
+  ui_js.str ""
+
+pub def tree_load r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  fmt = ui_js.to_str (ui_js.arg r.args 1)
+  ui_core.write_raw r.h "path" (ui_js.str p)
+  ui_core.write_raw r.h "format" (ui_js.str fmt)
+  ui_core.write_raw r.h "error" (ui_js.str "")
+  ui_core.write_raw r.h "errorLine" (ui_js.num 0.0)
+  ui_core.write_raw r.h "errorCol" (ui_js.num 0.0)
+  ui_core.write_raw r.h "hitCount" (ui_js.num 0.0)
+  ui_core.write_raw r.h "hitTotal" (ui_js.num 0.0)
+  ui_core.write_raw r.h "searching" (ui_js.bool false)
+
+  mut st = TREE_STATES[idx]
+  st.path = p
+  st.format = fmt
+  st.nodes = []
+  st.root = -1
+  st.open = Dict.new ()
+  st.hits = Dict.new ()
+  st.vis = []
+  st.hit_rows = []
+  st.values_count = 0
+
+  if p.is_empty or fmt.is_empty
+    TREE_STATES[idx] = st
+    _tree_rebuild_rows idx
+    ui_core.write_raw r.h "values" (ui_js.num 0.0)
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    return ui_js.Val.Undef
+
+  raw = core_previews._grove_read_head p 524288
+  mut nodes: Array[TreeNode] = []
+  mut val_cnt: i64 = 0
+  mut root: i64 = -1
+  mut err_msg = ""
+
+  if fmt == "json"
+    match json.try_parse raw
+      Ok(jv) ->
+        if jv.is_object
+          root = _tree_add_node nodes -1 "" "special" "object" "container" "" "" "" true
+          for k in jv.keys
+            _ = _tree_build_json nodes val_cnt root k "key" (jv.get k)
+        elif jv.is_array
+          root = _tree_add_node nodes -1 "" "special" "array" "container" "" "" "" true
+          mut ai: i64 = 0
+          for it in jv.items
+            _ = _tree_build_json nodes val_cnt root "[$ai]" "index" it
+            ai += 1
+        else
+          root = _tree_add_node nodes -1 "" "special" "object" "container" "" "" "" true
+          _ = _tree_build_json nodes val_cnt root "value" "key" jv
+      Err(e) ->
+        err_msg = e
+  elif fmt == "toml" or fmt == "ini"
+    root = _tree_parse_toml_ini raw nodes val_cnt
+    if nodes.length <= 1
+      err_msg = "empty"
+  elif fmt == "yaml"
+    root = _tree_parse_yaml raw nodes val_cnt
+    if nodes.length <= 1
+      err_msg = "empty"
+  elif fmt == "xml"
+    root = _tree_parse_xml raw nodes val_cnt
+    if nodes.length <= 1
+      err_msg = "empty"
+  else
+    err_msg = "unsupported format: $fmt"
+
+  st.nodes = nodes
+  st.root = root
+  st.values_count = val_cnt
+  if root >= 0
+    st.open[root] = true
+    # Open first level if small enough (up to 64 top-level children)
+    if nodes[root].children.length <= 32
+      for ch in nodes[root].children
+        if nodes[ch].expandable and nodes[ch].children.length <= 40
+          st.open[ch] = true
+  TREE_STATES[idx] = st
+  ui_core.write_raw r.h "error" (ui_js.str err_msg)
+  ui_core.write_raw r.h "values" (ui_js.num (val_cnt as f64))
+  _tree_rebuild_rows idx
+  ui_core.write_raw r.h "loading" (ui_js.bool false)
+  ui_core.emit r.h "loaded" []
+  ui_js.Val.Undef
+
+pub def tree_toggle r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut st = TREE_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.Val.Undef
+  nid = st.vis[row].node
+  if not st.nodes[nid].expandable
+    return ui_js.Val.Undef
+  if st.open.contains nid
+    st.open.delete nid
+  else
+    st.open[nid] = true
+  TREE_STATES[idx] = st
+  _tree_rebuild_rows idx
+  ui_js.Val.Undef
+
+pub def tree_set_open r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  open_flag = ui_js.truthy (ui_js.arg r.args 1)
+  deep = ui_js.truthy (ui_js.arg r.args 2)
+  mut st = TREE_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.Val.Undef
+  nid = st.vis[row].node
+  mut budget: i64 = 5000
+  _tree_open_subtree st nid open_flag deep budget
+  TREE_STATES[idx] = st
+  _tree_rebuild_rows idx
+  ui_js.Val.Undef
+
+pub def tree_expand_all r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  mut st = TREE_STATES[idx]
+  if st.root >= 0
+    mut budget: i64 = 5000
+    _tree_open_subtree st st.root true true budget
+    TREE_STATES[idx] = st
+    _tree_rebuild_rows idx
+  ui_js.Val.Undef
+
+pub def tree_collapse_all r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  mut st = TREE_STATES[idx]
+  st.open = Dict.new ()
+  if st.root >= 0
+    st.open[st.root] = true
+  TREE_STATES[idx] = st
+  _tree_rebuild_rows idx
+  ui_js.Val.Undef
+
+pub def tree_search r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  q = (ui_js.to_str (ui_js.arg r.args 0)).trim
+  mut st = TREE_STATES[idx]
+  st.hits = Dict.new ()
+  if q.is_empty
+    TREE_STATES[idx] = st
+    _tree_rebuild_rows idx
+    ui_core.write_raw r.h "hitCount" (ui_js.num 0.0)
+    ui_core.write_raw r.h "hitTotal" (ui_js.num 0.0)
+    ui_core.write_raw r.h "searching" (ui_js.bool false)
+    ui_core.emit r.h "searchDone" []
+    return ui_js.Val.Undef
+  qlow = q.to_ascii_lower
+  mut total: i64 = 0
+  mut marked: i64 = 0
+  mut ni: i64 = 0
+  while ni < st.nodes.length
+    if ni != st.root
+      nd = st.nodes[ni]
+      matched = (nd.key.to_ascii_lower.contains qlow) or (nd.value.to_ascii_lower.contains qlow)
+      if matched
+        total += 1
+        if marked < 10000
+          st.hits[ni] = true
+          marked += 1
+          # Open every ancestor container so match is visible
+          mut p = nd.parent
+          while p >= 0
+            st.open[p] = true
+            p = st.nodes[p].parent
+    ni += 1
+  TREE_STATES[idx] = st
+  _tree_rebuild_rows idx
+  ui_core.write_raw r.h "hitCount" (ui_js.num (TREE_STATES[idx].hit_rows.length as f64))
+  ui_core.write_raw r.h "hitTotal" (ui_js.num (total as f64))
+  ui_core.write_raw r.h "searching" (ui_js.bool false)
+  ui_core.emit r.h "searchDone" []
+  ui_js.Val.Undef
+
+pub def tree_next_hit r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  dir = ui_js.to_i64 (ui_js.arg r.args 1)
+  hrs = TREE_STATES[idx].hit_rows
+  if hrs.is_empty
+    return ui_js.num -1.0
+  if dir >= 0
+    for hr in hrs
+      if hr > row
+        return ui_js.num (hr as f64)
+    return ui_js.num (hrs[0] as f64)
+  mut i = hrs.length - 1
+  while i >= 0
+    if hrs[i] < row
+      return ui_js.num (hrs[i] as f64)
+    i -= 1
+  ui_js.num (hrs[hrs.length - 1] as f64)
+
+pub def tree_hit_number r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  if row < 0
+    return ui_js.num 0.0
+  hrs = TREE_STATES[idx].hit_rows
+  mut i: i64 = 0
+  while i < hrs.length
+    if hrs[i] == row
+      return ui_js.num ((i + 1) as f64)
+    i += 1
+  ui_js.num 0.0
+
+pub def tree_parent_row r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  vis = TREE_STATES[idx].vis
+  if row <= 0 or row >= vis.length
+    return ui_js.num -1.0
+  d = vis[row].depth
+  if d <= 0
+    return ui_js.num -1.0
+  mut i = row - 1
+  while i >= 0
+    if vis[i].depth < d
+      return ui_js.num (i as f64)
+    i -= 1
+  ui_js.num -1.0
+
+pub def tree_path_of r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  st = TREE_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.str ""
+  ui_js.str (_tree_node_path st st.vis[row].node)
+
+pub def tree_full_value r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut max_len = ui_js.to_i64 (ui_js.arg r.args 1)
+  if max_len <= 0
+    max_len = 200000
+  st = TREE_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.str ""
+  nd = st.nodes[st.vis[row].node]
+  if nd.vkind == "container" and nd.children.length > 0
+    return ui_js.str ""
+  if nd.value.length > max_len
+    return ui_js.str (nd.value[0:max_len] + "…")
+  ui_js.str nd.value
+
+pub def tree_value_longer r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut max_len = ui_js.to_i64 (ui_js.arg r.args 1)
+  if max_len <= 0
+    max_len = 300
+  st = TREE_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.bool false
+  nd = st.nodes[st.vis[row].node]
+  if nd.vkind == "container" and nd.children.length > 0
+    return ui_js.bool false
+  ui_js.bool (nd.value.length > max_len)
+
+pub def tree_copy r:ui_js.HostReq -> ui_js.Val
+  idx = _tree_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  what = ui_js.to_str (ui_js.arg r.args 1)
+  st = TREE_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.Val.Undef
+  nid = st.vis[row].node
+  nd = st.nodes[nid]
+  mut txt = ""
+  if what == "path"
+    txt = _tree_node_path st nid
+  elif what == "key"
+    txt = nd.key
+  else
+    if nd.vkind == "container"
+      txt = _tree_serialize_node st nid
+    else
+      txt = nd.value
+  _ = wayland.clipboard_set txt
+  ui_core.emit r.h "copied" [(ui_js.str what)]
+  ui_js.Val.Undef
+
+pub def tree_index r:ui_js.HostReq -> ui_js.Val
+  ui_js.num ((ui_js.to_i64 (ui_js.arg r.args 0)) as f64)
+
+pub def tree_data r:ui_js.HostReq -> ui_js.Val
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  role = ui_js.to_i64 (ui_js.arg r.args 1)
+  xs = ui_js.items (ui_core.peek r.h "@rows")
+  if row < 0 or row >= xs.length
+    return ui_js.Val.Undef
+  rname = match (role - 256)
+    0 -> "depth"
+    1 -> "key"
+    2 -> "keyKind"
+    3 -> "kind"
+    4 -> "vkind"
+    5 -> "value"
+    6 -> "summary"
+    7 -> "expandable"
+    8 -> "expanded"
+    9 -> "hit"
+    10 -> "node"
+    _ -> ""
+  if rname.is_empty
+    return ui_js.Val.Undef
+  ui_js.get xs[row] rname
+
+# ── DiffDoc: Unified & Side-by-Side Diff Viewer ──────────────────────────────
+
+struct DiffRow
+  kind: String       # "text", "file", "hunk", "line"
+  old_no: i64
+  new_no: i64
+  left: String
+  right: String
+  left_type: i64     # 0=none, 1=context, 2=removed, 3=added
+  right_type: i64
+  sub: String
+  left_plain: String
+  right_plain: String
+
+struct DiffState
+  obj: i64
+  path: String
+  dark: bool
+  unified: Array[DiffRow]
+  side: Array[DiffRow]
+  files: i64
+  added: i64
+  removed: i64
+  max_number: i64
+  hunk_count: i64
+
+static mut DIFF_STATES: Array[DiffState] = []
+static mut DIFF_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+
+def _diff_ensure obj:i64 -> i64
+  if DIFF_OBJ_TO_IDX.contains obj
+    return DIFF_OBJ_TO_IDX[obj]
+  idx = DIFF_STATES.length
+  DIFF_STATES.push (DiffState {
+    obj,
+    path: "",
+    dark: true,
+    unified: [],
+    side: [],
+    files: 0,
+    added: 0,
+    removed: 0,
+    max_number: 0,
+    hunk_count: 0
+  })
+  DIFF_OBJ_TO_IDX[obj] = idx
+  idx
+
+pub def diff_destroy obj:i64 -> ()
+  if DIFF_OBJ_TO_IDX.contains obj
+    idx = DIFF_OBJ_TO_IDX[obj]
+    if idx >= 0 and idx < DIFF_STATES.length
+      DIFF_STATES[idx].unified = []
+      DIFF_STATES[idx].side = []
+      DIFF_STATES[idx].obj = -1
+    DIFF_OBJ_TO_IDX.delete obj
+
+def _diff_word_highlight old_s:String new_s:String dark:bool -> (String, String)
+  # Find common prefix and suffix to highlight changed middle span (like delta/diffdoc.rs)
+  ol = old_s.length
+  nl = new_s.length
+  mut pref: i64 = 0
+  while pref < ol and pref < nl and (str_byte_at old_s pref) == (str_byte_at new_s pref)
+    pref += 1
+  mut suff: i64 = 0
+  while (pref + suff) < ol and (pref + suff) < nl and (str_byte_at old_s (ol - 1 - suff)) == (str_byte_at new_s (nl - 1 - suff))
+    suff += 1
+  # If completely different (no common prefix/suffix at all), don't highlight whole line
+  if pref == 0 and suff == 0
+    return (_html_escape old_s, _html_escape new_s)
+  del_hi = if dark then "#901011" else "#ff818266"
+  add_hi = if dark then "#006000" else "#abf2bc"
+  o_mid_end = ol - suff
+  n_mid_end = nl - suff
+  mut o_html = _html_escape old_s[0:pref]
+  if o_mid_end > pref
+    o_html += "<span style=\"background-color:$del_hi\">${_html_escape old_s[pref:o_mid_end]}</span>"
+  if suff > 0
+    o_html += _html_escape old_s[o_mid_end:]
+  mut n_html = _html_escape new_s[0:pref]
+  if n_mid_end > pref
+    n_html += "<span style=\"background-color:$add_hi\">${_html_escape new_s[pref:n_mid_end]}</span>"
+  if suff > 0
+    n_html += _html_escape new_s[n_mid_end:]
+  (o_html, n_html)
+
+def _diff_parse_hunk_nums hdr:String -> (i64, i64, String)
+  # "@@ -old_start,old_cnt +new_start,new_cnt @@ context"
+  mut old_n: i64 = 1
+  mut new_n: i64 = 1
+  mut ctx = ""
+  at2 = _find_substr_from hdr "@@" 2
+  if at2 > 2
+    spec = hdr[2:at2].trim
+    if (at2 + 2) < hdr.length
+      ctx = hdr[(at2 + 2):].trim
+    for tok in spec.split " "
+      if tok.starts_with "-"
+        body = tok[1:]
+        cm = str_index_of body ","
+        old_n = _parse_int_str (if cm >= 0 then body[0:cm] else body) 1
+      elif tok.starts_with "+"
+        body = tok[1:]
+        cm = str_index_of body ","
+        new_n = _parse_int_str (if cm >= 0 then body[0:cm] else body) 1
+  (old_n, new_n, ctx)
+
+def _diff_clean_file_path s:String -> String
+  mut p = s.trim
+  tab = str_index_of p "\t"
+  if tab >= 0
+    p = p[0:tab].trim
+  if p.starts_with "a/" or p.starts_with "b/"
+    p = p[2:]
+  p
+
+def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] rems:Array[(i64, String)] adds:Array[(i64, String)] dark:bool -> ()
+  # Emit unified: removed then added
+  mut ri: i64 = 0
+  while ri < rems.length
+    o_no = rems[ri].0
+    o_txt = rems[ri].1
+    mut lh = _html_escape o_txt
+    if ri < adds.length
+      lh = (_diff_word_highlight o_txt adds[ri].1 dark).0
+    uni.push (DiffRow {
+      kind: "line", old_no: o_no, new_no: 0,
+      left: lh, right: "", left_type: 2, right_type: 0,
+      sub: "", left_plain: o_txt, right_plain: ""
+    })
+    ri += 1
+  mut ai: i64 = 0
+  while ai < adds.length
+    n_no = adds[ai].0
+    n_txt = adds[ai].1
+    mut nh = _html_escape n_txt
+    if ai < rems.length
+      nh = (_diff_word_highlight rems[ai].1 n_txt dark).1
+    uni.push (DiffRow {
+      kind: "line", old_no: 0, new_no: n_no,
+      left: nh, right: "", left_type: 3, right_type: 0,
+      sub: "", left_plain: n_txt, right_plain: ""
+    })
+    ai += 1
+  # Emit side-by-side: paired rows
+  cnt = math.max_i64 rems.length adds.length
+  mut k: i64 = 0
+  while k < cnt
+    has_l = k < rems.length
+    has_r = k < adds.length
+    if has_l and has_r
+      pair = _diff_word_highlight rems[k].1 adds[k].1 dark
+      side.push (DiffRow {
+        kind: "line", old_no: rems[k].0, new_no: adds[k].0,
+        left: pair.0, right: pair.1, left_type: 2, right_type: 3,
+        sub: "", left_plain: rems[k].1, right_plain: adds[k].1
+      })
+    elif has_l
+      side.push (DiffRow {
+        kind: "line", old_no: rems[k].0, new_no: 0,
+        left: _html_escape rems[k].1, right: "", left_type: 2, right_type: 0,
+        sub: "", left_plain: rems[k].1, right_plain: ""
+      })
+    else
+      side.push (DiffRow {
+        kind: "line", old_no: 0, new_no: adds[k].0,
+        left: "", right: _html_escape adds[k].1, left_type: 0, right_type: 3,
+        sub: "", left_plain: "", right_plain: adds[k].1
+      })
+    k += 1
+
+def _diff_sync_model idx:i64 -> ()
+  st = DIFF_STATES[idx]
+  obj = st.obj
+  if not (ui_core.alive obj)
+    return ()
+  use_split = ui_core.peek_bool obj "split"
+  src = if use_split then st.side else st.unified
+  mut rows: Array[ui_js.Val] = []
+  for r in src
+    o = ui_js.new_obj ()
+    ui_js.obj_put o "kind" (ui_js.str r.kind)
+    ui_js.obj_put o "oldNo" (ui_js.num (r.old_no as f64))
+    ui_js.obj_put o "newNo" (ui_js.num (r.new_no as f64))
+    ui_js.obj_put o "left" (ui_js.str r.left)
+    ui_js.obj_put o "right" (ui_js.str r.right)
+    ui_js.obj_put o "leftType" (ui_js.num (r.left_type as f64))
+    ui_js.obj_put o "rightType" (ui_js.num (r.right_type as f64))
+    ui_js.obj_put o "sub" (ui_js.str r.sub)
+    ui_js.obj_put o "hasPlain" (ui_js.bool ((not r.left_plain.is_empty) or (not r.right_plain.is_empty)))
+    rows.push (ui_js.Val.Obj o)
+  ui_core.write_raw obj "@rows" (ui_js.arr rows)
+  ui_core.notify obj "@rows"
+  ui_core.write_raw obj "count" (ui_js.num (rows.length as f64))
+
+def _on_diff_split_changed idx:i64 -> ui_js.Val
+  _diff_sync_model idx
+  ui_js.Val.Undef
+
+pub def init_diff_doc obj:i64 -> ()
+  idx = _diff_ensure obj
+  ui_core.on obj "splitChanged" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_diff_split_changed idx)
+
+pub def diff_is_patch_name r:ui_js.HostReq -> ui_js.Val
+  p = (ui_js.to_str (ui_js.arg r.args 0)).to_ascii_lower
+  ui_js.bool ((p.ends_with ".diff") or (p.ends_with ".patch") or (p.ends_with ".debdiff") or (p.ends_with ".rej"))
+
+pub def diff_load r:ui_js.HostReq -> ui_js.Val
+  idx = _diff_ensure r.h
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  dark = ui_js.truthy (ui_js.arg r.args 1)
+  mut st = DIFF_STATES[idx]
+  st.path = p
+  st.dark = dark
+  st.unified = []
+  st.side = []
+  st.files = 0
+  st.added = 0
+  st.removed = 0
+  st.max_number = 0
+  st.hunk_count = 0
+
+  if p.is_empty
+    DIFF_STATES[idx] = st
+    ui_core.write_raw r.h "error" (ui_js.str "")
+    ui_core.write_raw r.h "files" (ui_js.num 0.0)
+    ui_core.write_raw r.h "added" (ui_js.num 0.0)
+    ui_core.write_raw r.h "removed" (ui_js.num 0.0)
+    ui_core.write_raw r.h "maxNumber" (ui_js.num 0.0)
+    ui_core.write_raw r.h "hunkCount" (ui_js.num 0.0)
+    ui_core.write_raw r.h "summary" (ui_js.str "")
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    _diff_sync_model idx
+    return ui_js.Val.Undef
+
+  if not (fs.path_exists p)
+    DIFF_STATES[idx] = st
+    ui_core.write_raw r.h "error" (ui_js.str "File not found")
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    _diff_sync_model idx
+    return ui_js.Val.Undef
+
+  raw = core_previews._grove_read_head p 1048576
+  mut uni: Array[DiffRow] = []
+  mut side: Array[DiffRow] = []
+  mut files_cnt: i64 = 0
+  mut total_add: i64 = 0
+  mut total_rem: i64 = 0
+  mut max_no: i64 = 0
+  mut hunks_cnt: i64 = 0
+
+  mut in_file = false
+  mut in_hunk = false
+  mut cur_file_uni_idx: i64 = -1
+  mut cur_file_side_idx: i64 = -1
+  mut file_add: i64 = 0
+  mut file_rem: i64 = 0
+  mut old_no: i64 = 0
+  mut new_no: i64 = 0
+  mut rems: Array[(i64, String)] = []
+  mut adds: Array[(i64, String)] = []
+  mut pending_old_hdr = ""
+  mut preamble: Array[String] = []
+
+  lines = raw.lines
+  mut n_lines = lines.length
+  if n_lines > 0 and (raw.ends_with "\n") and lines[n_lines - 1].is_empty
+    n_lines -= 1
+  mut li: i64 = 0
+  while li < n_lines
+    ln = lines[li]
+    if ln.starts_with "diff --git " or (((not in_file) or in_hunk) and (ln.starts_with "--- ") and (li + 1) < lines.length and (lines[li + 1].starts_with "+++ "))
+      if rems.length > 0 or adds.length > 0
+        _diff_flush_change_run uni side rems adds dark
+        rems = []
+        adds = []
+      if cur_file_uni_idx >= 0
+        sub_s = "+$file_add −$file_rem"
+        uni[cur_file_uni_idx].sub = sub_s
+        side[cur_file_side_idx].sub = sub_s
+      if preamble.length > 0 and files_cnt == 0
+        ptxt = _html_escape (preamble.join "\n")
+        tr = DiffRow { kind: "text", old_no: 0, new_no: 0, left: ptxt, right: "", left_type: 0, right_type: 0, sub: "", left_plain: preamble.join "\n", right_plain: "" }
+        uni.push tr
+        side.push tr
+        preamble = []
+      mut fname = ""
+      if ln.starts_with "diff --git "
+        rest = ln[11:].trim
+        bpos = str_index_of rest " b/"
+        if bpos >= 0
+          fname = rest[(bpos + 3):].trim
+        else
+          sp = str_index_of rest " "
+          fname = _diff_clean_file_path (if sp >= 0 then rest[(sp + 1):] else rest)
+      else
+        pending_old_hdr = _diff_clean_file_path ln[4:]
+        fname = _diff_clean_file_path lines[li + 1][4:]
+        if fname == "/dev/null"
+          fname = pending_old_hdr
+        li += 1
+      files_cnt += 1
+      in_file = true
+      in_hunk = false
+      file_add = 0
+      file_rem = 0
+      cur_file_uni_idx = uni.length
+      cur_file_side_idx = side.length
+      fr = DiffRow { kind: "file", old_no: 0, new_no: 0, left: fname, right: "", left_type: 0, right_type: 0, sub: "+0 −0", left_plain: fname, right_plain: "" }
+      uni.push fr
+      side.push fr
+      li += 1
+      continue
+
+    if in_file and (ln.starts_with "index " or ln.starts_with "old mode " or ln.starts_with "new mode " or ln.starts_with "new file mode " or ln.starts_with "deleted file mode " or ln.starts_with "similarity index " or ln.starts_with "rename from " or ln.starts_with "rename to ")
+      li += 1
+      continue
+
+    if in_file and ((ln.starts_with "--- ") or (ln.starts_with "+++ "))
+      if ln.starts_with "+++ " and cur_file_uni_idx >= 0
+        cand = _diff_clean_file_path ln[4:]
+        if not cand.is_empty and cand != "/dev/null"
+          uni[cur_file_uni_idx].left = cand
+          side[cur_file_side_idx].left = cand
+          uni[cur_file_uni_idx].left_plain = cand
+          side[cur_file_side_idx].left_plain = cand
+      li += 1
+      continue
+
+    if ln.starts_with "@@ "
+      if rems.length > 0 or adds.length > 0
+        _diff_flush_change_run uni side rems adds dark
+        rems = []
+        adds = []
+      if not in_file
+        files_cnt += 1
+        in_file = true
+        file_add = 0
+        file_rem = 0
+        cur_file_uni_idx = uni.length
+        cur_file_side_idx = side.length
+        fr = DiffRow { kind: "file", old_no: 0, new_no: 0, left: core_fs.grove_basename p, right: "", left_type: 0, right_type: 0, sub: "+0 −0", left_plain: core_fs.grove_basename p, right_plain: "" }
+        uni.push fr
+        side.push fr
+      parsed_h = _diff_parse_hunk_nums ln
+      old_no = parsed_h.0
+      new_no = parsed_h.1
+      hctx = parsed_h.2
+      in_hunk = true
+      hunks_cnt += 1
+      hr = DiffRow {
+        kind: "hunk", old_no: old_no, new_no: new_no,
+        left: _html_escape hctx, right: "", left_type: 0, right_type: 0,
+        sub: "line $new_no", left_plain: hctx, right_plain: ""
+      }
+      uni.push hr
+      side.push hr
+      li += 1
+      continue
+
+    if in_hunk
+      if ln.starts_with "-"
+        txt = ln[1:]
+        rems.push (old_no, txt)
+        if old_no > max_no
+          max_no = old_no
+        old_no += 1
+        file_rem += 1
+        total_rem += 1
+      elif ln.starts_with "+"
+        txt = ln[1:]
+        adds.push (new_no, txt)
+        if new_no > max_no
+          max_no = new_no
+        new_no += 1
+        file_add += 1
+        total_add += 1
+      elif ln.starts_with "\\ No newline"
+        ()
+      else
+        if rems.length > 0 or adds.length > 0
+          _diff_flush_change_run uni side rems adds dark
+          rems = []
+          adds = []
+        txt = if ln.starts_with " " then ln[1:] else ln
+        esc = _html_escape txt
+        if old_no > max_no
+          max_no = old_no
+        if new_no > max_no
+          max_no = new_no
+        cr_u = DiffRow { kind: "line", old_no: old_no, new_no: new_no, left: esc, right: "", left_type: 1, right_type: 0, sub: "", left_plain: txt, right_plain: "" }
+        cr_s = DiffRow { kind: "line", old_no: old_no, new_no: new_no, left: esc, right: esc, left_type: 1, right_type: 1, sub: "", left_plain: txt, right_plain: txt }
+        uni.push cr_u
+        side.push cr_s
+        old_no += 1
+        new_no += 1
+    elif not in_file
+      preamble.push ln
+    li += 1
+
+  if rems.length > 0 or adds.length > 0
+    _diff_flush_change_run uni side rems adds dark
+  if cur_file_uni_idx >= 0
+    sub_s = "+$file_add −$file_rem"
+    uni[cur_file_uni_idx].sub = sub_s
+    side[cur_file_side_idx].sub = sub_s
+
+  mut err_s = ""
+  if files_cnt == 0
+    err_s = "There are no changes in this file to show as a diff."
+    uni = []
+    side = []
+
+  st.unified = uni
+  st.side = side
+  st.files = files_cnt
+  st.added = total_add
+  st.removed = total_rem
+  st.max_number = max_no
+  st.hunk_count = hunks_cnt
+  DIFF_STATES[idx] = st
+
+  ui_core.write_raw r.h "error" (ui_js.str err_s)
+  ui_core.write_raw r.h "files" (ui_js.num (files_cnt as f64))
+  ui_core.write_raw r.h "added" (ui_js.num (total_add as f64))
+  ui_core.write_raw r.h "removed" (ui_js.num (total_rem as f64))
+  ui_core.write_raw r.h "maxNumber" (ui_js.num (max_no as f64))
+  ui_core.write_raw r.h "hunkCount" (ui_js.num (hunks_cnt as f64))
+  ui_core.write_raw r.h "summary" (ui_js.str "$files_cnt files · +$total_add −$total_rem")
+  _diff_sync_model idx
+  ui_core.write_raw r.h "loading" (ui_js.bool false)
+  ui_core.emit r.h "loaded" []
+  ui_js.Val.Undef
+
+pub def diff_plain r:ui_js.HostReq -> ui_js.Val
+  idx = _diff_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  side_s = ui_js.to_str (ui_js.arg r.args 1)
+  st = DIFF_STATES[idx]
+  use_split = ui_core.peek_bool r.h "split"
+  src = if use_split then st.side else st.unified
+  if row < 0 or row >= src.length
+    return ui_js.str ""
+  dr = src[row]
+  if side_s == "new"
+    return ui_js.str dr.right_plain
+  ui_js.str dr.left_plain
+
+pub def diff_copy r:ui_js.HostReq -> ui_js.Val
+  txt = ui_js.to_str (diff_plain r)
+  _ = wayland.clipboard_set txt
+  ui_js.Val.Undef
+
+pub def diff_index r:ui_js.HostReq -> ui_js.Val
+  ui_js.num ((ui_js.to_i64 (ui_js.arg r.args 0)) as f64)
+
+pub def diff_data r:ui_js.HostReq -> ui_js.Val
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  role = ui_js.to_i64 (ui_js.arg r.args 1)
+  xs = ui_js.items (ui_core.peek r.h "@rows")
+  if row < 0 or row >= xs.length
+    return ui_js.Val.Undef
+  rname = match (role - 256)
+    0 -> "kind"
+    1 -> "oldNo"
+    2 -> "newNo"
+    3 -> "left"
+    4 -> "right"
+    5 -> "leftType"
+    6 -> "rightType"
+    7 -> "sub"
+    8 -> "hasPlain"
+    _ -> ""
+  if rname.is_empty
+    return ui_js.Val.Undef
+  ui_js.get xs[row] rname
+
+# ── TableData: CSV / TSV Parsing, Sorting, Filtering & TSV Export ────────────
+
+struct TableFilter
+  col: i64
+  op: String
+  value: String
+  is_num: bool
+  num_val: f64
+
+struct TableState
+  obj: i64
+  path: String
+  headers: Array[String]
+  col_numeric: Array[bool]
+  col_widths: Array[i64]
+  all_rows: Array[Array[String]]
+  vis_indices: Array[i64]
+  sort_col: i64
+  sort_desc: bool
+  search: String
+  filters: Array[TableFilter]
+  row_base: i64
+
+static mut TBL_STATES: Array[TableState] = []
+static mut TBL_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+
+def _tbl_ensure obj:i64 -> i64
+  if TBL_OBJ_TO_IDX.contains obj
+    return TBL_OBJ_TO_IDX[obj]
+  idx = TBL_STATES.length
+  TBL_STATES.push (TableState {
+    obj,
+    path: "",
+    headers: [],
+    col_numeric: [],
+    col_widths: [],
+    all_rows: [],
+    vis_indices: [],
+    sort_col: -1,
+    sort_desc: false,
+    search: "",
+    filters: [],
+    row_base: 0
+  })
+  TBL_OBJ_TO_IDX[obj] = idx
+  idx
+
+pub def tbl_destroy obj:i64 -> ()
+  if TBL_OBJ_TO_IDX.contains obj
+    idx = TBL_OBJ_TO_IDX[obj]
+    if idx >= 0 and idx < TBL_STATES.length
+      TBL_STATES[idx].headers = []
+      TBL_STATES[idx].all_rows = []
+      TBL_STATES[idx].vis_indices = []
+      TBL_STATES[idx].filters = []
+      TBL_STATES[idx].obj = -1
+    TBL_OBJ_TO_IDX.delete obj
+
+def _tbl_detect_delim path:String text:String -> i64
+  ext = (core_fs.grove_ext (core_fs.grove_basename path)).to_ascii_lower
+  if ext == "tsv" or ext == "tab"
+    return 9
+  # Sniff first line outside quotes
+  mut commas: i64 = 0
+  mut semis: i64 = 0
+  mut tabs: i64 = 0
+  mut in_q = false
+  mut i: i64 = 0
+  while i < text.length and i < 4096
+    b = str_byte_at text i
+    if b == 34
+      in_q = not in_q
+    elif not in_q
+      if b == 10 or b == 13
+        break
+      elif b == 44
+        commas += 1
+      elif b == 59
+        semis += 1
+      elif b == 9
+        tabs += 1
+    i += 1
+  if tabs > commas and tabs > semis
+    return 9
+  if semis > commas and commas == 0
+    return 59
+  44
+
+def _tbl_parse_delimited text:String delim:i64 max_rows:i64 -> Array[Array[String]]
+  mut rows: Array[Array[String]] = []
+  mut row: Array[String] = []
+  mut cell = ""
+  mut in_q = false
+  mut i: i64 = 0
+  n = text.length
+  # Skip UTF-8 BOM
+  if n >= 3 and (str_byte_at text 0) == 239 and (str_byte_at text 1) == 187 and (str_byte_at text 2) == 191
+    i = 3
+  while i < n and rows.length < max_rows
+    b = str_byte_at text i
+    if in_q
+      if b == 34
+        if (i + 1) < n and (str_byte_at text (i + 1)) == 34
+          cell += "\""
+          i += 2
+          continue
+        in_q = false
+        i += 1
+        continue
+      cell += str_from_byte b
+      i += 1
+      continue
+    if b == 34 and cell.is_empty
+      in_q = true
+      i += 1
+      continue
+    if b == delim
+      row.push cell
+      cell = ""
+      i += 1
+      continue
+    if b == 13 or b == 10
+      if b == 13 and (i + 1) < n and (str_byte_at text (i + 1)) == 10
+        i += 1
+      row.push cell
+      cell = ""
+      if not (row.length == 1 and row[0].is_empty)
+        rows.push row
+      row = []
+      i += 1
+      continue
+    cell += str_from_byte b
+    i += 1
+  if not cell.is_empty or row.length > 0
+    row.push cell
+    rows.push row
+  rows
+
+def _tbl_cell_at r:Array[String] col:i64 -> String
+  if col < 0 or col >= r.length
+    return ""
+  r[col]
+
+def _cmp_i64 a:i64 b:i64 -> i64
+  if a < b
+    return -1
+  if a > b
+    return 1
+  0
+
+def _cmp_f64 a:f64 b:f64 -> i64
+  if a < b
+    return -1
+  if a > b
+    return 1
+  0
+
+def _tbl_cmp_rows st:TableState ia:i64 ib:i64 -> i64
+  col = st.sort_col
+  if col < 0
+    return _cmp_i64 ia ib
+  va = (_tbl_cell_at st.all_rows[ia] col).trim
+  vb = (_tbl_cell_at st.all_rows[ib] col).trim
+  # Empty cells always sort last (matching upstream table.rs)
+  if va.is_empty and vb.is_empty
+    return _cmp_i64 ia ib
+  if va.is_empty
+    return 1
+  if vb.is_empty
+    return -1
+  mut cmp: i64 = 0
+  is_num_col = col < st.col_numeric.length and st.col_numeric[col]
+  if is_num_col
+    na = _try_parse_f64 va
+    nb = _try_parse_f64 vb
+    if na.0 and nb.0
+      cmp = _cmp_f64 na.1 nb.1
+    else
+      cmp = _str_cmp_ci va vb
+  else
+    cmp = _str_cmp_ci va vb
+  if st.sort_desc
+    cmp = -cmp
+  if cmp == 0
+    return _cmp_i64 ia ib
+  cmp
+
+def _tbl_merge_sort st:TableState inout arr:Array[i64] inout tmp:Array[i64] lo:i64 hi:i64 -> ()
+  if hi - lo <= 1
+    return ()
+  mid = lo + (hi - lo) / 2
+  _tbl_merge_sort st arr tmp lo mid
+  _tbl_merge_sort st arr tmp mid hi
+  mut i = lo
+  mut j = mid
+  mut k = lo
+  while i < mid and j < hi
+    if (_tbl_cmp_rows st arr[i] arr[j]) <= 0
+      tmp[k] = arr[i]
+      i += 1
+    else
+      tmp[k] = arr[j]
+      j += 1
+    k += 1
+  while i < mid
+    tmp[k] = arr[i]
+    i += 1
+    k += 1
+  while j < hi
+    tmp[k] = arr[j]
+    j += 1
+    k += 1
+  mut m = lo
+  while m < hi
+    arr[m] = tmp[m]
+    m += 1
+
+def _tbl_filter_matches row:Array[String] f:TableFilter -> bool
+  val = _tbl_cell_at row f.col
+  tval = val.trim
+  if f.op == "empty"
+    return tval.is_empty
+  if f.op == "notempty"
+    return not tval.is_empty
+  if f.op == "contains"
+    return val.to_ascii_lower.contains f.value.to_ascii_lower
+  if f.op == "!contains"
+    return not (val.to_ascii_lower.contains f.value.to_ascii_lower)
+  if f.op == "="
+    if f.is_num
+      nv = _try_parse_f64 tval
+      if nv.0
+        return nv.1 == f.num_val
+    return tval.to_ascii_lower == f.value.trim.to_ascii_lower
+  if f.op == "!="
+    if f.is_num
+      nv = _try_parse_f64 tval
+      if nv.0
+        return nv.1 != f.num_val
+    return tval.to_ascii_lower != f.value.trim.to_ascii_lower
+  # Ordering comparisons
+  mut cmp: i64 = 0
+  if f.is_num
+    nv = _try_parse_f64 tval
+    if not nv.0
+      return false
+    cmp = _cmp_f64 nv.1 f.num_val
+  else
+    cmp = _str_cmp_ci tval f.value.trim
+  if f.op == ">"
+    return cmp > 0
+  if f.op == "<"
+    return cmp < 0
+  if f.op == ">="
+    return cmp >= 0
+  if f.op == "<="
+    return cmp <= 0
+  true
+
+def _tbl_recompute idx:i64 -> ()
+  mut st = TBL_STATES[idx]
+  mut vis: Array[i64] = []
+  qlow = st.search.trim.to_ascii_lower
+  mut ri: i64 = 0
+  while ri < st.all_rows.length
+    r = st.all_rows[ri]
+    mut ok = true
+    if not qlow.is_empty
+      mut hit = false
+      for c in r
+        if c.to_ascii_lower.contains qlow
+          hit = true
+          break
+      if not hit
+        ok = false
+    if ok and st.filters.length > 0
+      for f in st.filters
+        if not (_tbl_filter_matches r f)
+          ok = false
+          break
+    if ok
+      vis.push ri
+    ri += 1
+  if st.sort_col >= 0 and vis.length > 1
+    mut tmp: Array[i64] = []
+    mut ti: i64 = 0
+    while ti < vis.length
+      tmp.push vis[ti]
+      ti += 1
+    _tbl_merge_sort st vis tmp 0 vis.length
+  st.vis_indices = vis
+  TBL_STATES[idx] = st
+
+  sep = str_from_byte 31
+  mut qrows: Array[ui_js.Val] = []
+  mut vi: i64 = 0
+  while vi < vis.length
+    src_i = vis[vi]
+    o = ui_js.new_obj ()
+    ui_js.obj_put o "cells" (ui_js.str (st.all_rows[src_i].join sep))
+    ui_js.obj_put o "row" (ui_js.num ((src_i + 1) as f64))
+    qrows.push (ui_js.Val.Obj o)
+    vi += 1
+  obj = st.obj
+  if ui_core.alive obj
+    ui_core.write_raw obj "@rows" (ui_js.arr qrows)
+    ui_core.notify obj "@rows"
+    ui_core.write_raw obj "count" (ui_js.num (qrows.length as f64))
+    ui_core.write_raw obj "total" (ui_js.num (st.all_rows.length as f64))
+    ui_core.write_raw obj "totalRows" (ui_js.num (st.all_rows.length as f64))
+    ui_core.write_raw obj "sortColumn" (ui_js.num (st.sort_col as f64))
+    ui_core.write_raw obj "sortCol" (ui_js.num (st.sort_col as f64))
+    ui_core.write_raw obj "descending" (ui_js.bool st.sort_desc)
+    ui_core.write_raw obj "sortDesc" (ui_js.bool st.sort_desc)
+
+pub def tbl_load r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  mut st = TBL_STATES[idx]
+  st.path = p
+  st.headers = []
+  st.col_numeric = []
+  st.col_widths = []
+  st.all_rows = []
+  st.vis_indices = []
+  st.sort_col = -1
+  st.sort_desc = false
+  st.search = ""
+  st.filters = []
+  st.row_base = 0
+  ui_core.write_raw r.h "path" (ui_js.str p)
+  ui_core.write_raw r.h "error" (ui_js.str "")
+  ui_core.write_raw r.h "queryError" (ui_js.str "")
+  ui_core.write_raw r.h "querying" (ui_js.bool false)
+  ui_core.write_raw r.h "isDb" (ui_js.bool false)
+  ui_core.write_raw r.h "paged" (ui_js.bool false)
+
+  if p.is_empty
+    TBL_STATES[idx] = st
+    ui_core.write_raw r.h "columns" (ui_js.str "[]")
+    ui_core.write_raw r.h "columnsJson" (ui_js.str "[]")
+    ui_core.write_raw r.h "sheets" (ui_js.str "[]")
+    ui_core.write_raw r.h "sheetsJson" (ui_js.str "[]")
+    _tbl_recompute idx
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    return ui_js.Val.Undef
+
+  if not (fs.path_exists p)
+    TBL_STATES[idx] = st
+    ui_core.write_raw r.h "error" (ui_js.str "File not found")
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    _tbl_recompute idx
+    return ui_js.Val.Undef
+
+  raw = core_previews._grove_read_head p 2097152
+  delim = _tbl_detect_delim p raw
+  parsed = _tbl_parse_delimited raw delim 50000
+  if parsed.is_empty
+    TBL_STATES[idx] = st
+    ui_core.write_raw r.h "columns" (ui_js.str "[]")
+    ui_core.write_raw r.h "columnsJson" (ui_js.str "[]")
+    ui_core.write_raw r.h "sheets" (ui_js.str "[\"\"]")
+    ui_core.write_raw r.h "sheetsJson" (ui_js.str "[\"\"]")
+    _tbl_recompute idx
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
+    ui_core.emit r.h "loaded" []
+    return ui_js.Val.Undef
+
+  headers = parsed[0]
+  ncols = headers.length
+  mut data_rows: Array[Array[String]] = []
+  mut ri: i64 = 1
+  while ri < parsed.length
+    mut rcopy = parsed[ri]
+    while rcopy.length < ncols
+      rcopy.push ""
+    data_rows.push rcopy
+    ri += 1
+
+  mut col_num: Array[bool] = []
+  mut col_w: Array[i64] = []
+  mut cols_json_arr: Array[String] = []
+  mut ci: i64 = 0
+  while ci < ncols
+    mut w = math.max_i64 4 headers[ci].length
+    mut num_ok: i64 = 0
+    mut non_empty: i64 = 0
+    mut sample_i: i64 = 0
+    while sample_i < data_rows.length and sample_i < 200
+      cv = data_rows[sample_i][ci].trim
+      if cv.length > w
+        w = math.min_i64 48 cv.length
+      if not cv.is_empty
+        non_empty += 1
+        if (_try_parse_f64 cv).0
+          num_ok += 1
+      sample_i += 1
+    is_n = non_empty > 0 and (num_ok * 10 >= non_empty * 8)
+    col_num.push is_n
+    col_w.push w
+    cols_json_arr.push (json.obj [
+      json.kv "name" headers[ci],
+      json.kv_int "width" w,
+      json.kv_bool "numeric" is_n
+    ])
+    ci += 1
+
+  st.headers = headers
+  st.col_numeric = col_num
+  st.col_widths = col_w
+  st.all_rows = data_rows
+  TBL_STATES[idx] = st
+
+  cols_j = json.arr cols_json_arr
+  ui_core.write_raw r.h "columns" (ui_js.str cols_j)
+  ui_core.write_raw r.h "columnsJson" (ui_js.str cols_j)
+  ui_core.write_raw r.h "sheets" (ui_js.str "[\"\"]")
+  ui_core.write_raw r.h "sheetsJson" (ui_js.str "[\"\"]")
+  ui_core.write_raw r.h "sheet" (ui_js.num 0.0)
+  _tbl_recompute idx
+  ui_core.write_raw r.h "loading" (ui_js.bool false)
+  ui_core.emit r.h "loaded" []
+  ui_js.Val.Undef
+
+pub def tbl_sort_by r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  col = ui_js.to_i64 (ui_js.arg r.args 0)
+  desc = ui_js.truthy (ui_js.arg r.args 1)
+  mut st = TBL_STATES[idx]
+  st.sort_col = col
+  st.sort_desc = desc
+  TBL_STATES[idx] = st
+  _tbl_recompute idx
+  ui_js.Val.Undef
+
+pub def tbl_set_search r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  q = ui_js.to_str (ui_js.arg r.args 0)
+  mut st = TBL_STATES[idx]
+  st.search = q
+  TBL_STATES[idx] = st
+  _tbl_recompute idx
+  ui_js.Val.Undef
+
+pub def tbl_set_filters r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  mut fs_list: Array[TableFilter] = []
+  j = json.parse raw
+  if j.is_array
+    for it in j.items
+      if it.is_object
+        col = it.i "col"
+        op = it.s "op"
+        v = it.s "value"
+        nf = _try_parse_f64 v
+        fs_list.push (TableFilter {
+          col,
+          op: if op.is_empty then "contains" else op,
+          value: v,
+          is_num: nf.0,
+          num_val: nf.1
+        })
+  mut st = TBL_STATES[idx]
+  st.filters = fs_list
+  TBL_STATES[idx] = st
+  _tbl_recompute idx
+  ui_js.Val.Undef
+
+def _tbl_parse_col_indices cols_json:String ncols:i64 -> Array[i64]
+  mut cols: Array[i64] = []
+  j = json.parse cols_json
+  if j.is_array
+    for it in j.items
+      ci = it.to_i64
+      if ci >= 0 and ci < ncols
+        cols.push ci
+  if cols.is_empty
+    mut i: i64 = 0
+    while i < ncols
+      cols.push i
+      i += 1
+  cols
+
+def _tbl_build_tsv st:TableState r0:i64 r1:i64 cols_json:String with_header:bool -> (String, i64)
+  cols = _tbl_parse_col_indices cols_json st.headers.length
+  mut lines: Array[String] = []
+  if with_header
+    mut hcells: Array[String] = []
+    for c in cols
+      hcells.push st.headers[c]
+    lines.push (hcells.join "\t")
+  mut lo = math.max_i64 0 r0
+  mut hi = math.min_i64 (st.vis_indices.length - 1) r1
+  mut cnt: i64 = 0
+  mut i = lo
+  while i <= hi and cnt < 100000
+    row = st.all_rows[st.vis_indices[i]]
+    mut cells: Array[String] = []
+    for c in cols
+      cells.push ((_tbl_cell_at row c).replace "\t" " ").replace "\n" " "
+    lines.push (cells.join "\t")
+    cnt += 1
+    i += 1
+  (lines.join "\n", cnt)
+
+pub def tbl_rows_tsv r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  r0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  r1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  cols_j = ui_js.to_str (ui_js.arg r.args 2)
+  res = _tbl_build_tsv TBL_STATES[idx] r0 r1 cols_j true
+  ui_js.str res.0
+
+pub def tbl_request_tsv r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  cols_j = ui_js.to_str (ui_js.arg r.args 0)
+  st = TBL_STATES[idx]
+  res = _tbl_build_tsv st 0 (st.vis_indices.length - 1) cols_j true
+  ui_core.emit r.h "tsvReady" [(ui_js.str res.0), (ui_js.num (res.1 as f64))]
+  ui_js.Val.Undef
+
+pub def tbl_request_range_tsv r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  r0 = ui_js.to_i64 (ui_js.arg r.args 0)
+  r1 = ui_js.to_i64 (ui_js.arg r.args 1)
+  cols_j = ui_js.to_str (ui_js.arg r.args 2)
+  with_hdr = ui_js.truthy (ui_js.arg r.args 3)
+  res = _tbl_build_tsv TBL_STATES[idx] r0 r1 cols_j with_hdr
+  ui_core.emit r.h "tsvReady" [(ui_js.str res.0), (ui_js.num (res.1 as f64))]
+  ui_js.Val.Undef
+
+pub def tbl_move_window r:ui_js.HostReq -> ui_js.Val
+  idx = _tbl_ensure r.h
+  b = math.max_i64 0 (ui_js.to_i64 (ui_js.arg r.args 0))
+  TBL_STATES[idx].row_base = b
+  ui_core.write_raw r.h "rowBase" (ui_js.num (b as f64))
+  ui_js.Val.Undef

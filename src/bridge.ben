@@ -8,18 +8,23 @@ import core_previews
 import core_search
 import core_settings
 import env
+import ffi
 import fs
 import json
 import math
+import media_mpv
+import net
 import path
 import process
 import string
+import term_bridge
 import ui
 import ui_canvas
 import ui_core
 import ui_items
 import ui_js
 import ui_scene
+import viewers
 import wayland
 
 # ── Shared Bridge State ───────────────────────────────────────────────────────
@@ -65,6 +70,12 @@ struct CupsPrinter
   model: String
   state: i64
 
+struct FmDurDone
+  obj: i64
+  cache_key: String
+  path: String
+  text: String
+
 static mut G_ASYNC_DONE: Option[Channel[GroveAsyncDone]] = None
 static mut G_ASYNC_PENDING: i64 = 0
 static mut G_ASYNC_TIMER: i64 = -1
@@ -74,6 +85,9 @@ static mut PV_PDF_ERR: Dict[String, String] = Dict.new ()
 static mut PV_PDF_INFLIGHT: Dict[String, bool] = Dict.new ()
 static mut PV_CANVAS_REQ: Dict[i64, String] = Dict.new ()
 static mut PV_REQ_PARSE_CACHE: Dict[String, PvReqParsed] = Dict.new ()
+static mut FM_DUR_DONE: Option[Channel[FmDurDone]] = None
+static mut FM_DUR_CACHE: Dict[String, String] = Dict.new ()
+static mut FM_DUR_INFLIGHT: Dict[String, bool] = Dict.new ()
 
 def _is_headless_mode -> bool
   if G_HEADLESS_FLAG < 0
@@ -372,10 +386,22 @@ def _on_grove_obj_destroyed obj:i64 -> ()
       FM_STATES[idx].cut = Dict.new ()
       FM_STATES[idx].git = Dict.new ()
       FM_STATES[idx].cloud = Dict.new ()
+      FM_STATES[idx].usage_sizes = Dict.new ()
+      FM_STATES[idx].depths = Dict.new ()
+      FM_STATES[idx].parents = Dict.new ()
+      FM_STATES[idx].tags_map = Dict.new ()
+      FM_STATES[idx].ratings = Dict.new ()
+      FM_STATES[idx].patterns = []
       FM_STATES[idx].obj = -1
     FM_OBJ_TO_IDX.delete obj
   if TD_LINES.contains obj
     TD_LINES.delete obj
+  viewers.td_clear_state obj
+  viewers.tree_destroy obj
+  viewers.diff_destroy obj
+  viewers.tbl_destroy obj
+  media_mpv.mpv_destroy obj
+  term_bridge.term_destroy obj
   if PV_CANVAS_REQ.contains obj
     PV_CANVAS_REQ.delete obj
 
@@ -387,9 +413,15 @@ def _cached_uid_name uid:i64 -> String
   nm
 
 # Per-FolderModel instance state (indexed by slot in FM_OBJS)
+struct FmPattern
+  is_mime: bool
+  pattern: String
+
 struct FmState
   obj: i64
   path: String
+  gen: i64
+  cancelled: bool
   all: Array[GroveDirEntry]
   vis: Array[GroveDirEntry]
   selected: Dict[String, bool]
@@ -397,6 +429,12 @@ struct FmState
   cut: Dict[String, bool]
   git: Dict[String, String]
   cloud: Dict[String, String]
+  usage_sizes: Dict[String, i64]
+  depths: Dict[String, i64]
+  parents: Dict[String, String]
+  tags_map: Dict[String, Array[String]]
+  ratings: Dict[String, i64]
+  patterns: Array[FmPattern]
   sort_key: String
   descending: bool
   folders_first: bool
@@ -617,6 +655,72 @@ def _parse_json_str_array raw:String -> Array[String]
         out.push s
   out
 
+# ── Extended Attribute Readers (user.xdg.tags, user.baloo.rating) ────────────
+
+def _read_xattr_str path:String attr_name:String -> String
+  if path.is_empty or attr_name.is_empty or not (fs.path_exists path)
+    return ""
+  mut out = ""
+  unsafe
+    libc = ffi.dlopen ""
+    fn_gx = ffi.dlsym libc "getxattr"
+    if fn_gx != 0
+      buf = ffi.alloc 1024
+      if buf != 0
+        n = ffi.call4 fn_gx (ffi.cstr path) (ffi.cstr attr_name) buf 1023
+        if n > 0
+          mut i: i64 = 0
+          while i < n
+            out += str_from_byte (ffi.read_u8 buf i)
+            i += 1
+        ffi.free buf
+  out
+
+pub def read_item_tags path:String -> Array[String]
+  mut out: Array[String] = []
+  mut seen: Dict[String, bool] = Dict.new ()
+  xa = _read_xattr_str path "user.xdg.tags"
+  if not xa.is_empty
+    for part in xa.split ","
+      t = part.trim
+      if not t.is_empty and not (seen.contains t)
+        seen[t] = true
+        out.push t
+  # Also read fallback tags.tsv
+  tf = "${core_settings.grove_config_dir}/tags.tsv"
+  if fs.path_exists tf
+    raw = (fs.read_text tf) ?? ""
+    for ln in raw.lines
+      cols = ln.trim.split "\t"
+      if cols.length >= 2 and cols[0] == path
+        t = cols[1].trim
+        if not t.is_empty and not (seen.contains t)
+          seen[t] = true
+          out.push t
+  out
+
+pub def read_item_rating path:String -> i64
+  xa = (_read_xattr_str path "user.baloo.rating").trim
+  if not xa.is_empty
+    r = _parse_pos_int xa 0
+    return math.min_i64 10 r
+  0
+
+def _format_duration_secs sec:i64 -> String
+  if sec <= 0
+    return ""
+  h = sec / 3600
+  m = (sec % 3600) / 60
+  s = sec % 60
+  s2 = if s < 10 then "0$s" else "$s"
+  if h > 0
+    m2 = if m < 10 then "0$m" else "$m"
+    return "$h:$m2:$s2"
+  "$m:$s2"
+
+def _is_av_ext ext:String -> bool
+  ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v" or ext == "mp3" or ext == "flac" or ext == "ogg" or ext == "wav" or ext == "m4a" or ext == "opus" or ext == "aac" or ext == "wma"
+
 # ── FolderModel Implementation ────────────────────────────────────────────────
 
 def _fm_ensure obj:i64 -> i64
@@ -626,6 +730,8 @@ def _fm_ensure obj:i64 -> i64
   FM_STATES.push (FmState {
     obj: obj,
     path: "",
+    gen: 0,
+    cancelled: false,
     all: [],
     vis: [],
     selected: Dict.new (),
@@ -633,6 +739,12 @@ def _fm_ensure obj:i64 -> i64
     cut: Dict.new (),
     git: Dict.new (),
     cloud: Dict.new (),
+    usage_sizes: Dict.new (),
+    depths: Dict.new (),
+    parents: Dict.new (),
+    tags_map: Dict.new (),
+    ratings: Dict.new (),
+    patterns: [],
     sort_key: "name",
     descending: false,
     folders_first: true,
@@ -646,6 +758,13 @@ def _fm_ensure obj:i64 -> i64
   FM_OBJ_TO_IDX[obj] = idx
   idx
 
+def _fm_tags_for st:FmState e:GroveDirEntry -> Array[String]
+  if st.tags_map.contains e.full_path
+    return st.tags_map[e.full_path]
+  if not e.tag.is_empty
+    return [e.tag]
+  []
+
 def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   e = st.vis[row_i]
   m = _mime_for_entry e.name e.is_dir
@@ -655,14 +774,20 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   is_cut = st.cut.contains e.full_path
   git_s = if st.git.contains e.full_path then st.git[e.full_path] else e.git_badge
   cld_s = if st.cloud.contains e.full_path then st.cloud[e.full_path] else ""
-  sz_txt = if e.is_dir then "—" else core_fs.grove_format_size e.size
+  has_usage = st.usage_sizes.contains e.full_path
+  eff_sz = if has_usage then st.usage_sizes[e.full_path] else e.size
+  sz_txt = if has_usage then core_fs.grove_format_size eff_sz else (if e.is_dir then "—" else core_fs.grove_format_size e.size)
   dt_txt = if e.mtime > 0 then core_fs.grove_format_mtime e.mtime else ""
   is_arc = (not e.is_dir) and (core_archives.grove_is_archive_path e.full_path)
+  depth_v = if st.depths.contains e.full_path then st.depths[e.full_path] else 0
+  rat_v = if st.ratings.contains e.full_path then st.ratings[e.full_path] else 0
+  dkey = "${e.full_path}|${e.mtime}"
+  dur_txt = if FM_DUR_CACHE.contains dkey then FM_DUR_CACHE[dkey] else ""
   mut tags_arr: Array[ui_js.Val] = []
   mut tcols_arr: Array[ui_js.Val] = []
-  if not e.tag.is_empty
-    tags_arr.push (ui_js.str e.tag)
-    tc = _tag_color e.tag
+  for tg in _fm_tags_for st e
+    tags_arr.push (ui_js.str tg)
+    tc = _tag_color tg
     if not tc.is_empty
       tcols_arr.push (ui_js.str tc)
   o = ui_js.new_obj ()
@@ -670,7 +795,7 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   ui_js.obj_put o "path" (ui_js.str e.full_path)
   ui_js.obj_put o "isDir" (ui_js.bool e.is_dir)
   ui_js.obj_put o "isLink" (ui_js.bool false)
-  ui_js.obj_put o "size" (ui_js.num (e.size as f64))
+  ui_js.obj_put o "size" (ui_js.num (eff_sz as f64))
   ui_js.obj_put o "sizeText" (ui_js.str sz_txt)
   ui_js.obj_put o "mtime" (ui_js.num (e.mtime as f64))
   ui_js.obj_put o "dateText" (ui_js.str dt_txt)
@@ -679,7 +804,7 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   ui_js.obj_put o "iconName" (ui_js.str icon)
   ui_js.obj_put o "hidden" (ui_js.bool e.is_hidden)
   ui_js.obj_put o "selected" (ui_js.bool is_sel)
-  ui_js.obj_put o "depth" (ui_js.num 0.0)
+  ui_js.obj_put o "depth" (ui_js.num (depth_v as f64))
   ui_js.obj_put o "expanded" (ui_js.bool is_exp)
   ui_js.obj_put o "tags" (ui_js.arr tags_arr)
   ui_js.obj_put o "tagColors" (ui_js.arr tcols_arr)
@@ -693,7 +818,7 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   ui_js.obj_put o "ext" (ui_js.str e.ext)
   ui_js.obj_put o "created" (ui_js.num (e.mtime as f64))
   ui_js.obj_put o "createdText" (ui_js.str dt_txt)
-  ui_js.obj_put o "rating" (ui_js.num 0.0)
+  ui_js.obj_put o "rating" (ui_js.num (rat_v as f64))
   ui_js.obj_put o "addedText" (ui_js.str dt_txt)
   ui_js.obj_put o "openedText" (ui_js.str dt_txt)
   ui_js.obj_put o "permissions" (ui_js.str "")
@@ -702,7 +827,7 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
   ui_js.obj_put o "fullPath" (ui_js.str e.full_path)
   ui_js.obj_put o "section" (ui_js.str "")
   ui_js.obj_put o "dims" (ui_js.str "")
-  ui_js.obj_put o "duration" (ui_js.str "")
+  ui_js.obj_put o "duration" (ui_js.str dur_txt)
   ui_js.obj_put o "badge" (ui_js.str "")
   ui_js.obj_put o "isArchive" (ui_js.bool is_arc)
   ui_js.obj_put o "subvol" (ui_js.str (if e.is_subvol then "subvol" else ""))
@@ -719,15 +844,22 @@ def _fm_row_json st:FmState row_i:i64 -> String
   is_exp = st.expanded.contains e.full_path
   is_cut = st.cut.contains e.full_path
   git_s = if st.git.contains e.full_path then st.git[e.full_path] else e.git_badge
-  sz_txt = if e.is_dir then "—" else core_fs.grove_format_size e.size
+  has_usage = st.usage_sizes.contains e.full_path
+  eff_sz = if has_usage then st.usage_sizes[e.full_path] else e.size
+  sz_txt = if has_usage then core_fs.grove_format_size eff_sz else (if e.is_dir then "—" else core_fs.grove_format_size e.size)
   dt_txt = if e.mtime > 0 then core_fs.grove_format_mtime e.mtime else ""
   is_arc = (not e.is_dir) and (core_archives.grove_is_archive_path e.full_path)
+  depth_v = if st.depths.contains e.full_path then st.depths[e.full_path] else 0
+  rat_v = if st.ratings.contains e.full_path then st.ratings[e.full_path] else 0
+  mut tg_json: Array[String] = []
+  for tg in _fm_tags_for st e
+    tg_json.push (json.quote tg)
   json.obj [
     json.kv "name" e.name,
     json.kv "path" e.full_path,
     json.kv_bool "isDir" e.is_dir,
     json.kv_bool "isLink" false,
-    json.kv_int "size" e.size,
+    json.kv_int "size" eff_sz,
     json.kv "sizeText" sz_txt,
     json.kv_int "mtime" e.mtime,
     json.kv "dateText" dt_txt,
@@ -737,9 +869,10 @@ def _fm_row_json st:FmState row_i:i64 -> String
     json.kv "icon" icon,
     json.kv_bool "hidden" e.is_hidden,
     json.kv_bool "selected" is_sel,
-    json.kv_int "depth" 0,
+    json.kv_int "depth" depth_v,
     json.kv_bool "expanded" is_exp,
-    "${json.quote "tags"}:${if e.tag.is_empty then "[]" else "[${json.quote e.tag}]"}",
+    "${json.quote "tags"}:${json.arr tg_json}",
+    json.kv_int "rating" rat_v,
     json.kv "git" git_s,
     json.kv_bool "cut" is_cut,
     json.kv_bool "thumb" (_is_thumbable e.name e.is_dir),
@@ -783,18 +916,90 @@ def _fm_status_text st:FmState -> String
     s = "$s (filtered from ${st.all.length})"
   s
 
-def _fm_rebuild_vis idx:i64 -> ()
-  mut st = FM_STATES[idx]
-  sorted = core_fs.grove_sort_entries st.all st.sort_key st.descending st.folders_first
-  mut vis: Array[GroveDirEntry] = []
-  for e in sorted
+def _fm_matches_patterns st:FmState e:GroveDirEntry -> bool
+  if st.patterns.is_empty or e.is_dir
+    return true
+  m = _mime_for_entry e.name false
+  for pat in st.patterns
+    if pat.is_mime
+      if core_search.grove_glob_match pat.pattern m
+        return true
+    else
+      if core_search.grove_glob_match pat.pattern e.name
+        return true
+  false
+
+def _fm_entry_with_usage st:FmState e:GroveDirEntry -> GroveDirEntry
+  if st.usage_sizes.contains e.full_path
+    return GroveDirEntry {
+      name: e.name, full_path: e.full_path, is_dir: e.is_dir, is_hidden: e.is_hidden,
+      size: st.usage_sizes[e.full_path], mtime: e.mtime, kind: e.kind, ext: e.ext,
+      tag: e.tag, is_subvol: e.is_subvol, git_badge: e.git_badge
+    }
+  e
+
+def _fm_append_children st:FmState parent_path:String by_parent:Dict[String, Array[GroveDirEntry]] inout out:Array[GroveDirEntry] -> ()
+  if not (by_parent.contains parent_path)
+    return ()
+  kids = core_fs.grove_sort_entries by_parent[parent_path] st.sort_key st.descending st.folders_first
+  for e in kids
     if (not st.show_hidden) and e.is_hidden
       continue
     if st.dirs_only and (not e.is_dir)
       continue
     if (not st.filter.is_empty) and (not (core_search.grove_name_matches st.filter e.name))
       continue
-    vis.push e
+    if not (_fm_matches_patterns st e)
+      continue
+    out.push e
+    if st.expanded.contains e.full_path
+      _fm_append_children st e.full_path by_parent out
+
+def _fm_rebuild_vis idx:i64 -> ()
+  mut st = FM_STATES[idx]
+  mut vis: Array[GroveDirEntry] = []
+  if st.parents.length == 0
+    mut eff_all: Array[GroveDirEntry] = []
+    for e in st.all
+      eff_all.push (_fm_entry_with_usage st e)
+    sorted = core_fs.grove_sort_entries eff_all st.sort_key st.descending st.folders_first
+    for e in sorted
+      if (not st.show_hidden) and e.is_hidden
+        continue
+      if st.dirs_only and (not e.is_dir)
+        continue
+      if (not st.filter.is_empty) and (not (core_search.grove_name_matches st.filter e.name))
+        continue
+      if not (_fm_matches_patterns st e)
+        continue
+      vis.push e
+  else
+    mut roots: Array[GroveDirEntry] = []
+    mut by_parent: Dict[String, Array[GroveDirEntry]] = Dict.new ()
+    for raw_e in st.all
+      e = _fm_entry_with_usage st raw_e
+      if st.parents.contains e.full_path
+        pp = st.parents[e.full_path]
+        if not (by_parent.contains pp)
+          by_parent[pp] = []
+        mut arr = by_parent[pp]
+        arr.push e
+        by_parent[pp] = arr
+      else
+        roots.push e
+    sorted_roots = core_fs.grove_sort_entries roots st.sort_key st.descending st.folders_first
+    for e in sorted_roots
+      if (not st.show_hidden) and e.is_hidden
+        continue
+      if st.dirs_only and (not e.is_dir)
+        continue
+      if (not st.filter.is_empty) and (not (core_search.grove_name_matches st.filter e.name))
+        continue
+      if not (_fm_matches_patterns st e)
+        continue
+      vis.push e
+      if st.expanded.contains e.full_path
+        _fm_append_children st e.full_path by_parent vis
   st.vis = vis
   FM_STATES[idx] = st
 
@@ -819,8 +1024,13 @@ def _fm_rebuild_vis idx:i64 -> ()
 def _fm_load_dir idx:i64 dir_path:String -> ()
   t0 = os_monotonic_ms ()
   mut st = FM_STATES[idx]
+  st.gen += 1
+  st.cancelled = false
   st.path = dir_path
   st.selected = Dict.new ()
+  st.expanded = Dict.new ()
+  st.depths = Dict.new ()
+  st.parents = Dict.new ()
   st.anchor_row = -1
   obj = st.obj
   if ui_core.alive obj
@@ -1257,11 +1467,214 @@ def fm_last_load_ms r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   ui_js.num (FM_STATES[idx].last_load_ms as f64)
 
-def fm_noop _r:ui_js.HostReq -> ui_js.Val
+def fm_stop r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  mut st = FM_STATES[idx]
+  st.gen += 1
+  st.cancelled = true
+  FM_STATES[idx] = st
+  if ui_core.alive r.h
+    ui_core.write_raw r.h "loading" (ui_js.bool false)
   ui_js.Val.Undef
 
-def fm_empty_str _r:ui_js.HostReq -> ui_js.Val
+def fm_set_usage_sizes r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  j = json.parse raw
+  mut st = FM_STATES[idx]
+  if not j.is_object or j.keys.is_empty
+    if st.usage_sizes.length == 0
+      return ui_js.Val.Undef
+    st.usage_sizes = Dict.new ()
+  else
+    for k in j.keys
+      st.usage_sizes[k] = j.i k
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_toggle_expanded r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut st = FM_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.Val.Undef
+  e = st.vis[row]
+  is_arc = (not e.is_dir) and (core_archives.grove_is_archive_path e.full_path)
+  if (not e.is_dir) and (not is_arc)
+    return ui_js.Val.Undef
+  p = e.full_path
+  if st.expanded.contains p
+    # Collapse: remove p from expanded and drop all descendants below p
+    st.expanded.delete p
+    pref = "$p/"
+    arc_pref = "archive://$p#"
+    mut kept: Array[GroveDirEntry] = []
+    for it in st.all
+      pp = if st.parents.contains it.full_path then st.parents[it.full_path] else ""
+      is_desc = pp == p or (pp.starts_with pref) or (pp.starts_with arc_pref) or (it.full_path.starts_with pref)
+      if is_desc
+        if st.expanded.contains it.full_path
+          st.expanded.delete it.full_path
+        if st.depths.contains it.full_path
+          st.depths.delete it.full_path
+        if st.parents.contains it.full_path
+          st.parents.delete it.full_path
+      else
+        kept.push it
+    st.all = kept
+    FM_STATES[idx] = st
+    _fm_rebuild_vis idx
+    return ui_js.Val.Undef
+  # Expand: read children and attach at depth + 1
+  st.expanded[p] = true
+  p_depth = if st.depths.contains p then st.depths[p] else 0
+  mut seen: Dict[String, bool] = Dict.new ()
+  for existing in st.all
+    seen[existing.full_path] = true
+  if e.is_dir
+    dl = core_fs.grove_read_dir_opts p true st.sort_key st.descending st.folders_first true
+    for ch in dl.entries
+      if not (seen.contains ch.full_path)
+        seen[ch.full_path] = true
+        st.depths[ch.full_path] = p_depth + 1
+        st.parents[ch.full_path] = p
+        st.all.push ch
+  elif is_arc
+    ar = core_archives.grove_archive_list p
+    if ar.ok
+      for ae in ar.entries
+        ap = "archive://$p#${ae.name}"
+        if not (seen.contains ap)
+          seen[ap] = true
+          nm = core_fs.grove_basename ae.name
+          st.depths[ap] = p_depth + 1
+          st.parents[ap] = p
+          st.all.push (GroveDirEntry {
+            name: nm,
+            full_path: ap,
+            is_dir: ae.is_dir,
+            is_hidden: nm.starts_with ".",
+            size: ae.size,
+            mtime: 0,
+            kind: core_fs.grove_kind_label nm ae.is_dir,
+            ext: core_fs.grove_ext nm,
+            tag: "",
+            is_subvol: false,
+            git_badge: ""
+          })
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  if ui_core.alive r.h
+    ui_core.emit r.h "merged" []
+  ui_js.Val.Undef
+
+def fm_collapse_all r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  mut st = FM_STATES[idx]
+  mut roots: Array[GroveDirEntry] = []
+  for it in st.all
+    d = if st.depths.contains it.full_path then st.depths[it.full_path] else 0
+    if d == 0
+      roots.push it
+  st.all = roots
+  st.expanded = Dict.new ()
+  st.depths = Dict.new ()
+  st.parents = Dict.new ()
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def fm_refresh_tags r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  mut pset: Dict[String, bool] = Dict.new ()
+  for p in ps
+    pset[p] = true
+  mut st = FM_STATES[idx]
+  mut i: i64 = 0
+  while i < st.vis.length
+    fp = st.vis[i].full_path
+    if pset.is_empty or (pset.contains fp)
+      tgs = read_item_tags fp
+      st.tags_map[fp] = tgs
+      if ui_core.alive r.h
+        mut tags_arr: Array[ui_js.Val] = []
+        mut tcols_arr: Array[ui_js.Val] = []
+        for tg in tgs
+          tags_arr.push (ui_js.str tg)
+          tc = _tag_color tg
+          if not tc.is_empty
+            tcols_arr.push (ui_js.str tc)
+        ui_items.set_model_row_prop r.h i "tags" (ui_js.arr tags_arr)
+        ui_items.set_model_row_prop r.h i "tagColors" (ui_js.arr tcols_arr)
+    i += 1
+  FM_STATES[idx] = st
+  ui_js.Val.Undef
+
+def fm_apply_patterns r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  j = json.parse raw
+  mut pats: Array[FmPattern] = []
+  if j.is_array
+    for it in j.items
+      if it.is_object
+        is_m = it.t "mime"
+        pat = it.s "pattern"
+        pats.push (FmPattern { is_mime: is_m, pattern: if pat.is_empty then "*" else pat })
+  mut st = FM_STATES[idx]
+  st.patterns = pats
+  FM_STATES[idx] = st
+  _fm_rebuild_vis idx
+  ui_js.Val.Undef
+
+def _worker_fm_duration ch:Channel[FmDurDone] obj_h:i64 ckey:String fp:String -> i64
+  sec = core_previews.grove_media_duration fp
+  txt = _format_duration_secs sec
+  _ = ch.send (FmDurDone { obj: obj_h, cache_key: ckey, path: fp, text: txt })
+  ui.ui_wake_ui ()
+  0
+
+def fm_duration_at r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  row = ui_js.to_i64 (ui_js.arg r.args 0)
+  st = FM_STATES[idx]
+  if row < 0 or row >= st.vis.length
+    return ui_js.str ""
+  e = st.vis[row]
+  if e.is_dir or not (_is_av_ext e.ext)
+    return ui_js.str ""
+  ckey = "${e.full_path}|${e.mtime}"
+  if FM_DUR_CACHE.contains ckey
+    return ui_js.str FM_DUR_CACHE[ckey]
+  if not (FM_DUR_INFLIGHT.contains ckey)
+    FM_DUR_INFLIGHT[ckey] = true
+    _ensure_async_pump ()
+    obj_h = r.h
+    fp = e.full_path
+    if let Some(dch) = FM_DUR_DONE
+      _ = spawn (fn () -> i64 = _worker_fm_duration dch obj_h ckey fp)
   ui_js.str ""
+
+def fm_refresh_ratings r:ui_js.HostReq -> ui_js.Val
+  idx = _fm_ensure r.h
+  ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
+  mut pset: Dict[String, bool] = Dict.new ()
+  for p in ps
+    pset[p] = true
+  mut st = FM_STATES[idx]
+  mut i: i64 = 0
+  while i < st.vis.length
+    fp = st.vis[i].full_path
+    if pset.is_empty or (pset.contains fp)
+      rt = read_item_rating fp
+      st.ratings[fp] = rt
+      if ui_core.alive r.h
+        ui_items.set_model_row_prop r.h i "rating" (ui_js.num (rt as f64))
+    i += 1
+  FM_STATES[idx] = st
+  ui_js.Val.Undef
 
 # ── TextDoc, TreeDoc & HexDoc Implementations ────────────────────────────────
 
@@ -1356,183 +1769,11 @@ def td_choose_syntax r:ui_js.HostReq -> ui_js.Val
   ui_core.write_raw r.h "syntax" (ui_js.str lang)
   ui_js.Val.Undef
 
-# ── TreeDoc (structured TOML/JSON/INI/YAML tree viewer for StructView) ────────
-
-def _tree_row depth:i64 key:String key_kind:String kind:String vkind:String value:String summary:String expandable:bool expanded:bool -> ui_js.Val
-  o = ui_js.new_obj ()
-  ui_js.obj_put o "depth" (ui_js.num (depth as f64))
-  ui_js.obj_put o "key" (ui_js.str key)
-  ui_js.obj_put o "keyKind" (ui_js.str key_kind)
-  ui_js.obj_put o "kind" (ui_js.str kind)
-  ui_js.obj_put o "vkind" (ui_js.str vkind)
-  ui_js.obj_put o "value" (ui_js.str value)
-  ui_js.obj_put o "summary" (ui_js.str summary)
-  ui_js.obj_put o "expandable" (ui_js.bool expandable)
-  ui_js.obj_put o "expanded" (ui_js.bool expanded)
-  ui_js.obj_put o "hit" (ui_js.bool false)
-  ui_js.Val.Obj o
-
-def _tree_push_json inout rows:Array[ui_js.Val] inout val_cnt:i64 depth:i64 key:String key_kind:String v:json.Json -> ()
-  if rows.length >= 400
-    return ()
-  if v.is_object
-    ks = v.keys
-    rows.push (_tree_row depth key key_kind "object" "container" "" "{ ${ks.length} keys }" (ks.length > 0) (depth < 2))
-    if depth < 2
-      for k in ks
-        _tree_push_json rows val_cnt (depth + 1) k "key" (v.get k)
-  elif v.is_array
-    its = v.items
-    rows.push (_tree_row depth key key_kind "array" "container" "" "[ ${its.length} items ]" (its.length > 0) (depth < 2))
-    if depth < 2
-      mut idx: i64 = 0
-      for it in its
-        _tree_push_json rows val_cnt (depth + 1) "[$idx]" "index" it
-        idx += 1
-  elif v.is_bool
-    val_cnt += 1
-    bv = if (v.as_bool ?? false) then "true" else "false"
-    rows.push (_tree_row depth key key_kind "boolean" "boolean" bv "" false false)
-  elif v.is_number
-    val_cnt += 1
-    rows.push (_tree_row depth key key_kind "number" "number" (json.stringify v) "" false false)
-  elif v.is_null
-    val_cnt += 1
-    rows.push (_tree_row depth key key_kind "null" "null" "null" "" false false)
-  else
-    val_cnt += 1
-    mut s = v.to_str
-    if s.length > 160
-      s = s[0:160] + "…"
-    rows.push (_tree_row depth key key_kind "string" "string" "\"$s\"" "" false false)
-
-def _tree_parse_toml_ini raw:String inout rows:Array[ui_js.Val] inout val_cnt:i64 -> ()
-  mut depth: i64 = 0
-  mut cur_sec_idx: i64 = -1
-  mut cur_sec_cnt: i64 = 0
-  for ln in raw.lines
-    if rows.length >= 400
-      break
-    t = ln.trim
-    if t.is_empty or (t.starts_with "#") or (t.starts_with ";")
-      continue
-    if t.starts_with "[[" and t.ends_with "]]" and t.length > 4
-      if cur_sec_idx >= 0 and cur_sec_idx < rows.length
-        _ = ui_js.set rows[cur_sec_idx] "summary" (ui_js.str "{ $cur_sec_cnt keys }")
-      sec = t[2:(t.length - 2)].trim
-      cur_sec_idx = rows.length
-      cur_sec_cnt = 0
-      rows.push (_tree_row 0 sec "key" "table" "container" "" "{ 0 keys }" true true)
-      depth = 1
-      continue
-    if t.starts_with "[" and t.ends_with "]" and t.length > 2
-      if cur_sec_idx >= 0 and cur_sec_idx < rows.length
-        _ = ui_js.set rows[cur_sec_idx] "summary" (ui_js.str "{ $cur_sec_cnt keys }")
-      sec = t[1:(t.length - 1)].trim
-      cur_sec_idx = rows.length
-      cur_sec_cnt = 0
-      rows.push (_tree_row 0 sec "key" "table" "container" "" "{ 0 keys }" true true)
-      depth = 1
-      continue
-    eq = str_index_of t "="
-    if eq > 0
-      k = t[0:eq].trim
-      mut v = t[(eq + 1):].trim
-      mut kind = "string"
-      mut vkind = "string"
-      if v == "true" or v == "false"
-        kind = "boolean"
-        vkind = "boolean"
-      elif (v.starts_with "\"") or (v.starts_with "'")
-        kind = "string"
-        vkind = "string"
-      elif v.starts_with "["
-        kind = "array"
-        vkind = "string"
-      else
-        b0 = if v.length > 0 then str_byte_at v 0 else 0
-        if (b0 >= 48 and b0 <= 57) or b0 == 45
-          kind = "number"
-          vkind = "number"
-      if v.length > 160
-        v = v[0:160] + "…"
-      val_cnt += 1
-      cur_sec_cnt += 1
-      rows.push (_tree_row depth k "key" kind vkind v "" false false)
-  if cur_sec_idx >= 0 and cur_sec_idx < rows.length
-    _ = ui_js.set rows[cur_sec_idx] "summary" (ui_js.str "{ $cur_sec_cnt keys }")
-
-def tree_format_for r:ui_js.HostReq -> ui_js.Val
-  p = ui_js.to_str (ui_js.arg r.args 0)
-  ext = (core_fs.grove_ext (core_fs.grove_basename p)).to_ascii_lower
-  if ext == "json" or ext == "geojson"
-    return ui_js.str "json"
-  if ext == "toml"
-    return ui_js.str "toml"
-  if ext == "ini" or ext == "cfg" or ext == "conf"
-    return ui_js.str "ini"
-  ui_js.str ""
-
-def tree_load r:ui_js.HostReq -> ui_js.Val
-  p = ui_js.to_str (ui_js.arg r.args 0)
-  fmt = ui_js.to_str (ui_js.arg r.args 1)
-  ui_core.write_raw r.h "path" (ui_js.str p)
-  ui_core.write_raw r.h "format" (ui_js.str fmt)
-  ui_core.write_raw r.h "error" (ui_js.str "")
-  ui_core.write_raw r.h "errorLine" (ui_js.num 0.0)
-  ui_core.write_raw r.h "errorCol" (ui_js.num 0.0)
-  if p.is_empty or fmt.is_empty
-    ui_core.write_raw r.h "@rows" (ui_js.arr [])
-    ui_core.notify r.h "@rows"
-    ui_core.write_raw r.h "count" (ui_js.num 0.0)
-    ui_core.write_raw r.h "values" (ui_js.num 0.0)
-    ui_core.write_raw r.h "loading" (ui_js.bool false)
-    return ui_js.Val.Undef
-  raw = core_previews._grove_read_head p 262144
-  mut rows: Array[ui_js.Val] = []
-  mut val_cnt: i64 = 0
-  if fmt == "json"
-    match json.try_parse raw
-      Ok(jv) ->
-        if jv.is_object
-          for k in jv.keys
-            _tree_push_json rows val_cnt 0 k "key" (jv.get k)
-        elif jv.is_array
-          mut idx: i64 = 0
-          for it in jv.items
-            _tree_push_json rows val_cnt 0 "[$idx]" "index" it
-            idx += 1
-      Err(e) ->
-        ui_core.write_raw r.h "error" (ui_js.str e)
-  elif fmt == "toml" or fmt == "ini"
-    _tree_parse_toml_ini raw rows val_cnt
-    if rows.is_empty
-      ui_core.write_raw r.h "error" (ui_js.str "empty")
-  else
-    ui_core.write_raw r.h "error" (ui_js.str "unsupported")
-  ui_core.write_raw r.h "@rows" (ui_js.arr rows)
-  ui_core.notify r.h "@rows"
-  ui_core.write_raw r.h "count" (ui_js.num (rows.length as f64))
-  ui_core.write_raw r.h "values" (ui_js.num (val_cnt as f64))
-  ui_core.write_raw r.h "loading" (ui_js.bool false)
-  ui_core.emit r.h "loaded" []
-  ui_js.Val.Undef
-
-def tree_path_of r:ui_js.HostReq -> ui_js.Val
-  row = ui_js.to_i64 (ui_js.arg r.args 0)
-  arr_v = ui_core.peek r.h "@rows"
-  xs = ui_js.items arr_v
-  if row >= 0 and row < xs.length
-    return ui_js.str (ui_js.to_str (ui_js.get xs[row] "key"))
-  ui_js.str ""
-
-def tree_full_value r:ui_js.HostReq -> ui_js.Val
-  row = ui_js.to_i64 (ui_js.arg r.args 0)
-  arr_v = ui_core.peek r.h "@rows"
-  xs = ui_js.items arr_v
-  if row >= 0 and row < xs.length
-    return ui_js.str (ui_js.to_str (ui_js.get xs[row] "value"))
-  ui_js.str ""
+def td_search r:ui_js.HostReq -> ui_js.Val
+  q = ui_js.to_str (ui_js.arg r.args 0)
+  lines = if TD_LINES.contains r.h then TD_LINES[r.h] else []
+  cnt = viewers.td_search_lines r.h lines q
+  ui_js.num (cnt as f64)
 
 def hex_open r:ui_js.HostReq -> ui_js.Val
   p = ui_js.to_str (ui_js.arg r.args 0)
@@ -1550,21 +1791,16 @@ def hex_open r:ui_js.HostReq -> ui_js.Val
   ui_core.write_raw r.h "rowCount" (ui_js.num (rc as f64))
   ui_js.Val.Undef
 
-def hex_request r:ui_js.HostReq -> ui_js.Val
-  row = ui_js.to_i64 (ui_js.arg r.args 0)
-  p = ui_core.peek_str r.h "path"
-  if p.is_empty or row < 0
-    return ui_js.Val.Undef
-  hc = core_previews.grove_read_hex_chunk p (row * 1024) 64
-  txt = hc.lines.join "\n"
-  ui_core.emit r.h "rowReady" [(ui_js.num (row as f64)), (ui_js.str txt)]
-  ui_js.Val.Undef
-
-def diff_is_patch_name r:ui_js.HostReq -> ui_js.Val
-  p = (ui_js.to_str (ui_js.arg r.args 0)).to_ascii_lower
-  ui_js.bool ((p.ends_with ".diff") or (p.ends_with ".patch"))
-
 # ── Grove Controller Methods ──────────────────────────────────────────────────
+
+pub def canopy_socket_path -> String
+  cr = (env.get_env "CANOPY_RUNTIME_DIR") ?? ""
+  if not cr.is_empty
+    return "$cr/canopy.sock"
+  rt = (env.get_env "XDG_RUNTIME_DIR") ?? ""
+  if not rt.is_empty
+    return "$rt/canopy/canopy.sock"
+  ""
 
 def init_grove obj:i64 -> ()
   if not (G_GROVE_OBJS.contains obj)
@@ -1573,7 +1809,8 @@ def init_grove obj:i64 -> ()
   ui_core.write_raw obj "redoLabel" (ui_js.str "")
   ui_core.write_raw obj "placesRevision" (ui_js.num 1.0)
   ui_core.write_raw obj "settingsJson" (ui_js.str (_ensure_settings))
-  ui_core.write_raw obj "canopyAvailable" (ui_js.bool false)
+  sp = canopy_socket_path ()
+  ui_core.write_raw obj "canopyAvailable" (ui_js.bool (not sp.is_empty and (fs.path_exists sp)))
 
 def g_start r:ui_js.HostReq -> ui_js.Val
   ui_core.write_raw r.h "settingsJson" (ui_js.str (_ensure_settings))
@@ -1682,9 +1919,43 @@ def g_trash_count r:ui_js.HostReq -> ui_js.Val
   _emit_async r.h key (json.obj [json.kv_int "count" (core_fs.grove_trash_count)])
   ui_js.Val.Undef
 
+pub def probe_optical_drives_in sys_dir:String -> String
+  if sys_dir.is_empty or not (fs.path_exists sys_dir)
+    return "[]"
+  mut names: Array[String] = []
+  for ent in fs.list_dir sys_dir
+    if ent.starts_with "sr"
+      names.push ent
+  # Simple insertion sort by device name
+  mut i: i64 = 1
+  while i < names.length
+    cur = names[i]
+    mut j = i - 1
+    while j >= 0 and names[j] > cur
+      names[j + 1] = names[j]
+      j -= 1
+    names[j + 1] = cur
+    i += 1
+  mut items: Array[String] = []
+  for n in names
+    vend = ((fs.read_text "$sys_dir/$n/device/vendor") ?? "").trim
+    modl = ((fs.read_text "$sys_dir/$n/device/model") ?? "").trim
+    mut disp = "$vend $modl".trim
+    if disp.is_empty
+      disp = n
+    ro = ((fs.read_text "$sys_dir/$n/ro") ?? "").trim == "1"
+    items.push (json.obj [
+      json.kv "dev" "/dev/$n",
+      json.kv "name" disp,
+      json.kv_bool "canWrite" (not ro)
+    ])
+  json.arr items
+
 def g_optical_drives r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  _emit_async r.h key "[]"
+  sys_dir = if fs.path_exists "/sys/class/block" then "/sys/class/block" else "/sys/block"
+  payload = probe_optical_drives_in sys_dir
+  _emit_async r.h key payload
   ui_js.Val.Undef
 
 def g_free_space r:ui_js.HostReq -> ui_js.Val
@@ -1932,9 +2203,70 @@ def g_git_summary r:ui_js.HostReq -> ui_js.Val
   ])
   ui_js.Val.Undef
 
+pub def canopy_folder_status_sock sock_path:String dir:String -> String
+  if sock_path.is_empty or not (dir.starts_with "/") or not (fs.path_exists sock_path)
+    return "{}"
+  fd = net.unix_connect sock_path 3000
+  if fd < 0
+    return "{}"
+  req = "${json.obj [json.kv_int "id" 1, json.kv "cmd" "folder_status", json.kv "dir" dir]}\n"
+  nw = net.unix_write fd req
+  if nw <= 0
+    net.unix_close fd
+    return "{}"
+  mut raw = ""
+  mut rounds: i64 = 0
+  while rounds < 8
+    chunk = net.unix_read fd 8192
+    if chunk.is_empty
+      break
+    raw += chunk
+    if raw.contains "\n"
+      break
+    rounds += 1
+  net.unix_close fd
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty
+      continue
+    match json.try_parse t
+      Ok(v) ->
+        if v.is_object and (v.i "id") == 1
+          if not (v.t "ok")
+            return "{}"
+          res = v.get "result"
+          if not res.is_object
+            return "{}"
+          mut pairs: Array[String] = []
+          for k in res.keys
+            kv_v = res.get k
+            if k == "__root"
+              pairs.push "${json.quote k}:${json.stringify kv_v}"
+            elif kv_v.is_string
+              fp = if dir == "/" then "/$k" else "$dir/$k"
+              pairs.push "${json.quote fp}:${json.quote kv_v.to_str}"
+          return json.obj pairs
+      Err(_) -> ()
+  "{}"
+
+def _worker_cloud_status ch:Channel[GroveAsyncDone] obj_h:i64 key:String sock_path:String dir:String -> i64
+  payload = canopy_folder_status_sock sock_path dir
+  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
+  ui.ui_wake_ui ()
+  0
+
 def g_cloud_status r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  _emit_async r.h key "{}"
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  sp = canopy_socket_path ()
+  if sp.is_empty or not (dir.starts_with "/") or not (fs.path_exists sp)
+    _emit_async r.h key "{}"
+    return ui_js.Val.Undef
+  _ensure_async_pump ()
+  obj_h = r.h
+  if let Some(ch) = G_ASYNC_DONE
+    G_ASYNC_PENDING += 1
+    _ = spawn (fn () -> i64 = _worker_cloud_status ch obj_h key sp dir)
   ui_js.Val.Undef
 
 def g_known_tags r:ui_js.HostReq -> ui_js.Val
@@ -2108,8 +2440,12 @@ def g_archive_sizes r:ui_js.HostReq -> ui_js.Val
   ])
   ui_js.Val.Undef
 
-def g_set_icon_theme _r:ui_js.HostReq -> ui_js.Val
-  ui_js.Val.Undef
+def g_set_icon_theme r:ui_js.HostReq -> ui_js.Val
+  dark = ui_js.truthy (ui_js.arg r.args 0)
+  changed = ui_canvas.set_icon_theme_dark dark
+  if changed
+    ui_core.mark_dirty ()
+  ui_js.bool changed
 
 def g_grab_windows r:ui_js.HostReq -> ui_js.Val
   out_path = ui_js.to_str (ui_js.arg r.args 0)
@@ -2152,6 +2488,9 @@ def _ensure_async_channels -> ()
   if PV_PDF_DONE.is_none
     pch: Channel[PvPdfDone] = channel 256
     PV_PDF_DONE = Some pch
+  if FM_DUR_DONE.is_none
+    dch: Channel[FmDurDone] = channel 256
+    FM_DUR_DONE = Some dch
 
 def _on_async_timer -> ui_js.Val
   _drain_grove_async ()
@@ -2189,12 +2528,30 @@ def _drain_grove_async -> ()
       else
         PV_PDF_ERR[pres.cache_key] = if pres.err.is_empty then "Could not render PDF page" else pres.err
       any = true
+  if let Some(dch) = FM_DUR_DONE
+    while let Some(dr) = dch.try_recv
+      FM_DUR_INFLIGHT.delete dr.cache_key
+      FM_DUR_CACHE[dr.cache_key] = dr.text
+      if FM_OBJ_TO_IDX.contains dr.obj and ui_core.alive dr.obj
+        idx = FM_OBJ_TO_IDX[dr.obj]
+        st = FM_STATES[idx]
+        mut ri: i64 = 0
+        while ri < st.vis.length
+          if st.vis[ri].full_path == dr.path
+            ui_items.set_model_row_prop dr.obj ri "duration" (ui_js.str dr.text)
+            break
+          ri += 1
+      any = true
+  if media_mpv.drain_mpv_updates ()
+    any = true
+  if term_bridge.drain_term_chunks ()
+    any = true
   if _is_headless_mode ()
     if ui_canvas.image_drain_async ()
       any = true
   if any
     ui_core.mark_dirty ()
-  if G_ASYNC_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0
+  if G_ASYNC_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0
     if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and (ui_core.peek_bool G_ASYNC_TIMER "running")
       ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool false)
 
@@ -3027,9 +3384,7 @@ def _reg_aux_types -> ()
   ui_core.native_method "TextDoc" "requestLanguages" td_request_languages
   ui_core.native_method "TextDoc" "chooseSyntax" td_choose_syntax
   ui_core.native_method "TextDoc" "setSyntax" td_choose_syntax
-  ui_core.native_method "TextDoc" "search" g_noop
-  ui_core.native_method "TextDoc" "nextMatch" g_ret_zero
-  ui_core.native_method "TextDoc" "prevMatch" g_ret_zero
+  ui_core.native_method "TextDoc" "search" td_search
 
   # HexDoc
   ui_core.register_type "HexDoc" "QtObject" false [
@@ -3043,8 +3398,8 @@ def _reg_aux_types -> ()
   ui_core.type_signal "HexDoc" "rowReady" ["row", "html"]
   ui_core.native_method "HexDoc" "open" hex_open
   ui_core.native_method "HexDoc" "load" hex_open
-  ui_core.native_method "HexDoc" "request" hex_request
-  ui_core.native_method "HexDoc" "slice" g_ret_empty_str
+  ui_core.native_method "HexDoc" "request" viewers.hex_request
+  ui_core.native_method "HexDoc" "slice" viewers.hex_slice
 
   # DiffDoc (QAbstractListModel)
   ui_core.register_type "DiffDoc" "ListModel" false [
@@ -3058,24 +3413,27 @@ def _reg_aux_types -> ()
     ui_core.prop "summary" "string" (ui_js.str ""),
     ui_core.prop "hunkCount" "int" (ui_js.num 0.0)
   ]
+  ui_core.type_init "DiffDoc" viewers.init_diff_doc
   ui_core.type_signal "DiffDoc" "loaded" []
-  ui_core.native_method "DiffDoc" "load" g_noop
-  ui_core.native_method "DiffDoc" "isPatchName" diff_is_patch_name
-  ui_core.native_method "DiffDoc" "plain" g_ret_empty_str
-  ui_core.native_method "DiffDoc" "loadFiles" g_noop
-  ui_core.native_method "DiffDoc" "loadPatch" g_noop
-  ui_core.native_method "DiffDoc" "hunkRow" g_ret_zero
+  ui_core.native_method "DiffDoc" "load" viewers.diff_load
+  ui_core.native_method "DiffDoc" "isPatchName" viewers.diff_is_patch_name
+  ui_core.native_method "DiffDoc" "plain" viewers.diff_plain
+  ui_core.native_method "DiffDoc" "copy" viewers.diff_copy
+  ui_core.native_method "DiffDoc" "index" viewers.diff_index
+  ui_core.native_method "DiffDoc" "data" viewers.diff_data
 
   # TreeDoc (QAbstractListModel)
   ui_core.register_type "TreeDoc" "ListModel" false [
     ui_core.prop "path" "string" (ui_js.str ""),
     ui_core.prop "format" "string" (ui_js.str ""),
     ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "progress" "real" (ui_js.num 0.0),
     ui_core.prop "error" "string" (ui_js.str ""),
     ui_core.prop "errorLine" "int" (ui_js.num 0.0),
     ui_core.prop "errorCol" "int" (ui_js.num 0.0),
     ui_core.prop "kind" "string" (ui_js.str ""),
     ui_core.prop "values" "int" (ui_js.num 0.0),
+    ui_core.prop "note" "string" (ui_js.str ""),
     ui_core.prop "searching" "bool" (ui_js.bool false),
     ui_core.prop "hitCount" "int" (ui_js.num 0.0),
     ui_core.prop "hitTotal" "int" (ui_js.num 0.0)
@@ -3084,40 +3442,61 @@ def _reg_aux_types -> ()
   ui_core.type_signal "TreeDoc" "copied" ["what"]
   ui_core.type_signal "TreeDoc" "searchDone" []
   ui_core.type_signal "TreeDoc" "modelReset" []
-  ui_core.native_method "TreeDoc" "formatFor" tree_format_for
-  ui_core.native_method "TreeDoc" "load" tree_load
-  ui_core.native_method "TreeDoc" "toggle" g_noop
-  ui_core.native_method "TreeDoc" "setOpen" g_noop
-  ui_core.native_method "TreeDoc" "expandAll" g_noop
-  ui_core.native_method "TreeDoc" "collapseAll" g_noop
-  ui_core.native_method "TreeDoc" "setFilter" g_noop
-  ui_core.native_method "TreeDoc" "search" g_noop
-  ui_core.native_method "TreeDoc" "nextHit" g_ret_zero
-  ui_core.native_method "TreeDoc" "hitNumber" g_ret_zero
-  ui_core.native_method "TreeDoc" "parentRow" g_ret_zero
-  ui_core.native_method "TreeDoc" "pathOf" tree_path_of
-  ui_core.native_method "TreeDoc" "fullValue" tree_full_value
-  ui_core.native_method "TreeDoc" "valueLonger" g_ret_false
-  ui_core.native_method "TreeDoc" "copy" g_noop
+  ui_core.native_method "TreeDoc" "formatFor" viewers.tree_format_for
+  ui_core.native_method "TreeDoc" "load" viewers.tree_load
+  ui_core.native_method "TreeDoc" "toggle" viewers.tree_toggle
+  ui_core.native_method "TreeDoc" "setOpen" viewers.tree_set_open
+  ui_core.native_method "TreeDoc" "expandAll" viewers.tree_expand_all
+  ui_core.native_method "TreeDoc" "collapseAll" viewers.tree_collapse_all
+  ui_core.native_method "TreeDoc" "search" viewers.tree_search
+  ui_core.native_method "TreeDoc" "nextHit" viewers.tree_next_hit
+  ui_core.native_method "TreeDoc" "hitNumber" viewers.tree_hit_number
+  ui_core.native_method "TreeDoc" "parentRow" viewers.tree_parent_row
+  ui_core.native_method "TreeDoc" "pathOf" viewers.tree_path_of
+  ui_core.native_method "TreeDoc" "fullValue" viewers.tree_full_value
+  ui_core.native_method "TreeDoc" "valueLonger" viewers.tree_value_longer
+  ui_core.native_method "TreeDoc" "copy" viewers.tree_copy
+  ui_core.native_method "TreeDoc" "index" viewers.tree_index
+  ui_core.native_method "TreeDoc" "data" viewers.tree_data
 
   # TableData (QAbstractListModel)
   ui_core.register_type "TableData" "ListModel" false [
     ui_core.prop "path" "string" (ui_js.str ""),
     ui_core.prop "loading" "bool" (ui_js.bool false),
+    ui_core.prop "busy" "bool" (ui_js.bool false),
     ui_core.prop "error" "string" (ui_js.str ""),
+    ui_core.prop "columns" "string" (ui_js.str "[]"),
     ui_core.prop "columnsJson" "string" (ui_js.str "[]"),
+    ui_core.prop "sheets" "string" (ui_js.str "[]"),
     ui_core.prop "sheetsJson" "string" (ui_js.str "[]"),
-    ui_core.prop "sheet" "string" (ui_js.str ""),
+    ui_core.prop "sheet" "int" (ui_js.num 0.0),
+    ui_core.prop "total" "int" (ui_js.num 0.0),
     ui_core.prop "totalRows" "int" (ui_js.num 0.0),
+    ui_core.prop "sortColumn" "int" (ui_js.num -1.0),
     ui_core.prop "sortCol" "int" (ui_js.num -1.0),
-    ui_core.prop "sortDesc" "bool" (ui_js.bool false)
+    ui_core.prop "descending" "bool" (ui_js.bool false),
+    ui_core.prop "sortDesc" "bool" (ui_js.bool false),
+    ui_core.prop "querying" "bool" (ui_js.bool false),
+    ui_core.prop "queryError" "string" (ui_js.str ""),
+    ui_core.prop "paged" "bool" (ui_js.bool false),
+    ui_core.prop "indexing" "bool" (ui_js.bool false),
+    ui_core.prop "importProgress" "real" (ui_js.num -1.0),
+    ui_core.prop "isDb" "bool" (ui_js.bool false),
+    ui_core.prop "tables" "string" (ui_js.str "[]"),
+    ui_core.prop "table" "string" (ui_js.str ""),
+    ui_core.prop "schema" "string" (ui_js.str ""),
+    ui_core.prop "rowBase" "int" (ui_js.num 0.0)
   ]
   ui_core.type_signal "TableData" "loaded" []
-  ui_core.native_method "TableData" "load" g_noop
-  ui_core.native_method "TableData" "setSheet" g_noop
-  ui_core.native_method "TableData" "sortBy" g_noop
-  ui_core.native_method "TableData" "setFilter" g_noop
-  ui_core.native_method "TableData" "rowJson" g_ret_empty_arr_str
+  ui_core.type_signal "TableData" "tsvReady" ["text", "rows"]
+  ui_core.native_method "TableData" "load" viewers.tbl_load
+  ui_core.native_method "TableData" "sortBy" viewers.tbl_sort_by
+  ui_core.native_method "TableData" "setSearch" viewers.tbl_set_search
+  ui_core.native_method "TableData" "setFilters" viewers.tbl_set_filters
+  ui_core.native_method "TableData" "rowsTsv" viewers.tbl_rows_tsv
+  ui_core.native_method "TableData" "requestTsv" viewers.tbl_request_tsv
+  ui_core.native_method "TableData" "requestRangeTsv" viewers.tbl_request_range_tsv
+  ui_core.native_method "TableData" "moveWindow" viewers.tbl_move_window
 
   # PvCanvas (real image & PDF page renderer)
   ui_core.register_type "PvCanvas" "Item" true [
@@ -3133,7 +3512,6 @@ def _reg_aux_types -> ()
     ui_core.prop "rotation" "int" (ui_js.num 0.0)
   ]
   ui_core.type_init "PvCanvas" init_pv_canvas
-  ui_core.native_method "PvCanvas" "render" g_noop
   ui_scene.register_painter "PvCanvas" paint_pv_canvas
 
   # TerminalSession
@@ -3141,17 +3519,22 @@ def _reg_aux_types -> ()
     ui_core.prop "title" "string" (ui_js.str ""),
     ui_core.prop "cwd" "string" (ui_js.str ""),
     ui_core.prop "running" "bool" (ui_js.bool false),
+    ui_core.prop "alive" "bool" (ui_js.bool false),
     ui_core.prop "linesJson" "string" (ui_js.str "[]"),
     ui_core.prop "cursorRow" "int" (ui_js.num 0.0),
     ui_core.prop "cursorCol" "int" (ui_js.num 0.0)
   ]
   ui_core.type_signal "TerminalSession" "changed" []
   ui_core.type_signal "TerminalSession" "exited" ["code"]
-  ui_core.native_method "TerminalSession" "start" g_noop
-  ui_core.native_method "TerminalSession" "stop" g_noop
-  ui_core.native_method "TerminalSession" "send" g_noop
-  ui_core.native_method "TerminalSession" "resize" g_noop
-  ui_core.native_method "TerminalSession" "cd" g_noop
+  ui_core.native_method "TerminalSession" "start" term_bridge.term_start
+  ui_core.native_method "TerminalSession" "stop" term_bridge.term_stop
+  ui_core.native_method "TerminalSession" "send" term_bridge.term_send
+  ui_core.native_method "TerminalSession" "sendText" term_bridge.term_send
+  ui_core.native_method "TerminalSession" "key" term_bridge.term_key
+  ui_core.native_method "TerminalSession" "resize" term_bridge.term_resize
+  ui_core.native_method "TerminalSession" "screen" term_bridge.term_screen
+  ui_core.native_method "TerminalSession" "scroll" term_bridge.term_scroll
+  ui_core.native_method "TerminalSession" "follow" term_bridge.term_follow
 
   # MpvPlayer / MpvJob / MpvGlView
   ui_core.register_type "MpvPlayer" "QtObject" false [
@@ -3181,10 +3564,11 @@ def _reg_aux_types -> ()
     ui_core.prop "audioDevice" "string" (ui_js.str ""),
     ui_core.prop "info" "string" (ui_js.str "{}")
   ]
+  ui_core.type_init "MpvPlayer" media_mpv.init_mpv_player
   ui_core.type_signal "MpvPlayer" "mpvEvent" ["name", "data"]
   ui_core.type_signal "MpvPlayer" "logMessage" ["level", "text"]
-  ui_core.native_method "MpvPlayer" "command" g_noop
-  ui_core.native_method "MpvPlayer" "setProp" g_noop
+  ui_core.native_method "MpvPlayer" "command" media_mpv.mpv_player_command
+  ui_core.native_method "MpvPlayer" "setProp" media_mpv.mpv_player_set_prop
 
   ui_core.register_type "MpvJob" "QtObject" false [
     ui_core.prop "running" "bool" (ui_js.bool false),
@@ -3192,8 +3576,8 @@ def _reg_aux_types -> ()
     ui_core.prop "position" "real" (ui_js.num 0.0)
   ]
   ui_core.type_signal "MpvJob" "finished" ["ok", "error", "output"]
-  ui_core.native_method "MpvJob" "start" g_ret_false
-  ui_core.native_method "MpvJob" "stop" g_noop
+  ui_core.native_method "MpvJob" "start" media_mpv.mpv_job_start
+  ui_core.native_method "MpvJob" "stop" media_mpv.mpv_job_stop
 
   ui_core.register_type "MpvGlView" "Item" true [
     ui_core.prop "handle" "real" (ui_js.num 0.0)
@@ -3202,23 +3586,28 @@ def _reg_aux_types -> ()
   # Optional Qt multimedia / PDF / input types referenced in secondary windows
   ui_core.register_type "AudioOutput" "QtObject" false [
     ui_core.prop "volume" "real" (ui_js.num 1.0),
-    ui_core.prop "muted" "bool" (ui_js.bool false)
+    ui_core.prop "muted" "bool" (ui_js.bool false),
+    ui_core.prop "device" "var" (ui_js.Val.Null)
   ]
   ui_core.register_type "MediaDevices" "QtObject" false [
     ui_core.prop "audioOutputs" "var" (ui_js.arr []),
-    ui_core.prop "audioInputs" "var" (ui_js.arr [])
+    ui_core.prop "audioInputs" "var" (ui_js.arr []),
+    ui_core.prop "defaultAudioOutput" "var" (ui_js.Val.Null)
   ]
+  media_mpv.register_media_player_globals ()
   ui_core.register_type "MediaPlayer" "QtObject" false [
     ui_core.prop "source" "string" (ui_js.str ""),
     ui_core.prop "playbackState" "int" (ui_js.num 0.0),
+    ui_core.prop "mediaStatus" "int" (ui_js.num 0.0),
     ui_core.prop "position" "real" (ui_js.num 0.0),
     ui_core.prop "duration" "real" (ui_js.num 0.0),
     ui_core.prop "audioOutput" "var" (ui_js.Val.Null),
     ui_core.prop "videoOutput" "var" (ui_js.Val.Null)
   ]
-  ui_core.native_method "MediaPlayer" "play" g_noop
-  ui_core.native_method "MediaPlayer" "pause" g_noop
-  ui_core.native_method "MediaPlayer" "stop" g_noop
+  ui_core.type_init "MediaPlayer" media_mpv.init_media_player
+  ui_core.native_method "MediaPlayer" "play" media_mpv.media_player_play
+  ui_core.native_method "MediaPlayer" "pause" media_mpv.media_player_pause
+  ui_core.native_method "MediaPlayer" "stop" media_mpv.media_player_stop
 
   ui_core.register_type "VideoOutput" "Item" true []
   ui_core.register_type "PdfDocument" "QtObject" false [
@@ -3282,14 +3671,14 @@ pub def register_grove -> ()
   ui_core.native_method "FolderModel" "loadPath" fm_load_path
   ui_core.native_method "FolderModel" "reload" fm_reload
   ui_core.native_method "FolderModel" "startSearch" fm_start_search
-  ui_core.native_method "FolderModel" "stop" fm_noop
+  ui_core.native_method "FolderModel" "stop" fm_stop
   ui_core.native_method "FolderModel" "applySort" fm_apply_sort
-  ui_core.native_method "FolderModel" "setUsageSizes" fm_noop
+  ui_core.native_method "FolderModel" "setUsageSizes" fm_set_usage_sizes
   ui_core.native_method "FolderModel" "applyFilter" fm_apply_filter
   ui_core.native_method "FolderModel" "applyShowHidden" fm_apply_show_hidden
   ui_core.native_method "FolderModel" "applyFoldersFirst" fm_apply_folders_first
-  ui_core.native_method "FolderModel" "toggleExpanded" fm_noop
-  ui_core.native_method "FolderModel" "collapseAll" fm_noop
+  ui_core.native_method "FolderModel" "toggleExpanded" fm_toggle_expanded
+  ui_core.native_method "FolderModel" "collapseAll" fm_collapse_all
   ui_core.native_method "FolderModel" "select" fm_select
   ui_core.native_method "FolderModel" "selectAll" fm_select_all
   ui_core.native_method "FolderModel" "clearSelection" fm_clear_selection
@@ -3305,14 +3694,14 @@ pub def register_grove -> ()
   ui_core.native_method "FolderModel" "setCutPaths" fm_set_cut_paths
   ui_core.native_method "FolderModel" "setGitStatus" fm_set_git_status
   ui_core.native_method "FolderModel" "setCloudStatus" fm_set_cloud_status
-  ui_core.native_method "FolderModel" "refreshTags" fm_noop
-  ui_core.native_method "FolderModel" "applyPatterns" fm_noop
+  ui_core.native_method "FolderModel" "refreshTags" fm_refresh_tags
+  ui_core.native_method "FolderModel" "applyPatterns" fm_apply_patterns
   ui_core.native_method "FolderModel" "applyGroupBy" fm_apply_group_by
   ui_core.native_method "FolderModel" "grouping" fm_grouping
   ui_core.native_method "FolderModel" "groupRanges" fm_group_ranges
-  ui_core.native_method "FolderModel" "durationAt" fm_empty_str
+  ui_core.native_method "FolderModel" "durationAt" fm_duration_at
   ui_core.native_method "FolderModel" "applyDirsOnly" fm_apply_dirs_only
-  ui_core.native_method "FolderModel" "refreshRatings" fm_noop
+  ui_core.native_method "FolderModel" "refreshRatings" fm_refresh_ratings
   ui_core.native_method "FolderModel" "lastLoadMs" fm_last_load_ms
 
   # Grove controller

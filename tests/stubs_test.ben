@@ -1,0 +1,432 @@
+## Comprehensive unit & integration tests for all 39 eliminated Grove stubs.
+## Tests: TreeDoc, DiffDoc, TableData, HexDoc, TextDoc.search, FolderModel,
+## opticalDrives, cloudStatus (Unix socket IPC), setIconTheme, TerminalSession (real PTY),
+## and MpvPlayer / MpvJob / MediaPlayer.
+import bridge
+import env
+import fs
+import json
+import media_mpv
+import net
+import process
+import string
+import term_bridge
+import ui_controls_basic
+import ui_core
+import ui_js
+import viewers
+
+static mut TST_COPIED_WHAT: String = ""
+static mut TST_GOT_HTML: String = ""
+static mut TST_FIN_SEEN: bool = false
+static mut TST_FIN_OK: bool = true
+
+def chk_true label:String ok:bool -> ()
+  if not ok
+    print "FAIL [$label]: expected true"
+    process.exit 1
+
+def chk_eq_str label:String got:String want:String -> ()
+  if got != want
+    print "FAIL [$label]: got='$got' want='$want'"
+    process.exit 1
+
+def chk_eq_i64 label:String got:i64 want:i64 -> ()
+  if got != want
+    print "FAIL [$label]: got=$got want=$want"
+    process.exit 1
+
+def _on_tree_copied a:Array[ui_js.Val] -> ui_js.Val
+  TST_COPIED_WHAT = ui_js.to_str (ui_js.arg a 0)
+  ui_js.Val.Undef
+
+def _on_hex_ready a:Array[ui_js.Val] -> ui_js.Val
+  TST_GOT_HTML = ui_js.to_str (ui_js.arg a 1)
+  ui_js.Val.Undef
+
+def _on_job_fin a:Array[ui_js.Val] -> ui_js.Val
+  TST_FIN_SEEN = true
+  TST_FIN_OK = ui_js.truthy (ui_js.arg a 0)
+  ui_js.Val.Undef
+
+def _mock_canopy_worker lfd:i64 -> i64
+  cfd = net.unix_accept lfd
+  if cfd >= 0
+    _ = net.unix_read cfd 1024
+    reply = "{\"id\":1,\"ok\":true,\"result\":{\"__root\":\"/tmp/sync\",\"notes.txt\":\"S/canopy\"}}\n"
+    _ = net.unix_write cfd reply
+    net.unix_close cfd
+  net.unix_close lfd
+  0
+
+def _mk_tmp name:String -> String
+  d = "/tmp/grove-stubs-test-$name"
+  _ = fs.mkdir_p d
+  d
+
+def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
+  ui_js.call_method (ui_js.ref obj) method args
+
+def test_treedoc -> ()
+  td = _mk_tmp "tree"
+  json_p = "$td/sample.json"
+  toml_p = "$td/sample.toml"
+  yaml_p = "$td/sample.yaml"
+  long_str = "abcdefghij0123456789abcdefghij0123456789abcdefghij0123456789"
+  _ = fs.write_text json_p "{\"app\":\"grove\",\"nested\":{\"host\":\"localhost\",\"port\":8080,\"long\":\"$long_str\"},\"items\":[10,20,30]}"
+  _ = fs.write_text toml_p "[server]\nhost = \"127.0.0.1\"\nport = 9000\nenabled = true\n"
+  _ = fs.write_text yaml_p "name: grove\nserver:\n  host: example.com\n  ports:\n    - 80\n    - 443\n"
+
+  o = ui_core.create "TreeDoc" (ui_core.root_ctx ()) -1
+  chk_eq_str "tree.formatFor.json" (ui_js.to_str (_call_m o "formatFor" [ui_js.str json_p])) "json"
+  chk_eq_str "tree.formatFor.toml" (ui_js.to_str (_call_m o "formatFor" [ui_js.str toml_p])) "toml"
+  chk_eq_str "tree.formatFor.yaml" (ui_js.to_str (_call_m o "formatFor" [ui_js.str yaml_p])) "yaml"
+  chk_eq_str "tree.formatFor.xml" (ui_js.to_str (_call_m o "formatFor" [ui_js.str "/tmp/a.xml"])) "xml"
+  chk_eq_str "tree.formatFor.ini" (ui_js.to_str (_call_m o "formatFor" [ui_js.str "/tmp/a.ini"])) "ini"
+
+  # Load JSON
+  _ = _call_m o "load" [ui_js.str json_p, ui_js.str "json"]
+  chk_eq_str "tree.error" (ui_core.peek_str o "error") ""
+  chk_true "tree.count>=3" (((ui_core.peek_num o "count") as i64) >= 3)
+  chk_eq_i64 "tree.values" ((ui_core.peek_num o "values") as i64) 7
+
+  # Collapse all -> only 3 top-level rows ("app", "nested", "items")
+  _ = _call_m o "collapseAll" []
+  chk_eq_i64 "tree.collapseAll" ((ui_core.peek_num o "count") as i64) 3
+
+  # Expand all -> all 9 rows visible
+  _ = _call_m o "expandAll" []
+  chk_eq_i64 "tree.expandAll" ((ui_core.peek_num o "count") as i64) 9
+
+  # Toggle row 1 ("nested") closed -> 6 rows, then setOpen true deep -> 9 rows
+  _ = _call_m o "toggle" [ui_js.num 1.0]
+  chk_eq_i64 "tree.toggle.close" ((ui_core.peek_num o "count") as i64) 6
+  _ = _call_m o "setOpen" [ui_js.num 1.0, ui_js.bool true, ui_js.bool true]
+  chk_eq_i64 "tree.setOpen.open" ((ui_core.peek_num o "count") as i64) 9
+
+  # parentRow, pathOf, fullValue, valueLonger
+  chk_eq_i64 "tree.parentRow.2" (ui_js.to_i64 (_call_m o "parentRow" [ui_js.num 2.0])) 1
+  chk_eq_i64 "tree.parentRow.0" (ui_js.to_i64 (_call_m o "parentRow" [ui_js.num 0.0])) -1
+  chk_eq_str "tree.pathOf.2" (ui_js.to_str (_call_m o "pathOf" [ui_js.num 2.0])) "nested.host"
+  chk_eq_str "tree.fullValue.4" (ui_js.to_str (_call_m o "fullValue" [ui_js.num 4.0, ui_js.num 200.0])) long_str
+  chk_true "tree.valueLonger.20" (ui_js.truthy (_call_m o "valueLonger" [ui_js.num 4.0, ui_js.num 20.0]))
+  chk_true "tree.valueLonger.200" (not (ui_js.truthy (_call_m o "valueLonger" [ui_js.num 4.0, ui_js.num 200.0])))
+
+  # Search opens containers and navigates hits
+  _ = _call_m o "collapseAll" []
+  _ = _call_m o "search" [ui_js.str "localhost"]
+  chk_eq_i64 "tree.hitTotal" ((ui_core.peek_num o "hitTotal") as i64) 1
+  chk_eq_i64 "tree.hitCount" ((ui_core.peek_num o "hitCount") as i64) 1
+  first_hit = ui_js.to_i64 (_call_m o "nextHit" [ui_js.num -1.0, ui_js.num 1.0])
+  chk_true "tree.nextHit>=0" (first_hit >= 0)
+  chk_eq_i64 "tree.hitNumber" (ui_js.to_i64 (_call_m o "hitNumber" [ui_js.num (first_hit as f64)])) 1
+  _ = _call_m o "search" [ui_js.str ""]
+  chk_eq_i64 "tree.clearSearch" ((ui_core.peek_num o "hitTotal") as i64) 0
+
+  # Copy emits copied signal
+  TST_COPIED_WHAT = ""
+  ui_core.on o "copied" _on_tree_copied
+  _ = _call_m o "copy" [ui_js.num 2.0, ui_js.str "path"]
+  chk_eq_str "tree.copied" TST_COPIED_WHAT "path"
+
+  # Load TOML & YAML
+  _ = _call_m o "load" [ui_js.str toml_p, ui_js.str "toml"]
+  chk_eq_str "tree.toml.err" (ui_core.peek_str o "error") ""
+  chk_eq_i64 "tree.toml.vals" ((ui_core.peek_num o "values") as i64) 3
+
+  _ = _call_m o "load" [ui_js.str yaml_p, ui_js.str "yaml"]
+  chk_eq_str "tree.yaml.err" (ui_core.peek_str o "error") ""
+  chk_eq_i64 "tree.yaml.vals" ((ui_core.peek_num o "values") as i64) 4
+  ui_core.destroy o
+  print "PASS test_treedoc"
+
+def test_diffdoc -> ()
+  td = _mk_tmp "diff"
+  patch_p = "$td/change.patch"
+  patch_txt = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@ fn f() {\n let a = 1;\n-let b = 2;\n+let b = 3;\n let c = 4;\n"
+  _ = fs.write_text patch_p patch_txt
+
+  o = ui_core.create "DiffDoc" (ui_core.root_ctx ()) -1
+  chk_true "diff.patch" (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "foo.patch"]))
+  chk_true "diff.diff" (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "bar.diff"]))
+  chk_true "diff.debdiff" (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "pkg.debdiff"]))
+  chk_true "diff.nonpatch" (not (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "main.rs"])))
+
+  # Unified view: File, Hunk, Context, Removed, Added, Context = 6 rows
+  _ = _call_m o "load" [ui_js.str patch_p, ui_js.bool true]
+  chk_eq_str "diff.err" (ui_core.peek_str o "error") ""
+  chk_eq_i64 "diff.files" ((ui_core.peek_num o "files") as i64) 1
+  chk_eq_i64 "diff.added" ((ui_core.peek_num o "added") as i64) 1
+  chk_eq_i64 "diff.removed" ((ui_core.peek_num o "removed") as i64) 1
+  chk_eq_i64 "diff.hunks" ((ui_core.peek_num o "hunkCount") as i64) 1
+  chk_eq_i64 "diff.uni.count" ((ui_core.peek_num o "count") as i64) 6
+  chk_eq_str "diff.uni.plain3" (ui_js.to_str (_call_m o "plain" [ui_js.num 3.0, ui_js.str ""])) "let b = 2;"
+  chk_eq_str "diff.uni.plain4" (ui_js.to_str (_call_m o "plain" [ui_js.num 4.0, ui_js.str ""])) "let b = 3;"
+
+  # Side-by-side split view: 5 rows, row 3 has old="let b = 2;" and new="let b = 3;"
+  ui_core.set_value o "split" (ui_js.bool true)
+  chk_eq_i64 "diff.side.count" ((ui_core.peek_num o "count") as i64) 5
+  chk_eq_str "diff.side.old" (ui_js.to_str (_call_m o "plain" [ui_js.num 3.0, ui_js.str "old"])) "let b = 2;"
+  chk_eq_str "diff.side.new" (ui_js.to_str (_call_m o "plain" [ui_js.num 3.0, ui_js.str "new"])) "let b = 3;"
+  ui_core.destroy o
+  print "PASS test_diffdoc"
+
+def test_tabledata -> ()
+  td = _mk_tmp "table"
+  csv_p = "$td/data.csv"
+  _ = fs.write_text csv_p "name,n,note\nb,10,\"hello, world\"\na,9,\"quoted \"\"x\"\"\"\nc,,empty\nd,100,big\n"
+
+  o = ui_core.create "TableData" (ui_core.root_ctx ()) -1
+  _ = _call_m o "load" [ui_js.str csv_p]
+  chk_eq_str "tbl.err" (ui_core.peek_str o "error") ""
+  chk_eq_i64 "tbl.total" ((ui_core.peek_num o "total") as i64) 4
+  chk_eq_i64 "tbl.count" ((ui_core.peek_num o "count") as i64) 4
+
+  # Sort ascending by numeric column 1 -> 9 (a), 10 (b), 100 (d), empty (c last)
+  _ = _call_m o "sortBy" [ui_js.num 1.0, ui_js.bool false]
+  tsv_asc = ui_js.to_str (_call_m o "rowsTsv" [ui_js.num 0.0, ui_js.num 3.0, ui_js.str "[0,1]"])
+  lines_asc = tsv_asc.lines
+  chk_eq_i64 "tbl.asc.len" lines_asc.length 5
+  chk_eq_str "tbl.asc.1" lines_asc[1] "a\t9"
+  chk_eq_str "tbl.asc.2" lines_asc[2] "b\t10"
+  chk_eq_str "tbl.asc.3" lines_asc[3] "d\t100"
+  chk_eq_str "tbl.asc.4" lines_asc[4] "c\t"
+
+  # Sort descending by numeric column 1 -> 100 (d), 10 (b), 9 (a), empty (c last)
+  _ = _call_m o "sortBy" [ui_js.num 1.0, ui_js.bool true]
+  tsv_desc = ui_js.to_str (_call_m o "rowsTsv" [ui_js.num 0.0, ui_js.num 3.0, ui_js.str "[0,1]"])
+  lines_desc = tsv_desc.lines
+  chk_eq_str "tbl.desc.1" lines_desc[1] "d\t100"
+  chk_eq_str "tbl.desc.2" lines_desc[2] "b\t10"
+  chk_eq_str "tbl.desc.3" lines_desc[3] "a\t9"
+  chk_eq_str "tbl.desc.4" lines_desc[4] "c\t"
+
+  # Search & filter
+  _ = _call_m o "setSearch" [ui_js.str "quoted"]
+  chk_eq_i64 "tbl.search" ((ui_core.peek_num o "count") as i64) 1
+  _ = _call_m o "setSearch" [ui_js.str ""]
+  _ = _call_m o "setFilters" [ui_js.str "[{\"col\":1,\"op\":\">\",\"value\":\"9\"}]"]
+  chk_eq_i64 "tbl.filter" ((ui_core.peek_num o "count") as i64) 2
+  ui_core.destroy o
+  print "PASS test_tabledata"
+
+def test_hexdoc_and_textdoc_search -> ()
+  td = _mk_tmp "hextext"
+  bin_p = "$td/sample.bin"
+  _ = fs.write_text bin_p "Hello, Grove Hex!"
+
+  hx = ui_core.create "HexDoc" (ui_core.root_ctx ()) -1
+  _ = _call_m hx "open" [ui_js.str bin_p]
+  chk_eq_i64 "hex.size" ((ui_core.peek_num hx "size") as i64) 17
+  chk_eq_i64 "hex.rows" ((ui_core.peek_num hx "rows") as i64) 1
+
+  sl = ui_js.to_str (_call_m hx "slice" [ui_js.num 0.0, ui_js.num 16.0])
+  chk_true "hex.slice.off" (sl.contains "00000000")
+  chk_true "hex.slice.bytes" (sl.contains "48 65 6c 6c 6f")
+  chk_true "hex.slice.ascii" (sl.contains "|Hello, Grove Hex|")
+
+  TST_GOT_HTML = ""
+  ui_core.on hx "rowReady" _on_hex_ready
+  _ = _call_m hx "request" [ui_js.num 0.0]
+  chk_true "hex.req.pre" (TST_GOT_HTML.contains "<pre style=\"margin:0\">")
+  chk_true "hex.req.byte" (TST_GOT_HTML.contains "48</span>")
+  ui_core.destroy hx
+
+  # TextDoc.search
+  txt_p = "$td/sample.txt"
+  _ = fs.write_text txt_p "alpha beta\nGrove alpha\nALPHA gamma\n"
+  tx = ui_core.create "TextDoc" (ui_core.root_ctx ()) -1
+  _ = _call_m tx "load" [ui_js.str txt_p]
+  cnt_m = ui_js.to_i64 (_call_m tx "search" [ui_js.str "alpha"])
+  chk_eq_i64 "td.search.ret" cnt_m 3
+  chk_eq_i64 "td.matchCount" ((ui_core.peek_num tx "matchCount") as i64) 3
+  chk_eq_i64 "td.matchIndex" ((ui_core.peek_num tx "matchIndex") as i64) 0
+  _ = _call_m tx "search" [ui_js.str ""]
+  chk_eq_i64 "td.clearCount" ((ui_core.peek_num tx "matchCount") as i64) 0
+  chk_eq_i64 "td.clearIndex" ((ui_core.peek_num tx "matchIndex") as i64) -1
+  ui_core.destroy tx
+  print "PASS test_hexdoc_and_textdoc_search"
+
+def test_foldermodel -> ()
+  td = _mk_tmp "fm"
+  sub_d = "$td/subdir"
+  _ = fs.mkdir_p sub_d
+  f_a = "$td/alpha.txt"
+  f_b = "$td/photo.png"
+  f_sub = "$sub_d/inner.rs"
+  _ = fs.write_text f_a "small"
+  _ = fs.write_text f_b "bigger image bytes"
+  _ = fs.write_text f_sub "fn main() {}"
+
+  fm = ui_core.create "FolderModel" (ui_core.root_ctx ()) -1
+  _ = _call_m fm "loadPath" [ui_js.str td]
+  chk_eq_i64 "fm.init.count" ((ui_core.peek_num fm "count") as i64) 3
+
+  # toggleExpanded on subdir
+  r_sub = ui_js.to_i64 (_call_m fm "rowOf" [ui_js.str sub_d])
+  chk_true "fm.r_sub>=0" (r_sub >= 0)
+  _ = _call_m fm "toggleExpanded" [ui_js.num (r_sub as f64)]
+  chk_eq_i64 "fm.expanded.count" ((ui_core.peek_num fm "count") as i64) 4
+  r_inner = ui_js.to_i64 (_call_m fm "rowOf" [ui_js.str f_sub])
+  chk_eq_i64 "fm.expanded.inner" r_inner (r_sub + 1)
+
+  # collapseAll removes expanded children
+  _ = _call_m fm "collapseAll" []
+  chk_eq_i64 "fm.collapsed.count" ((ui_core.peek_num fm "count") as i64) 3
+  chk_eq_i64 "fm.collapsed.inner" (ui_js.to_i64 (_call_m fm "rowOf" [ui_js.str f_sub])) -1
+
+  # setUsageSizes updates folder size
+  _ = _call_m fm "setUsageSizes" [ui_js.str "{\"$sub_d\":99999}"]
+  r_sub2 = ui_js.to_i64 (_call_m fm "rowOf" [ui_js.str sub_d])
+  row_j = json.parse (ui_js.to_str (_call_m fm "get" [ui_js.num (r_sub2 as f64)]))
+  chk_eq_i64 "fm.usageSize" (row_j.i "size") 99999
+
+  # applyPatterns filters non-dirs while keeping dirs
+  _ = _call_m fm "applyPatterns" [ui_js.str "[{\"mime\":false,\"pattern\":\"*.png\"}]"]
+  chk_eq_i64 "fm.patterns.count" ((ui_core.peek_num fm "count") as i64) 2
+  chk_true "fm.patterns.png" ((ui_js.to_i64 (_call_m fm "rowOf" [ui_js.str f_b])) >= 0)
+  chk_eq_i64 "fm.patterns.txt" (ui_js.to_i64 (_call_m fm "rowOf" [ui_js.str f_a])) -1
+  _ = _call_m fm "applyPatterns" [ui_js.str "[]"]
+  chk_eq_i64 "fm.patterns.reset" ((ui_core.peek_num fm "count") as i64) 3
+
+  # stop, refreshTags, refreshRatings, durationAt
+  _ = _call_m fm "stop" []
+  chk_true "fm.stop.loading" (not (ui_core.peek_bool fm "loading"))
+  _ = _call_m fm "refreshTags" [ui_js.str "[\"$f_a\"]"]
+  _ = _call_m fm "refreshRatings" [ui_js.str "[\"$f_a\"]"]
+  chk_eq_str "fm.durationAt" (ui_js.to_str (_call_m fm "durationAt" [ui_js.num 0.0])) ""
+  ui_core.destroy fm
+  print "PASS test_foldermodel"
+
+def test_system_integrations -> ()
+  # 1. opticalDrives sysfs probing
+  sys_tmp = _mk_tmp "sysblock"
+  _ = fs.mkdir_p "$sys_tmp/sda/device"
+  _ = fs.mkdir_p "$sys_tmp/sr0/device"
+  _ = fs.mkdir_p "$sys_tmp/sr1/device"
+  _ = fs.write_text "$sys_tmp/sr0/device/vendor" "HL-DT-ST\n"
+  _ = fs.write_text "$sys_tmp/sr0/device/model" "BD-RE BH16NS40\n"
+  _ = fs.write_text "$sys_tmp/sr0/ro" "0\n"
+  _ = fs.write_text "$sys_tmp/sr1/device/vendor" "SONY\n"
+  _ = fs.write_text "$sys_tmp/sr1/device/model" "DVD-ROM\n"
+  _ = fs.write_text "$sys_tmp/sr1/ro" "1\n"
+  dr_json = bridge.probe_optical_drives_in sys_tmp
+  dj = json.parse dr_json
+  chk_true "opt.array" (dj.is_array and dj.items.length == 2)
+  chk_eq_str "opt.0.dev" (dj.items[0].s "dev") "/dev/sr0"
+  chk_eq_str "opt.0.name" (dj.items[0].s "name") "HL-DT-ST BD-RE BH16NS40"
+  chk_true "opt.0.canWrite" (dj.items[0].t "canWrite")
+  chk_eq_str "opt.1.dev" (dj.items[1].s "dev") "/dev/sr1"
+  chk_true "opt.1.ro" (not (dj.items[1].t "canWrite"))
+
+  # 2. cloudStatus via mock Unix socket server
+  sock_dir = _mk_tmp "canopy"
+  sock_p = "$sock_dir/canopy.sock"
+  _ = fs.remove_file sock_p
+  lfd = net.unix_listen sock_p
+  chk_true "canopy.listen" (lfd >= 0)
+  _ = spawn (fn () -> i64 = _mock_canopy_worker lfd)
+  os_sleep_ms 30
+  cs_json = bridge.canopy_folder_status_sock sock_p "/tmp/sync"
+  cj = json.parse cs_json
+  chk_true "canopy.obj" cj.is_object
+  chk_eq_str "canopy.root" (cj.s "__root") "/tmp/sync"
+  chk_eq_str "canopy.file" (cj.s "/tmp/sync/notes.txt") "S/canopy"
+  _ = fs.remove_file sock_p
+
+  # 3. setIconTheme wired to ui_canvas.set_icon_theme_dark
+  g = ui_core.create "Grove" (ui_core.root_ctx ()) -1
+  _ = _call_m g "setIconTheme" [ui_js.bool true, ui_js.bool true]
+  _ = _call_m g "setIconTheme" [ui_js.bool false, ui_js.bool true]
+  ui_core.destroy g
+  print "PASS test_system_integrations"
+
+def test_terminal_session -> ()
+  # Key encoding checks (matching terminal.rs tests)
+  chk_eq_str "term.key.enter" (term_bridge.term_encode_key 16777220 "\r" 0) "\r"
+  chk_eq_str "term.key.up" (term_bridge.term_encode_key 16777235 "" 0) "${str_from_byte 27}[A"
+  chk_eq_str "term.key.ctrlc" (term_bridge.term_encode_key 67 "c" 67108864) (str_from_byte 3)
+  chk_eq_str "term.key.alta" (term_bridge.term_encode_key 65 "a" 134217728) "${str_from_byte 27}a"
+
+  # Live PTY start, resize, send command, drain async reader, stop
+  t = ui_core.create "TerminalSession" (ui_core.root_ctx ()) -1
+  _ = _call_m t "start" [ui_js.str "/tmp", ui_js.num 80.0, ui_js.num 24.0, ui_js.num 8.0, ui_js.num 16.0, ui_js.bool true]
+  chk_true "term.alive" (ui_core.peek_bool t "alive")
+  chk_true "term.running" (ui_core.peek_bool t "running")
+  _ = _call_m t "resize" [ui_js.num 100.0, ui_js.num 30.0, ui_js.num 8.0, ui_js.num 16.0]
+  _ = _call_m t "send" [ui_js.str "echo GROVE_PTY_OK_123\n"]
+
+  mut saw = false
+  mut tries: i64 = 0
+  while tries < 40 and not saw
+    _ = term_bridge.drain_term_chunks ()
+    scr = ui_js.to_str (_call_m t "screen" [])
+    if scr.contains "GROVE_PTY_OK_123"
+      saw = true
+      break
+    os_sleep_ms 50
+    tries += 1
+  chk_true "term.pty.output" saw
+  _ = _call_m t "stop" []
+  chk_true "term.stop.alive" (not (ui_core.peek_bool t "alive"))
+  chk_true "term.stop.running" (not (ui_core.peek_bool t "running"))
+  ui_core.destroy t
+  print "PASS test_terminal_session"
+
+def test_media_mpv -> ()
+  env.set_env "GROVE_MPV_DUMMY" "1"
+  mp_g = ui_js.global "MediaPlayer"
+  chk_eq_i64 "mp.PlayingState" (ui_js.to_i64 (ui_js.get mp_g "PlayingState")) 1
+  chk_eq_i64 "mp.PausedState" (ui_js.to_i64 (ui_js.get mp_g "PausedState")) 2
+  chk_eq_i64 "mp.LoadedMedia" (ui_js.to_i64 (ui_js.get mp_g "LoadedMedia")) 2
+
+  # MpvPlayer command & setProp
+  mp = ui_core.create "MpvPlayer" (ui_core.root_ctx ()) -1
+  _ = _call_m mp "setProp" [ui_js.str "volume", ui_js.str "65"]
+  chk_eq_i64 "mpv.volume" ((ui_core.peek_num mp "volume") as i64) 65
+  _ = _call_m mp "setProp" [ui_js.str "mute", ui_js.str "yes"]
+  chk_true "mpv.muted" (ui_core.peek_bool mp "muted")
+  _ = _call_m mp "command" [ui_js.str "[\"stop\"]"]
+  os_sleep_ms 100
+  _ = media_mpv.drain_mpv_updates ()
+  ui_core.destroy mp
+
+  # MediaPlayer play / pause / stop
+  pl = ui_core.create "MediaPlayer" (ui_core.root_ctx ()) -1
+  ui_core.set_value pl "source" (ui_js.str "file:///tmp/nonexistent.mp3")
+  _ = _call_m pl "play" []
+  chk_eq_i64 "mpl.play" ((ui_core.peek_num pl "playbackState") as i64) 1
+  _ = _call_m pl "pause" []
+  chk_eq_i64 "mpl.pause" ((ui_core.peek_num pl "playbackState") as i64) 2
+  _ = _call_m pl "stop" []
+  chk_eq_i64 "mpl.stop" ((ui_core.peek_num pl "playbackState") as i64) 0
+  ui_core.destroy pl
+
+  # MpvJob start/stop with missing file returns finished(false, ...) cleanly
+  jb = ui_core.create "MpvJob" (ui_core.root_ctx ()) -1
+  TST_FIN_SEEN = false
+  TST_FIN_OK = true
+  ui_core.on jb "finished" _on_job_fin
+  started = ui_js.truthy (_call_m jb "start" [ui_js.str "{\"input\":\"\",\"output\":\"\"}"])
+  chk_true "job.started" started
+  mut wt: i64 = 0
+  while wt < 30 and not TST_FIN_SEEN
+    _ = media_mpv.drain_mpv_updates ()
+    os_sleep_ms 20
+    wt += 1
+  chk_true "job.finished" (TST_FIN_SEEN and not TST_FIN_OK)
+  ui_core.destroy jb
+  print "PASS test_media_mpv"
+
+def main -> ()
+  ui_controls_basic.init ()
+  bridge.register_grove ()
+  test_treedoc ()
+  test_diffdoc ()
+  test_tabledata ()
+  test_hexdoc_and_textdoc_search ()
+  test_foldermodel ()
+  test_system_integrations ()
+  test_terminal_session ()
+  test_media_mpv ()
+  print "ALL 8 STUB-ELIMINATION TEST SUITES PASSED"

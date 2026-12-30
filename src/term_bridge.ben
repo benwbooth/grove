@@ -1,0 +1,582 @@
+## PTY-backed TerminalSession QObject bridge for Grove (matching src/terminal.rs).
+## Uses native POSIX PTY + background reader thread so the UI thread never blocks.
+import core_terminal
+import env
+import ffi
+import fs
+import json
+import math
+import pty
+import string
+import ui
+import ui_core
+import ui_js
+
+struct TermChunk
+  obj: i64
+  gen: i64
+  data: String
+  exited: bool
+  exit_code: i64
+
+struct TermState
+  obj: i64
+  gen: i64
+  master_fd: i64
+  child_pid: i64
+  cwd: String
+  title: String
+  cols: i64
+  rows: i64
+  dark: bool
+  alive: bool
+  lines: Array[String]
+  cur_row: i64
+  cur_col: i64
+  scroll_off: i64
+  stop_ch: Option[Channel[i64]]
+
+static mut TERM_STATES: Array[TermState] = []
+static mut TERM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+static mut TERM_CHUNKS: Option[Channel[TermChunk]] = None
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _ensure_term_channel -> ()
+  if TERM_CHUNKS.is_none
+    ch: Channel[TermChunk] = channel 512
+    TERM_CHUNKS = Some ch
+
+def _term_ensure obj:i64 -> i64
+  if TERM_OBJ_TO_IDX.contains obj
+    return TERM_OBJ_TO_IDX[obj]
+  idx = TERM_STATES.length
+  TERM_STATES.push (TermState {
+    obj,
+    gen: 0,
+    master_fd: -1,
+    child_pid: 0,
+    cwd: "",
+    title: "",
+    cols: 80,
+    rows: 24,
+    dark: true,
+    alive: false,
+    lines: [""],
+    cur_row: 0,
+    cur_col: 0,
+    scroll_off: 0,
+    stop_ch: None
+  })
+  TERM_OBJ_TO_IDX[obj] = idx
+  idx
+
+def _html_esc s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if b == 38
+      out += "&amp;"
+    elif b == 60
+      out += "&lt;"
+    elif b == 62
+      out += "&gt;"
+    elif b == 32
+      out += "&nbsp;"
+    else
+      out += str_from_byte b
+    i += 1
+  out
+
+def _term_read_raw_fd fd:i64 wait_ms:i64 -> (String, bool)
+  if fd < 0
+    return ("", true)
+  mut out = ""
+  mut hup = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_poll = ffi.dlsym libc "poll"
+    fn_read = ffi.dlsym libc "read"
+    if fn_read != 0
+      if fn_poll != 0 and wait_ms > 0
+        pfd = ffi.alloc 8
+        if pfd != 0
+          ffi.write_i32 pfd 0 fd
+          # POLLIN = 1
+          ffi.write_i32 pfd 4 1
+          pr = _sext32 (ffi.call3 fn_poll pfd 1 wait_ms)
+          rev = (ffi.read_i32 pfd 4) >> 16
+          ffi.free pfd
+          # POLLHUP=16, POLLERR=8, POLLNVAL=32
+          if (rev & 40) != 0 and (rev & 1) == 0
+            return ("", true)
+          if pr <= 0
+            return ("", false)
+      buf = ffi.alloc 4096
+      if buf != 0
+        mut rounds: i64 = 0
+        while rounds < 8
+          n = ffi.call3 fn_read fd buf 4095
+          if n == 0
+            hup = true
+            break
+          if n < 0
+            break
+          mut i: i64 = 0
+          while i < n
+            out += str_from_byte (ffi.read_u8 buf i)
+            i += 1
+          rounds += 1
+        ffi.free buf
+  (out, hup)
+
+def _term_check_child pid:i64 -> (bool, i64)
+  if pid <= 0
+    return (true, 0)
+  mut exited = false
+  mut code: i64 = 0
+  unsafe
+    libc = ffi.dlopen ""
+    fn_wait = ffi.dlsym libc "waitpid"
+    if fn_wait != 0
+      st_ptr = ffi.alloc 4
+      if st_ptr != 0
+        ffi.write_i32 st_ptr 0 0
+        # WNOHANG = 1
+        wp = _sext32 (ffi.call3 fn_wait pid st_ptr 1)
+        if wp > 0
+          st = ffi.read_i32 st_ptr 0
+          exited = true
+          code = (st >> 8) & 255
+        elif wp < 0
+          exited = true
+          code = 0
+        ffi.free st_ptr
+  (exited, code)
+
+def _term_reader_worker obj:i64 gen:i64 mfd:i64 cpid:i64 stop_ch:Channel[i64] out_ch:Channel[TermChunk] -> i64
+  mut running = true
+  while running
+    if let Some(_) = stop_ch.try_recv
+      break
+    res = _term_read_raw_fd mfd 40
+    if not res.0.is_empty
+      _ = out_ch.send (TermChunk { obj, gen, data: res.0, exited: false, exit_code: 0 })
+      ui.ui_wake_ui ()
+    ch_st = _term_check_child cpid
+    if res.1 or ch_st.0
+      _ = out_ch.send (TermChunk { obj, gen, data: "", exited: true, exit_code: ch_st.1 })
+      ui.ui_wake_ui ()
+      running = false
+  0
+
+def _term_feed_output inout st:TermState raw:String -> ()
+  # Process VT/ANSI stream into st.lines + cur_row/cur_col + title
+  n = raw.length
+  mut i: i64 = 0
+  if st.lines.is_empty
+    st.lines.push ""
+  while i < n
+    b = str_byte_at raw i
+    if b == 27
+      # Escape sequence
+      i += 1
+      if i >= n
+        break
+      nb = str_byte_at raw i
+      if nb == 91
+        # CSI: ESC [ params final
+        i += 1
+        mut params = ""
+        mut final_b: i64 = 0
+        while i < n
+          cb = str_byte_at raw i
+          i += 1
+          if cb >= 64 and cb <= 126
+            final_b = cb
+            break
+          params += str_from_byte cb
+        if final_b == 74 and (params == "2" or params == "3")
+          # Clear screen: ESC[2J
+          st.lines = [""]
+          st.cur_row = 0
+          st.cur_col = 0
+          st.scroll_off = 0
+        elif final_b == 72 or final_b == 102
+          # Cursor home: ESC[H
+          if params.is_empty or params == "1;1"
+            st.cur_col = 0
+        elif final_b == 75
+          # Erase to end of line: ESC[K
+          if st.cur_row >= 0 and st.cur_row < st.lines.length
+            ln = st.lines[st.cur_row]
+            if st.cur_col < ln.length
+              st.lines[st.cur_row] = ln[0:st.cur_col]
+      elif nb == 93
+        # OSC: ESC ] code ; text (BEL or ST)
+        i += 1
+        mut osc = ""
+        while i < n
+          cb = str_byte_at raw i
+          i += 1
+          if cb == 7
+            break
+          if cb == 27 and i < n and (str_byte_at raw i) == 92
+            i += 1
+            break
+          osc += str_from_byte cb
+        if (osc.starts_with "0;") or (osc.starts_with "2;")
+          st.title = osc[2:]
+      else
+        i += 1
+      continue
+    if b == 13
+      st.cur_col = 0
+      i += 1
+      continue
+    if b == 10
+      st.lines.push ""
+      if st.lines.length > 2000
+        # Trim oldest scrollback
+        mut trimmed: Array[String] = []
+        mut k: i64 = st.lines.length - 1500
+        while k < st.lines.length
+          trimmed.push st.lines[k]
+          k += 1
+        st.lines = trimmed
+      st.cur_row = st.lines.length - 1
+      st.cur_col = 0
+      st.scroll_off = 0
+      i += 1
+      continue
+    if b == 8
+      if st.cur_col > 0
+        st.cur_col -= 1
+      i += 1
+      continue
+    if b == 9
+      nxt = ((st.cur_col / 8) + 1) * 8
+      while st.cur_col < nxt
+        cur_ln = st.lines[st.cur_row]
+        if st.cur_col >= cur_ln.length
+          st.lines[st.cur_row] = cur_ln + " "
+        st.cur_col += 1
+      i += 1
+      continue
+    if b >= 32 and b < 127
+      ch = str_from_byte b
+      cur_ln = st.lines[st.cur_row]
+      if st.cur_col >= cur_ln.length
+        mut pad = ""
+        mut pi = cur_ln.length
+        while pi < st.cur_col
+          pad += " "
+          pi += 1
+        st.lines[st.cur_row] = cur_ln + pad + ch
+      else
+        st.lines[st.cur_row] = cur_ln[0:st.cur_col] + ch + cur_ln[(st.cur_col + 1):]
+      st.cur_col += 1
+    i += 1
+
+def _term_sync_props st:TermState -> ()
+  obj = st.obj
+  if not (ui_core.alive obj)
+    return ()
+  mut visible_lines: Array[String] = []
+  total = st.lines.length
+  rows = math.max_i64 1 st.rows
+  mut end_i = total - st.scroll_off
+  if end_i < 0
+    end_i = 0
+  if end_i > total
+    end_i = total
+  mut start_i = end_i - rows
+  if start_i < 0
+    start_i = 0
+  mut k = start_i
+  while k < end_i
+    visible_lines.push (json.quote st.lines[k])
+    k += 1
+  cy = if st.cur_row >= start_i then st.cur_row - start_i else 0
+  ui_core.write_raw obj "linesJson" (ui_js.str (json.arr visible_lines))
+  ui_core.write_raw obj "cursorRow" (ui_js.num (cy as f64))
+  ui_core.write_raw obj "cursorCol" (ui_js.num (st.cur_col as f64))
+  ui_core.write_raw obj "title" (ui_js.str st.title)
+  ui_core.write_raw obj "cwd" (ui_js.str st.cwd)
+  ui_core.write_raw obj "running" (ui_js.bool st.alive)
+  ui_core.write_raw obj "alive" (ui_js.bool st.alive)
+
+def _term_stop_idx idx:i64 -> ()
+  mut st = TERM_STATES[idx]
+  if let Some(sc) = st.stop_ch
+    _ = sc.send 1
+  st.stop_ch = None
+  if st.master_fd >= 0 or st.child_pid > 0
+    core_terminal.grove_pty_stop st.master_fd st.child_pid
+  st.master_fd = -1
+  st.child_pid = 0
+  st.alive = false
+  st.gen += 1
+  TERM_STATES[idx] = st
+  _term_sync_props st
+
+pub def term_destroy obj:i64 -> ()
+  if TERM_OBJ_TO_IDX.contains obj
+    idx = TERM_OBJ_TO_IDX[obj]
+    if idx >= 0 and idx < TERM_STATES.length
+      _term_stop_idx idx
+      TERM_STATES[idx].lines = []
+      TERM_STATES[idx].obj = -1
+    TERM_OBJ_TO_IDX.delete obj
+
+pub def term_start r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  _term_stop_idx idx
+  _ensure_term_channel ()
+
+  mut dir = ui_js.to_str (ui_js.arg r.args 0)
+  mut cols = ui_js.to_i64 (ui_js.arg r.args 1)
+  mut rows = ui_js.to_i64 (ui_js.arg r.args 2)
+  cell_w = ui_js.to_i64 (ui_js.arg r.args 3)
+  cell_h = ui_js.to_i64 (ui_js.arg r.args 4)
+  dark = if r.args.length >= 6 then ui_js.truthy (ui_js.arg r.args 5) else true
+  if cols <= 0
+    cols = 80
+  if rows <= 0
+    rows = 24
+  if dir.is_empty or not (fs.path_exists dir)
+    dir = (env.get_env "HOME") ?? "/"
+
+  sess = core_terminal.grove_pty_start dir
+  mut st = TERM_STATES[idx]
+  st.gen += 1
+  st.master_fd = sess.master_fd
+  st.child_pid = sess.child_pid
+  st.cwd = sess.cwd
+  st.cols = cols
+  st.rows = rows
+  st.dark = dark
+  st.alive = sess.alive
+  st.lines = [""]
+  st.cur_row = 0
+  st.cur_col = 0
+  st.scroll_off = 0
+
+  if sess.alive and sess.master_fd >= 0
+    _ = pty.set_winsize sess.master_fd (pty.pty_size rows cols (cols * cell_w) (rows * cell_h))
+    sc: Channel[i64] = channel 4
+    st.stop_ch = Some sc
+    obj_h = r.h
+    g = st.gen
+    mfd = sess.master_fd
+    cpid = sess.child_pid
+    if let Some(out_ch) = TERM_CHUNKS
+      _ = spawn (fn () -> i64 = _term_reader_worker obj_h g mfd cpid sc out_ch)
+
+  TERM_STATES[idx] = st
+  _term_sync_props st
+  ui_core.emit r.h "changed" []
+  ui_js.Val.Undef
+
+pub def term_stop r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  _term_stop_idx idx
+  ui_core.emit r.h "changed" []
+  ui_js.Val.Undef
+
+pub def term_send r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  txt = ui_js.to_str (ui_js.arg r.args 0)
+  st = TERM_STATES[idx]
+  if st.alive and st.master_fd >= 0 and not txt.is_empty
+    _ = core_terminal.grove_pty_write st.master_fd txt
+  ui_js.Val.Undef
+
+pub def term_resize r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  mut cols = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut rows = ui_js.to_i64 (ui_js.arg r.args 1)
+  cell_w = ui_js.to_i64 (ui_js.arg r.args 2)
+  cell_h = ui_js.to_i64 (ui_js.arg r.args 3)
+  if cols < 2
+    cols = 2
+  if rows < 1
+    rows = 1
+  mut st = TERM_STATES[idx]
+  st.cols = cols
+  st.rows = rows
+  if st.alive and st.master_fd >= 0
+    _ = pty.set_winsize st.master_fd (pty.pty_size rows cols (cols * cell_w) (rows * cell_h))
+  TERM_STATES[idx] = st
+  _term_sync_props st
+  ui_core.emit r.h "changed" []
+  ui_js.Val.Undef
+
+pub def term_encode_key key_code:i64 text:String mods:i64 -> String
+  # Qt modifier bits: Shift=0x02000000, Ctrl=0x04000000, Alt=0x08000000
+  shift = (mods & 33554432) != 0
+  ctrl = (mods & 67108864) != 0
+  alt = (mods & 134217728) != 0
+  esc = str_from_byte 27
+  mut mod_num: i64 = 1
+  if shift
+    mod_num += 1
+  if alt
+    mod_num += 2
+  if ctrl
+    mod_num += 4
+
+  # Return / Enter
+  if key_code == 16777220 or key_code == 16777221
+    return "\r"
+  # Backspace
+  if key_code == 16777219
+    return str_from_byte 127
+  # Tab / Backtab
+  if key_code == 16777217
+    return "\t"
+  if key_code == 16777218
+    return "${esc}[Z"
+  # Escape
+  if key_code == 16777216
+    return esc
+  # Arrows: Left=0x01000012(16777234), Up=16777235, Right=16777236, Down=16777237
+  if key_code == 16777235
+    return if mod_num > 1 then "${esc}[1;${mod_num}A" else "${esc}[A"
+  if key_code == 16777237
+    return if mod_num > 1 then "${esc}[1;${mod_num}B" else "${esc}[B"
+  if key_code == 16777236
+    return if mod_num > 1 then "${esc}[1;${mod_num}C" else "${esc}[C"
+  if key_code == 16777234
+    return if mod_num > 1 then "${esc}[1;${mod_num}D" else "${esc}[D"
+  # Home/End/PgUp/PgDn/Delete
+  if key_code == 16777232
+    return "${esc}[H"
+  if key_code == 16777233
+    return "${esc}[F"
+  if key_code == 16777238
+    return "${esc}[5~"
+  if key_code == 16777239
+    return "${esc}[6~"
+  if key_code == 16777223
+    return "${esc}[3~"
+  # Ctrl+A..Z
+  if ctrl and key_code >= 65 and key_code <= 90
+    return str_from_byte (key_code - 64)
+  if alt and not text.is_empty
+    return esc + text
+  text
+
+pub def term_key r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  kc = ui_js.to_i64 (ui_js.arg r.args 0)
+  txt = ui_js.to_str (ui_js.arg r.args 1)
+  mods = ui_js.to_i64 (ui_js.arg r.args 2)
+  seq = term_encode_key kc txt mods
+  st = TERM_STATES[idx]
+  if st.alive and st.master_fd >= 0 and not seq.is_empty
+    _ = core_terminal.grove_pty_write st.master_fd seq
+  ui_js.Val.Undef
+
+pub def term_screen r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  st = TERM_STATES[idx]
+  total = st.lines.length
+  rows = math.max_i64 1 st.rows
+  mut end_i = total - st.scroll_off
+  if end_i < 0
+    end_i = 0
+  if end_i > total
+    end_i = total
+  mut start_i = end_i - rows
+  if start_i < 0
+    start_i = 0
+  mut html_rows: Array[String] = []
+  mut k = start_i
+  while k < end_i
+    ln = st.lines[k]
+    html_rows.push (json.quote "<span>${_html_esc ln}</span>")
+    k += 1
+  while html_rows.length < rows
+    html_rows.push (json.quote "<span></span>")
+  cy = if st.cur_row >= start_i then st.cur_row - start_i else 0
+  vis_cur = st.alive and st.scroll_off == 0
+  payload = json.obj [
+    "${json.quote "rows"}:${json.arr html_rows}",
+    json.kv_int "cx" st.cur_col,
+    json.kv_int "cy" cy,
+    json.kv_bool "cursor" vis_cur,
+    json.kv_bool "scrolled" (st.scroll_off > 0)
+  ]
+  ui_js.str payload
+
+pub def term_scroll r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  delta = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut st = TERM_STATES[idx]
+  max_off = math.max_i64 0 (st.lines.length - st.rows)
+  nxt = math.max_i64 0 (math.min_i64 max_off (st.scroll_off + delta))
+  st.scroll_off = nxt
+  TERM_STATES[idx] = st
+  ui_core.emit r.h "changed" []
+  ui_js.Val.Undef
+
+pub def term_follow r:ui_js.HostReq -> ui_js.Val
+  idx = _term_ensure r.h
+  dir = ui_js.to_str (ui_js.arg r.args 0)
+  st = TERM_STATES[idx]
+  if not st.alive or st.master_fd < 0 or dir.is_empty or not (fs.path_exists dir)
+    return ui_js.bool false
+  # Only follow when the shell itself is the foreground process group (matching terminal.rs)
+  mut fg_ok = true
+  unsafe
+    libc = ffi.dlopen ""
+    fn_tc = ffi.dlsym libc "tcgetpgrp"
+    if fn_tc != 0 and st.child_pid > 0
+      fg = _sext32 (ffi.call1 fn_tc st.master_fd)
+      if fg > 0 and fg != st.child_pid
+        fg_ok = false
+  if not fg_ok
+    return ui_js.bool false
+  escaped = dir.replace "'" "'\\''"
+  ok = core_terminal.grove_pty_write st.master_fd " cd -- '$escaped'\r"
+  if ok
+    TERM_STATES[idx].cwd = dir
+    if ui_core.alive r.h
+      ui_core.write_raw r.h "cwd" (ui_js.str dir)
+  ui_js.bool ok
+
+pub def drain_term_chunks -> bool
+  mut any = false
+  if let Some(ch) = TERM_CHUNKS
+    while let Some(ck) = ch.try_recv
+      if not (TERM_OBJ_TO_IDX.contains ck.obj)
+        continue
+      idx = TERM_OBJ_TO_IDX[ck.obj]
+      if idx < 0 or idx >= TERM_STATES.length
+        continue
+      mut st = TERM_STATES[idx]
+      if st.gen != ck.gen
+        continue
+      any = true
+      if not ck.data.is_empty
+        _term_feed_output st ck.data
+      if ck.exited
+        st.alive = false
+        if st.master_fd >= 0
+          core_terminal.grove_pty_stop st.master_fd 0
+          st.master_fd = -1
+        st.child_pid = 0
+        st.stop_ch = None
+      TERM_STATES[idx] = st
+      _term_sync_props st
+      if ui_core.alive ck.obj
+        ui_core.emit ck.obj "changed" []
+        if ck.exited
+          ui_core.emit ck.obj "exited" [(ui_js.num (ck.exit_code as f64))]
+  any
