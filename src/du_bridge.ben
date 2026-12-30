@@ -1,0 +1,784 @@
+## Real async Disk Usage scanner, treemap layout, and FolderPane usage mode for Grove.
+## Matches upstream Rust src/du.rs and src/usage.rs (zero UI thread blocking).
+import core_fs
+import fs
+import json
+import math
+import string
+import ui
+import ui_core
+import ui_js
+
+# ── Categories (matching main:src/du.rs CATS) ────────────────────────────────
+
+def _cat_name idx:i64 -> String
+  match idx
+    0 -> "Pictures"
+    1 -> "Videos"
+    2 -> "Music"
+    3 -> "Archives & disk images"
+    4 -> "Documents"
+    5 -> "Code & text"
+    6 -> "Apps & libraries"
+    _ -> "Other files"
+
+def _cat_color idx:i64 -> String
+  match idx
+    0 -> "#4f9cf0"
+    1 -> "#e04f5f"
+    2 -> "#b06ce8"
+    3 -> "#f0a030"
+    4 -> "#3cc08c"
+    5 -> "#e8d848"
+    6 -> "#f06cc0"
+    _ -> "#9aa4b0"
+
+def _du_category name:String -> i64
+  e = (core_fs.grove_ext name).to_ascii_lower
+  if e.is_empty
+    return 7
+  sp = " $e "
+  if " jpg jpeg png gif webp heic heif avif tif tiff bmp svg ico raw cr2 cr3 nef arw dng psd xcf kra exr jxl ".contains sp
+    return 0
+  if " mp4 mkv mov avi webm m4v wmv flv mpg mpeg ts m2ts 3gp vob ogv ".contains sp
+    return 1
+  if " mp3 flac ogg opus m4a aac wav wma aiff ape alac mid midi ".contains sp
+    return 2
+  if " zip rar 7z tar gz xz bz2 zst lz lz4 lzma tgz txz iso img dmg qcow2 vdi vmdk deb rpm cab squashfs ".contains sp
+    return 3
+  if " pdf doc docx odt rtf xls xlsx ods ppt pptx odp epub mobi azw3 djvu cbz cbr ".contains sp
+    return 4
+  if " rs ben c h cpp cc hpp py js ts jsx tsx qml json toml yaml yml xml html htm css scss md txt log sh bash zsh nix sql go java kt swift rb php lua zig csv tsv ini cfg conf ".contains sp
+    return 5
+  if " so dll dylib exe appimage flatpak wasm a o elf bin ".contains sp
+    return 6
+  7
+
+# ── Arena Tree & Scan Session State ──────────────────────────────────────────
+
+struct DuNode
+  parent: i64        # -1 for root
+  children: Array[i64]
+  name: String
+  full_path: String
+  is_dir: bool
+  disk: i64
+  apparent: i64
+  items: i64
+  mtime: i64
+  error: bool
+  removed: bool
+
+struct DuRectItem
+  x0: f64
+  y0: f64
+  x1: f64
+  y1: f64
+  node: i64
+
+struct DuScanDone
+  id: i64
+  nodes: Array[DuNode]
+  files: i64
+  dirs: i64
+  errors: i64
+  bytes: i64
+  error: String
+  secs: f64
+  cancelled: bool
+
+struct DuScan
+  id: i64
+  root: String
+  ready: bool
+  cancelled: bool
+  error: String
+  files: i64
+  dirs: i64
+  errors: i64
+  bytes: i64
+  started_ms: i64
+  secs: f64
+  nodes: Array[DuNode]
+  layout: Array[DuRectItem]
+  layout_root: i64
+  cancel_ch: Option[Channel[i64]]
+
+struct UsageDone
+  obj: i64
+  folder: String
+  payload: String
+
+static mut DU_NEXT_ID: i64 = 1
+static mut DU_SCANS: Dict[i64, DuScan] = Dict.new ()
+static mut DU_DONE_CH: Option[Channel[DuScanDone]] = None
+static mut USAGE_DONE_CH: Option[Channel[UsageDone]] = None
+static mut USAGE_CACHE: Dict[String, String] = Dict.new ()
+static mut USAGE_GEN: i64 = 0
+
+def _ensure_du_channels -> ()
+  if DU_DONE_CH.is_none
+    c: Channel[DuScanDone] = channel 64
+    DU_DONE_CH = Some c
+  if USAGE_DONE_CH.is_none
+    uc: Channel[UsageDone] = channel 64
+    USAGE_DONE_CH = Some uc
+
+# ── Recursive Filesystem Scanner (Background Worker Only) ────────────────────
+
+def _du_scan_walk dir:String parent_idx:i64 depth:i64 max_depth:i64 inout nodes:Array[DuNode] inout files:i64 inout dirs:i64 inout errs:i64 cancel_ch:Channel[i64] inout cancelled:bool -> ()
+  if cancelled or depth > max_depth or nodes.length >= 250000
+    return ()
+  if let Some(_) = cancel_ch.try_recv
+    cancelled = true
+    return ()
+  mut names: Array[String] = []
+  if fs.path_exists dir
+    names = fs.list_dir dir
+  else
+    errs += 1
+    nodes[parent_idx].error = true
+    return ()
+  for nm in names
+    if cancelled or nodes.length >= 250000
+      break
+    if nm.is_empty or nm == "." or nm == ".."
+      continue
+    fp = if dir == "/" then "/$nm" else "$dir/$nm"
+    st = core_fs.grove_lstat fp
+    if not st.ok
+      errs += 1
+      continue
+    ft = (st.mode >> 12) & 15
+    # Skip symlinks (ft == 10) from recursing; count their link size
+    is_d = ft == 4
+    disk_b = if st.blocks > 0 then st.blocks * 512 else st.size
+    app_b = if st.size > 0 then st.size else 0
+    nid = nodes.length
+    nodes.push (DuNode {
+      parent: parent_idx,
+      children: [],
+      name: nm,
+      full_path: fp,
+      is_dir: is_d,
+      disk: if is_d then 0 else disk_b,
+      apparent: if is_d then 0 else app_b,
+      items: if is_d then 0 else 1,
+      mtime: st.mtime,
+      error: false,
+      removed: false
+    })
+    nodes[parent_idx].children.push nid
+    if is_d
+      dirs += 1
+      _du_scan_walk fp nid (depth + 1) max_depth nodes files dirs errs cancel_ch cancelled
+    else
+      files += 1
+
+def _du_roll_up inout nodes:Array[DuNode] -> ()
+  # Bottom-up aggregation (nodes were added top-down, so reverse order is post-order!)
+  mut i = nodes.length - 1
+  while i > 0
+    p = nodes[i].parent
+    if p >= 0 and p < nodes.length
+      nodes[p].disk += nodes[i].disk
+      nodes[p].apparent += nodes[i].apparent
+      nodes[p].items += (if nodes[i].is_dir then nodes[i].items + 1 else 1)
+      if nodes[i].mtime > nodes[p].mtime
+        nodes[p].mtime = nodes[i].mtime
+    i -= 1
+
+def _du_worker id:i64 root:String started_ms:i64 cancel_ch:Channel[i64] done_ch:Channel[DuScanDone] -> i64
+  if root.is_empty or not (fs.path_exists root)
+    _ = done_ch.send (DuScanDone { id, nodes: [], files: 0, dirs: 0, errors: 1, bytes: 0, error: "Folder not found: $root", secs: 0.0, cancelled: false })
+    ui.ui_wake_ui ()
+    return 0
+  st0 = core_fs.grove_lstat root
+  rname = core_fs.grove_basename root
+  mut nodes: Array[DuNode] = [
+    DuNode {
+      parent: -1,
+      children: [],
+      name: if rname.is_empty then "/" else rname,
+      full_path: root,
+      is_dir: true,
+      disk: 0,
+      apparent: 0,
+      items: 0,
+      mtime: st0.mtime,
+      error: false,
+      removed: false
+    }
+  ]
+  mut files: i64 = 0
+  mut dirs: i64 = 1
+  mut errs: i64 = 0
+  mut cancelled = false
+  _du_scan_walk root 0 0 24 nodes files dirs errs cancel_ch cancelled
+  _du_roll_up nodes
+  el_ms = (os_monotonic_ms ()) - started_ms
+  secs = (el_ms as f64) / 1000.0
+  tot_b = if nodes.length > 0 then nodes[0].disk else 0
+  _ = done_ch.send (DuScanDone { id, nodes, files, dirs, errors: errs, bytes: tot_b, error: "", secs, cancelled })
+  ui.ui_wake_ui ()
+  0
+
+# ── Squarified-Strip Treemap Layout ──────────────────────────────────────────
+
+def _node_sz n:DuNode apparent:bool -> i64
+  if apparent then n.apparent else n.disk
+
+def _du_layout_rec nodes:Array[DuNode] nid:i64 x0:f64 y0:f64 x1:f64 y1:f64 apparent:bool depth:i64 inout out:Array[DuRectItem] -> ()
+  if nid < 0 or nid >= nodes.length or depth > 12 or out.length >= 4000
+    return ()
+  w = x1 - x0
+  h = y1 - y0
+  if w < 2.0 or h < 2.0
+    return ()
+  nd = nodes[nid]
+  if nd.removed
+    return ()
+  out.push (DuRectItem { x0, y0, x1, y1, node: nid })
+  if not nd.is_dir or nd.children.is_empty
+    return ()
+  # Collect non-removed children with positive size
+  mut kids: Array[i64] = []
+  mut total: i64 = 0
+  for ch in nd.children
+    if not nodes[ch].removed
+      s = _node_sz nodes[ch] apparent
+      if s > 0
+        kids.push ch
+        total += s
+  if kids.is_empty or total <= 0
+    return ()
+  # Sort kids descending by size (insertion sort on top items)
+  mut i: i64 = 1
+  while i < kids.length
+    cur = kids[i]
+    csz = _node_sz nodes[cur] apparent
+    mut j = i - 1
+    while j >= 0 and (_node_sz nodes[kids[j]] apparent) < csz
+      kids[j + 1] = kids[j]
+      j -= 1
+    kids[j + 1] = cur
+    i += 1
+  # Slice-and-dice split along longer axis
+  mut cx0 = x0 + 1.0
+  mut cy0 = y0 + 1.0
+  mut cx1 = x1 - 1.0
+  mut cy1 = y1 - 1.0
+  if cx1 <= cx0 or cy1 <= cy0
+    return ()
+  horiz = (cx1 - cx0) >= (cy1 - cy0)
+  mut rem_sz = total as f64
+  mut ki: i64 = 0
+  while ki < kids.length and ki < 80
+    kid = kids[ki]
+    ksz = (_node_sz nodes[kid] apparent) as f64
+    frac = if rem_sz > 0.0 then math.min_f64 1.0 (ksz / rem_sz) else 0.0
+    if horiz
+      nx = cx0 + (cx1 - cx0) * frac
+      _du_layout_rec nodes kid cx0 cy0 nx cy1 apparent (depth + 1) out
+      cx0 = nx
+    else
+      ny = cy0 + (cy1 - cy0) * frac
+      _du_layout_rec nodes kid cx0 cy0 cx1 ny apparent (depth + 1) out
+      cy0 = ny
+    rem_sz -= ksz
+    ki += 1
+
+def _du_ensure_layout scan_id:i64 root_node:i64 apparent:bool -> ()
+  if not (DU_SCANS.contains scan_id)
+    return ()
+  mut sc = DU_SCANS[scan_id]
+  if not sc.ready or sc.nodes.is_empty
+    return ()
+  if sc.layout.length > 0 and sc.layout_root == root_node
+    return ()
+  mut out: Array[DuRectItem] = []
+  _du_layout_rec sc.nodes root_node 0.0 0.0 1000.0 400.0 apparent 0 out
+  sc.layout = out
+  sc.layout_root = root_node
+  DU_SCANS[scan_id] = sc
+
+# ── Async Drain Hook ─────────────────────────────────────────────────────────
+
+pub def drain_du_updates -> bool
+  mut any = false
+  if let Some(ch) = DU_DONE_CH
+    while let Some(res) = ch.try_recv
+      any = true
+      if DU_SCANS.contains res.id
+        mut sc = DU_SCANS[res.id]
+        sc.nodes = res.nodes
+        sc.files = res.files
+        sc.dirs = res.dirs
+        sc.errors = res.errors
+        sc.bytes = res.bytes
+        sc.error = res.error
+        sc.secs = res.secs
+        sc.cancelled = res.cancelled
+        sc.ready = res.error.is_empty and not res.nodes.is_empty
+        sc.cancel_ch = None
+        sc.layout = []
+        sc.layout_root = -1
+        DU_SCANS[res.id] = sc
+  if let Some(uch) = USAGE_DONE_CH
+    while let Some(u) = uch.try_recv
+      any = true
+      USAGE_CACHE[u.folder] = u.payload
+      if u.obj >= 0 and ui_core.alive u.obj
+        ui_core.emit u.obj "usageReady" [(ui_js.str u.folder), (ui_js.str u.payload)]
+  any
+
+# ── Grove Native Methods: du* ────────────────────────────────────────────────
+
+pub def g_du_start r:ui_js.HostReq -> ui_js.Val
+  p = ui_js.to_str (ui_js.arg r.args 0)
+  _ensure_du_channels ()
+  id = DU_NEXT_ID
+  DU_NEXT_ID += 1
+  cch: Channel[i64] = channel 4
+  t0 = os_monotonic_ms ()
+  DU_SCANS[id] = DuScan {
+    id, root: p, ready: false, cancelled: false, error: "",
+    files: 0, dirs: 0, errors: 0, bytes: 0, started_ms: t0, secs: 0.0,
+    nodes: [], layout: [], layout_root: -1, cancel_ch: Some cch
+  }
+  if let Some(dch) = DU_DONE_CH
+    _ = spawn (fn () -> i64 = _du_worker id p t0 cch dch)
+  ui_js.num (id as f64)
+
+pub def g_du_progress r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  if not (DU_SCANS.contains id)
+    return ui_js.str (json.obj [json.kv "error" "No such scan."])
+  sc = DU_SCANS[id]
+  secs = if sc.ready then sc.secs else (((os_monotonic_ms ()) - sc.started_ms) as f64) / 1000.0
+  ui_js.str (json.obj [
+    json.kv "root" sc.root,
+    json.kv_bool "ready" sc.ready,
+    json.kv "error" sc.error,
+    json.kv_bool "cancelled" sc.cancelled,
+    json.kv_int "files" sc.files,
+    json.kv_int "dirs" sc.dirs,
+    json.kv_int "unreadable" sc.errors,
+    json.kv_int "bytes" sc.bytes,
+    json.kv "bytesText" (core_fs.grove_format_size sc.bytes),
+    json.kv "current" sc.root,
+    "${json.quote "secs"}:$secs"
+  ])
+
+pub def g_du_cancel r:ui_js.HostReq -> ui_js.Val
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  if DU_SCANS.contains id
+    mut sc = DU_SCANS[id]
+    sc.cancelled = true
+    if let Some(cch) = sc.cancel_ch
+      _ = cch.send 1
+    DU_SCANS[id] = sc
+  ui_js.Val.Undef
+
+pub def g_du_forget r:ui_js.HostReq -> ui_js.Val
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  if DU_SCANS.contains id
+    sc = DU_SCANS[id]
+    if let Some(cch) = sc.cancel_ch
+      _ = cch.send 1
+    DU_SCANS.delete id
+  ui_js.Val.Undef
+
+pub def g_du_removed r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  nid = ui_js.to_i64 (ui_js.arg r.args 1)
+  if not (DU_SCANS.contains id)
+    return ui_js.Val.Undef
+  mut sc = DU_SCANS[id]
+  if nid <= 0 or nid >= sc.nodes.length or sc.nodes[nid].removed
+    return ui_js.Val.Undef
+  d_disk = sc.nodes[nid].disk
+  d_app = sc.nodes[nid].apparent
+  d_items = if sc.nodes[nid].is_dir then sc.nodes[nid].items + 1 else 1
+  sc.nodes[nid].removed = true
+  mut p = sc.nodes[nid].parent
+  while p >= 0 and p < sc.nodes.length
+    sc.nodes[p].disk = math.max_i64 0 (sc.nodes[p].disk - d_disk)
+    sc.nodes[p].apparent = math.max_i64 0 (sc.nodes[p].apparent - d_app)
+    sc.nodes[p].items = math.max_i64 0 (sc.nodes[p].items - d_items)
+    p = sc.nodes[p].parent
+  sc.layout = []
+  sc.layout_root = -1
+  DU_SCANS[id] = sc
+  ui_js.Val.Undef
+
+def _du_sort_kids nodes:Array[DuNode] kids:Array[i64] apparent:bool sort_key:String -> Array[i64]
+  mut arr: Array[i64] = []
+  for k in kids
+    if k >= 0 and k < nodes.length and not nodes[k].removed
+      arr.push k
+  mut i: i64 = 1
+  while i < arr.length
+    cur = arr[i]
+    nc = nodes[cur]
+    mut j = i - 1
+    while j >= 0
+      nj = nodes[arr[j]]
+      mut swap = false
+      if sort_key == "name"
+        swap = nj.name.to_ascii_lower > nc.name.to_ascii_lower
+      elif sort_key == "items"
+        swap = nj.items < nc.items
+      elif sort_key == "date"
+        swap = nj.mtime < nc.mtime
+      else
+        swap = (_node_sz nj apparent) < (_node_sz nc apparent)
+      if not swap
+        break
+      arr[j + 1] = arr[j]
+      j -= 1
+    arr[j + 1] = cur
+    i += 1
+  arr
+
+def _du_row_json nodes:Array[DuNode] nid:i64 depth:i64 parent_sz:i64 apparent:bool is_open:bool -> String
+  n = nodes[nid]
+  s = _node_sz n apparent
+  mut has_kids = false
+  if n.is_dir
+    for ch in n.children
+      if not nodes[ch].removed
+        has_kids = true
+        break
+  pct = if parent_sz > 0 then (s as f64) / (parent_sz as f64) else 1.0
+  cat = if n.is_dir then -1 else _du_category n.name
+  json.obj [
+    json.kv_int "node" nid,
+    json.kv_int "depth" depth,
+    json.kv "name" n.name,
+    json.kv_bool "isDir" n.is_dir,
+    json.kv_int "size" s,
+    json.kv "sizeText" (core_fs.grove_format_size s),
+    "${json.quote "pct"}:$pct",
+    json.kv_int "items" (if n.is_dir then n.items else 0),
+    json.kv_int "mtime" n.mtime,
+    json.kv_bool "hasKids" has_kids,
+    json.kv_bool "expanded" (is_open and has_kids),
+    json.kv_bool "error" n.error,
+    json.kv_int "cat" cat
+  ]
+
+def _du_walk_rows nodes:Array[DuNode] nid:i64 depth:i64 apparent:bool sort_key:String open_set:Dict[i64, bool] inout out:Array[String] -> ()
+  ps = _node_sz nodes[nid] apparent
+  kids = _du_sort_kids nodes nodes[nid].children apparent sort_key
+  shown = math.min_i64 400 kids.length
+  mut i: i64 = 0
+  while i < shown
+    k = kids[i]
+    o = open_set.contains k
+    out.push (_du_row_json nodes k depth ps apparent o)
+    if o
+      _du_walk_rows nodes k (depth + 1) apparent sort_key open_set out
+    i += 1
+  if kids.length > shown
+    mut rest: i64 = 0
+    mut ri = shown
+    while ri < kids.length
+      rest += _node_sz nodes[kids[ri]] apparent
+      ri += 1
+    pct = if ps > 0 then (rest as f64) / (ps as f64) else 0.0
+    out.push (json.obj [
+      json.kv_int "node" -1,
+      json.kv_int "depth" depth,
+      json.kv "name" "${kids.length - shown} more small items",
+      json.kv_bool "isDir" false,
+      json.kv_int "size" rest,
+      json.kv "sizeText" (core_fs.grove_format_size rest),
+      "${json.quote "pct"}:$pct",
+      json.kv_int "items" 0,
+      json.kv_int "mtime" 0,
+      json.kv_bool "hasKids" false,
+      json.kv_bool "expanded" false,
+      json.kv_bool "error" false,
+      json.kv_int "cat" -2
+    ])
+
+pub def g_du_rows r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  id = ui_js.to_i64 (ui_js.arg r.args 1)
+  exp_raw = ui_js.to_str (ui_js.arg r.args 2)
+  apparent = ui_js.truthy (ui_js.arg r.args 3)
+  sort_key = ui_js.to_str (ui_js.arg r.args 4)
+  mut out: Array[String] = []
+  if DU_SCANS.contains id and DU_SCANS[id].ready and DU_SCANS[id].nodes.length > 0
+    nodes = DU_SCANS[id].nodes
+    mut open_set: Dict[i64, bool] = Dict.new ()
+    j = json.parse exp_raw
+    if j.is_array
+      for it in j.items
+        open_set[it.to_i64] = true
+    r_open = open_set.contains 0
+    out.push (_du_row_json nodes 0 0 (_node_sz nodes[0] apparent) apparent r_open)
+    if r_open
+      _du_walk_rows nodes 0 1 apparent sort_key open_set out
+  payload = "{\"rows\":${json.arr out}}"
+  if not key.is_empty and ui_core.alive r.h
+    ui_core.emit r.h "asyncReply" [(ui_js.str key), (ui_js.str payload)]
+  ui_js.str payload
+
+pub def g_du_types r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  id = ui_js.to_i64 (ui_js.arg r.args 1)
+  node = ui_js.to_i64 (ui_js.arg r.args 2)
+  apparent = ui_js.truthy (ui_js.arg r.args 3)
+  mut cat_sz: Array[i64] = [0, 0, 0, 0, 0, 0, 0, 0]
+  mut cat_cnt: Array[i64] = [0, 0, 0, 0, 0, 0, 0, 0]
+  mut ext_sz: Dict[String, i64] = Dict.new ()
+  mut ext_cnt: Dict[String, i64] = Dict.new ()
+  mut ext_cat: Dict[String, i64] = Dict.new ()
+  if DU_SCANS.contains id and DU_SCANS[id].ready
+    nodes = DU_SCANS[id].nodes
+    if node >= 0 and node < nodes.length
+      mut stk: Array[i64] = [node]
+      while stk.length > 0
+        cur = stk[stk.length - 1]
+        _ = stk.pop ()
+        for ch in nodes[cur].children
+          nd = nodes[ch]
+          if nd.removed
+            continue
+          if nd.is_dir
+            stk.push ch
+          else
+            c = _du_category nd.name
+            s = _node_sz nd apparent
+            cat_sz[c] += s
+            cat_cnt[c] += 1
+            e0 = (core_fs.grove_ext nd.name).to_ascii_lower
+            ek = if e0.is_empty then "(none)" else ".$e0"
+            if ext_sz.contains ek
+              ext_sz[ek] = ext_sz[ek] + s
+              ext_cnt[ek] = ext_cnt[ek] + 1
+            else
+              ext_sz[ek] = s
+              ext_cnt[ek] = 1
+              ext_cat[ek] = c
+  mut cats_j: Array[String] = []
+  mut ci: i64 = 0
+  while ci < 8
+    if cat_cnt[ci] > 0
+      cats_j.push (json.obj [
+        json.kv_int "cat" ci,
+        json.kv "name" (_cat_name ci),
+        json.kv "color" (_cat_color ci),
+        json.kv_int "size" cat_sz[ci],
+        json.kv "sizeText" (core_fs.grove_format_size cat_sz[ci]),
+        json.kv_int "files" cat_cnt[ci]
+      ])
+    ci += 1
+  mut eks = ext_sz.keys
+  mut ei: i64 = 1
+  while ei < eks.length
+    ck = eks[ei]
+    cs = ext_sz[ck]
+    mut ej = ei - 1
+    while ej >= 0 and ext_sz[eks[ej]] < cs
+      eks[ej + 1] = eks[ej]
+      ej -= 1
+    eks[ej + 1] = ck
+    ei += 1
+  mut exts_j: Array[String] = []
+  mut k: i64 = 0
+  while k < eks.length and k < 40
+    ek = eks[k]
+    exts_j.push (json.obj [
+      json.kv "ext" ek,
+      json.kv_int "size" ext_sz[ek],
+      json.kv "sizeText" (core_fs.grove_format_size ext_sz[ek]),
+      json.kv_int "files" ext_cnt[ek],
+      json.kv "color" (_cat_color ext_cat[ek])
+    ])
+    k += 1
+  payload = "{\"cats\":${json.arr cats_j},\"exts\":${json.arr exts_j}}"
+  if not key.is_empty and ui_core.alive r.h
+    ui_core.emit r.h "asyncReply" [(ui_js.str key), (ui_js.str payload)]
+  ui_js.str payload
+
+pub def g_du_path r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  nid = ui_js.to_i64 (ui_js.arg r.args 1)
+  if DU_SCANS.contains id
+    nodes = DU_SCANS[id].nodes
+    if nid >= 0 and nid < nodes.length
+      return ui_js.str nodes[nid].full_path
+  ui_js.str ""
+
+pub def g_du_parent r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  nid = ui_js.to_i64 (ui_js.arg r.args 1)
+  if DU_SCANS.contains id
+    nodes = DU_SCANS[id].nodes
+    if nid >= 0 and nid < nodes.length
+      return ui_js.num (nodes[nid].parent as f64)
+  ui_js.num -1.0
+
+pub def g_du_ancestors r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  mut cur = ui_js.to_i64 (ui_js.arg r.args 1)
+  mut rev: Array[i64] = []
+  if DU_SCANS.contains id
+    nodes = DU_SCANS[id].nodes
+    while cur >= 0 and cur < nodes.length
+      rev.push cur
+      cur = nodes[cur].parent
+  mut out: Array[String] = []
+  mut i = rev.length - 1
+  while i >= 0
+    out.push "${rev[i]}"
+    i -= 1
+  ui_js.str (json.arr out)
+
+pub def g_du_rect r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  nid = ui_js.to_i64 (ui_js.arg r.args 1)
+  _du_ensure_layout id 0 false
+  if DU_SCANS.contains id
+    for it in DU_SCANS[id].layout
+      if it.node == nid
+        return ui_js.str "[${it.x0},${it.y0},${it.x1 - it.x0},${it.y1 - it.y0}]"
+  ui_js.str "[]"
+
+pub def g_du_hit r:ui_js.HostReq -> ui_js.Val
+  _ = drain_du_updates ()
+  id = ui_js.to_i64 (ui_js.arg r.args 0)
+  x = ui_js.to_num (ui_js.arg r.args 1)
+  y = ui_js.to_num (ui_js.arg r.args 2)
+  _du_ensure_layout id 0 false
+  if DU_SCANS.contains id
+    lay = DU_SCANS[id].layout
+    mut i = lay.length - 1
+    while i >= 0
+      it = lay[i]
+      if x >= it.x0 and x < it.x1 and y >= it.y0 and y < it.y1
+        return ui_js.num (it.node as f64)
+      i -= 1
+  ui_js.num -1.0
+
+# ── FolderPane Disk Usage Mode: usageScan / usageStop / usageForget ──────────
+
+def _usage_dir_size dir:String depth:i64 max_depth:i64 -> (i64, i64)
+  if depth > max_depth or not (fs.path_exists dir)
+    return (0, 0)
+  mut bytes: i64 = 0
+  mut items: i64 = 0
+  for nm in fs.list_dir dir
+    if nm.is_empty or nm == "." or nm == ".."
+      continue
+    fp = if dir == "/" then "/$nm" else "$dir/$nm"
+    st = core_fs.grove_lstat fp
+    if not st.ok
+      continue
+    ft = (st.mode >> 12) & 15
+    items += 1
+    if ft == 4
+      sub = _usage_dir_size fp (depth + 1) max_depth
+      bytes += sub.0
+      items += sub.1
+    else
+      bytes += if st.blocks > 0 then st.blocks * 512 else st.size
+  (bytes, items)
+
+def _usage_worker obj:i64 folder:String gen_expected:i64 out_ch:Channel[UsageDone] -> i64
+  if gen_expected != USAGE_GEN
+    return 0
+  sp = core_fs.grove_free_space folder
+  free_b = if sp.length >= 1 then sp[0] else 0
+  tot_b = if sp.length >= 2 then sp[1] else 0
+  used_b = math.max_i64 0 (tot_b - free_b)
+  mut item_pairs: Array[String] = []
+  mut max_b: i64 = 0
+  if fs.path_exists folder
+    for nm in fs.list_dir folder
+      if gen_expected != USAGE_GEN
+        return 0
+      if nm.is_empty or nm == "." or nm == ".."
+        continue
+      fp = if folder == "/" then "/$nm" else "$folder/$nm"
+      st = core_fs.grove_lstat fp
+      if not st.ok
+        continue
+      ft = (st.mode >> 12) & 15
+      mut disk_b: i64 = 0
+      mut cnt: i64 = 1
+      mut kind = "file"
+      if ft == 4
+        kind = "dir"
+        sub = _usage_dir_size fp 0 12
+        disk_b = sub.0
+        cnt = sub.1
+      else
+        disk_b = if st.blocks > 0 then st.blocks * 512 else st.size
+      if disk_b > max_b
+        max_b = disk_b
+      it_obj = json.obj [
+        json.kv_int "disk" disk_b,
+        json.kv_int "shared" 0,
+        json.kv_int "items" cnt,
+        json.kv "kind" kind,
+        json.kv_bool "error" false,
+        json.kv_bool "estimate" false
+      ]
+      item_pairs.push "${json.quote fp}:$it_obj"
+  payload = json.obj [
+    "${json.quote "volume"}:${json.obj [json.kv_int "total" tot_b, json.kv_int "used" used_b]}",
+    "${json.quote "items"}:${json.obj item_pairs}",
+    json.kv_int "max" max_b,
+    "${json.quote "pending"}:[]",
+    json.kv_bool "done" true
+  ]
+  _ = out_ch.send (UsageDone { obj, folder, payload })
+  ui.ui_wake_ui ()
+  0
+
+pub def g_usage_scan r:ui_js.HostReq -> ui_js.Val
+  folder = ui_js.to_str (ui_js.arg r.args 0)
+  if folder.is_empty or not (folder.starts_with "/")
+    return ui_js.Val.Undef
+  if USAGE_CACHE.contains folder
+    if ui_core.alive r.h
+      ui_core.emit r.h "usageReady" [(ui_js.str folder), (ui_js.str USAGE_CACHE[folder])]
+    return ui_js.Val.Undef
+  _ensure_du_channels ()
+  USAGE_GEN += 1
+  g = USAGE_GEN
+  obj_h = r.h
+  if let Some(uch) = USAGE_DONE_CH
+    _ = spawn (fn () -> i64 = _usage_worker obj_h folder g uch)
+  ui_js.Val.Undef
+
+pub def g_usage_stop _r:ui_js.HostReq -> ui_js.Val
+  USAGE_GEN += 1
+  ui_js.Val.Undef
+
+pub def g_usage_forget r:ui_js.HostReq -> ui_js.Val
+  raw = ui_js.to_str (ui_js.arg r.args 0)
+  j = json.parse raw
+  if j.is_array
+    for it in j.items
+      p = it.to_str
+      if USAGE_CACHE.contains p
+        USAGE_CACHE.delete p
+      par = core_fs.grove_parent_dir p
+      if not par.is_empty and (USAGE_CACHE.contains par)
+        USAGE_CACHE.delete par
+  elif not raw.is_empty and (USAGE_CACHE.contains raw)
+    USAGE_CACHE.delete raw
+  ui_js.Val.Undef

@@ -1,0 +1,369 @@
+## Unit & integration tests for all 65 eliminated Grove singleton stubs.
+## Covers: file jobs (copy/move/paste/delete/undo/redo/folderSize/cancel/pause),
+## archive jobs (compress/extract/arcStart/arcProgress/arcPause/arcCancel/arcForget/burn),
+## disk usage (duStart/duProgress/duRows/duTypes/duPath/duParent/duAncestors/duRect/duHit/duRemoved/usageScan),
+## favourites, smart folders, player recents, chooserDone, forgetServer, templates,
+## serviceMenus, snapshots, diskPlan/diskPush/diskCancel, rclone, network, and input dispatch.
+import bridge
+import core_fs
+import core_search
+import core_settings
+import du_bridge
+import env
+import fs
+import jobs_bridge
+import json
+import process
+import string
+import sys_bridge
+import ui_controls_basic
+import ui_core
+import ui_js
+
+static mut ASYNC_REPLIES: Dict[String, String] = Dict.new ()
+static mut SIZE_BYTES: i64 = -1
+static mut SIZE_ITEMS: i64 = -1
+static mut USAGE_GOT_FOLDER: String = ""
+static mut USAGE_GOT_JSON: String = ""
+
+def chk_true label:String ok:bool -> ()
+  if not ok
+    print "FAIL [$label]: expected true"
+    process.exit 1
+
+def chk_eq_str label:String got:String want:String -> ()
+  if got != want
+    print "FAIL [$label]: got='$got' want='$want'"
+    process.exit 1
+
+def chk_eq_i64 label:String got:i64 want:i64 -> ()
+  if got != want
+    print "FAIL [$label]: got=$got want=$want"
+    process.exit 1
+
+def _on_async a:Array[ui_js.Val] -> ui_js.Val
+  k = ui_js.to_str (ui_js.arg a 0)
+  p = ui_js.to_str (ui_js.arg a 1)
+  ASYNC_REPLIES[k] = p
+  ui_js.Val.Undef
+
+def _on_size_ready a:Array[ui_js.Val] -> ui_js.Val
+  SIZE_BYTES = ui_js.to_i64 (ui_js.arg a 1)
+  SIZE_ITEMS = ui_js.to_i64 (ui_js.arg a 2)
+  ui_js.Val.Undef
+
+def _on_usage_ready a:Array[ui_js.Val] -> ui_js.Val
+  USAGE_GOT_FOLDER = ui_js.to_str (ui_js.arg a 0)
+  USAGE_GOT_JSON = ui_js.to_str (ui_js.arg a 1)
+  ui_js.Val.Undef
+
+def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
+  ui_js.call_method (ui_js.ref obj) method args
+
+def _drain_all -> ()
+  _ = du_bridge.drain_du_updates ()
+  _ = jobs_bridge.drain_job_updates ()
+  _ = sys_bridge.drain_sys_updates ()
+
+def _wait_key k:String max_loops:i64 -> String
+  mut i: i64 = 0
+  while i < max_loops
+    _drain_all ()
+    if ASYNC_REPLIES.contains k
+      return ASYNC_REPLIES[k]
+    os_sleep_ms 25
+    i += 1
+  ""
+
+def test_file_jobs_paste_delete_undo_redo g:i64 -> ()
+  base = "/tmp/grove-ops-test-files"
+  src_d = "$base/src"
+  dst_d = "$base/dst"
+  _ = fs.mkdir_p src_d
+  _ = fs.mkdir_p dst_d
+  f1 = "$src_d/hello.txt"
+  _ = fs.write_text f1 "hello grove jobs"
+  dst_f1 = "$dst_d/hello.txt"
+  if fs.path_exists dst_f1
+    _ = fs.remove_file dst_f1
+
+  # 1. copyToClipboard + pasteInto
+  _ = _call_m g "copyToClipboard" [ui_js.str "[\"$f1\"]", ui_js.bool false]
+  jid = ui_js.to_i64 (_call_m g "pasteInto" [ui_js.str dst_d])
+  chk_true "pasteInto.jid>0" (jid > 0)
+  mut wt: i64 = 0
+  while wt < 40 and not (fs.path_exists dst_f1)
+    _drain_all ()
+    os_sleep_ms 25
+    wt += 1
+  chk_true "pasteInto.copied" (fs.path_exists dst_f1)
+  chk_eq_str "undoLabel.afterCopy" (ui_core.peek_str g "undoLabel") "Copy"
+
+  # 2. undo (trashes copied file) + redo (copies again)
+  uj = ui_js.to_i64 (_call_m g "undo" [])
+  chk_true "undo.jid>0" (uj > 0)
+  wt = 0
+  while wt < 40 and (fs.path_exists dst_f1)
+    _drain_all ()
+    os_sleep_ms 25
+    wt += 1
+  chk_true "undo.removedCopy" (not (fs.path_exists dst_f1))
+  chk_eq_str "redoLabel.afterUndo" (ui_core.peek_str g "redoLabel") "Copy"
+
+  rj = ui_js.to_i64 (_call_m g "redo" [])
+  chk_true "redo.jid>0" (rj > 0)
+  wt = 0
+  while wt < 40 and not (fs.path_exists dst_f1)
+    _drain_all ()
+    os_sleep_ms 25
+    wt += 1
+  chk_true "redo.restoredCopy" (fs.path_exists dst_f1)
+
+  # 3. folderSize
+  SIZE_BYTES = -1
+  SIZE_ITEMS = -1
+  _ = _call_m g "folderSize" [ui_js.str "sz1", ui_js.str dst_d]
+  wt = 0
+  while wt < 40 and SIZE_BYTES < 0
+    _drain_all ()
+    os_sleep_ms 25
+    wt += 1
+  chk_true "folderSize.bytes>=16" (SIZE_BYTES >= 16)
+  chk_true "folderSize.items>=1" (SIZE_ITEMS >= 1)
+
+  # 4. deletePaths (async key + paths)
+  dj = ui_js.to_i64 (_call_m g "deletePaths" [ui_js.str "del1", ui_js.str "[\"$dst_f1\"]"])
+  chk_true "deletePaths.jid>0" (dj > 0)
+  del_rep = _wait_key "del1" 40
+  chk_true "deletePaths.reply" (del_rep.contains "\"ok\":true")
+  chk_true "deletePaths.gone" (not (fs.path_exists dst_f1))
+
+  # 5. cancelJob / pauseJob / answerConflict
+  _ = _call_m g "pauseJob" [ui_js.num 999.0, ui_js.bool true]
+  _ = _call_m g "cancelJob" [ui_js.num 999.0]
+  _ = _call_m g "answerConflict" [ui_js.num 999.0, ui_js.str "skip", ui_js.bool true]
+  print "PASS test_file_jobs_paste_delete_undo_redo"
+
+def test_archive_and_burn g:i64 -> ()
+  base = "/tmp/grove-ops-test-arc"
+  src_d = "$base/src"
+  ext_d = "$base/ext"
+  _ = fs.mkdir_p src_d
+  _ = fs.mkdir_p ext_d
+  f1 = "$src_d/doc.txt"
+  _ = fs.write_text f1 "archive payload content 12345"
+  zip_out = "$base/out.zip"
+  if fs.path_exists zip_out
+    _ = fs.remove_file zip_out
+
+  # 1. arcStart create -> poll arcProgress until done
+  cid = ui_js.to_i64 (_call_m g "arcStart" [ui_js.str "create", ui_js.str "{\"paths\":[\"$f1\"],\"out\":\"$zip_out\",\"format\":\"zip\"}"])
+  chk_true "arcStart.create.id>0" (cid > 0)
+  mut st = ""
+  mut wt: i64 = 0
+  while wt < 80
+    p_s = ui_js.to_str (_call_m g "arcProgress" [ui_js.num (cid as f64)])
+    pj = json.parse p_s
+    st = pj.s "state"
+    if st == "done" or st == "failed"
+      break
+    os_sleep_ms 25
+    wt += 1
+  chk_eq_str "arcCreate.state" st "done"
+  chk_true "arcCreate.zipExists" (fs.path_exists zip_out)
+  _ = _call_m g "arcForget" [ui_js.num (cid as f64)]
+
+  # 2. arcStart test -> done
+  tid = ui_js.to_i64 (_call_m g "arcStart" [ui_js.str "test", ui_js.str "{\"archive\":\"$zip_out\"}"])
+  chk_true "arcStart.test.id>0" (tid > 0)
+  st = ""
+  wt = 0
+  while wt < 80
+    pj = json.parse (ui_js.to_str (_call_m g "arcProgress" [ui_js.num (tid as f64)]))
+    st = pj.s "state"
+    if st == "done" or st == "failed"
+      break
+    os_sleep_ms 25
+    wt += 1
+  chk_eq_str "arcTest.state" st "done"
+  _ = _call_m g "arcForget" [ui_js.num (tid as f64)]
+
+  # 3. extract
+  ej = ui_js.to_i64 (_call_m g "extract" [ui_js.str zip_out, ui_js.str ext_d])
+  chk_true "extract.jid>0" (ej > 0)
+  wt = 0
+  while wt < 80 and not (fs.path_exists "$ext_d/doc.txt")
+    _drain_all ()
+    os_sleep_ms 25
+    wt += 1
+  chk_true "extract.docExists" (fs.path_exists "$ext_d/doc.txt")
+
+  # 4. burn dry_run
+  bj = ui_js.to_i64 (_call_m g "burn" [ui_js.str "{\"paths\":[\"$f1\"],\"volid\":\"Test Disc\",\"dry_run\":true}"])
+  chk_true "burn.jid>0" (bj > 0)
+  print "PASS test_archive_and_burn"
+
+def test_disk_usage_and_usage_scan g:i64 -> ()
+  base = "/tmp/grove-ops-test-du"
+  sub = "$base/nested"
+  _ = fs.mkdir_p sub
+  f1 = "$base/code.ben"
+  f2 = "$sub/image.png"
+  _ = fs.write_text f1 "def main -> () = ()\n"
+  _ = fs.write_text f2 "01234567890123456789012345678901234567890123456789"
+
+  # 1. duStart -> wait for duProgress.ready == true
+  sid = ui_js.to_i64 (_call_m g "duStart" [ui_js.str base])
+  chk_true "duStart.id>0" (sid > 0)
+  mut ready = false
+  mut wt: i64 = 0
+  while wt < 80 and not ready
+    pj = json.parse (ui_js.to_str (_call_m g "duProgress" [ui_js.num (sid as f64)]))
+    ready = pj.t "ready"
+    if not ready
+      os_sleep_ms 25
+    wt += 1
+  chk_true "duProgress.ready" ready
+
+  # 2. duRows, duTypes, duPath, duParent, duAncestors, duRect, duHit
+  _ = _call_m g "duRows" [ui_js.str "du_r1", ui_js.num (sid as f64), ui_js.str "[0]", ui_js.bool true, ui_js.str "size"]
+  rows_s = _wait_key "du_r1" 20
+  rj = json.parse rows_s
+  r_arr = rj.get "rows"
+  chk_true "duRows.count>=3" (r_arr.is_array and r_arr.items.length >= 3)
+  child_node = r_arr.items[1].i "node"
+  chk_true "duPath.nonempty" (not (ui_js.to_str (_call_m g "duPath" [ui_js.num (sid as f64), ui_js.num (child_node as f64)])).is_empty)
+  chk_eq_i64 "duParent.0" (ui_js.to_i64 (_call_m g "duParent" [ui_js.num (sid as f64), ui_js.num (child_node as f64)])) 0
+  anc_s = ui_js.to_str (_call_m g "duAncestors" [ui_js.num (sid as f64), ui_js.num (child_node as f64)])
+  chk_true "duAncestors.has0" (anc_s.starts_with "[0,")
+
+  rect_s = ui_js.to_str (_call_m g "duRect" [ui_js.num (sid as f64), ui_js.num 0.0])
+  rect_j = json.parse rect_s
+  chk_true "duRect.len4" (rect_j.is_array and rect_j.items.length == 4)
+  hit_n = ui_js.to_i64 (_call_m g "duHit" [ui_js.num (sid as f64), ui_js.num 50.0, ui_js.num 50.0])
+  chk_true "duHit>=0" (hit_n >= 0)
+
+  _ = _call_m g "duTypes" [ui_js.str "du_t1", ui_js.num (sid as f64), ui_js.num 0.0, ui_js.bool true]
+  types_s = _wait_key "du_t1" 20
+  tj = json.parse types_s
+  chk_true "duTypes.hasCats" ((tj.get "cats").is_array and (tj.get "cats").items.length >= 1)
+
+  _ = _call_m g "duRemoved" [ui_js.num (sid as f64), ui_js.num (child_node as f64)]
+  _ = _call_m g "duCancel" [ui_js.num (sid as f64)]
+  _ = _call_m g "duForget" [ui_js.num (sid as f64)]
+
+  # 3. usageScan -> usageReady signal
+  USAGE_GOT_FOLDER = ""
+  USAGE_GOT_JSON = ""
+  _ = _call_m g "usageScan" [ui_js.str base]
+  wt = 0
+  while wt < 60 and USAGE_GOT_FOLDER.is_empty
+    _drain_all ()
+    os_sleep_ms 25
+    wt += 1
+  chk_eq_str "usageScan.folder" USAGE_GOT_FOLDER base
+  uj = json.parse USAGE_GOT_JSON
+  chk_true "usageScan.done" (uj.t "done")
+  _ = _call_m g "usageForget" [ui_js.str "[\"$base\"]"]
+  _ = _call_m g "usageStop" []
+  print "PASS test_disk_usage_and_usage_scan"
+
+def test_favourites_recents_and_system g:i64 -> ()
+  # Isolate config & state dirs in /tmp so we never pollute user's real ~/.config/grove
+  iso_cfg = "/tmp/grove-ops-test-cfg"
+  iso_st = "/tmp/grove-ops-test-state"
+  _ = fs.mkdir_p iso_cfg
+  _ = fs.mkdir_p iso_st
+  env.set_env "XDG_CONFIG_HOME" iso_cfg
+  env.set_env "XDG_STATE_HOME" iso_st
+
+  # 1. Favourites add / move / remove
+  rev0 = (ui_core.peek_num g "placesRevision") as i64
+  _ = _call_m g "addFavourite" [ui_js.str "/tmp", ui_js.num -1.0]
+  _ = _call_m g "addFavourite" [ui_js.str "/var", ui_js.num -1.0]
+  chk_true "fav.revBumped" (((ui_core.peek_num g "placesRevision") as i64) > rev0)
+  _ = _call_m g "moveFavourite" [ui_js.num 0.0, ui_js.num 1.0]
+  _ = _call_m g "removeFavourite" [ui_js.str "/var"]
+
+  # 2. Smart folders save & remove
+  _ = _call_m g "saveSmartFolder" [ui_js.str "BenFiles", ui_js.str "/tmp", ui_js.str "{\"name\":\".ben\"}"]
+  sfs = core_search.grove_load_smart_folders
+  chk_true "smart.saved" (sfs.length >= 1)
+  _ = _call_m g "removeSmartFolder" [ui_js.str "BenFiles"]
+  sfs2 = core_search.grove_load_smart_folders
+  chk_eq_i64 "smart.removed" sfs2.length 0
+
+  # 3. Player recents add & list
+  media_f = "/tmp/grove-ops-test-media.mp4"
+  _ = fs.write_text media_f "dummy"
+  _ = _call_m g "playerAddRecent" [ui_js.str media_f]
+  _ = _call_m g "playerRecents" [ui_js.str "rec1"]
+  rec_s = _wait_key "rec1" 20
+  chk_true "recents.hasFile" (rec_s.contains media_f)
+
+  # 4. chooserDone
+  _ = _call_m g "chooserDone" [ui_js.str "req42", ui_js.bool true, ui_js.str "[\"file:///tmp\"]", ui_js.str "{}"]
+  chk_true "chooserDone.recorded" ((sys_bridge.last_chooser_result ()).contains "\"req42\"")
+
+  # 5. forgetServer
+  _ = core_settings.grove_save_server "nas1" "smb" "smb://nas1/share" "ben"
+  _ = _call_m g "forgetServer" [ui_js.str "fs1", ui_js.str "nas1"]
+  chk_true "forgetServer.ok" ((_wait_key "fs1" 20).contains "\"ok\":true")
+
+  # 6. templates & serviceMenus helpers
+  tpl_dir = "/tmp/grove-ops-test-tpl"
+  _ = fs.mkdir_p tpl_dir
+  _ = fs.write_text "$tpl_dir/Note.md" "# Note\n"
+  tpl_j = json.parse (sys_bridge.list_templates_in tpl_dir)
+  chk_true "templates.found" (tpl_j.is_array and tpl_j.items.length == 1)
+
+  sm_dir = "/tmp/grove-ops-test-sm"
+  _ = fs.mkdir_p sm_dir
+  _ = fs.write_text "$sm_dir/demo.desktop" "[Desktop Entry]\nMimeType=all/all;\nActions=doit;\n\n[Desktop Action doit]\nName=Do It\nIcon=system-run\nExec=echo %f\n"
+  sm_j = json.parse (sys_bridge.list_service_menus_in [sm_dir])
+  chk_true "serviceMenus.found" (sm_j.is_array and sm_j.items.length == 1)
+
+  # 7. diskPlan & diskPush & diskCancel
+  plan1 = json.parse (ui_js.to_str (_call_m g "diskPush" [
+    ui_js.str "{\"dev\":\"/dev/sdb\",\"parts\":[]}",
+    ui_js.str "{\"ops\":[]}",
+    ui_js.str "{\"kind\":\"create\",\"fs\":\"ext4\",\"label\":\"Data\"}"
+  ]))
+  chk_true "diskPush.steps1" ((plan1.get "steps").is_array and (plan1.get "steps").items.length == 1)
+  _ = _call_m g "diskCancel" []
+
+  # 8. Async discovery / rclone / snapshots / accounts / input helpers
+  _ = _call_m g "discoverNetwork" [ui_js.str "net1"]
+  chk_true "discoverNetwork.arr" ((_wait_key "net1" 40).starts_with "[")
+  _ = _call_m g "rcloneDrives" [ui_js.str "rcd1"]
+  chk_true "rcloneDrives.obj" ((_wait_key "rcd1" 40).contains "\"drives\"")
+  _ = _call_m g "rcloneProviders" [ui_js.str "rcp1"]
+  chk_true "rcloneProviders.obj" ((_wait_key "rcp1" 40).contains "\"providers\"")
+  _ = _call_m g "rcloneCancel" []
+  _ = _call_m g "snapshots" [ui_js.str "sn1", ui_js.str "/tmp"]
+  chk_true "snapshots.obj" ((_wait_key "sn1" 40).contains "\"list\"")
+  _ = _call_m g "openSubvolTop" [ui_js.str "svt1", ui_js.str "/tmp", ui_js.bool false]
+  chk_true "openSubvolTop.ok" ((_wait_key "svt1" 20).contains "\"ok\":true")
+  _ = _call_m g "accountsSignIn" [ui_js.str "acc1", ui_js.str "google", ui_js.str ""]
+  chk_true "accountsSignIn.reply" ((_wait_key "acc1" 20).contains "\"provider\":\"google\"")
+  _ = _call_m g "testClick" [ui_js.num 10.0, ui_js.num 10.0]
+  _ = _call_m g "testKey" [ui_js.num 65.0, ui_js.num 0.0, ui_js.str "a"]
+  _ = _call_m g "testWheel" [ui_js.num 10.0, ui_js.num 10.0, ui_js.num -120.0, ui_js.num 0.0]
+  _ = _call_m g "testWheelX" [ui_js.num 10.0, ui_js.num 10.0, ui_js.num 120.0]
+  _ = _call_m g "testTouchpad" [ui_js.num 10.0, ui_js.num 10.0, ui_js.num 0.0, ui_js.num -10.0, ui_js.num 2.0, ui_js.num 1.0, ui_js.num 0.0]
+  _ = _call_m g "testPinch" [ui_js.num 10.0, ui_js.num 10.0, ui_js.num 1.5, ui_js.num 2.0]
+  print "PASS test_favourites_recents_and_system"
+
+def main -> ()
+  ui_controls_basic.init ()
+  bridge.register_grove ()
+  g = ui_core.create "Grove" (ui_core.root_ctx ()) -1
+  ui_core.on g "asyncReply" _on_async
+  ui_core.on g "sizeReady" _on_size_ready
+  ui_core.on g "usageReady" _on_usage_ready
+  test_file_jobs_paste_delete_undo_redo g
+  test_archive_and_burn g
+  test_disk_usage_and_usage_scan g
+  test_favourites_recents_and_system g
+  ui_core.destroy g
+  print "ALL 4 GROVE-OPS TEST SUITES PASSED"

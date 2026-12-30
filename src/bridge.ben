@@ -7,9 +7,11 @@ import core_ops
 import core_previews
 import core_search
 import core_settings
+import du_bridge
 import env
 import ffi
 import fs
+import jobs_bridge
 import json
 import math
 import media_mpv
@@ -17,6 +19,7 @@ import net
 import path
 import process
 import string
+import sys_bridge
 import term_bridge
 import ui
 import ui_canvas
@@ -1805,6 +1808,8 @@ pub def canopy_socket_path -> String
 def init_grove obj:i64 -> ()
   if not (G_GROVE_OBJS.contains obj)
     G_GROVE_OBJS.push obj
+  jobs_bridge.register_grove_obj obj
+  sys_bridge.register_grove_obj obj
   ui_core.write_raw obj "undoLabel" (ui_js.str "")
   ui_core.write_raw obj "redoLabel" (ui_js.str "")
   ui_core.write_raw obj "placesRevision" (ui_js.num 1.0)
@@ -2277,16 +2282,17 @@ def g_known_tags r:ui_js.HostReq -> ui_js.Val
 
 def g_clipboard _r:ui_js.HostReq -> ui_js.Val
   mut ps: Array[String] = []
-  for p in G_CLIP_PATHS
+  for p in jobs_bridge.get_clipboard_paths ()
     ps.push (json.quote p)
   ui_js.str (json.obj [
     "${json.quote "paths"}:${json.arr ps}",
-    json.kv_bool "cut" G_CLIP_CUT
+    json.kv_bool "cut" (jobs_bridge.get_clipboard_cut ())
   ])
 
 def g_copy_to_clipboard r:ui_js.HostReq -> ui_js.Val
   G_CLIP_PATHS = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
   G_CLIP_CUT = ui_js.truthy (ui_js.arg r.args 1)
+  jobs_bridge.set_clipboard G_CLIP_PATHS G_CLIP_CUT
   if G_CLIP_PATHS.length > 0
     _ = wayland.clipboard_set (G_CLIP_PATHS.join "\n")
   ui_js.Val.Undef
@@ -2545,6 +2551,12 @@ def _drain_grove_async -> ()
   if media_mpv.drain_mpv_updates ()
     any = true
   if term_bridge.drain_term_chunks ()
+    any = true
+  if du_bridge.drain_du_updates ()
+    any = true
+  if jobs_bridge.drain_job_updates ()
+    any = true
+  if sys_bridge.drain_sys_updates ()
     any = true
   if _is_headless_mode ()
     if ui_canvas.image_drain_async ()
@@ -3226,30 +3238,6 @@ def g_async_empty_obj r:ui_js.HostReq -> ui_js.Val
     _emit_async r.h key "{}"
   ui_js.Val.Undef
 
-def g_async_empty_arr r:ui_js.HostReq -> ui_js.Val
-  key = ui_js.to_str (ui_js.arg r.args 0)
-  if not key.is_empty
-    _emit_async r.h key "[]"
-  ui_js.Val.Undef
-
-def g_ret_zero _r:ui_js.HostReq -> ui_js.Val
-  ui_js.num 0.0
-
-def g_ret_false _r:ui_js.HostReq -> ui_js.Val
-  ui_js.bool false
-
-def g_ret_empty_str _r:ui_js.HostReq -> ui_js.Val
-  ui_js.str ""
-
-def g_ret_empty_obj_str _r:ui_js.HostReq -> ui_js.Val
-  ui_js.str "{}"
-
-def g_ret_empty_arr_str _r:ui_js.HostReq -> ui_js.Val
-  ui_js.str "[]"
-
-def g_noop _r:ui_js.HostReq -> ui_js.Val
-  ui_js.Val.Undef
-
 def init_range_slider o:i64 -> ()
   n1 = ui_core.create "RangeSliderNode" -1 o
   n2 = ui_core.create "RangeSliderNode" -1 o
@@ -3792,33 +3780,75 @@ pub def register_grove -> ()
   ]
     ui_core.native_method "Grove" m_obj g_async_empty_obj
 
-  for m_arr in [
-    "discoverNetwork", "nearbyDevices", "rcloneDrives", "rcloneProviders",
-    "serviceMenus", "snapshots", "templates", "playerRecents"
-  ]
-    ui_core.native_method "Grove" m_arr g_async_empty_arr
+  # File jobs, undo/redo, clipboard paste, archive jobs, burn, folderSize
+  ui_core.native_method "Grove" "runJob" jobs_bridge.g_run_job
+  ui_core.native_method "Grove" "pasteInto" jobs_bridge.g_paste_into
+  ui_core.native_method "Grove" "deletePaths" jobs_bridge.g_delete_paths
+  ui_core.native_method "Grove" "cancelJob" jobs_bridge.g_cancel_job
+  ui_core.native_method "Grove" "pauseJob" jobs_bridge.g_pause_job
+  ui_core.native_method "Grove" "answerConflict" jobs_bridge.g_answer_conflict
+  ui_core.native_method "Grove" "undo" jobs_bridge.g_undo
+  ui_core.native_method "Grove" "redo" jobs_bridge.g_redo
+  ui_core.native_method "Grove" "openWith" jobs_bridge.g_open_with
+  ui_core.native_method "Grove" "runInTerminal" jobs_bridge.g_run_in_terminal
+  ui_core.native_method "Grove" "folderSize" jobs_bridge.g_folder_size
+  ui_core.native_method "Grove" "compress" jobs_bridge.g_compress
+  ui_core.native_method "Grove" "extract" jobs_bridge.g_extract
+  ui_core.native_method "Grove" "arcStart" jobs_bridge.g_arc_start
+  ui_core.native_method "Grove" "arcProgress" jobs_bridge.g_arc_progress
+  ui_core.native_method "Grove" "arcAnswer" jobs_bridge.g_arc_answer
+  ui_core.native_method "Grove" "arcCancel" jobs_bridge.g_arc_cancel
+  ui_core.native_method "Grove" "arcPause" jobs_bridge.g_arc_pause
+  ui_core.native_method "Grove" "arcForget" jobs_bridge.g_arc_forget
+  ui_core.native_method "Grove" "burn" jobs_bridge.g_burn
 
-  for m_zero in [
-    "burn", "compress", "deletePaths", "duStart", "extract", "pasteInto",
-    "redo", "runJob", "undo", "arcStart"
-  ]
-    ui_core.native_method "Grove" m_zero g_ret_zero
+  # Disk Usage (du* & usage*)
+  ui_core.native_method "Grove" "duStart" du_bridge.g_du_start
+  ui_core.native_method "Grove" "duProgress" du_bridge.g_du_progress
+  ui_core.native_method "Grove" "duCancel" du_bridge.g_du_cancel
+  ui_core.native_method "Grove" "duForget" du_bridge.g_du_forget
+  ui_core.native_method "Grove" "duRemoved" du_bridge.g_du_removed
+  ui_core.native_method "Grove" "duRows" du_bridge.g_du_rows
+  ui_core.native_method "Grove" "duTypes" du_bridge.g_du_types
+  ui_core.native_method "Grove" "duPath" du_bridge.g_du_path
+  ui_core.native_method "Grove" "duParent" du_bridge.g_du_parent
+  ui_core.native_method "Grove" "duAncestors" du_bridge.g_du_ancestors
+  ui_core.native_method "Grove" "duRect" du_bridge.g_du_rect
+  ui_core.native_method "Grove" "duHit" du_bridge.g_du_hit
+  ui_core.native_method "Grove" "usageScan" du_bridge.g_usage_scan
+  ui_core.native_method "Grove" "usageStop" du_bridge.g_usage_stop
+  ui_core.native_method "Grove" "usageForget" du_bridge.g_usage_forget
 
-  for m_str in [
-    "diskPlan", "diskPush", "duAncestors", "duHit", "duParent", "duPath",
-    "duProgress", "duRect", "duRows", "duTypes", "arcProgress"
-  ]
-    ui_core.native_method "Grove" m_str g_ret_empty_obj_str
-
-  for m_void in [
-    "accountsOpenSettings", "accountsSignIn", "addFavourite", "answerConflict",
-    "arcAnswer", "arcCancel", "arcForget", "arcPause", "cancelJob", "chooserDone",
-    "diskCancel", "duCancel", "duForget", "duRemoved", "folderSize", "forgetServer",
-    "moveFavourite", "openSubvolTop", "openWith", "pauseJob", "playerAddRecent",
-    "rcloneCancel", "removeFavourite", "removeSmartFolder", "runInTerminal",
-    "runServiceMenu", "saveSmartFolder", "testClick", "testKey", "testPinch",
-    "testTouchpad", "testWheel", "testWheelX", "usageForget", "usageScan", "usageStop"
-  ]
-    ui_core.native_method "Grove" m_void g_noop
+  # Favourites, Smart Folders, Recents, Chooser, Network/Rclone, Service Menus, Templates, Snapshots, Disk Plan, Accounts, Input Tests
+  ui_core.native_method "Grove" "addFavourite" sys_bridge.g_add_favourite
+  ui_core.native_method "Grove" "removeFavourite" sys_bridge.g_remove_favourite
+  ui_core.native_method "Grove" "moveFavourite" sys_bridge.g_move_favourite
+  ui_core.native_method "Grove" "saveSmartFolder" sys_bridge.g_save_smart_folder
+  ui_core.native_method "Grove" "removeSmartFolder" sys_bridge.g_remove_smart_folder
+  ui_core.native_method "Grove" "playerRecents" sys_bridge.g_player_recents
+  ui_core.native_method "Grove" "playerAddRecent" sys_bridge.g_player_add_recent
+  ui_core.native_method "Grove" "chooserDone" sys_bridge.g_chooser_done
+  ui_core.native_method "Grove" "forgetServer" sys_bridge.g_forget_server
+  ui_core.native_method "Grove" "discoverNetwork" sys_bridge.g_discover_network
+  ui_core.native_method "Grove" "nearbyDevices" sys_bridge.g_nearby_devices
+  ui_core.native_method "Grove" "rcloneDrives" sys_bridge.g_rclone_drives
+  ui_core.native_method "Grove" "rcloneProviders" sys_bridge.g_rclone_providers
+  ui_core.native_method "Grove" "rcloneCancel" sys_bridge.g_rclone_cancel
+  ui_core.native_method "Grove" "serviceMenus" sys_bridge.g_service_menus
+  ui_core.native_method "Grove" "runServiceMenu" sys_bridge.g_run_service_menu
+  ui_core.native_method "Grove" "snapshots" sys_bridge.g_snapshots
+  ui_core.native_method "Grove" "openSubvolTop" sys_bridge.g_open_subvol_top
+  ui_core.native_method "Grove" "templates" sys_bridge.g_templates
+  ui_core.native_method "Grove" "diskPlan" sys_bridge.g_disk_plan
+  ui_core.native_method "Grove" "diskPush" sys_bridge.g_disk_push
+  ui_core.native_method "Grove" "diskCancel" sys_bridge.g_disk_cancel
+  ui_core.native_method "Grove" "accountsOpenSettings" sys_bridge.g_accounts_open_settings
+  ui_core.native_method "Grove" "accountsSignIn" sys_bridge.g_accounts_sign_in
+  ui_core.native_method "Grove" "testClick" sys_bridge.g_test_click
+  ui_core.native_method "Grove" "testKey" sys_bridge.g_test_key
+  ui_core.native_method "Grove" "testPinch" sys_bridge.g_test_pinch
+  ui_core.native_method "Grove" "testTouchpad" sys_bridge.g_test_touchpad
+  ui_core.native_method "Grove" "testWheel" sys_bridge.g_test_wheel
+  ui_core.native_method "Grove" "testWheelX" sys_bridge.g_test_wheel_x
 
   _reg_aux_types ()

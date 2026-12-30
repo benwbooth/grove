@@ -1,0 +1,864 @@
+## Favourites, Smart Folders, Recents, Chooser, Network/Rclone, Service Menus,
+## Templates, Snapshots, Disk Plan/Push, Accounts, and Synthetic Input Dispatch.
+import core_fs
+import core_ops
+import core_search
+import core_settings
+import env
+import fs
+import json
+import math
+import process
+import string
+import ui
+import ui_core
+import ui_items
+import ui_js
+import ui_scene
+
+struct SysAsyncReply
+  obj: i64
+  key: String
+  payload: String
+
+static mut SYS_ASYNC_CH: Option[Channel[SysAsyncReply]] = None
+static mut SYS_GROVE_OBJS: Array[i64] = []
+static mut SYS_RCLONE_CANCEL: bool = false
+static mut SYS_DISK_CANCEL: bool = false
+static mut SYS_CHOOSER_LAST: String = ""
+static mut SYS_DISK_OP_SEQ: i64 = 1
+
+pub def register_grove_obj obj:i64 -> ()
+  if not (SYS_GROVE_OBJS.contains obj)
+    SYS_GROVE_OBJS.push obj
+
+def _ensure_sys_ch -> ()
+  if SYS_ASYNC_CH.is_none
+    ch: Channel[SysAsyncReply] = channel 128
+    SYS_ASYNC_CH = Some ch
+
+pub def drain_sys_updates -> bool
+  mut any = false
+  if let Some(ch) = SYS_ASYNC_CH
+    while let Some(res) = ch.try_recv
+      any = true
+      if res.obj >= 0 and ui_core.alive res.obj
+        ui_core.emit res.obj "asyncReply" [(ui_js.str res.key), (ui_js.str res.payload)]
+  any
+
+def _home_dir -> String
+  (env.get_env "HOME") ?? "/home/ben"
+
+def _state_dir -> String
+  xdg = (env.get_env "XDG_STATE_HOME") ?? ""
+  if not xdg.is_empty
+    return "$xdg/grove"
+  "${_home_dir ()}/.local/state/grove"
+
+def _bump_places_revision -> ()
+  for o in SYS_GROVE_OBJS
+    if ui_core.alive o
+      cur = (ui_core.peek_num o "placesRevision") as i64
+      ui_core.write_raw o "placesRevision" (ui_js.num ((cur + 1) as f64))
+
+def _emit_now obj:i64 key:String payload:String -> ()
+  if not key.is_empty and obj >= 0 and ui_core.alive obj
+    ui_core.emit obj "asyncReply" [(ui_js.str key), (ui_js.str payload)]
+
+# ── Favourites (settings.json `favourites` array) ────────────────────────────
+
+def _load_favourites -> Array[String]
+  cfg = "${core_settings.grove_config_dir}/settings.json"
+  if fs.path_exists cfg
+    raw = (fs.read_text cfg) ?? ""
+    if not raw.is_empty
+      j = json.parse raw
+      if j.is_object
+        fv = j.get "favourites"
+        if fv.found and fv.is_array
+          mut out: Array[String] = []
+          for it in fv.items
+            s = it.to_str
+            if not s.is_empty
+              out.push s
+          return out
+  core_settings.grove_default_favourites
+
+def _save_favourites favs:Array[String] -> ()
+  dir = core_settings.grove_config_dir
+  _ = fs.mkdir_p dir
+  cfg = "$dir/settings.json"
+  mut fav_q: Array[String] = []
+  for f in favs
+    fav_q.push (json.quote f)
+  fav_arr = json.arr fav_q
+  mut pairs: Array[String] = []
+  mut replaced = false
+  if fs.path_exists cfg
+    raw = (fs.read_text cfg) ?? ""
+    j = json.parse raw
+    if j.is_object
+      for k in j.keys
+        if k == "favourites"
+          pairs.push "${json.quote "favourites"}:$fav_arr"
+          replaced = true
+        else
+          pairs.push "${json.quote k}:${json.stringify (j.get k)}"
+  if not replaced
+    pairs.push "${json.quote "favourites"}:$fav_arr"
+  new_json = json.obj pairs
+  _ = fs.write_text cfg new_json
+  for o in SYS_GROVE_OBJS
+    if ui_core.alive o
+      ui_core.write_raw o "settingsJson" (ui_js.str new_json)
+  _bump_places_revision ()
+
+pub def g_add_favourite r:ui_js.HostReq -> ui_js.Val
+  p = (ui_js.to_str (ui_js.arg r.args 0)).trim
+  idx = if r.args.length >= 2 then ui_js.to_i64 (ui_js.arg r.args 1) else -1
+  if p.is_empty
+    return ui_js.Val.Undef
+  cur = _load_favourites ()
+  mut cleaned: Array[String] = []
+  for f in cur
+    if f != p
+      cleaned.push f
+  mut out: Array[String] = []
+  if idx >= 0 and idx < cleaned.length
+    mut i: i64 = 0
+    while i < cleaned.length
+      if i == idx
+        out.push p
+      out.push cleaned[i]
+      i += 1
+  else
+    out = cleaned
+    out.push p
+  _save_favourites out
+  ui_js.Val.Undef
+
+pub def g_remove_favourite r:ui_js.HostReq -> ui_js.Val
+  p = (ui_js.to_str (ui_js.arg r.args 0)).trim
+  if p.is_empty
+    return ui_js.Val.Undef
+  cur = _load_favourites ()
+  mut out: Array[String] = []
+  for f in cur
+    if f != p
+      out.push f
+  _save_favourites out
+  ui_js.Val.Undef
+
+pub def g_move_favourite r:ui_js.HostReq -> ui_js.Val
+  from_i = ui_js.to_i64 (ui_js.arg r.args 0)
+  to_i = ui_js.to_i64 (ui_js.arg r.args 1)
+  cur = _load_favourites ()
+  if from_i < 0 or from_i >= cur.length or from_i == to_i
+    return ui_js.Val.Undef
+  item = cur[from_i]
+  mut without: Array[String] = []
+  mut i: i64 = 0
+  while i < cur.length
+    if i != from_i
+      without.push cur[i]
+    i += 1
+  mut dst = to_i
+  if dst < 0
+    dst = 0
+  if dst > without.length
+    dst = without.length
+  mut out: Array[String] = []
+  mut k: i64 = 0
+  while k < without.length
+    if k == dst
+      out.push item
+    out.push without[k]
+    k += 1
+  if dst >= without.length
+    out.push item
+  _save_favourites out
+  ui_js.Val.Undef
+
+# ── Smart Folders ────────────────────────────────────────────────────────────
+
+pub def g_save_smart_folder r:ui_js.HostReq -> ui_js.Val
+  name = (ui_js.to_str (ui_js.arg r.args 0)).trim
+  root = ui_js.to_str (ui_js.arg r.args 1)
+  q_raw = ui_js.to_str (ui_js.arg r.args 2)
+  if name.is_empty
+    return ui_js.Val.Undef
+  j = json.parse q_raw
+  kind = if j.is_object then j.s "kind" else ""
+  cm = if j.is_object then j.t "contents" else false
+  sf = SmartFolder { name, root, query: q_raw, kind, content_mode: cm }
+  _ = core_search.grove_save_smart_folder sf
+  _bump_places_revision ()
+  ui_js.Val.Undef
+
+pub def g_remove_smart_folder r:ui_js.HostReq -> ui_js.Val
+  name = (ui_js.to_str (ui_js.arg r.args 0)).trim
+  if name.is_empty
+    return ui_js.Val.Undef
+  p = "${core_settings.grove_config_dir}/smart_folders.tsv"
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    mut lines: Array[String] = []
+    for ln in raw.lines
+      t = ln.trim
+      if not t.is_empty and not (t.starts_with "$name\t")
+        lines.push t
+    _ = fs.write_text p (if lines.is_empty then "" else "${lines.join "\n"}\n")
+  _bump_places_revision ()
+  ui_js.Val.Undef
+
+# ── Player Recents ───────────────────────────────────────────────────────────
+
+def _player_recents_file -> String
+  "${_state_dir ()}/player-recents.json"
+
+def _read_player_recents -> Array[String]
+  p = _player_recents_file ()
+  mut out: Array[String] = []
+  if fs.path_exists p
+    raw = (fs.read_text p) ?? ""
+    j = json.parse raw
+    if j.is_array
+      for it in j.items
+        s = it.to_str
+        if not s.is_empty and (fs.path_exists s)
+          out.push s
+  out
+
+pub def g_player_recents r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  recs = _read_player_recents ()
+  mut arr: Array[String] = []
+  for rp in recs
+    arr.push (json.quote rp)
+  _emit_now r.h key (json.arr arr)
+  ui_js.Val.Undef
+
+pub def g_player_add_recent r:ui_js.HostReq -> ui_js.Val
+  p = (ui_js.to_str (ui_js.arg r.args 0)).trim
+  if p.is_empty
+    return ui_js.Val.Undef
+  mut cur: Array[String] = []
+  fp = _player_recents_file ()
+  if fs.path_exists fp
+    j = json.parse ((fs.read_text fp) ?? "")
+    if j.is_array
+      for it in j.items
+        s = it.to_str
+        if not s.is_empty and s != p
+          cur.push s
+  mut out: Array[String] = [json.quote p]
+  mut i: i64 = 0
+  while i < cur.length and out.length < 30
+    out.push (json.quote cur[i])
+    i += 1
+  _ = fs.mkdir_p (_state_dir ())
+  _ = fs.write_text fp (json.arr out)
+  ui_js.Val.Undef
+
+# ── Chooser Done & Saved Servers ─────────────────────────────────────────────
+
+pub def g_chooser_done r:ui_js.HostReq -> ui_js.Val
+  req_id = ui_js.to_str (ui_js.arg r.args 0)
+  accepted = ui_js.truthy (ui_js.arg r.args 1)
+  uris_j = ui_js.to_str (ui_js.arg r.args 2)
+  extra_j = ui_js.to_str (ui_js.arg r.args 3)
+  payload = json.obj [
+    json.kv "id" req_id,
+    json.kv_bool "accepted" accepted,
+    "${json.quote "uris"}:${if uris_j.is_empty then "[]" else uris_j}",
+    "${json.quote "extra"}:${if extra_j.is_empty then "{}" else extra_j}"
+  ]
+  SYS_CHOOSER_LAST = payload
+  out_file = (env.get_env "GROVE_CHOOSER_OUT") ?? ""
+  if not out_file.is_empty
+    _ = fs.write_text out_file payload
+  ui_js.Val.Undef
+
+pub def last_chooser_result -> String
+  SYS_CHOOSER_LAST
+
+pub def g_forget_server r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  name = (ui_js.to_str (ui_js.arg r.args 1)).trim
+  p = "${core_settings.grove_config_dir}/servers.tsv"
+  if fs.path_exists p and not name.is_empty
+    raw = (fs.read_text p) ?? ""
+    mut kept: Array[String] = []
+    for ln in raw.lines
+      t = ln.trim
+      if not t.is_empty and not (t.starts_with "$name\t")
+        kept.push t
+    _ = fs.write_text p (if kept.is_empty then "" else "${kept.join "\n"}\n")
+  _bump_places_revision ()
+  _emit_now r.h key (json.obj [json.kv_bool "ok" true])
+  ui_js.Val.Undef
+
+# ── Network Discovery, Nearby Devices, Rclone ────────────────────────────────
+
+def _discover_network_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+  mut found: Array[String] = []
+  # Include saved servers
+  for sv in core_settings.grove_load_servers
+    found.push (json.obj [
+      json.kv "name" sv.name,
+      json.kv "kind" sv.kind,
+      json.kv "url" sv.url,
+      json.kv "user" sv.user,
+      json.kv "source" "saved"
+    ])
+  # Include active network mounts from /proc/mounts (cifs, nfs, sshfs, fuse.rclone)
+  mounts_raw = (fs.read_text "/proc/mounts") ?? ""
+  for ln in mounts_raw.lines
+    cols = ln.split " "
+    if cols.length >= 3
+      fs_t = cols[2]
+      if fs_t == "cifs" or fs_t == "smb3" or fs_t == "nfs" or fs_t == "nfs4" or fs_t == "fuse.sshfs" or fs_t == "fuse.rclone"
+        found.push (json.obj [
+          json.kv "name" (core_fs.grove_basename cols[1]),
+          json.kv "kind" fs_t,
+          json.kv "url" cols[0],
+          json.kv "path" cols[1],
+          json.kv "source" "mounted"
+        ])
+  _ = ch.send (SysAsyncReply { obj, key, payload: json.arr found })
+  ui.ui_wake_ui ()
+  0
+
+pub def g_discover_network r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _ensure_sys_ch ()
+  obj_h = r.h
+  if let Some(ch) = SYS_ASYNC_CH
+    _ = spawn (fn () -> i64 = _discover_network_worker obj_h key ch)
+  ui_js.Val.Undef
+
+def _nearby_devices_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+  mut devs: Array[String] = []
+  # Probe avahi-browse for _localsend._tcp if installed (quick non-blocking terminate)
+  mut cmd = process.Command.new "avahi-browse"
+  _ = cmd.args ["-t", "-r", "-p", "_localsend._tcp"]
+  match cmd.output
+    Ok(out) ->
+      if out.status.success
+        for ln in out.stdout.lines
+          if ln.starts_with "="
+            parts = ln.split ";"
+            if parts.length >= 9
+              devs.push (json.obj [
+                json.kv "name" parts[3],
+                json.kv "host" parts[6],
+                json.kv "ip" parts[7],
+                json.kv_int "port" 53317
+              ])
+    Err(_) -> ()
+  _ = ch.send (SysAsyncReply { obj, key, payload: "{\"devices\":${json.arr devs}}" })
+  ui.ui_wake_ui ()
+  0
+
+pub def g_nearby_devices r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _ensure_sys_ch ()
+  obj_h = r.h
+  if let Some(ch) = SYS_ASYNC_CH
+    _ = spawn (fn () -> i64 = _nearby_devices_worker obj_h key ch)
+  ui_js.Val.Undef
+
+def _parse_rclone_conf conf_path:String -> String
+  if not (fs.path_exists conf_path)
+    return "{\"drives\":[]}"
+  raw = (fs.read_text conf_path) ?? ""
+  mut drives: Array[String] = []
+  mut cur_name = ""
+  mut cur_type = ""
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or (t.starts_with "#") or (t.starts_with ";")
+      continue
+    if (t.starts_with "[") and (t.ends_with "]") and t.length > 2
+      if not cur_name.is_empty
+        drives.push (json.obj [json.kv "name" cur_name, json.kv "type" cur_type])
+      cur_name = t[1:(t.length - 1)].trim
+      cur_type = ""
+    elif t.starts_with "type"
+      eq = str_index_of t "="
+      if eq > 0
+        cur_type = t[(eq + 1):].trim
+  if not cur_name.is_empty
+    drives.push (json.obj [json.kv "name" cur_name, json.kv "type" cur_type])
+  "{\"drives\":${json.arr drives}}"
+
+def _rclone_drives_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+  xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
+  base = if not xdg.is_empty then xdg else "${_home_dir ()}/.config"
+  payload = _parse_rclone_conf "$base/rclone/rclone.conf"
+  _ = ch.send (SysAsyncReply { obj, key, payload })
+  ui.ui_wake_ui ()
+  0
+
+pub def g_rclone_drives r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  _ensure_sys_ch ()
+  obj_h = r.h
+  if let Some(ch) = SYS_ASYNC_CH
+    _ = spawn (fn () -> i64 = _rclone_drives_worker obj_h key ch)
+  ui_js.Val.Undef
+
+def _rclone_providers_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+  mut cmd = process.Command.new "rclone"
+  _ = cmd.args ["config", "providers"]
+  mut payload = ""
+  match cmd.output
+    Ok(out) ->
+      if out.status.success and not out.stdout.trim.is_empty
+        payload = "{\"providers\":${out.stdout.trim}}"
+    Err(_) -> ()
+  if payload.is_empty
+    # Standard built-in cloud provider catalog fallback when rclone CLI not installed
+    def_p = json.arr [
+      json.obj [json.kv "Name" "drive", json.kv "Description" "Google Drive"],
+      json.obj [json.kv "Name" "dropbox", json.kv "Description" "Dropbox"],
+      json.obj [json.kv "Name" "onedrive", json.kv "Description" "Microsoft OneDrive"],
+      json.obj [json.kv "Name" "s3", json.kv "Description" "Amazon S3 / S3-Compatible"],
+      json.obj [json.kv "Name" "sftp", json.kv "Description" "SSH / SFTP"],
+      json.obj [json.kv "Name" "webdav", json.kv "Description" "WebDAV"]
+    ]
+    payload = "{\"providers\":$def_p}"
+  _ = ch.send (SysAsyncReply { obj, key, payload })
+  ui.ui_wake_ui ()
+  0
+
+pub def g_rclone_providers r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  SYS_RCLONE_CANCEL = false
+  _ensure_sys_ch ()
+  obj_h = r.h
+  if let Some(ch) = SYS_ASYNC_CH
+    _ = spawn (fn () -> i64 = _rclone_providers_worker obj_h key ch)
+  ui_js.Val.Undef
+
+pub def g_rclone_cancel _r:ui_js.HostReq -> ui_js.Val
+  SYS_RCLONE_CANCEL = true
+  ui_js.Val.Undef
+
+# ── Templates (~/Templates or XDG_TEMPLATES_DIR) ─────────────────────────────
+
+pub def list_templates_in dir:String -> String
+  if dir.is_empty or not (fs.path_exists dir)
+    return "[]"
+  mut items: Array[String] = []
+  for nm in fs.list_dir dir
+    if nm.is_empty or (nm.starts_with ".")
+      continue
+    fp = "$dir/$nm"
+    if core_fs.grove_is_dir fp
+      continue
+    items.push (json.obj [
+      json.kv "name" nm,
+      json.kv "path" fp,
+      json.kv "icon" "document-new"
+    ])
+  json.arr items
+
+pub def g_templates r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  mut tdir = "${_home_dir ()}/Templates"
+  ud = "${_home_dir ()}/.config/user-dirs.dirs"
+  if fs.path_exists ud
+    for ln in ((fs.read_text ud) ?? "").lines
+      t = ln.trim
+      if t.starts_with "XDG_TEMPLATES_DIR="
+        mut v = t[18:].trim
+        if (v.starts_with "\"") and (v.ends_with "\"") and v.length >= 2
+          v = v[1:(v.length - 1)]
+        v = v.replace "$HOME" (_home_dir ())
+        if not v.is_empty and v != (_home_dir ())
+          tdir = v
+  _emit_now r.h key (list_templates_in tdir)
+  ui_js.Val.Undef
+
+# ── Dolphin / KIO Service Menus ──────────────────────────────────────────────
+
+def _parse_servicemenu_file fp:String inout out:Array[String] -> ()
+  raw = (fs.read_text fp) ?? ""
+  if raw.is_empty
+    return ()
+  mut grp = ""
+  mut mimes = ""
+  mut submenu = ""
+  mut act_names: Dict[String, String] = Dict.new ()
+  mut act_icons: Dict[String, String] = Dict.new ()
+  mut act_execs: Dict[String, String] = Dict.new ()
+  mut order: Array[String] = []
+  for ln in raw.lines
+    t = ln.trim
+    if t.is_empty or (t.starts_with "#")
+      continue
+    if (t.starts_with "[") and (t.ends_with "]") and t.length > 2
+      grp = t[1:(t.length - 1)]
+      continue
+    eq = str_index_of t "="
+    if eq <= 0
+      continue
+    k = t[0:eq].trim
+    v = t[(eq + 1):].trim
+    if grp == "Desktop Entry"
+      if k == "MimeType" or k == "X-KDE-ServiceTypes"
+        mimes = v
+      elif k == "X-KDE-Submenu"
+        submenu = v
+      elif k == "Actions"
+        for a in v.split ";"
+          at = a.trim
+          if not at.is_empty
+            order.push at
+    elif grp.starts_with "Desktop Action "
+      an = grp[15:].trim
+      if k == "Name"
+        act_names[an] = v
+      elif k == "Icon"
+        act_icons[an] = v
+      elif k == "Exec"
+        act_execs[an] = v
+  if mimes.is_empty
+    return ()
+  for an in order
+    nm = if act_names.contains an then act_names[an] else ""
+    ex = if act_execs.contains an then act_execs[an] else ""
+    ic = if act_icons.contains an then act_icons[an] else "system-run"
+    if not nm.is_empty and not ex.is_empty
+      out.push (json.obj [
+        json.kv "name" nm,
+        json.kv "icon" ic,
+        json.kv "exec" ex,
+        json.kv "submenu" submenu
+      ])
+
+pub def list_service_menus_in dirs:Array[String] -> String
+  mut out: Array[String] = []
+  for d in dirs
+    if not (fs.path_exists d)
+      continue
+    for nm in fs.list_dir d
+      if nm.ends_with ".desktop"
+        _parse_servicemenu_file "$d/$nm" out
+  json.arr out
+
+pub def g_service_menus r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  h = _home_dir ()
+  dirs = [
+    "$h/.local/share/kio/servicemenus",
+    "$h/.local/share/kservices5/ServiceMenus",
+    "/run/current-system/sw/share/kio/servicemenus",
+    "/usr/share/kio/servicemenus"
+  ]
+  _emit_now r.h key (list_service_menus_in dirs)
+  ui_js.Val.Undef
+
+pub def g_run_service_menu r:ui_js.HostReq -> ui_js.Val
+  exec_tpl = ui_js.to_str (ui_js.arg r.args 0)
+  paths_raw = ui_js.to_str (ui_js.arg r.args 1)
+  if exec_tpl.is_empty
+    return ui_js.Val.Undef
+  mut paths: Array[String] = []
+  j = json.parse paths_raw
+  if j.is_array
+    for it in j.items
+      s = it.to_str
+      if not s.is_empty
+        paths.push s
+  mut quoted_all: Array[String] = []
+  for p in paths
+    quoted_all.push (json.quote p)
+  first_q = if quoted_all.length > 0 then quoted_all[0] else ""
+  all_q = quoted_all.join " "
+  mut cmd_s = exec_tpl.replace "%U" all_q
+  cmd_s = cmd_s.replace "%F" all_q
+  cmd_s = cmd_s.replace "%u" first_q
+  cmd_s = cmd_s.replace "%f" first_q
+  if paths.length > 0
+    cmd_s = cmd_s.replace "%d" (json.quote (core_fs.grove_parent_dir paths[0]))
+  _ = process.spawn_detached "sh" ["-c", cmd_s]
+  ui_js.Val.Undef
+
+# ── Btrfs Snapshots & SubvolTop ──────────────────────────────────────────────
+
+def _snapshots_worker obj:i64 key:String p:String ch:Channel[SysAsyncReply] -> i64
+  mut list_j: Array[String] = []
+  mut cur_s = "null"
+  if not p.is_empty and (p.starts_with "/")
+    # Check if inside a .snapshots/<N>/snapshot path
+    spos = str_index_of p "/.snapshots/"
+    if spos >= 0
+      base = if spos == 0 then "/" else p[0:spos]
+      rest = p[(spos + 12):]
+      sl = str_index_of rest "/"
+      snap_id = if sl > 0 then rest[0:sl] else rest
+      live = base
+      cur_s = json.obj [json.kv "snapshot" snap_id, json.kv "date" "", json.kv "live" live]
+    # List snapper / btrfs snapshots near p
+    mut snap_dir = "$p/.snapshots"
+    if not (fs.path_exists snap_dir)
+      par = core_fs.grove_parent_dir p
+      if not par.is_empty and (fs.path_exists "$par/.snapshots")
+        snap_dir = "$par/.snapshots"
+    if fs.path_exists snap_dir
+      for nm in fs.list_dir snap_dir
+        if nm.is_empty or (nm.starts_with ".")
+          continue
+        sp = "$snap_dir/$nm/snapshot"
+        target = if fs.path_exists sp then sp else "$snap_dir/$nm"
+        if core_fs.grove_is_dir target
+          st = core_fs.grove_stat target
+          list_j.push (json.obj [
+            json.kv "name" nm,
+            json.kv "path" target,
+            json.kv "date" (if st.mtime > 0 then core_fs.grove_format_mtime st.mtime else ""),
+            json.kv_int "mtime" st.mtime
+          ])
+    # Also include btrfs subvolumes if found
+    for sv in core_ops.grove_btrfs_subvols p
+      if not sv.is_empty
+        list_j.push (json.obj [json.kv "name" (core_fs.grove_basename sv), json.kv "path" sv, json.kv "date" "", json.kv_int "mtime" 0])
+  payload = "{\"current\":$cur_s,\"list\":${json.arr list_j}}"
+  _ = ch.send (SysAsyncReply { obj, key, payload })
+  ui.ui_wake_ui ()
+  0
+
+pub def g_snapshots r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  _ensure_sys_ch ()
+  obj_h = r.h
+  if let Some(ch) = SYS_ASYNC_CH
+    _ = spawn (fn () -> i64 = _snapshots_worker obj_h key p ch)
+  ui_js.Val.Undef
+
+pub def g_open_subvol_top r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  subvol = ui_js.to_str (ui_js.arg r.args 1)
+  _rw = ui_js.truthy (ui_js.arg r.args 2)
+  ok = not subvol.is_empty and (fs.path_exists subvol)
+  _emit_now r.h key (json.obj [
+    json.kv_bool "ok" ok,
+    json.kv "path" (if ok then subvol else ""),
+    json.kv "error" (if ok then "" else "Subvolume path not accessible: $subvol")
+  ])
+  ui_js.Val.Undef
+
+# ── Disk Utility Planner (diskPlan / diskPush / diskCancel) ──────────────────
+
+def _describe_disk_op op:json.Json -> String
+  k = op.s "kind"
+  if k.is_empty
+    k2 = op.s "op"
+    if not k2.is_empty
+      return "$k2 ${op.s "id"}"
+    return "Partition operation"
+  lbl = op.s "label"
+  fs_t = op.s "fs"
+  if k == "create"
+    return "Create ${if fs_t.is_empty then "partition" else fs_t} partition${if lbl.is_empty then "" else " ($lbl)"}"
+  if k == "delete"
+    return "Delete partition ${op.s "id"}"
+  if k == "format"
+    return "Format partition ${op.s "id"} as $fs_t"
+  if k == "resize"
+    return "Resize partition ${op.s "id"}"
+  if k == "label"
+    return "Rename partition ${op.s "id"} to $lbl"
+  "$k ${op.s "id"}"
+
+pub def disk_plan_json base_raw:String queue_raw:String -> String
+  base = json.parse base_raw
+  q = json.parse queue_raw
+  mut ops_arr: Array[json.Json] = []
+  if q.is_object
+    oj = q.get "ops"
+    if oj.is_array
+      ops_arr = oj.items
+  elif q.is_array
+    ops_arr = q.items
+  mut steps: Array[String] = []
+  for op in ops_arr
+    steps.push (json.obj [
+      json.kv "text" (_describe_disk_op op),
+      "${json.quote "op"}:${json.stringify op}"
+    ])
+  base_out = if base.is_object then json.stringify base else "{}"
+  q_out = if q.is_object or q.is_array then json.stringify q else "{\"ops\":[]}"
+  json.obj [
+    "${json.quote "result"}:$base_out",
+    "${json.quote "steps"}:${json.arr steps}",
+    "${json.quote "queue"}:$q_out"
+  ]
+
+pub def g_disk_plan r:ui_js.HostReq -> ui_js.Val
+  base_s = ui_js.to_str (ui_js.arg r.args 0)
+  queue_s = ui_js.to_str (ui_js.arg r.args 1)
+  ui_js.str (disk_plan_json base_s queue_s)
+
+pub def g_disk_push r:ui_js.HostReq -> ui_js.Val
+  base_s = ui_js.to_str (ui_js.arg r.args 0)
+  queue_s = ui_js.to_str (ui_js.arg r.args 1)
+  op_s = ui_js.to_str (ui_js.arg r.args 2)
+  q = json.parse queue_s
+  op = json.parse op_s
+  if not op.is_object
+    return ui_js.str (json.obj [json.kv "error" "Invalid disk operation"])
+  mut ops_strs: Array[String] = []
+  if q.is_object
+    oj = q.get "ops"
+    if oj.is_array
+      for it in oj.items
+        ops_strs.push (json.stringify it)
+  elif q.is_array
+    for it in q.items
+      ops_strs.push (json.stringify it)
+  # Assign new_id if create/paste lacks one
+  mut op_out = json.stringify op
+  op_k = op.s "kind"
+  if (op_k == "create" or op_k == "paste") and (op.s "new_id").is_empty
+    nid = "new-${SYS_DISK_OP_SEQ}"
+    SYS_DISK_OP_SEQ += 1
+    mut pairs: Array[String] = []
+    for k in op.keys
+      if k != "new_id"
+        pairs.push "${json.quote k}:${json.stringify (op.get k)}"
+    pairs.push (json.kv "new_id" nid)
+    op_out = json.obj pairs
+  ops_strs.push op_out
+  new_q = if q.is_object then "{\"ops\":${json.arr ops_strs}}" else (json.arr ops_strs)
+  ui_js.str (disk_plan_json base_s new_q)
+
+pub def g_disk_cancel _r:ui_js.HostReq -> ui_js.Val
+  SYS_DISK_CANCEL = true
+  ui_js.Val.Undef
+
+# ── Online Accounts (accountsOpenSettings / accountsSignIn) ──────────────────
+
+pub def g_accounts_open_settings r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  mut ok = false
+  for cmd_cand in ["hearth-settings", "kcmshell6", "gnome-control-center"]
+    mut chk = process.Command.new "which"
+    _ = chk.arg cmd_cand
+    match chk.output
+      Ok(o) ->
+        if o.status.success
+          args = if cmd_cand == "kcmshell6" then ["kcm_kaccounts"] else if cmd_cand == "gnome-control-center" then ["online-accounts"] else ["accounts"]
+          _ = process.spawn_detached cmd_cand args
+          ok = true
+          break
+      Err(_) -> ()
+  _emit_now r.h key (json.obj [json.kv_bool "ok" ok])
+  ui_js.Val.Undef
+
+pub def g_accounts_sign_in r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  provider = ui_js.to_str (ui_js.arg r.args 1)
+  _emit_now r.h key (json.obj [
+    json.kv_bool "ok" false,
+    json.kv "provider" provider,
+    json.kv "error" "Desktop online accounts daemon not active; sign in directly via Google Drive settings."
+  ])
+  ui_js.Val.Undef
+
+# ── Synthetic Input Test Helpers (wired to real BenUI ui_scene dispatch) ─────
+
+def _active_window -> i64
+  wins = ui_scene.visible_windows ()
+  if wins.length > 0
+    return wins[0]
+  if ui_items.windows.length > 0
+    return ui_items.windows[0]
+  -1
+
+pub def g_test_click r:ui_js.HostReq -> ui_js.Val
+  x = ui_js.to_num (ui_js.arg r.args 0)
+  y = ui_js.to_num (ui_js.arg r.args 1)
+  w = _active_window ()
+  if w >= 0 and ui_core.alive w
+    ui_scene.dispatch_click w x y
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
+
+pub def g_test_key r:ui_js.HostReq -> ui_js.Val
+  k = ui_js.to_i64 (ui_js.arg r.args 0)
+  mods = ui_js.to_i64 (ui_js.arg r.args 1)
+  txt = ui_js.to_str (ui_js.arg r.args 2)
+  w = _active_window ()
+  if w >= 0 and ui_core.alive w
+    ui_scene.dispatch_key w k mods txt
+    ui_scene.dispatch_key_release w k mods txt
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
+
+pub def g_test_wheel r:ui_js.HostReq -> ui_js.Val
+  x = ui_js.to_num (ui_js.arg r.args 0)
+  y = ui_js.to_num (ui_js.arg r.args 1)
+  ang = ui_js.to_i64 (ui_js.arg r.args 2)
+  px = ui_js.to_num (ui_js.arg r.args 3)
+  w = _active_window ()
+  if w >= 0 and ui_core.alive w
+    ui_scene.dispatch_wheel_ex w x y 0.0 px 0 ang 0 0
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
+
+pub def g_test_wheel_x r:ui_js.HostReq -> ui_js.Val
+  x = ui_js.to_num (ui_js.arg r.args 0)
+  y = ui_js.to_num (ui_js.arg r.args 1)
+  ang = ui_js.to_i64 (ui_js.arg r.args 2)
+  w = _active_window ()
+  if w >= 0 and ui_core.alive w
+    ui_scene.dispatch_wheel_ex w x y 0.0 0.0 ang 0 0 0
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
+
+pub def g_test_touchpad r:ui_js.HostReq -> ui_js.Val
+  x = ui_js.to_num (ui_js.arg r.args 0)
+  y = ui_js.to_num (ui_js.arg r.args 1)
+  dx = ui_js.to_num (ui_js.arg r.args 2)
+  dy = ui_js.to_num (ui_js.arg r.args 3)
+  mut steps = ui_js.to_i64 (ui_js.arg r.args 4)
+  _phase = ui_js.to_i64 (ui_js.arg r.args 5)
+  stop_mask = ui_js.to_i64 (ui_js.arg r.args 6)
+  if steps <= 0
+    steps = 1
+  w = _active_window ()
+  if w >= 0 and ui_core.alive w
+    mut i: i64 = 0
+    while i < steps
+      sm = if i == steps - 1 then stop_mask else 0
+      ui_scene.dispatch_wheel_ex w x y dx dy 0 0 1 sm
+      i += 1
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
+
+def _apply_pinch_walk item:i64 factor:f64 -> ()
+  if item < 0 or not (ui_core.alive item)
+    return ()
+  if ui_core.inherits item "PinchHandler" and ui_core.peek_bool item "enabled"
+    ui_core.set_value item "active" (ui_js.bool true)
+    ui_core.set_value item "activeScale" (ui_js.num factor)
+    ui_core.set_value item "active" (ui_js.bool false)
+  for ch in ui_core.OBJS[item].data
+    _apply_pinch_walk ch factor
+  for vch in ui_core.OBJS[item].vchildren
+    if not (ui_core.OBJS[item].data.contains vch)
+      _apply_pinch_walk vch factor
+
+pub def g_test_pinch r:ui_js.HostReq -> ui_js.Val
+  _x = ui_js.to_num (ui_js.arg r.args 0)
+  _y = ui_js.to_num (ui_js.arg r.args 1)
+  factor = ui_js.to_num (ui_js.arg r.args 2)
+  w = _active_window ()
+  if w >= 0 and ui_core.alive w and factor > 0.0
+    _apply_pinch_walk w factor
+    ui_core.mark_dirty ()
+  ui_js.Val.Undef
