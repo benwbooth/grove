@@ -24,6 +24,7 @@ Item {
     onPvChanged: { hexAsked = false; textAsked = false; if (pendingView) Qt.callLater(applyPending) }
     // Whether there's more to show than a thumbnail.
     readonly property bool rich: ["code", "markdown", "html", "office", "table", "pdf", "media", "image", "archive"].indexOf(pv.kind) >= 0 || hexAsked || textAsked || !!pv.convert
+    readonly property var pdfPages: pdfLoader.item
     readonly property string thumbSrc: item && item.thumb && path ? "image://thumb/" + encodeURIComponent(path) + "?m=" + (item.mtime || 0) : ""
 
     onItemChanged: Qt.callLater(load)
@@ -285,7 +286,7 @@ Item {
         active: fv.pv.kind === "pdf" && !!fv.pv.paged && fv.active
         visible: active
         onLoaded: if (fv.pendingView) Qt.callLater(fv.applyPending)
-        sourceComponent: PdfPages { src: fv.pv.src || ""; pages: fv.pv.pages || 0; sizes: fv.pv.sizes || []; mtime: fv.item ? fv.item.mtime || 0 : 0 }
+        sourceComponent: PdfPages { app: fv.app; src: fv.pv.src || ""; pages: fv.pv.pages || 0; sizes: fv.pv.sizes || []; mtime: fv.item ? fv.item.mtime || 0 : 0 }
     }
     ListView {
         id: fvArchiveList

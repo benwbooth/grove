@@ -36,6 +36,21 @@ Window {
     readonly property bool canEdit: !!base && !locked && !applying
     readonly property int pending: queue.ops.length
     readonly property real mib: 1048576
+    property bool sidebarShown: app.settings.disk_sidebar_shown !== false
+    property bool sidebarAnimReady: false
+    property real sidebarDragW: 0
+    readonly property int sidebarDefaultW: Math.round(230 * Theme.pt)
+    readonly property int savedSidebarW: app.settings.disk_sidebar_width > 0 ? Math.round(Math.max(170, Math.min(420, app.settings.disk_sidebar_width))) : sidebarDefaultW
+    onSavedSidebarWChanged: sidebarDragW = 0
+    readonly property int sidebarW: sidebarDragW > 0 ? Math.round(sidebarDragW) : savedSidebarW
+    property real sidebarReveal: sidebarShown ? 1 : 0
+    Behavior on sidebarReveal { enabled: dk.sidebarAnimReady && !Theme.reduceMotion; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+    function toggleSidebar() {
+        sidebarAnimReady = true
+        const next = !sidebarShown
+        sidebarShown = next
+        app.grove.setSetting("disk_sidebar_shown", next ? "true" : "false")
+    }
 
     // Fits the screen it opens on (the window manager doesn't shrink it).
     // A tool of its own to the desktop (own size and place); 16:9 at first.
@@ -49,6 +64,7 @@ Window {
 
     Component.onCompleted: {
         Async.call(app.grove, k => app.grove.diskInfo(k), r => { dk.info = r; dk.reload() })
+        Qt.callLater(() => { dk.sidebarAnimReady = true })
     }
     onClosing: (close) => {
         if (applying) { close.accepted = false; dk.toast("Wait for the changes to finish: stopping half way could lose data.") }
@@ -173,18 +189,29 @@ Window {
     Shortcut { sequence: "F5"; onActivated: if (!dk.applying) dk.reload(true) }
     Shortcut { sequence: "F2"; onActivated: dk.labelPartition() }
     Shortcut { sequence: "Ctrl+I"; onActivated: if (dk.part) infoSheet.open() }
+    Shortcut { sequence: "Ctrl+Alt+S"; onActivated: dk.toggleSidebar() }
     Shortcut { sequence: "Ctrl+W"; onActivated: dk.close() }
 
     Item {
+        id: dkRoot
         anchors.fill: parent
         transform: Translate { x: 0.001; y: 0.001 }
 
         // ---- disks ----
-        Rectangle {
-            id: side
-            width: Math.round(230 * Theme.pt)
+        Item {
+            id: sideSlot
+            width: Math.round(dk.sidebarW * dk.sidebarReveal)
             height: parent.height
-            color: Theme.sidebar
+            visible: dk.sidebarReveal > 0.005
+            clip: true
+            Rectangle {
+                id: side
+                x: sideSlot.width - width
+                width: dk.sidebarW
+                height: parent.height
+                color: Theme.sidebar
+                opacity: Math.min(1, dk.sidebarReveal * 1.35)
+                Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.separator }
             Column {
                 anchors.fill: parent
                 anchors.topMargin: 14
@@ -232,13 +259,58 @@ Window {
                     text: dk.info.sandbox ? "No disk images attached in " + dk.info.sandbox + "." : "No disks found."
                 }
             }
+            }
+        }
+        MouseArea {
+            id: sideResize
+            z: 5
+            visible: dk.sidebarShown && dk.sidebarReveal > 0.98
+            x: sideSlot.width - 4
+            width: 8
+            height: parent.height
+            hoverEnabled: true
+            cursorShape: Qt.SplitHCursor
+            property real sx: 0
+            property real sw: 0
+            property bool dragging: false
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 2; height: parent.height
+                color: Theme.accent
+                opacity: sideResize.pressed ? 0.9 : sideResize.containsMouse ? 0.55 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.reduceMotion ? 0 : 120 } }
+            }
+            onPressed: (m) => { sx = mapToItem(dkRoot, m.x, 0).x; sw = dk.sidebarW; dragging = false }
+            onPositionChanged: (m) => {
+                if (!pressed) return
+                const dx = mapToItem(dkRoot, m.x, 0).x - sx
+                if (!dragging && Math.abs(dx) < 2) return
+                dragging = true
+                dk.sidebarDragW = Math.max(170, Math.min(420, sw + dx))
+            }
+            onReleased: {
+                if (dragging && dk.sidebarDragW > 0) {
+                    const w = Math.round(dk.sidebarDragW)
+                    dragging = false
+                    dk.app.grove.setSetting("disk_sidebar_width", String(w))
+                    dk.sidebarDragW = 0
+                } else {
+                    dragging = false
+                }
+            }
+            onDoubleClicked: {
+                dragging = false
+                dk.sidebarDragW = 0
+                dk.app.grove.setSetting("disk_sidebar_width", "0")
+            }
+            GTip { visible: sideResize.containsMouse && !sideResize.pressed; text: "Drag to resize · double-click to reset" }
         }
 
         // ---- the chosen disk ----
         Item {
             id: main
-            x: side.width
-            width: parent.width - side.width
+            x: sideSlot.width
+            width: parent.width - sideSlot.width
             height: parent.height
 
             // Toolbar.
@@ -247,6 +319,8 @@ Window {
                 x: 12; y: 10
                 spacing: 2
                 height: Theme.controlHeight
+                GButton { iconName: "sidebar-show-symbolic"; checked: dk.sidebarShown; tip: "Show or hide the disks sidebar (Ctrl+Alt+S)"; onClicked: dk.toggleSidebar() }
+                Item { width: 6; height: 1 }
                 GButton { iconName: "list-add"; enabled: dk.canEdit && !!dk.seg && dk.seg.part < 0; tip: "New partition in the selected free space (Ctrl+N)"; onClicked: dk.newPartition() }
                 GButton { iconName: "list-remove|edit-delete"; enabled: dk.canEdit && !!dk.part; tip: "Delete the selected partition (Delete)"; onClicked: dk.deletePartition() }
                 GButton { iconName: "transform-scale|zoom-fit-best"; enabled: dk.canEdit && !!dk.part; tip: "Resize or move the selected partition (Ctrl+R)"; onClicked: dk.resizePartition() }
@@ -649,7 +723,7 @@ Window {
     // Move by dragging the toolbar's empty space; double-click zooms.
     MouseArea {
         parent: dk.contentItem
-        x: side.width; width: dk.width - side.width; height: Math.round(48 * Theme.pt)
+        x: sideSlot.width; width: dk.width - sideSlot.width; height: Math.round(48 * Theme.pt)
         z: -1
         onPressed: dk.startSystemMove()
         onDoubleClicked: dk.visibility === Window.Maximized ? dk.showNormal() : dk.showMaximized()
@@ -680,6 +754,7 @@ Window {
         const fsItems = (info.filesystems || []).map(f => ({ id: "format." + f.id, icon: "", text: f.name, enabled: can && !!p && p.kind !== "extended" && !!f.caps && f.caps.format }))
         return [
             { title: "Disk Utility", icon: "drive-harddisk", items: [
+                { id: "sidebar", icon: "sidebar-show-symbolic", text: sidebarShown ? "Hide Sidebar" : "Show Sidebar", shortcut: "Ctrl+Alt+S" },
                 { id: "refresh", icon: "view-refresh", text: "Refresh", shortcut: "F5", enabled: !applying },
                 { separator: true },
                 { id: "close", icon: "window-close", text: "Close Window", shortcut: "Ctrl+W" }
@@ -722,6 +797,7 @@ Window {
     function menuAction(id) {
         if (id.indexOf("format.") === 0) { formatAs(id.substring(7)); return }
         switch (id) {
+        case "sidebar": toggleSidebar(); break
         case "refresh": if (!applying) reload(true); break
         case "close": close(); break
         case "undo": undo(); break

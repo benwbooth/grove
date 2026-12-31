@@ -27,6 +27,15 @@ Window {
     property bool sortDesc: false
     property string filter: ""
     property bool showInfo: false
+    property bool infoAnimReady: false
+    property real infoDragW: 0
+    readonly property int infoDefaultW: Math.round(270 * Theme.pt)
+    readonly property int savedInfoW: app && app.settings.archive_info_width > 0 ? Math.round(Math.max(200, Math.min(520, app.settings.archive_info_width))) : infoDefaultW
+    onSavedInfoWChanged: infoDragW = 0
+    readonly property int infoPanelW: infoDragW > 0 ? Math.round(infoDragW) : savedInfoW
+    readonly property bool infoActive: showInfo && !!listing
+    property real infoReveal: infoActive ? 1 : 0
+    Behavior on infoReveal { enabled: aw.infoAnimReady && !Theme.reduceMotion; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
     property string busyText: ""
     readonly property var grove: app.grove
     readonly property bool writable: !!listing && listing.writable
@@ -44,7 +53,10 @@ Window {
     function name(p) { return p.substring(p.lastIndexOf("/") + 1) }
     function dirOf(p) { return p.substring(0, p.lastIndexOf("/")) || "/" }
 
-    Component.onCompleted: if (path) load()
+    Component.onCompleted: {
+        if (path) load()
+        Qt.callLater(() => { aw.infoAnimReady = true })
+    }
     function load() {
         loading = true; error = ""; errorCode = ""
         const p = path
@@ -419,7 +431,7 @@ Window {
                 Tool { label: "Test"; iconName: "dialog-ok-apply|checkmark"; enabled: !!aw.listing; tip: "Check every file against its checksum, to find damage (Ctrl+T)"; onClicked: aw.test() }
                 Tool { label: "Copy To"; iconName: "edit-copy"; enabled: aw.selCount > 0; tip: "Extract what's selected straight into a folder you pick (F5)"; onClicked: aw.copyTo() }
                 Tool { label: "Delete"; iconName: "edit-delete"; enabled: aw.writable && aw.selCount > 0; tip: "Remove what's selected from the archive (Delete)"; onClicked: aw.askDelete() }
-                Tool { label: "Info"; iconName: "documentinfo|dialog-information"; checked: aw.showInfo; enabled: !!aw.listing; tip: "About this archive: format, method, solid, encryption, sizes, volumes (Ctrl+I)"; onClicked: aw.showInfo = !aw.showInfo }
+                Tool { label: "Info"; iconName: "sidebar-right-symbolic"; checked: aw.showInfo; enabled: !!aw.listing; tip: "About this archive: format, method, solid, encryption, sizes, volumes (Ctrl+I)"; onClicked: { aw.infoAnimReady = true; aw.showInfo = !aw.showInfo } }
             }
             Row {
                 anchors.right: parent.right; anchors.rightMargin: 10
@@ -480,7 +492,7 @@ Window {
             id: body
             clip: true
             y: crumbs.y + crumbs.height
-            width: parent.width - (aw.showInfo ? info.width : 0)
+            width: parent.width - (info.visible ? info.width : 0)
             height: parent.height - y - status.height
 
             Rectangle {
@@ -543,6 +555,7 @@ Window {
                 }
             }
 
+            PanWheel { flickable: list; notch: Theme.rowHeight * 3; sideNotch: 80 }
             ListView {
                 id: list
                 y: header.visible ? header.height : 0
@@ -550,14 +563,13 @@ Window {
                 clip: true
                 model: aw.rows
                 focus: true
+                interactive: false
                 boundsBehavior: Flickable.StopAtBounds
                 // Wider columns than the window: scroll sideways.
                 contentWidth: Math.max(width, aw.totalW)
                 flickableDirection: Flickable.HorizontalAndVerticalFlick
                 ScrollBar.vertical: GScrollBar {}
                 ScrollBar.horizontal: GScrollBar {}
-                KineticWheel { flickable: list; notch: Theme.rowHeight * 3 }
-                KineticWheel { flickable: list; horizontal: true; notch: 80 }
                 delegate: Rectangle {
                     id: row
                     required property var modelData
@@ -697,51 +709,99 @@ Window {
         }
 
         // ---- info panel
-        Rectangle {
+        Item {
             id: info
-            visible: aw.showInfo && !!aw.listing
+            visible: aw.infoReveal > 0.005
+            opacity: Math.min(1, aw.infoReveal * 1.35)
+            clip: true
             x: parent.width - width
             y: body.y
-            width: Math.round(270 * Theme.pt)
+            width: Math.round(aw.infoPanelW * aw.infoReveal)
             height: body.height
-            color: Theme.sidebar
-            Rectangle { width: 1; height: parent.height; color: Theme.separator }
             readonly property var lst: aw.listing || {}
             readonly property real total: { let t = 0; for (const i of (lst.items || [])) t += i.size; return t }
             readonly property int nfiles: (lst.items || []).filter(i => !i.isDir).length
-            Flickable {
-                id: factsFlick
-                anchors.fill: parent; anchors.margins: 14
-                contentHeight: facts.height
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: GScrollBar {}
-                KineticWheel { flickable: factsFlick }
-                Column {
-                    id: facts
-                    width: parent.width
-                    spacing: 6
-                    component F: Column {
-                        property string k: ""
-                        property string v: ""
-                        width: facts.width
-                        visible: v !== ""
-                        GLabel { text: parent.k; font.pixelSize: Theme.caption; color: Theme.fgSecondary }
-                        GLabel { text: parent.v; width: parent.width; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; font.pixelSize: Theme.small }
+            Rectangle {
+                x: 0; y: 0
+                width: aw.infoPanelW
+                height: parent.height
+                color: Theme.sidebar
+                Rectangle { width: 1; height: parent.height; color: Theme.separator }
+                Flickable {
+                    id: factsFlick
+                    anchors.fill: parent; anchors.margins: 14
+                    contentHeight: facts.height
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: GScrollBar {}
+                    KineticWheel { flickable: factsFlick }
+                    Column {
+                        id: facts
+                        width: parent.width
+                        spacing: 6
+                        component F: Column {
+                            property string k: ""
+                            property string v: ""
+                            width: facts.width
+                            visible: v !== ""
+                            GLabel { text: parent.k; font.pixelSize: Theme.caption; color: Theme.fgSecondary }
+                            GLabel { text: parent.v; width: parent.width; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone; font.pixelSize: Theme.small }
+                        }
+                        GLabel { text: aw.name(aw.path); font.bold: true; width: parent.width; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone }
+                        F { k: "Kind"; v: (info.lst.format || "") + " archive" + (info.lst.writable ? "" : " (read only)") }
+                        F { k: "Method"; v: info.lst.method || "" }
+                        F { k: "Solid"; v: info.lst.format === "7z" ? (info.lst.solid ? "Yes, " + info.lst.blocks + (info.lst.blocks === 1 ? " block" : " blocks") : "No") : "" }
+                        F { k: "Encrypted"; v: info.lst.headerEncrypted ? "Yes, file names too" : info.lst.encrypted ? "Yes (names visible)" : "No" }
+                        F { k: "Contents"; v: info.nfiles + (info.nfiles === 1 ? " file, " : " files, ") + aw.app.size(info.total) }
+                        F { k: "Size on disk"; v: aw.app.size(info.lst.physical || 0) + (info.total > 0 ? " — " + Math.round((info.lst.physical || 0) / info.total * 100) + "% of the contents" : "") }
+                        F { k: "Volumes"; v: (info.lst.volumes || []).length > 1 ? (info.lst.volumes.length + " parts: " + info.lst.volumes.map(aw.name).join(", ")) : "" }
+                        F { k: "Comment"; v: info.lst.comment || "" }
+                        F { k: "Where"; v: aw.dirOf(aw.path) }
+                        F { k: "Selected"; v: aw.selCount ? aw.selCount + " items, " + aw.app.size(aw.selectedRows().reduce((t, r) => t + r.size, 0)) : "" }
                     }
-                    GLabel { text: aw.name(aw.path); font.bold: true; width: parent.width; wrapMode: Text.WrapAnywhere; elide: Text.ElideNone }
-                    F { k: "Kind"; v: (info.lst.format || "") + " archive" + (info.lst.writable ? "" : " (read only)") }
-                    F { k: "Method"; v: info.lst.method || "" }
-                    F { k: "Solid"; v: info.lst.format === "7z" ? (info.lst.solid ? "Yes, " + info.lst.blocks + (info.lst.blocks === 1 ? " block" : " blocks") : "No") : "" }
-                    F { k: "Encrypted"; v: info.lst.headerEncrypted ? "Yes, file names too" : info.lst.encrypted ? "Yes (names visible)" : "No" }
-                    F { k: "Contents"; v: info.nfiles + (info.nfiles === 1 ? " file, " : " files, ") + aw.app.size(info.total) }
-                    F { k: "Size on disk"; v: aw.app.size(info.lst.physical || 0) + (info.total > 0 ? " — " + Math.round((info.lst.physical || 0) / info.total * 100) + "% of the contents" : "") }
-                    F { k: "Volumes"; v: (info.lst.volumes || []).length > 1 ? (info.lst.volumes.length + " parts: " + info.lst.volumes.map(aw.name).join(", ")) : "" }
-                    F { k: "Comment"; v: info.lst.comment || "" }
-                    F { k: "Where"; v: aw.dirOf(aw.path) }
-                    F { k: "Selected"; v: aw.selCount ? aw.selCount + " items, " + aw.app.size(aw.selectedRows().reduce((t, r) => t + r.size, 0)) : "" }
                 }
             }
+        }
+        MouseArea {
+            id: arcInfoResize
+            z: 5
+            visible: aw.infoActive && aw.infoReveal > 0.98
+            x: info.x - 4
+            y: info.y
+            width: 8
+            height: info.height
+            hoverEnabled: true
+            cursorShape: Qt.SplitHCursor
+            property real startX: 0
+            property real startW: 0
+            property bool dragging: false
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 2; height: parent.height
+                color: Theme.accent
+                opacity: arcInfoResize.pressed ? 0.9 : arcInfoResize.containsMouse ? 0.55 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.reduceMotion ? 0 : 120 } }
+            }
+            onPressed: (m) => { startX = mapToItem(null, m.x, 0).x; startW = aw.infoPanelW; dragging = false }
+            onPositionChanged: (m) => {
+                if (!pressed) return
+                const dx = mapToItem(null, m.x, 0).x - startX
+                if (!dragging && Math.abs(dx) < 2) return
+                dragging = true
+                aw.infoDragW = Math.max(200, Math.min(520, startW - dx))
+            }
+            onReleased: {
+                if (dragging && aw.infoDragW > 0) {
+                    const w = Math.round(aw.infoDragW)
+                    dragging = false
+                    aw.grove.setSetting("archive_info_width", String(w))
+                    aw.infoDragW = 0
+                } else {
+                    dragging = false
+                }
+            }
+            onDoubleClicked: { dragging = false; aw.infoDragW = 0; aw.grove.setSetting("archive_info_width", "0") }
+            GTip { visible: arcInfoResize.containsMouse && !arcInfoResize.pressed; text: "Drag to resize · double-click to reset" }
         }
 
         // ---- status bar

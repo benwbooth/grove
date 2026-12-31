@@ -63,7 +63,21 @@ ApplicationWindow {
     property bool adjustColorOpen: adjustColor.visible
 
     // ---------- sidebar and search ----------
-    property bool sidebarShown: true
+    property bool sidebarShown: app.settings.preview_sidebar_shown !== false
+    property bool sidebarAnimReady: false
+    property real sidebarDragW: 0
+    readonly property int sidebarDefaultWidth: 190
+    readonly property int savedSidebarWidth: Math.round(Math.max(150, Math.min(420, app.settings.preview_sidebar_width > 0 ? app.settings.preview_sidebar_width : sidebarDefaultWidth)))
+    onSavedSidebarWidthChanged: sidebarDragW = 0
+    readonly property int sidebarWidth: sidebarDragW > 0 ? Math.round(sidebarDragW) : savedSidebarWidth
+    property real sidebarReveal: sidebarShown ? 1 : 0
+    Behavior on sidebarReveal { enabled: pw.sidebarAnimReady && !Theme.reduceMotion; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+    function setSidebarShown(v) {
+        sidebarAnimReady = true
+        sidebarShown = v
+        app.grove.setSetting("preview_sidebar_shown", v ? "true" : "false")
+    }
+    function toggleSidebar() { setSidebarShown(!sidebarShown) }
     property string sidebarMode: "thumbs"      // thumbs, toc, notes, bookmarks
     property var searchHits: null
     property bool searching: false
@@ -429,7 +443,7 @@ ApplicationWindow {
         const p = cur.pages[currentPage]
         if (!p || p.blank || p.image) return
         const d = cur, i = currentPage
-        Async.call(app.grove, k => app.grove.pvSelect(k, p.src, passwordFor(p.src), p.page, 0, 0, 0, 0, 3), r => { if (r.quads) textSel = { key: d.id + ":" + p.key, docId: d.id, index: i, quads: r.quads, text: r.text || "" } })
+        Async.call(app.grove, k => app.grove.pvSelect(k, p.src, passwordFor(p.src), p.page, 0, 0, 0, 0, 3), r => { if (r && r.quads && r.quads.length > 0) textSel = { key: d.id + ":" + p.key, docId: d.id, index: i, quads: r.quads, text: r.text || "" }; else textSel = null })
     }
 
     // ---------- highlights and notes ----------
@@ -643,6 +657,7 @@ ApplicationWindow {
         Async.call(app.grove, k => app.grove.pvSignatures(k), r => { if (Array.isArray(r)) pw.signatures = r })
         if (initialPaths.length) openFiles(initialPaths, true)
         if (printOnly) Qt.callLater(() => { if (cur) printSheet.open2(cur); else pw.close() })
+        Qt.callLater(() => { pw.sidebarAnimReady = true })
         if (app.screenshot !== "") testTimer.start()
     }
 
@@ -675,10 +690,10 @@ ApplicationWindow {
                 { id: "undo", icon: "edit-undo", text: d && (d.undo || []).length ? "Undo " + d.undo[d.undo.length - 1].label : "Undo", shortcut: k("pv.undo"), enabled: !!d && (d.undo || []).length > 0 },
                 { id: "redo", icon: "edit-redo", text: d && (d.redo || []).length ? "Redo " + d.redo[d.redo.length - 1].label : "Redo", shortcut: k("pv.redo"), enabled: !!d && (d.redo || []).length > 0 },
                 { separator: true },
-                { id: "copy", icon: "edit-copy", text: "Copy", shortcut: k("pv.copy"), enabled: !!textSel || !!rectSel || img },
+                { id: "copy", icon: "edit-copy", text: "Copy", shortcut: k("pv.copy"), enabled: (!!textSel && textSel.text !== "") || !!rectSel || img },
                 { id: "delete", icon: "edit-delete", text: sel ? "Delete" : "Delete Page", shortcut: "Delete", enabled: !!sel || pdf },
                 { id: "selectall", icon: "edit-select-all", text: "Select All", shortcut: k("pv.selectall"), enabled: !!d },
-                { id: "deselect", icon: "edit-select-none", text: "Deselect All", enabled: !!textSel || !!rectSel || !!sel },
+                { id: "deselect", icon: "edit-select-none", text: "Deselect All", enabled: (!!textSel && textSel.text !== "") || !!rectSel || !!sel },
                 { separator: true },
                 { id: "insert", icon: "list-add", text: "Insert", enabled: pdf && ed, items: [
                     { id: "insertfile", icon: "document-import", text: "Page from File…" },
@@ -690,7 +705,7 @@ ApplicationWindow {
                 { id: "findprev", icon: "go-up", text: "Find Previous", shortcut: k("pv.findprev"), enabled: !!searchHits && searchHits.length > 0 }
             ] },
             { title: "View", icon: "view-visible", items: [
-                { id: "sidebar", icon: "view-split-left-right", text: sidebarShown ? "Hide Sidebar" : "Show Sidebar", shortcut: k("pv.sidebar") },
+                { id: "sidebar", icon: "sidebar-show-symbolic", text: sidebarShown ? "Hide Sidebar" : "Show Sidebar", shortcut: k("pv.sidebar") },
                 { id: "sb.thumbs", icon: "view-preview", text: "Thumbnails", checkable: true, checked: sidebarShown && sidebarMode === "thumbs", shortcut: k("pv.thumbs") },
                 { id: "sb.toc", icon: "format-list-unordered", text: "Table of Contents", checkable: true, checked: sidebarShown && sidebarMode === "toc", enabled: pdf, shortcut: k("pv.toc") },
                 { id: "sb.notes", icon: "draw-highlight", text: "Highlights and Notes", checkable: true, checked: sidebarShown && sidebarMode === "notes", enabled: pdf, shortcut: k("pv.notes") },
@@ -761,7 +776,7 @@ ApplicationWindow {
     }
     function menuAction(id) {
         const d = cur
-        if (id.indexOf("sb.") === 0) { sidebarMode = id.substring(3); sidebarShown = true; if (docView.display === "contact") docView.display = "continuous"; return }
+        if (id.indexOf("sb.") === 0) { sidebarMode = id.substring(3); setSidebarShown(true); if (docView.display === "contact") docView.display = "continuous"; return }
         if (id.indexOf("d.") === 0) { docView.display = id.substring(2); if (id === "d.single" || id === "d.two") docView.fit = "page"; return }
         if (id.indexOf("t.") === 0) { setTool(id.substring(2)); if (id !== "t.textsel" && id !== "t.rectsel") markupShown = true; return }
         switch (id) {
@@ -787,7 +802,7 @@ ApplicationWindow {
         case "find": searchField.forceActiveFocus(); searchField.selectAll(); break
         case "findnext": gotoHit(searchIndex + 1); break
         case "findprev": gotoHit(searchIndex - 1); break
-        case "sidebar": sidebarShown = !sidebarShown; break
+        case "sidebar": toggleSidebar(); break
         case "pageatatime": app.grove.setSetting("preview_page_at_a_time", docView.pageAtATime ? "false" : "true"); break
         case "contact": docView.display = docView.display === "contact" ? "continuous" : "contact"; break
         case "actual": if (isPdf) docView.fit = "actual"; else imageView.fit = "actual"; break
@@ -849,7 +864,7 @@ ApplicationWindow {
     Key { act: "pv.find"; onActivated: pw.menuAction("find") }
     Key { act: "pv.findnext"; onActivated: pw.gotoHit(pw.searchIndex + 1) }
     Key { act: "pv.findprev"; onActivated: pw.gotoHit(pw.searchIndex - 1) }
-    Key { act: "pv.sidebar"; onActivated: pw.sidebarShown = !pw.sidebarShown }
+    Key { act: "pv.sidebar"; onActivated: pw.toggleSidebar() }
     Key { act: "pv.thumbs"; onActivated: pw.menuAction("sb.thumbs") }
     Key { act: "pv.toc"; onActivated: pw.menuAction("sb.toc") }
     Key { act: "pv.notes"; onActivated: pw.menuAction("sb.notes") }
@@ -909,8 +924,8 @@ ApplicationWindow {
                 x: 12
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 4
-                GButton { id: sbBtn; iconName: "grove-glyph:sidebar|view-split-left-right|sidebar-show"; checked: pw.sidebarShown; tip: "Show or hide the sidebar (" + pw.keyFor("pv.sidebar") + "). Right-click to choose what it shows"
-                    onClicked: pw.sidebarShown = !pw.sidebarShown
+                GButton { id: sbBtn; iconName: "sidebar-show-symbolic"; checked: pw.sidebarShown; tip: "Show or hide the sidebar (" + pw.keyFor("pv.sidebar") + "). Right-click to choose what it shows"
+                    onClicked: pw.toggleSidebar()
                     TapHandler { acceptedButtons: Qt.RightButton; onTapped: sbMenu.popup(sbBtn, 0, sbBtn.height) } }
                 GButton { id: sbModeBtn; iconName: "grove-glyph:chevron-down|go-down"; iconSize: 12; width: 18; tip: "Sidebar: thumbnails, table of contents, highlights and notes, bookmarks, contact sheet"; onClicked: sbMenu.popup(sbModeBtn, 0, sbModeBtn.height) }
                 Column {
@@ -975,7 +990,7 @@ ApplicationWindow {
         }
         GMenu {
             id: sbMenu
-            GMenuItem { text: pw.sidebarShown ? "Hide Sidebar" : "Show Sidebar"; iconName: "view-split-left-right"; shortcutText: pw.keyFor("pv.sidebar"); onTriggered: pw.sidebarShown = !pw.sidebarShown }
+            GMenuItem { text: pw.sidebarShown ? "Hide Sidebar" : "Show Sidebar"; iconName: "sidebar-show-symbolic"; shortcutText: pw.keyFor("pv.sidebar"); onTriggered: pw.toggleSidebar() }
             GMenuSeparator {}
             GMenuItem { text: "Thumbnails"; iconName: "view-preview"; checkable: true; checked: pw.sidebarMode === "thumbs"; shortcutText: pw.keyFor("pv.thumbs"); onTriggered: pw.menuAction("sb.thumbs") }
             GMenuItem { text: "Table of Contents"; iconName: "format-list-unordered"; checkable: true; checked: pw.sidebarMode === "toc"; enabled: pw.isPdf; shortcutText: pw.keyFor("pv.toc"); onTriggered: pw.menuAction("sb.toc") }
@@ -998,30 +1013,72 @@ ApplicationWindow {
         }
         Rectangle { id: topLine; anchors.top: markupBar.bottom; width: parent.width; height: 1; color: Theme.separator }
 
-        PvSidebar {
-            id: sidebar
-            win: pw
+        Item {
+            id: sidebarSlot
             anchors.top: topLine.bottom
             anchors.bottom: parent.bottom
-            width: pw.sidebarShown ? Math.round(Math.max(150, Math.min(420, pw.app.settings.preview_sidebar_width || 190)) ) : 0
-            visible: width > 0
+            width: Math.round(pw.sidebarWidth * pw.sidebarReveal)
+            visible: pw.sidebarReveal > 0.005
+            clip: true
+            PvSidebar {
+                id: sidebar
+                win: pw
+                x: sidebarSlot.width - width
+                width: pw.sidebarWidth
+                height: parent.height
+                opacity: Math.min(1, pw.sidebarReveal * 1.35)
+            }
         }
         MouseArea {
-            visible: pw.sidebarShown
-            x: sidebar.width - 3; width: 6
-            anchors.top: sidebar.top; anchors.bottom: parent.bottom
+            id: sbResize
+            z: 5
+            visible: pw.sidebarShown && pw.sidebarReveal > 0.98
+            x: sidebarSlot.width - 4
+            width: 8
+            anchors.top: sidebarSlot.top
+            anchors.bottom: parent.bottom
+            hoverEnabled: true
             cursorShape: Qt.SplitHCursor
             property real sx: 0
             property real sw: 0
-            onPressed: (m) => { sx = mapToItem(root, m.x, 0).x; sw = sidebar.width }
-            onPositionChanged: (m) => { if (pressed) sidebar.width = Math.max(150, Math.min(420, sw + mapToItem(root, m.x, 0).x - sx)) }
-            onReleased: pw.app.grove.setSetting("preview_sidebar_width", String(Math.round(sidebar.width)))
+            property bool dragging: false
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 2; height: parent.height
+                color: Theme.accent
+                opacity: sbResize.pressed ? 0.9 : sbResize.containsMouse ? 0.55 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.reduceMotion ? 0 : 120 } }
+            }
+            onPressed: (m) => { sx = mapToItem(root, m.x, 0).x; sw = pw.sidebarWidth; dragging = false }
+            onPositionChanged: (m) => {
+                if (!pressed) return
+                const dx = mapToItem(root, m.x, 0).x - sx
+                if (!dragging && Math.abs(dx) < 2) return
+                dragging = true
+                pw.sidebarDragW = Math.max(150, Math.min(420, sw + dx))
+            }
+            onReleased: {
+                if (dragging && pw.sidebarDragW > 0) {
+                    const w = Math.round(pw.sidebarDragW)
+                    dragging = false
+                    pw.app.grove.setSetting("preview_sidebar_width", String(w))
+                    pw.sidebarDragW = 0
+                } else {
+                    dragging = false
+                }
+            }
+            onDoubleClicked: {
+                dragging = false
+                pw.sidebarDragW = 0
+                pw.app.grove.setSetting("preview_sidebar_width", "0")
+            }
+            GTip { visible: sbResize.containsMouse && !sbResize.pressed; text: "Drag to resize · double-click to reset" }
         }
 
         Item {
             id: body
             anchors.top: topLine.bottom
-            anchors.left: sidebar.right
+            anchors.left: sidebarSlot.right
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             clip: true
@@ -1178,8 +1235,11 @@ ApplicationWindow {
     function testStep(s) {
         const [cmd, arg] = s.split("=")
         if (cmd === "markup") markupShown = true
-        else if (cmd === "sidebar") { sidebarMode = arg; sidebarShown = true }
-        else if (cmd === "nosidebar") sidebarShown = false
+        else if (cmd === "sidebar") { sidebarMode = arg; setSidebarShown(true) }
+        else if (cmd === "nosidebar") setSidebarShown(false)
+        else if (cmd === "togglesidebar") toggleSidebar()
+        else if (cmd === "setsidebarw") app.grove.setSetting("preview_sidebar_width", String(Number(arg)))
+        else if (cmd === "dumpsidebar") console.warn("grove test pvsidebar", JSON.stringify({ shown: sidebarShown, reveal: sidebarReveal, width: sidebarWidth, slotW: sidebarSlot.width }))
         else if (cmd === "contact") docView.display = "contact"
         else if (cmd === "two") { docView.display = "two"; docView.fit = "page" }
         else if (cmd === "single") { docView.display = "single"; docView.fit = arg || "page" }

@@ -95,6 +95,8 @@ static mut PV_PDF_CACHE: Dict[String, String] = Dict.new
 static mut PV_PDF_ERR: Dict[String, String] = Dict.new
 static mut PV_PDF_INFLIGHT: Dict[String, bool] = Dict.new
 static mut PV_CANVAS_REQ: Dict[i64, String] = Dict.new
+static mut PV_CANVAS_LAST_KEY: Dict[i64, String] = Dict.new
+static mut PV_CANVAS_LAST_IMG: Dict[i64, String] = Dict.new
 static mut PV_REQ_PARSE_CACHE: Dict[String, PvReqParsed] = Dict.new
 static mut PV_TEXT_DONE: Option[Channel[PvTextDone]] = None
 static mut PV_TEXT_PENDING: i64 = 0
@@ -419,6 +421,10 @@ def _on_grove_obj_destroyed obj:i64 -> ()
   term_bridge.term_destroy obj
   if PV_CANVAS_REQ.contains obj
     PV_CANVAS_REQ.delete obj
+  if PV_CANVAS_LAST_KEY.contains obj
+    PV_CANVAS_LAST_KEY.delete obj
+  if PV_CANVAS_LAST_IMG.contains obj
+    PV_CANVAS_LAST_IMG.delete obj
 
 def _cached_uid_name uid:i64 -> String
   if G_UID_CACHE.contains uid
@@ -545,7 +551,13 @@ def _default_settings_json -> String
     "${json.quote "favourites"}:${json.arr fav_strs}",
     "${json.quote "collapsed_sections"}:[]",
     json.kv_bool "welcomed" true,
+    json.kv_bool "sidebar_shown" true,
     json.kv_int "sidebar_width" 0,
+    json.kv_bool "preview_sidebar_shown" true,
+    json.kv_int "preview_sidebar_width" 0,
+    json.kv_bool "disk_sidebar_shown" true,
+    json.kv_int "disk_sidebar_width" 0,
+    json.kv_int "archive_info_width" 0,
     json.kv_int "column_width" 0,
     "${json.quote "list_columns"}:[\"modified\",\"size\",\"kind\"]",
     "${json.quote "list_column_widths"}:{}",
@@ -3201,6 +3213,8 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
     return ui_js.Val.Undef
   PV_CANVAS_REQ[item] = req_str
   if req_str.is_empty
+    PV_CANVAS_LAST_KEY.delete item
+    PV_CANVAS_LAST_IMG.delete item
     ui_core.write_raw item "ready" (ui_js.bool false)
     ui_core.write_raw item "error" (ui_js.str "")
     ui_core.write_raw item "imageWidth" (ui_js.num 0.0)
@@ -3209,11 +3223,15 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
     return ui_js.Val.Undef
   pr = _parse_pv_req req_str
   if not pr.ok or pr.path.is_empty
+    PV_CANVAS_LAST_KEY.delete item
+    PV_CANVAS_LAST_IMG.delete item
     ui_core.write_raw item "ready" (ui_js.bool false)
     ui_core.write_raw item "error" (ui_js.str "Invalid preview request")
     ui_core.mark_dirty
     return ui_js.Val.Undef
   if not (fs.path_exists pr.path)
+    PV_CANVAS_LAST_KEY.delete item
+    PV_CANVAS_LAST_IMG.delete item
     ui_core.write_raw item "ready" (ui_js.bool false)
     ui_core.write_raw item "error" (ui_js.str "File not found")
     ui_core.mark_dirty
@@ -3233,6 +3251,11 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
   elif pr.kind == "pdf"
     st = core_fs.grove_stat pr.path
     pg1 = if pr.page >= 0 then pr.page + 1 else 1
+    page_id = "pdf|${pr.path}|$pg1|${pr.rev}"
+    if PV_CANVAS_LAST_KEY.contains item and PV_CANVAS_LAST_KEY[item] != page_id
+      PV_CANVAS_LAST_KEY.delete item
+      PV_CANVAS_LAST_IMG.delete item
+    has_prev = PV_CANVAS_LAST_KEY.contains item and PV_CANVAS_LAST_KEY[item] == page_id and PV_CANVAS_LAST_IMG.contains item
     rw = _clamp_pdf_render_w pr.px
     ckey = _pv_pdf_cache_key pr.path st.mtime pg1 rw pr.rev pr.password
     if PV_PDF_CACHE.contains ckey and (fs.path_exists PV_PDF_CACHE[ckey])
@@ -3240,11 +3263,13 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
       if ui_canvas.image_has_cached png_p 0 0
         ui_core.write_raw item "ready" (ui_js.bool true)
       else
-        ui_core.write_raw item "ready" (ui_js.bool false)
+        if not has_prev
+          ui_core.write_raw item "ready" (ui_js.bool false)
         if not _is_headless_mode
           ui_canvas.image_request_async png_p 0 0
     else
-      ui_core.write_raw item "ready" (ui_js.bool false)
+      if not has_prev
+        ui_core.write_raw item "ready" (ui_js.bool false)
       _pv_request_pdf_render ckey pr.path pg1 "${st.mtime}" rw pr.password
     ui_core.mark_dirty
   ui_js.Val.Undef
@@ -3278,11 +3303,15 @@ def paint_pv_canvas item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     return ()
 
   mut draw_path = ""
+  mut page_id = ""
+  mut using_fallback = false
   if pr.kind == "image"
     draw_path = pr.path
+    page_id = "image|${pr.path}"
   elif pr.kind == "pdf"
     st = core_fs.grove_stat pr.path
     pg1 = if pr.page >= 0 then pr.page + 1 else 1
+    page_id = "pdf|${pr.path}|$pg1|${pr.rev}"
     rw = _clamp_pdf_render_w pr.px
     ckey = _pv_pdf_cache_key pr.path st.mtime pg1 rw pr.rev pr.password
     if PV_PDF_CACHE.contains ckey and (fs.path_exists PV_PDF_CACHE[ckey])
@@ -3297,22 +3326,38 @@ def paint_pv_canvas item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
     else
       if not (PV_PDF_INFLIGHT.contains ckey)
         _pv_request_pdf_render ckey pr.path pg1 "${st.mtime}" rw pr.password
-      return ()
+      if PV_CANVAS_LAST_KEY.contains item and PV_CANVAS_LAST_KEY[item] == page_id and PV_CANVAS_LAST_IMG.contains item
+        fb_p = PV_CANVAS_LAST_IMG[item]
+        if fs.path_exists fb_p
+          draw_path = fb_p
+          using_fallback = true
+      if draw_path.is_empty
+        return ()
   else
     return ()
 
   sc_img = math.max_i64 1 (ui_canvas.canvas_scale cid)
   low_dp = draw_path.to_ascii_lower
   is_svg = (low_dp.ends_with ".svg") or (low_dp.ends_with ".svgz")
-  req_w_i = if is_svg then iw * sc_img else 0
-  req_h_i = if is_svg then ih * sc_img else 0
+  mut req_w_i = if is_svg then iw * sc_img else 0
+  mut req_h_i = if is_svg then ih * sc_img else 0
   headless = _is_headless_mode
   if not headless
     if not (ui_canvas.image_has_cached draw_path req_w_i req_h_i)
       ui_canvas.image_request_async draw_path req_w_i req_h_i
-      if ui_core.peek_bool item "ready"
-        ui_core.write_raw item "ready" (ui_js.bool false)
-      return ()
+      mut drew_fb = false
+      if not using_fallback and PV_CANVAS_LAST_KEY.contains item and PV_CANVAS_LAST_KEY[item] == page_id and PV_CANVAS_LAST_IMG.contains item
+        fb2 = PV_CANVAS_LAST_IMG[item]
+        if fb2 != draw_path and (ui_canvas.image_has_cached fb2 0 0)
+          draw_path = fb2
+          req_w_i = 0
+          req_h_i = 0
+          using_fallback = true
+          drew_fb = true
+      if not drew_fb
+        if ui_core.peek_bool item "ready"
+          ui_core.write_raw item "ready" (ui_js.bool false)
+        return ()
 
   op = ui_core.fast_opacity item
   op255 = math.max_i64 0 (math.min_i64 255 (((op * 255.0) + 0.5) as i64))
@@ -3321,6 +3366,9 @@ def paint_pv_canvas item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
 
   # Draw fitted into (ix, iy, iw, ih) using PreserveAspectFit (fill_mode = 1)
   ui.ui_draw_image_ex cid draw_path ix iy iw ih 1 0 op255 req_w_i req_h_i
+  if not using_fallback and not page_id.is_empty
+    PV_CANVAS_LAST_KEY[item] = page_id
+    PV_CANVAS_LAST_IMG[item] = draw_path
 
   dims = ui_canvas.image_probe_dimensions draw_path
   mut dw: i64 = if dims.length >= 1 then dims[0] else 0
@@ -3714,11 +3762,6 @@ def _reg_aux_types -> ()
   ui_core.register_type "PdfMultiPageView" "Item" true [
     ui_core.prop "document" "var" (ui_js.Val.Null),
     ui_core.prop "renderScale" "real" (ui_js.num 1.0)
-  ]
-  ui_core.register_type "PinchHandler" "QtObject" false [
-    ui_core.prop "enabled" "bool" (ui_js.bool true),
-    ui_core.prop "active" "bool" (ui_js.bool false),
-    ui_core.prop "activeScale" "real" (ui_js.num 1.0)
   ]
   ui_core.register_type "RangeSliderNode" "QtObject" false [
     ui_core.prop "value" "real" (ui_js.num 0.0),

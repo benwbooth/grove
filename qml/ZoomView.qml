@@ -55,11 +55,12 @@ Item {
     PinchHandler {
         target: null
         property real last: 1
-        onActiveChanged: last = 1
+        onActiveChanged: last = active && activeScale > 0 ? activeScale : 1
         onActiveScaleChanged: {
+            if (!active || last <= 0) return
             const f = activeScale / last
             last = activeScale
-            zv.zoomAt(centroid.position.x, centroid.position.y, zv.zoom * f)
+            if (f > 0 && f < 100) zv.zoomAt(centroid.position.x, centroid.position.y, zv.zoom * f)
         }
     }
     // Ctrl+wheel: zoom around the pointer.

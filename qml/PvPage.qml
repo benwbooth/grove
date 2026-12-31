@@ -161,7 +161,8 @@ Item {
                 const src = pp.pg.src, n = pp.pg.page, k0 = pp.key, keep = pp.win.tool
                 Async.call(pp.win.app.grove, kk => pp.win.app.grove.pvSelect(kk, src, pp.win.passwordFor(src), n, args[0], args[1], args[2], args[3], args[4]), r => {
                     busy = false
-                    if (r && r.quads) pp.win.textSel = { key: k0, docId: pp.doc.id, index: pp.index, quads: r.quads, text: r.text || "" }
+                    if (r && r.quads && r.quads.length > 0) pp.win.textSel = { key: k0, docId: pp.doc.id, index: pp.index, quads: r.quads, text: r.text || "" }
+                    else if (pp.win.textSel && pp.win.textSel.key === k0) pp.win.textSel = null
                     if (pending) { const p = pending; pending = null; ax = p[0]; ay = p[1]; mode = p[4]; select(p[2], p[3]) }
                     else if (layer.finishHl) { layer.finishHl = false; layer.makeHl() }
                 })
@@ -175,14 +176,23 @@ Item {
                 pp.win.textSel = null
             }
             onPressAt: (x, y, clicks, mods) => {
-                ax = x; ay = y; moved = false
                 const t = pp.win.tool
-                if (t === "rectsel") { pp.win.textSel = null; pp.win.rectSel = { key: pp.key, docId: pp.doc.id, index: pp.index, rect: [x, y, x, y] }; return }
+                if (t === "rectsel") { ax = x; ay = y; moved = false; pending = null; pp.win.textSel = null; pp.win.rectSel = { key: pp.key, docId: pp.doc.id, index: pp.index, rect: [x, y, x, y] }; return }
                 pp.win.rectSel = null
+                if ((mods & Qt.ShiftModifier) && clicks === 1 && pp.win.textSel && pp.win.textSel.key === pp.key) {
+                    mode = 0; moved = true; select(x, y); pp.win.setCurrentQuiet(pp.index); return
+                }
+                ax = x; ay = y; moved = false; pending = null
                 mode = clicks >= 3 ? 2 : clicks === 2 ? 1 : 0
                 if (mode > 0) select(x, y)
-                else if (!(mods & Qt.ShiftModifier)) pp.win.textSel = null
-                pp.win.setCurrent(pp.doc, pp.index)
+                else pp.win.textSel = null
+                pp.win.setCurrentQuiet(pp.index)
+            }
+            onContextMenuAt: (x, y) => {
+                if (pp.win && pp.win.tool === "textsel") {
+                    pp.win.setCurrentQuiet(pp.index)
+                    ctxMenu.popup()
+                }
             }
             onDragTo: (x, y) => {
                 moved = true
@@ -230,6 +240,23 @@ Item {
                 k: pp.k
                 fieldKey: pp.pg.src + "|" + modelData.page + "|" + modelData.i
             }
+        }
+    }
+    GMenu {
+        id: ctxMenu
+        GMenuItem {
+            text: "Copy"
+            iconName: "edit-copy"
+            shortcutText: pp.win ? pp.win.keyFor("pv.copy") : ""
+            enabled: !!(pp.win && pp.win.textSel && pp.win.textSel.text !== "")
+            onTriggered: pp.win.copy()
+        }
+        GMenuItem {
+            text: "Select All"
+            iconName: "edit-select-all"
+            shortcutText: pp.win ? pp.win.keyFor("pv.selectall") : ""
+            enabled: !!(pp.pg && !pp.pg.blank && !pp.pg.image)
+            onTriggered: { pp.win.setCurrentQuiet(pp.index); pp.win.selectAll() }
         }
     }
 }

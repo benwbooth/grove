@@ -163,13 +163,13 @@ Item {
         property var a: null
         property real base: 1     // activeScale at the last settle
         property real k0: 1       // k at the last settle
-        readonly property real rel: Math.max(0.1 / k0, Math.min(8 / k0, activeScale / base))
+        readonly property real rel: Math.max(0.1 / Math.max(0.001, k0), Math.min(8 / Math.max(0.001, k0), activeScale / Math.max(0.001, base)))
         // Where the fingers are (the centroid resets once they lift).
         property point at: Qt.point(0, 0)
         onCentroidChanged: if (active) at = centroid.position
         onActiveChanged: {
             if (active) {
-                k0 = dv.k; base = activeScale
+                k0 = dv.k; base = activeScale > 0 ? activeScale : 1
                 at = centroid.position
                 a = dv.anchorOf(at)
                 dv.pinching = true
@@ -193,7 +193,7 @@ Item {
         pinch.a = null       // drop the live stretch before laying out
         restore(a, at)
         if (pinch.active) {
-            pinch.k0 = k; pinch.base = pinch.activeScale
+            pinch.k0 = k; pinch.base = pinch.activeScale > 0 ? pinch.activeScale : 1
             pinch.a = anchorOf(at)
         }
     }

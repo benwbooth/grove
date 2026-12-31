@@ -54,8 +54,11 @@ ScrollBar {
             width: sb.isVert ? Math.max(5, parent.width - 2) : Math.max(28, Math.round(sb.size * parent.width))
             height: sb.isVert ? Math.max(28, Math.round(sb.size * parent.height)) : Math.max(5, parent.height - 2)
             radius: Math.min(width, height) / 2
-            color: Theme.dark ? Qt.rgba(1, 1, 1, sb.pressed ? 0.65 : 0.48)
-                              : Qt.rgba(0, 0, 0, sb.pressed ? 0.58 : 0.42)
+            color: Theme.dark ? Qt.rgba(0.56, 0.56, 0.60, sb.pressed ? 0.88 : 0.72)
+                              : Qt.rgba(0, 0, 0, sb.pressed ? 0.60 : 0.44)
+            border.width: 1
+            border.color: Theme.dark ? Qt.rgba(0, 0, 0, 0.35)
+                                     : Qt.rgba(1, 1, 1, 0.45)
         }
     }
 }

@@ -122,7 +122,7 @@ Rectangle {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 8
-            iconName: "view-split-left-right"
+            iconName: "sidebar-right-symbolic"
             iconSize: 14
             tip: "Show the Information panel at the side instead (View > Information Panel Below Files)"
             onClicked: bp.pane.win.placeInfo(false)

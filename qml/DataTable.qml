@@ -710,18 +710,18 @@ Item {
             tip: "Hide the schema"
             onClicked: dt.showSchema = false
         }
+        PanWheel { flickable: schemaFlick; sideNotch: 80 }
         Flickable {
             id: schemaFlick
             anchors.fill: parent
             anchors.topMargin: 1
             clip: true
+            interactive: false
             contentWidth: Math.max(width, schemaText.contentWidth + 24)
             contentHeight: schemaText.contentHeight + 20
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: GScrollBar {}
             ScrollBar.horizontal: GScrollBar {}
-            KineticWheel { flickable: schemaFlick }
-            KineticWheel { flickable: schemaFlick; horizontal: true; notch: 80 }
             TextEdit {
                 id: schemaText
                 x: 12; y: 10

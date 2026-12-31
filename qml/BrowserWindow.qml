@@ -15,11 +15,20 @@ ApplicationWindow {
     property var initialStates: []       // tab states (a torn-off tab, the session)
     readonly property bool clientDecorations: app.settings.client_decorations !== false
     readonly property bool chooserMode: false
-    property bool sidebarShown: true
-    property int sidebarWidth: app.settings.sidebar_width > 0 ? app.settings.sidebar_width : Math.round(200 * Theme.pt)
+    readonly property bool sidebarShown: app.settings.sidebar_shown !== false
+    property bool sidebarAnimReady: false
+    property real sidebarDragW: 0
+    readonly property int sidebarDefaultWidth: Math.round(200 * Theme.pt)
+    readonly property int savedSidebarWidth: app.settings.sidebar_width > 0 ? Math.round(Math.max(150, Math.min(400, app.settings.sidebar_width))) : sidebarDefaultWidth
+    onSavedSidebarWidthChanged: sidebarDragW = 0
+    readonly property int sidebarWidth: sidebarDragW > 0 ? Math.round(sidebarDragW) : savedSidebarWidth
     property real sidebarReveal: sidebarShown ? 1 : 0
-    Behavior on sidebarReveal { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Behavior on sidebarReveal { enabled: bw.sidebarAnimReady && !Theme.reduceMotion; NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
     readonly property real sidebarSlot: (sidebarWidth + 16) * sidebarReveal
+    function toggleSidebar() {
+        sidebarAnimReady = true
+        setSetting("sidebar_shown", !sidebarShown)
+    }
     property var currentTab: null
     function syncCurrentTab() {
         currentTab = tabRepeater.count > 0 ? tabRepeater.itemAt(tabBar.currentIndex) : null
@@ -389,14 +398,21 @@ ApplicationWindow {
     // (Settings: info_bottom; the panel's own button or View > Information Panel Below moves it.)
     readonly property bool bottomPreviewView: !!activePane && (activePane.viewMode === "list" || activePane.viewMode === "icons") && !chooserMode && app.settings.info_bottom !== false
     readonly property bool infoShown: bottomPreviewView ? app.settings.list_preview !== false : !!app.settings.info_panel
+    readonly property bool sideInfoActive: !!app.settings.info_panel && !bottomPreviewView && !(activePane && activePane.viewMode === "columns")
+    property bool infoAnimReady: false
+    property real infoReveal: sideInfoActive ? 1 : 0
+    Behavior on infoReveal { enabled: bw.infoAnimReady && !Theme.reduceMotion; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+    onSideInfoActiveChanged: if (sideInfoActive) infoPanel.refresh()
     // Move the panel under the files or to the side, showing it there.
     function placeInfo(bottom) {
+        infoAnimReady = true
         setSetting("info_bottom", bottom)
         if (bottom) setSetting("list_preview", true)
         else setSetting("info_panel", true)
     }
     function toggleInfo() {
         if (activePane && activePane.viewMode === "columns") return
+        infoAnimReady = true
         if (bottomPreviewView) setSetting("list_preview", app.settings.list_preview === false)
         else setPanel("info_panel", !app.settings.info_panel)
     }
@@ -474,17 +490,52 @@ ApplicationWindow {
             height: parent.height - y - 8
         }
         MouseArea {
+            id: sidebarResize
+            z: 5
             visible: bw.sidebarShown && bw.sidebarReveal > 0.98
             x: sidebar.x + sidebar.width
             y: sidebar.y
             width: 8
             height: sidebar.height
+            hoverEnabled: true
             cursorShape: Qt.SplitHCursor
             property real sx: 0
             property real sw: 0
-            onPressed: (m) => { sx = mapToItem(root, m.x, 0).x; sw = bw.sidebarWidth }
-            onPositionChanged: (m) => { if (pressed) bw.sidebarWidth = Math.max(150, Math.min(400, sw + mapToItem(root, m.x, 0).x - sx)) }
-            onReleased: bw.setSetting("sidebar_width", Math.round(bw.sidebarWidth))
+            property bool dragging: false
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 8
+                width: 2
+                height: Math.max(0, parent.height - 16)
+                radius: 1
+                color: Theme.accent
+                opacity: sidebarResize.pressed ? 0.9 : sidebarResize.containsMouse ? 0.55 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.reduceMotion ? 0 : 120 } }
+            }
+            onPressed: (m) => { sx = mapToItem(root, m.x, 0).x; sw = bw.sidebarWidth; dragging = false }
+            onPositionChanged: (m) => {
+                if (!pressed) return
+                const dx = mapToItem(root, m.x, 0).x - sx
+                if (!dragging && Math.abs(dx) < 2) return
+                dragging = true
+                bw.sidebarDragW = Math.max(150, Math.min(400, sw + dx))
+            }
+            onReleased: {
+                if (dragging && bw.sidebarDragW > 0) {
+                    const w = Math.round(bw.sidebarDragW)
+                    dragging = false
+                    bw.setSetting("sidebar_width", w)
+                    bw.sidebarDragW = 0
+                } else {
+                    dragging = false
+                }
+            }
+            onDoubleClicked: {
+                dragging = false
+                bw.sidebarDragW = 0
+                bw.setSetting("sidebar_width", 0)
+            }
+            GTip { visible: sidebarResize.containsMouse && !sidebarResize.pressed; text: "Drag to resize · double-click to reset" }
         }
 
         Item {
@@ -591,38 +642,23 @@ ApplicationWindow {
             Item {
                 id: infoPanel
                 // Not in column view: its own preview column shows the same.
-                visible: !!bw.app.settings.info_panel && !bw.bottomPreviewView && !(bw.activePane && bw.activePane.viewMode === "columns")
+                visible: bw.infoReveal > 0.005
+                opacity: Math.min(1, bw.infoReveal * 1.35)
+                clip: true
                 anchors.top: tabBar.bottom
                 anchors.bottom: statusBar.top
                 anchors.right: parent.right
                 // Drag the left edge to resize (remembered: info_panel_width).
                 property real dragW: 0
-                readonly property real savedW: bw.app.settings.info_panel_width > 0 ? bw.app.settings.info_panel_width : Math.round(260 * Theme.pt)
+                readonly property real defaultW: Math.round(260 * Theme.pt)
+                readonly property real savedW: bw.app.settings.info_panel_width > 0 ? Math.max(200, Math.min(bw.width * 0.6, bw.app.settings.info_panel_width)) : defaultW
                 onSavedWChanged: dragW = 0
-                width: dragW > 0 ? dragW : savedW
+                readonly property real panelW: dragW > 0 ? dragW : savedW
+                width: Math.round(panelW * bw.infoReveal)
                 property var item: null
                 readonly property var viewerItem: sidePreview.viewer
                 // Shown again (moved here from under the files): the selection now.
                 onVisibleChanged: if (visible) refresh()
-                Rectangle { width: 1; height: parent.height; color: infoEdge.containsMouse || infoEdge.pressed ? Theme.accent : Theme.separator }
-                MouseArea {
-                    id: infoEdge
-                    z: 5
-                    x: -3; width: 7; height: parent.height
-                    hoverEnabled: true
-                    cursorShape: Qt.SizeHorCursor
-                    property real startX: 0
-                    property real startW: 0
-                    onPressed: (m) => { startX = mapToItem(null, m.x, 0).x; startW = infoPanel.width }
-                    onPositionChanged: (m) => {
-                        if (!pressed) return
-                        const x = mapToItem(null, m.x, 0).x
-                        infoPanel.dragW = Math.max(200, Math.min(bw.width * 0.6, startW - (x - startX)))
-                    }
-                    onReleased: if (infoPanel.dragW > 0) bw.setSetting("info_panel_width", Math.round(infoPanel.dragW))
-                    onDoubleClicked: { infoPanel.dragW = 0; bw.setSetting("info_panel_width", 0) }
-                    GTip { visible: infoEdge.containsMouse && !infoEdge.pressed; text: "Drag to resize the panel; double-click for its usual width" }
-                }
                 Connections {
                     target: bw.activePane ? bw.activePane.model : null
                     function onCurrentRowChanged() { infoPanel.refresh() }
@@ -633,56 +669,104 @@ ApplicationWindow {
                     if (!p) { item = null; return }
                     item = p.model.currentRow >= 0 && p.model.selectionCount > 0 ? p.itemAt(p.model.currentRow) : null
                 }
-                // Move it under the files (list and icon views).
-                GButton {
-                    z: 3
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 10
-                    visible: !!bw.activePane && (bw.activePane.viewMode === "list" || bw.activePane.viewMode === "icons")
-                    iconName: "view-split-top-bottom"
-                    iconSize: 14
-                    tip: "Show the Information panel under the files instead (View > Information Panel Below Files)"
-                    onClicked: bw.placeInfo(true)
-                }
-                PreviewPanel {
-                    id: sidePreview
-                    anchors.fill: parent
-                    anchors.bottomMargin: 50
-                    pane: bw.activePane
-                    item: infoPanel.item
-                    visible: infoPanel.item !== null
-                }
-                GLabel {
-                    anchors.centerIn: parent
-                    visible: infoPanel.item === null
-                    text: bw.activePane ? bw.activePane.model.status : ""
-                    color: Theme.fgSecondary
-                }
-                // Rating (Dolphin's stars, user.baloo.rating).
-                Row {
-                    visible: infoPanel.item !== null && bw.activePane && !bw.activePane.special
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 16
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 4
-                    Repeater {
-                        model: 5
-                        GLabel {
-                            required property int index
-                            text: infoPanel.item && infoPanel.item.rating >= (index + 1) * 2 ? "★" : "☆"
-                            color: Theme.accent
-                            font.pixelSize: Theme.large
-                            MouseArea {
-                                id: starMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                onClicked: bw.activePane.setRating(infoPanel.item.rating === (parent.index + 1) * 2 ? 0 : (parent.index + 1) * 2, () => infoPanel.refresh())
+                Item {
+                    id: infoContent
+                    x: 0; y: 0
+                    width: infoPanel.panelW
+                    height: infoPanel.height
+                    Rectangle { width: 1; height: parent.height; color: Theme.separator }
+                    // Move it under the files (list and icon views).
+                    GButton {
+                        z: 3
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 10
+                        visible: !!bw.activePane && (bw.activePane.viewMode === "list" || bw.activePane.viewMode === "icons")
+                        iconName: "view-split-top-bottom"
+                        iconSize: 14
+                        tip: "Show the Information panel under the files instead (View > Information Panel Below Files)"
+                        onClicked: bw.placeInfo(true)
+                    }
+                    PreviewPanel {
+                        id: sidePreview
+                        anchors.fill: parent
+                        anchors.bottomMargin: 50
+                        pane: bw.activePane
+                        item: infoPanel.item
+                        visible: infoPanel.item !== null
+                    }
+                    GLabel {
+                        anchors.centerIn: parent
+                        visible: infoPanel.item === null
+                        text: bw.activePane ? bw.activePane.model.status : ""
+                        color: Theme.fgSecondary
+                    }
+                    // Rating (Dolphin's stars, user.baloo.rating).
+                    Row {
+                        visible: infoPanel.item !== null && bw.activePane && !bw.activePane.special
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 16
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 4
+                        Repeater {
+                            model: 5
+                            GLabel {
+                                required property int index
+                                text: infoPanel.item && infoPanel.item.rating >= (index + 1) * 2 ? "★" : "☆"
+                                color: Theme.accent
+                                font.pixelSize: Theme.large
+                                MouseArea {
+                                    id: starMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: bw.activePane.setRating(infoPanel.item.rating === (parent.index + 1) * 2 ? 0 : (parent.index + 1) * 2, () => infoPanel.refresh())
+                                }
+                                GTip { visible: starMouse.containsMouse; text: "Rate " + (parent.index + 1) + " star" + (parent.index ? "s" : "") + " (shared with Dolphin)" }
                             }
-                            GTip { visible: starMouse.containsMouse; text: "Rate " + (parent.index + 1) + " star" + (parent.index ? "s" : "") + " (shared with Dolphin)" }
                         }
                     }
                 }
+            }
+            MouseArea {
+                id: infoEdge
+                z: 5
+                visible: bw.sideInfoActive && bw.infoReveal > 0.98
+                x: infoPanel.x - 4
+                y: infoPanel.y
+                width: 8
+                height: infoPanel.height
+                hoverEnabled: true
+                cursorShape: Qt.SplitHCursor
+                property real startX: 0
+                property real startW: 0
+                property bool dragging: false
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 2; height: parent.height
+                    color: Theme.accent
+                    opacity: infoEdge.pressed ? 0.9 : infoEdge.containsMouse ? 0.55 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.reduceMotion ? 0 : 120 } }
+                }
+                onPressed: (m) => { startX = mapToItem(null, m.x, 0).x; startW = infoPanel.panelW; dragging = false }
+                onPositionChanged: (m) => {
+                    if (!pressed) return
+                    const dx = mapToItem(null, m.x, 0).x - startX
+                    if (!dragging && Math.abs(dx) < 2) return
+                    dragging = true
+                    infoPanel.dragW = Math.max(200, Math.min(bw.width * 0.6, startW - dx))
+                }
+                onReleased: {
+                    if (dragging && infoPanel.dragW > 0) {
+                        const w = Math.round(infoPanel.dragW)
+                        dragging = false
+                        bw.setSetting("info_panel_width", w)
+                        infoPanel.dragW = 0
+                    } else {
+                        dragging = false
+                    }
+                }
+                onDoubleClicked: { dragging = false; infoPanel.dragW = 0; bw.setSetting("info_panel_width", 0) }
+                GTip { visible: infoEdge.containsMouse && !infoEdge.pressed; text: "Drag to resize · double-click to reset" }
             }
 
             // Terminal panel (F4).
@@ -787,10 +871,10 @@ ApplicationWindow {
     // ---------- toolbar items ----------
     readonly property var toolbarDefaults: ["nav", "sidebar", "path", "view", "sort", "split", "selection", "action", "jobs", "search"]
     readonly property var toolbarItems: app.settings.toolbar && app.settings.toolbar.length ? app.settings.toolbar : toolbarDefaults
-    readonly property var toolbarAll: ["nav", "sidebar", "path", "view", "sort", "split", "selection", "action", "jobs", "search", "newfolder", "trash", "info", "share", "quicklook", "terminal", "hidden", "viewopts", "connect", "eject", "burn", "space", "flexspace"]
+    readonly property var toolbarAll: ["nav", "sidebar", "path", "view", "sort", "split", "selection", "action", "jobs", "search", "newfolder", "trash", "info", "infopanel", "share", "quicklook", "terminal", "hidden", "viewopts", "connect", "eject", "burn", "space", "flexspace"]
     readonly property var toolbarCatalog: ({
         nav: { label: "Back/Forward", icon: "go-previous", tip: "Back, forward and the enclosing folder" },
-        sidebar: { label: "Sidebar", icon: "sidebar-show-symbolic|view-split-left-right", tip: "Show or hide the sidebar" },
+        sidebar: { label: "Sidebar", icon: "sidebar-show-symbolic", tip: "Show or hide the sidebar" },
         path: { label: "Path", icon: "folder", tip: "Where you are; click to type a path (flexible width)" },
         view: { label: "View", icon: "view-grid-symbolic|view-list-icons", tip: "Icons, list, columns or gallery" },
         split: { label: "Split View", icon: "view-split-left-right", tip: "Two folders side by side" },
@@ -801,6 +885,7 @@ ApplicationWindow {
         newfolder: { label: "New Folder", icon: "folder-new", tip: "Make a new folder here" },
         trash: { label: "Delete", icon: "user-trash", tip: "Move the selection to the Trash" },
         info: { label: "Get Info", icon: "document-properties|documentinfo", tip: "Facts about the selection" },
+        infopanel: { label: "Information Panel", icon: "sidebar-right-symbolic", tip: "Show or hide the Information panel" },
         share: { label: "Share", icon: "document-share|emblem-shared", tip: "Send to a nearby device" },
         quicklook: { label: "Quick Look", icon: "document-preview|view-preview", tip: "Preview the selection" },
         terminal: { label: "Terminal", icon: "utilities-terminal", tip: "Open a terminal here" },
@@ -820,13 +905,13 @@ ApplicationWindow {
     // Width below which a toolbar item hides (0: always shown).
     function toolbarFits(k, w) {
         const minW = { split: 760, selection: 700, viewopts: 680, hidden: 680, terminal: 680, connect: 680, burn: 680,
-                       eject: 680, share: 640, info: 640, quicklook: 640, newfolder: 620, trash: 620, jobs: 0,
+                       eject: 680, share: 640, info: 640, infopanel: 640, quicklook: 640, newfolder: 620, trash: 620, jobs: 0,
                        sidebar: 560, view: 520, space: 600, flexspace: 0 }[k] || 0
         return w >= minW
     }
     function toolComponent(k) {
         return ({ nav: tcNav, sidebar: tcSidebar, path: tcPath, view: tcView, split: tcSplit, selection: tcSelection, action: tcAction,
-                  jobs: tcJobs, search: tcSearch, newfolder: tcNewFolder, trash: tcTrash, info: tcInfo, share: tcShare, quicklook: tcQuickLook,
+                  jobs: tcJobs, search: tcSearch, newfolder: tcNewFolder, trash: tcTrash, info: tcInfo, infopanel: tcInfoPanel, share: tcShare, quicklook: tcQuickLook,
                   terminal: tcTerminal, hidden: tcHidden, viewopts: tcViewOpts, sort: tcSort, connect: tcConnect, eject: tcEject, burn: tcBurn,
                   space: tcSpace, flexspace: tcSpace })[k] || tcSpace
     }
@@ -852,7 +937,7 @@ ApplicationWindow {
             }
         }
     }
-    Component { id: tcSidebar; GButton { iconName: "sidebar-show-symbolic|view-split-left-right|sidebar-expand-left"; tip: Help.tip("Show or hide the sidebar", "Sidebar"); onClicked: bw.sidebarShown = !bw.sidebarShown } }
+    Component { id: tcSidebar; GButton { iconName: "sidebar-show-symbolic"; tip: Help.tip("Show or hide the sidebar", "Sidebar"); onClicked: bw.toggleSidebar() } }
     Component {
         id: tcPath
         PathBar {
@@ -950,6 +1035,7 @@ ApplicationWindow {
     Component { id: tcNewFolder; GButton { iconName: "folder-new"; enabled: bw.activePane && !bw.activePane.special; tip: Help.tip("New folder", "New folder"); onClicked: bw.activePane.newFolder() } }
     Component { id: tcTrash; GButton { iconName: "user-trash"; enabled: bw.activePane && bw.activePane.model.selectionCount > 0; tip: Help.tip("Move the selection to the Trash", "Move to Trash"); onClicked: bw.activePane.trashSelected() } }
     Component { id: tcInfo; GButton { iconName: "document-properties|documentinfo"; tip: Help.tip("Get Info about the selection (or this folder)", "Get Info"); onClicked: { const s = bw.activePane.selectedPaths(); bw.showInfo(s.length ? s : [bw.activePane.path]) } } }
+    Component { id: tcInfoPanel; GButton { iconName: "sidebar-right-symbolic"; checked: bw.infoShown; enabled: !(bw.activePane && bw.activePane.viewMode === "columns"); tip: Help.tip("Show or hide the Information panel", "Information Panel"); onClicked: bw.toggleInfo() } }
     Component { id: tcShare; GButton { iconName: "document-share|emblem-shared"; enabled: bw.activePane && bw.activePane.model.selectionCount > 0; tip: "Share the selection with a nearby device (LocalSend)"; onClicked: bw.share(bw.activePane.selectedPaths()) } }
     Component { id: tcQuickLook; GButton { iconName: "document-preview|view-preview"; tip: Help.tip("Quick Look the selection", "Quick Look"); onClicked: bw.activePane.quickLook() } }
     Component { id: tcTerminal; GButton { iconName: "utilities-terminal"; tip: Help.tip("Open a terminal in this folder", "Open in Terminal"); onClicked: bw.app.grove.openTerminal(bw.activePane.path) } }
@@ -1132,9 +1218,9 @@ ApplicationWindow {
                     groupItem("size", "Size"), groupItem("name", "Name"), groupItem("tags", "Tags")
                 ] },
                 { separator: true },
-                { id: "sidebar", icon: "sidebar-expand-left", text: "Sidebar", shortcut: k("sidebar"), checkable: true, checked: sidebarShown },
+                { id: "sidebar", icon: "sidebar-show-symbolic", text: "Sidebar", shortcut: k("sidebar"), checkable: true, checked: sidebarShown },
                 { id: "folderspanel", icon: "view-list-tree", text: "Folders Panel", shortcut: k("folderspanel"), checkable: true, checked: !!st.folders_panel },
-                { id: "infopanel", icon: "dialog-information", text: "Information Panel", shortcut: k("infopanel"), checkable: true, checked: infoShown, enabled: !(activePane && activePane.viewMode === "columns") },
+                { id: "infopanel", icon: "sidebar-right-symbolic", text: "Information Panel", shortcut: k("infopanel"), checkable: true, checked: infoShown, enabled: !(activePane && activePane.viewMode === "columns") },
                 { id: "infobottom", icon: "view-split-top-bottom", text: "Information Panel Below Files", checkable: true, checked: st.info_bottom !== false },
                 { id: "terminalpanel", icon: "utilities-terminal", text: "Terminal Panel", shortcut: k("terminalpanel"), checkable: true, checked: !!st.terminal_panel },
                 { id: "split", icon: "view-split-left-right", text: "Split View", shortcut: k("split"), checkable: true, checked: split, enabled: !!currentTab },
@@ -1222,7 +1308,7 @@ ApplicationWindow {
         case "tearoff": tearOffTab(tabBar.currentIndex); break
         case "closetab": closeTab(tabBar.currentIndex); break
         case "closewindow": bw.close(); break
-        case "sidebar": sidebarShown = !sidebarShown; break
+        case "sidebar": toggleSidebar(); break
         case "folderspanel": setPanel("folders_panel", !app.settings.folders_panel); break
         case "infopanel": toggleInfo(); break
         case "infobottom": placeInfo(app.settings.info_bottom === false); break
@@ -1273,13 +1359,13 @@ ApplicationWindow {
             case "delete": p.deleteSelected(); break
             case "eject": ejectCurrent(); break
             case "cut": p.copy(true); break
-            case "copy": p.copy(false); break
+            case "copy": { const pdf = bw.activePdfPages(); if (pdf && pdf.hasSelection) { pdf.copySelection(); break } p.copy(false); break }
             case "paste": p.paste(false); break
             case "movehere": p.paste(true); break
             case "copypath": p.copyPath(); break
             case "copyother": toOtherPane(false); break
             case "moveother": toOtherPane(true); break
-            case "selectall": p.model.selectAll(); break
+            case "selectall": { const pdf = bw.activePdfPages(); if (pdf && pdf.activeFocus) { pdf.selectAll(); break } p.model.selectAll(); break }
             case "invert": p.model.invertSelection(); break
             case "selectionmode": toggleSelectionMode(); break
             case "batchrename": { const s = p.selectedPaths(); if (s.length) batchRename(s) } break
@@ -1494,13 +1580,21 @@ ApplicationWindow {
     Key { act: "stacks"; onActivated: bw.toggleStacks() }
     Key { act: "quicklook"; onActivated: bw.activePane.quickLook() }
     Key { act: "split"; onActivated: bw.currentTab.toggleSplit() }
-    Key { act: "sidebar"; onActivated: bw.sidebarShown = !bw.sidebarShown }
+    Key { act: "sidebar"; onActivated: bw.toggleSidebar() }
     Key { act: "newwindow"; onActivated: bw.app.openWindow([bw.activePane.path.indexOf("/") === 0 ? bw.activePane.path : bw.app.grove.home()]) }
     Key { act: "newtab"; onActivated: bw.newTab(bw.activePane.path.indexOf("/") === 0 ? bw.activePane.path : bw.app.grove.home(), []) }
     Key { act: "closetab"; onActivated: bw.closeTab(tabBar.currentIndex) }
     Key { act: "nexttab"; onActivated: tabBar.currentIndex = (tabBar.currentIndex + 1) % tabs.count }
     Key { act: "prevtab"; onActivated: tabBar.currentIndex = (tabBar.currentIndex + tabs.count - 1) % tabs.count }
-    Key { act: "copy"; onActivated: bw.activePane.copy(false) }
+    function activePdfPages() {
+        const pv = bw.activePane && bw.activePane.previewViewer ? bw.activePane.previewViewer() : null
+        const pPdf = pv && pv.pdfPages && pv.pdfPages.visible ? pv.pdfPages : null
+        const sv = infoPanel.visible ? infoPanel.viewerItem : null
+        const sPdf = sv && sv.pdfPages && sv.pdfPages.visible ? sv.pdfPages : null
+        if (sPdf && (sPdf.activeFocus || (sPdf.hasSelection && (!pPdf || !pPdf.hasSelection)))) return sPdf
+        return pPdf || sPdf
+    }
+    Key { act: "copy"; onActivated: { const pdf = bw.activePdfPages(); if (pdf && pdf.hasSelection) { pdf.copySelection(); return } bw.activePane.copy(false) } }
     Key { act: "cut"; onActivated: bw.activePane.copy(true) }
     Key { act: "paste"; onActivated: bw.activePane.paste(false) }
     Key { act: "movehere"; onActivated: bw.activePane.paste(true) }
@@ -1518,7 +1612,7 @@ ApplicationWindow {
     Key { act: "delete"; onActivated: bw.activePane.deleteSelected() }
     Key { act: "undo"; onActivated: bw.app.grove.undo() }
     Key { act: "redo"; onActivated: bw.app.grove.redo() }
-    Key { act: "selectall"; onActivated: bw.activePane.model.selectAll() }
+    Key { act: "selectall"; onActivated: { const pdf = bw.activePdfPages(); if (pdf && pdf.activeFocus) { pdf.selectAll(); return } bw.activePane.model.selectAll() } }
     Key { act: "invert"; onActivated: bw.activePane.model.invertSelection() }
     Key { act: "getinfo"; onActivated: { const s = bw.activePane.selectedPaths(); bw.showInfo(s.length ? s : [bw.activePane.path]) } }
     Key { act: "search"; onActivated: bw.focusSearch() }
@@ -1546,6 +1640,7 @@ ApplicationWindow {
             for (const p of paths) tabs.append({ path: p, select: JSON.stringify(initialSelect), tstate: "" })
         }
         if (!app.settings.welcomed && app.screenshot === "") welcome.open()
+        Qt.callLater(() => { bw.sidebarAnimReady = true; bw.infoAnimReady = true })
         if (app.screenshot !== "") shotTimer.start()
     }
 
@@ -1754,5 +1849,10 @@ ApplicationWindow {
         else if (cmd === "openstack") Qt.callLater(() => p.view.toggleStack(arg))
         else if (cmd === "opt") { const [k, v] = arg.split(":"); p.setViewOption(k, isNaN(Number(v)) ? (v === "true" ? true : v === "false" ? false : v) : Number(v)) }
         else if (cmd === "bg") p.setViewOption("background", arg.replace("~", "#"))
+        else if (cmd === "togglesidebar") bw.toggleSidebar()
+        else if (cmd === "setsidebarw") bw.setSetting("sidebar_width", Number(arg))
+        else if (cmd === "toggleinfo") bw.toggleInfo()
+        else if (cmd === "setinfow") bw.setSetting("info_panel_width", Number(arg))
+        else if (cmd === "dumpsidebar") console.warn("grove test sidebar", JSON.stringify({ shown: bw.sidebarShown, reveal: bw.sidebarReveal, width: bw.sidebarWidth, slot: bw.sidebarSlot, infoActive: bw.sideInfoActive, infoReveal: bw.infoReveal, infoW: infoPanel.width, infoPanelW: infoPanel.panelW }))
     }
 }

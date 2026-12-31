@@ -16,6 +16,7 @@ Item {
     Kinetic { id: kv; target: pw.flickable; notch: pw.notch }
     Kinetic { id: kh; target: pw.flickable; horizontal: true; notch: pw.sideNotch }
     function stop() { kv.stop(); kh.stop() }
+    onFlickableChanged: if (flickable) flickable.interactive = false
     // Shift+wheel: the y amount scrolls sideways.
     function shifted(e) {
         return { device: e.device, isEndEvent: e.isEndEvent, phase: e.phase, modifiers: e.modifiers,
@@ -29,7 +30,8 @@ Item {
             if (e.modifiers & Qt.ControlModifier) { e.accepted = false; return }
             if (e.modifiers & Qt.ShiftModifier) { if (pw.sideways) kh.wheel(pw.shifted(e)); return }
             kv.wheel(e)
-            if (pw.sideways && (e.angleDelta.x !== 0 || e.pixelDelta.x !== 0)) kh.wheel(e)
+            if (pw.sideways && (e.angleDelta.x !== 0 || e.pixelDelta.x !== 0 || e.isEndEvent === true || e.phase === Qt.ScrollEnd)) kh.wheel(e)
+            else if (pw.sideways && kh.anim.running && e.phase !== Qt.ScrollMomentum && (e.angleDelta.y !== 0 || e.pixelDelta.y !== 0)) kh.stop()
         }
     }
     WheelHandler {
@@ -38,7 +40,10 @@ Item {
         orientation: Qt.Horizontal
         onWheel: (e) => {
             if (e.modifiers & Qt.ControlModifier) { e.accepted = false; return }
-            if (pw.sideways && e.angleDelta.y === 0 && e.pixelDelta.y === 0) kh.wheel(e)
+            if (pw.sideways && e.angleDelta.y === 0 && e.pixelDelta.y === 0) {
+                if (kv.anim.running && e.phase !== Qt.ScrollMomentum && (e.angleDelta.x !== 0 || e.pixelDelta.x !== 0)) kv.stop()
+                kh.wheel(e)
+            }
         }
     }
 }

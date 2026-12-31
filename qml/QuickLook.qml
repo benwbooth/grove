@@ -161,6 +161,12 @@ Window {
             if (codeDocLoader.item && codeDocLoader.item.visible && codeDocLoader.item.treeShown && e.key === Qt.Key_F && (e.modifiers & Qt.ControlModifier)) {
                 codeDocLoader.item.focusSearch(); e.accepted = true; return
             }
+            if (pdfLoader.item && pdfLoader.item.hasSelection !== undefined) {
+                const mod = e.modifiers & (Qt.ControlModifier | Qt.MetaModifier)
+                if (mod && e.key === Qt.Key_C && pdfLoader.item.hasSelection) { pdfLoader.item.copySelection(); e.accepted = true; return }
+                if (mod && e.key === Qt.Key_A) { pdfLoader.item.selectAll(); e.accepted = true; return }
+                if (e.key === Qt.Key_Escape && pdfLoader.item.hasSelection) { pdfLoader.item.clearSelection(); e.accepted = true; return }
+            }
             if (pdfLoader.item && pdfLoader.item.next && (e.key === Qt.Key_PageDown || e.key === Qt.Key_PageUp)) {
                 if (e.key === Qt.Key_PageDown) pdfLoader.item.next(); else pdfLoader.item.prev()
                 e.accepted = true
@@ -508,7 +514,7 @@ Window {
             }
             Component {
                 id: pagedPdf
-                PdfPages { src: ql.pv.src || ""; pages: ql.pv.pages || 0; sizes: ql.pv.sizes || []; mtime: ql.item ? ql.item.mtime || 0 : 0 }
+                PdfPages { app: ql.app; src: ql.pv.src || ""; pages: ql.pv.pages || 0; sizes: ql.pv.sizes || []; mtime: ql.item ? ql.item.mtime || 0 : 0 }
             }
             Component {
                 id: qtPdf

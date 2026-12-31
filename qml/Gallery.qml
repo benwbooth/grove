@@ -24,6 +24,7 @@ Item {
     }
 
     function positionAt(row) { if (row >= 0) strip.positionViewAtIndex(row, ListView.Center) }
+    function previewViewer() { return galleryViewer }
     function handleKey(e) {
         const shift = (e.modifiers & Qt.ShiftModifier) !== 0
         if (e.key === Qt.Key_Right || e.key === Qt.Key_Down) { pane.step(1, shift); return true }
@@ -46,6 +47,7 @@ Item {
         anchors.margins: 16
         // The current file in full: text, tables, pages, a player, the picture.
         FileViewer {
+            id: galleryViewer
             anchors.fill: parent
             app: root.pane ? root.pane.app : null
             item: root.current

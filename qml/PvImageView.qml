@@ -76,13 +76,18 @@ Item {
         id: pinch
         target: null
         property real start: 1
+        property real base: 1
         property var a: null
         property point at: Qt.point(0, 0)
-        onActiveChanged: if (active) { start = iv.k; at = centroid.position; a = iv.anchorOf(at) }
-        onActiveScaleChanged: if (active) step()
+        onActiveChanged: {
+            if (active) { start = iv.k; base = activeScale > 0 ? activeScale : 1; at = centroid.position; a = iv.anchorOf(at) }
+            else { a = null }
+        }
+        onActiveScaleChanged: if (active && a) step()
         onCentroidChanged: if (active && a) { at = centroid.position; step() }
         function step() {
-            iv.zoom = Math.max(0.02, Math.min(32, start * activeScale)); iv.fit = "none"
+            const rel = activeScale / Math.max(0.001, base)
+            iv.zoom = Math.max(0.02, Math.min(32, start * rel)); iv.fit = "none"
             iv.restore(a, at)
         }
     }

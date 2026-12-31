@@ -111,7 +111,7 @@ Item {
     }
     Rectangle {
         visible: tabDropZone.containsDrag
-        x: 6 + ts.dropIndex(tabDropZone.drag.x) * ts.tabW - 1
+        x: 6 + ts.dropIndex(tabDropZone.drag ? tabDropZone.drag.x : 0) * ts.tabW - 1
         y: 4; width: 3; height: parent.height - 8; radius: 1.5
         color: Theme.accent
     }

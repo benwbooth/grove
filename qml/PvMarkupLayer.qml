@@ -23,6 +23,7 @@ Item {
     signal pressAt(real x, real y, int clicks, int mods)
     signal dragTo(real x, real y)
     signal releasedAt(real x, real y)
+    signal contextMenuAt(real x, real y)
 
     readonly property var drawTools: ["pen", "marker", "rect", "rrect", "ellipse", "line", "arrow", "star", "poly", "bubble", "loupe", "text", "note", "sign"]
     onOpsChanged: cv.requestPaint()
@@ -233,7 +234,7 @@ Item {
     MouseArea {
         id: ma
         anchors.fill: parent
-        acceptedButtons: Qt.LeftButton
+        acceptedButtons: ml.tool === "textsel" ? (Qt.LeftButton | Qt.RightButton) : Qt.LeftButton
         hoverEnabled: true
         cursorShape: ml.tool === "textsel" ? (ml.hoverOp >= 0 ? Qt.SizeAllCursor : Qt.IBeamCursor)
                    : ml.tool === "text" ? Qt.IBeamCursor
@@ -247,6 +248,7 @@ Item {
         property real lastClick: 0
         onPositionChanged: (m) => {
             if (!pressed) { ml.hoverOp = ml.tool === "textsel" || ml.tool === "rectsel" ? ml.hitTest(ml.px(m.x), ml.px(m.y)) : -1; return }
+            if (mode === "") return
             const x = ml.px(m.x), y = ml.px(m.y)
             if (mode === "pass") { ml.dragTo(x, y); return }
             if (mode === "move") { ml.liveOp(PvShapes.moved(orig, x - sx, y - sy)); return }
@@ -276,6 +278,12 @@ Item {
         }
         onPressed: (m) => {
             ml.forceActiveFocus()
+            if (m.button === Qt.RightButton) {
+                if (ml.editing >= 0) ml.finishEdit()
+                mode = ""
+                ml.contextMenuAt(m.x, m.y)
+                return
+            }
             if (ml.editing >= 0) ml.finishEdit()
             const now = Date.now()
             clicks = now - lastClick < 400 ? clicks + 1 : 1
@@ -332,6 +340,7 @@ Item {
             }
         }
         onReleased: (m) => {
+            if (m.button === Qt.RightButton) return
             const x = ml.px(m.x), y = ml.px(m.y)
             const md = mode
             mode = ""

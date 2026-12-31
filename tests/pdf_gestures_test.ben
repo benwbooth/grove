@@ -1,0 +1,1323 @@
+## Independent Adversarial E2E QA Suite for Grove:
+##   1. PDF Text Selection & Copy across PreviewWindow (--preview), QuickLook (PdfPages),
+##      and Inline Preview (BottomPreview -> PdfPages)
+##   2. Trackpad Pinch Zoom & 2-Finger Diagonal/Horizontal/Vertical Pan + Momentum +
+##      Visible Scrollbars across PvDocView, PvImageView, PdfPages, and ZoomView.
+##
+## Captures PNG screenshots 01..09 into /tmp/grove_verify/ for visual inspection.
+##
+## Build & run:
+##   ben lang build tests/pdf_gestures_test.ben -o /tmp/grove_pdf_gestures_test
+##   BEN_NO_CRASH_UI=1 /tmp/grove_pdf_gestures_test
+
+import env
+import fs
+import image
+import json
+import math
+import path
+import pdf_text
+import process
+import string
+
+struct CmdResult
+  rc: i64
+  stdout: String
+  stderr: String
+
+struct ProbeResult
+  cmd: CmdResult
+  out_dir: String
+  crashes: Array[String]
+  js_errors: Array[String]
+  tmp_dir: String
+
+struct CheckState
+  passed: i64
+  failed: i64
+  failures: Array[String]
+
+def round_i64 v:f64 -> i64
+  if v >= 0.0
+    return trunc_i64 (v + 0.5)
+  trunc_i64 (v - 0.5)
+
+def abs_f64 v:f64 -> f64
+  if v < 0.0 then -v else v
+
+def fmt1 v:f64 -> String
+  s10 = round_i64 (v * 10.0)
+  neg = s10 < 0
+  a = if neg then -s10 else s10
+  w = a / 10
+  f = a % 10
+  sgn = if neg then "-" else ""
+  "$sgn$w.$f"
+
+def record inout st:CheckState name:String ok:bool detail:String -> ()
+  if ok
+    st.passed += 1
+    print "  [PASS] $name — $detail"
+  else
+    st.failed += 1
+    st.failures.push "$name: $detail"
+    print "  [FAIL] $name — $detail"
+  ()
+
+def find_binary -> String
+  ov = env.get_env_or "GROVE_BIN" ""
+  if not ov.is_empty and (path.new ov).is_file
+    return ov
+  repo_bin = "/home/ben/src/grove/out/grove"
+  if (path.new repo_bin).is_file
+    return repo_bin
+  home = env.get_env_or "HOME" "/home/ben"
+  "$home/.local/bin/grove"
+
+def _line_has_js_error line:String -> bool
+  low = line.string.to_ascii_lower
+  if (low.contains "typeerror") or (low.contains "referenceerror") or (low.contains "syntaxerror") or (low.contains "rangeerror")
+    return true
+  if (low.contains "uncaught error") or (low.contains "unhandled js")
+    return true
+  false
+
+def extract_js_errors stdout:String stderr:String -> Array[String]
+  mut errs: Array[String] = []
+  combined = "${stderr}\n${stdout}"
+  for line in combined.lines
+    if _line_has_js_error line
+      t = line.trim
+      errs.push (if t.length > 220 then t[0:220] else t)
+  errs
+
+def list_crash_files crash_dir:String -> Array[String]
+  mut out: Array[String] = []
+  if not (fs.path_exists crash_dir)
+    return out
+  for name in (fs.list_dir crash_dir)
+    if name == "." or name == ".."
+      continue
+    p = (path.new crash_dir).join name
+    if p.is_file
+      out.push name
+  out
+
+def run_probe bin:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
+  td = match fs.mkdtemp "grove_qa_probe_"
+    Ok(d) -> d
+    Err(e) ->
+      return ProbeResult {
+        cmd: CmdResult { rc: -1, stdout: "", stderr: "mkdtemp failed: $e" },
+        out_dir: "",
+        crashes: [],
+        js_errors: [],
+        tmp_dir: ""
+      }
+  for sub in ["cfg", "data", "cache", "state", "crashes", "out"]
+    _ = fs.mkdir_p "$td/$sub"
+  out_dir = "$td/out"
+  spath = "$td/probe.txt"
+  _ = fs.write_text spath "${script_lines.string.join "\n"}\n"
+
+  mut cmd = process.Command.new "/bin/sh"
+  _ = cmd.arg "-c"
+  _ = cmd.arg "o=\"\$1\"; e=\"\$2\"; shift 2; exec \"\$@\" >\"\$o\" 2>\"\$e\""
+  _ = cmd.arg "_"
+  _ = cmd.arg "$td/stdout.log"
+  _ = cmd.arg "$td/stderr.log"
+  _ = cmd.arg "timeout"
+  _ = cmd.arg "$timeout_sec"
+  _ = cmd.arg bin
+  _ = cmd.args app_args
+  for drop_k in ["BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "GROVE_SCREENSHOT", "GROVE_TEST"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/cfg"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_CACHE_HOME" "$td/cache"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  _ = cmd.env "GROVE_NO_DBUS" "1"
+  _ = cmd.env "UIPROBE_SCRIPT" spath
+  _ = cmd.env "UIPROBE_OUT" out_dir
+  _ = cmd.stdin 2
+
+  r = match cmd.status
+    Ok(st) ->
+      rc_val = (st.code ?? -1) as i64
+      out_s = (fs.read_text "$td/stdout.log") ?? ""
+      err_s = (fs.read_text "$td/stderr.log") ?? ""
+      CmdResult { rc: rc_val, stdout: out_s, stderr: err_s }
+    Err(e) ->
+      CmdResult { rc: -1, stdout: "", stderr: e }
+
+  crashes = list_crash_files "$td/crashes"
+  js_errs = extract_js_errors r.stdout r.stderr
+  ProbeResult { cmd: r, out_dir, crashes, js_errors: js_errs, tmp_dir: td }
+
+def cleanup_probe pr:ProbeResult -> ()
+  if not pr.tmp_dir.is_empty
+    _ = fs.remove_tree pr.tmp_dir
+  ()
+
+def copy_shot pr:ProbeResult name:String dest:String -> bool
+  src = "${pr.out_dir}/$name.png"
+  if not (fs.path_exists src)
+    return false
+  match fs.read_bytes src
+    Ok(b) ->
+      match fs.write_bytes dest b
+        Ok(_) -> true
+        Err(_) -> false
+    Err(_) -> false
+
+def read_clip pr:ProbeResult name:String -> String
+  (fs.read_text "${pr.out_dir}/$name.txt") ?? ""
+
+def load_dump pr:ProbeResult name:String -> json.Json
+  raw = (fs.read_text "${pr.out_dir}/$name.json") ?? ""
+  if raw.is_empty
+    return json.parse ""
+  json.parse raw
+
+def node_op node:json.Json -> f64
+  if node.has "op"
+    return node.f "op"
+  1.0
+
+def node_enabled node:json.Json -> bool
+  en_v = node.g "en"
+  if en_v.found
+    if (en_v.as_bool ?? true) == false
+      return false
+  (node_op node) > 0.05
+
+def _walk_type node:json.Json type_name:String inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  if (node.s "t") == type_name
+    out.push node
+  for child in (node.arr "c")
+    _walk_type child type_name out
+
+def collect_type dump:json.Json type_name:String win_idx:i64=0 -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return out
+  root = (dump.at win_idx).g "root"
+  if root.is_object
+    _walk_type root type_name out
+  out
+
+def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  if (node.s "id") == target_id
+    out.push node
+  for child in (node.arr "c")
+    _walk_id child target_id out
+
+def collect_id dump:json.Json target_id:String win_idx:i64=0 -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return out
+  root = (dump.at win_idx).g "root"
+  if root.is_object
+    _walk_id root target_id out
+  out
+
+def _walk_texts node:json.Json inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  t = (node.s "text").trim
+  if not t.is_empty and (node_op node) > 0.05
+    out.push node
+  for child in (node.arr "c")
+    _walk_texts child out
+
+def collect_text_nodes dump:json.Json win_idx:i64=0 -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
+    return out
+  root = (dump.at win_idx).g "root"
+  if root.is_object
+    _walk_texts root out
+  out
+
+def find_text_exact dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
+  for n in (collect_text_nodes dump win_idx)
+    if (n.s "text").trim == needle
+      return Some n
+  None
+
+def find_text_substr dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
+  for n in (collect_text_nodes dump win_idx)
+    if ((n.s "text").trim).contains needle
+      return Some n
+  None
+
+def find_percent_label dump:json.Json win_idx:i64=0 -> i64
+  for n in (collect_text_nodes dump win_idx)
+    t = (n.s "text").trim
+    if t.ends_with "%" and t.length >= 2 and t.length <= 5
+      num_s = t[0:(t.length - 1)]
+      v = (string.parse_i64 num_s) ?? -1
+      if v >= 10 and v <= 1600
+        return v
+  -1
+
+def find_main_pv_canvas dump:json.Json win_idx:i64=0 -> Option[json.Json]
+  mut best: Option[json.Json] = None
+  mut best_area: f64 = 0.0
+  for cv in (collect_type dump "PvCanvas" win_idx)
+    cx = cv.f "x"
+    cw = cv.f "w"
+    ch = cv.f "h"
+    if (cx + cw) >= 220.0 and cw >= 120.0 and ch >= 120.0
+      area = cw * ch
+      if area > best_area
+        best_area = area
+        best = Some cv
+  best
+
+def find_pdfpage_image dump:json.Json win_idx:i64=0 -> Option[json.Json]
+  mut best: Option[json.Json] = None
+  mut best_area: f64 = 0.0
+  for img in (collect_type dump "Image" win_idx)
+    if ((img.s "src").contains "image://pdfpage/") and (img.f "w") >= 60.0 and (img.f "h") >= 60.0
+      area = (img.f "w") * (img.f "h")
+      if area > best_area
+        best_area = area
+        best = Some img
+  best
+
+def find_list_content_y dump:json.Json win_idx:i64=0 -> (bool, f64)
+  for lv in (collect_id dump "list" win_idx)
+    if lv.has "contentY" and (lv.f "w") >= 150.0
+      return (true, lv.f "contentY")
+  (false, 0.0)
+
+def count_visible_scrollbars dump:json.Json win_idx:i64=0 -> (i64, i64)
+  mut vis_v: i64 = 0
+  mut vis_h: i64 = 0
+  for sb in (collect_type dump "GScrollBar" win_idx)
+    op = node_op sb
+    w = sb.f "w"
+    h = sb.f "h"
+    if op > 0.35 and w >= 4.0 and h >= 4.0
+      if h > w
+        vis_v += 1
+      else
+        vis_h += 1
+  (vis_v, vis_h)
+
+def count_highlight_quads_in_paper dump:json.Json paper_x:f64 paper_y:f64 paper_w:f64 paper_h:f64 win_idx:i64=0 -> i64
+  # Selection highlights are translucent accent Rectangles inside paper (alpha ~ 0.30 -> "#4d...")
+  mut cnt: i64 = 0
+  for r in (collect_type dump "Rectangle" win_idx)
+    col = (r.s "color").string.to_ascii_lower
+    rx = r.f "x"
+    ry = r.f "y"
+    rw = r.f "w"
+    rh = r.f "h"
+    if col.length == 9 and (col.starts_with "#4c" or col.starts_with "#4d" or col.starts_with "#4e")
+      if rx >= paper_x - 4.0 and ry >= paper_y - 4.0 and rx + rw <= paper_x + paper_w + 4.0 and ry + rh <= paper_y + paper_h + 4.0 and rw >= 4.0 and rh >= 4.0
+        cnt += 1
+  cnt
+
+def images_diff_count png_a:String png_b:String x0:i64 y0:i64 w:i64 h:i64 -> i64
+  ba = match fs.read_bytes png_a
+    Ok(b) -> b
+    Err(_) -> return -1
+  bb = match fs.read_bytes png_b
+    Ok(b) -> b
+    Err(_) -> return -1
+  da = match image.load_from_memory ba
+    Ok(d) -> d.to_rgb8
+    Err(_) -> return -1
+  db = match image.load_from_memory bb
+    Ok(d) -> d.to_rgb8
+    Err(_) -> return -1
+  if da.width != db.width or da.height != db.height
+    return -1
+  iw = da.width
+  ih = da.height
+  pa = da.as_raw
+  pb = db.as_raw
+  sx0 = if x0 < 0 then 0 else x0
+  sy0 = if y0 < 0 then 0 else y0
+  sx1 = if x0 + w > iw then iw else x0 + w
+  sy1 = if y0 + h > ih then ih else y0 + h
+  mut diff: i64 = 0
+  mut y = sy0
+  while y < sy1
+    mut x = sx0
+    while x < sx1
+      idx = (y * iw + x) * 3
+      if idx + 2 < pa.length
+        dr = ((pa[idx] as i64) & 255) - ((pb[idx] as i64) & 255)
+        dg = ((pa[idx + 1] as i64) & 255) - ((pb[idx + 1] as i64) & 255)
+        dbl = ((pa[idx + 2] as i64) & 255) - ((pb[idx + 2] as i64) & 255)
+        if dr > 18 or dr < -18 or dg > 18 or dg < -18 or dbl > 18 or dbl < -18
+          diff += 1
+      x += 2
+    y += 2
+  diff
+
+def count_nonwhite_pixels png_path:String x0:i64 y0:i64 w:i64 h:i64 -> i64
+  b = match fs.read_bytes png_path
+    Ok(bs) -> bs
+    Err(_) -> return -1
+  d = match image.load_from_memory b
+    Ok(im) -> im.to_rgb8
+    Err(_) -> return -1
+  iw = d.width
+  ih = d.height
+  px = d.as_raw
+  sx0 = if x0 < 0 then 0 else x0
+  sy0 = if y0 < 0 then 0 else y0
+  sx1 = if x0 + w > iw then iw else x0 + w
+  sy1 = if y0 + h > ih then ih else y0 + h
+  mut cnt: i64 = 0
+  mut y = sy0
+  while y < sy1
+    mut x = sx0
+    while x < sx1
+      idx = (y * iw + x) * 3
+      if idx + 2 < px.length
+        r = (px[idx] as i64) & 255
+        g = (px[idx + 1] as i64) & 255
+        bl = (px[idx + 2] as i64) & 255
+        if r < 230 or g < 230 or bl < 230
+          cnt += 1
+      x += 1
+    y += 1
+  cnt
+
+## ── Fixture Generators (Multi-page UTF-8 PDF + High-Res Test PNG) ────────────
+
+def _pad10 n:i64 -> String
+  s = "$n"
+  mut out = ""
+  mut k = 10 - s.length
+  while k > 0
+    out += "0"
+    k -= 1
+  out + s
+
+def write_multipage_utf8_pdf path_s:String -> bool
+  mut p = "%PDF-1.4\n"
+  mut offs: Array[i64] = []
+  offs.push p.length
+  p += "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+  offs.push p.length
+  p += "2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj\n"
+  offs.push p.length
+  p += "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 520] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj\n"
+  mut s1 = "0.14 0.34 0.72 rg 28 446 344 48 re f\n"
+  s1 += "1 1 1 rg BT /F1 20 Tf 44 463 Td (Grove PDF Selection Test) Tj ET\n"
+  s1 += "0.1 0.1 0.1 rg\n"
+  s1 += "BT /F1 14 Tf 40 398 Td (Alpha Bravo Charlie Delta Echo) Tj ET\n"
+  s1 += "BT /F1 14 Tf 40 364 Td (Foxtrot Golf Hotel India Juliet) Tj ET\n"
+  s1 += "BT /F1 14 Tf 40 330 Td (UTF8 words: caf\\351 r\\351sum\\351 na\\357ve) Tj ET\n"
+  s1 += "BT /F1 14 Tf 40 296 Td (Kilo Lima Mike November Oscar) Tj ET\n"
+  s1 += "BT /F1 14 Tf 40 262 Td (Papa Quebec Romeo Sierra Tango) Tj ET\n"
+  s1 += "0.88 0.92 0.98 rg 28 110 344 90 re f\n"
+  s1 += "0.12 0.18 0.28 rg BT /F1 13 Tf 44 166 Td (Bottom box line one for scroll check) Tj ET\n"
+  s1 += "BT /F1 13 Tf 44 136 Td (Bottom box line two near footer) Tj ET\n"
+  offs.push p.length
+  p += "4 0 obj << /Length ${s1.length} >> stream\n${s1}endstream endobj\n"
+  offs.push p.length
+  p += "5 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 520] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >> endobj\n"
+  mut s2 = "0.14 0.58 0.34 rg 28 446 344 48 re f\n"
+  s2 += "1 1 1 rg BT /F1 20 Tf 44 463 Td (Second Page Verification) Tj ET\n"
+  s2 += "0.1 0.1 0.1 rg BT /F1 14 Tf 40 380 Td (Uniform Victor Whiskey Xray Yankee Zulu) Tj ET\n"
+  offs.push p.length
+  p += "6 0 obj << /Length ${s2.length} >> stream\n${s2}endstream endobj\n"
+  offs.push p.length
+  p += "7 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n"
+  xref_pos = p.length
+  p += "xref\n0 ${offs.length + 1}\n0000000000 65535 f \n"
+  for off in offs
+    p += "${_pad10 off} 00000 n \n"
+  p += "trailer << /Size ${offs.length + 1} /Root 1 0 R >>\nstartxref\n${xref_pos}\n%%EOF\n"
+  match fs.write_text path_s p
+    Ok(_) -> true
+    Err(_) -> false
+
+def _push_u32_be inout buf:Array[u8] v:i64 -> ()
+  buf.push (((v >> 24) & 255) as u8)
+  buf.push (((v >> 16) & 255) as u8)
+  buf.push (((v >> 8) & 255) as u8)
+  buf.push ((v & 255) as u8)
+
+def _crc32_bytes data:Array[u8] start:i64 len:i64 -> i64
+  mut c: i64 = 4294967295
+  mut i: i64 = 0
+  while i < len
+    b = (data[start + i] as i64) & 255
+    c = c ^ b
+    mut k: i64 = 0
+    while k < 8
+      if (c & 1) != 0
+        c = ((c >> 1) & 2147483647) ^ 3988292384
+      else
+        c = (c >> 1) & 2147483647
+      k += 1
+    i += 1
+  (c ^ 4294967295) & 4294967295
+
+def _adler32_bytes data:Array[u8] -> i64
+  mut a: i64 = 1
+  mut b: i64 = 0
+  mut i: i64 = 0
+  while i < data.length
+    a = (a + ((data[i] as i64) & 255)) % 65521
+    b = (b + a) % 65521
+    i += 1
+  ((b << 16) | a) & 4294967295
+
+def _append_png_chunk inout out:Array[u8] tag:String payload:Array[u8] -> ()
+  _push_u32_be out payload.length
+  start = out.length
+  mut i: i64 = 0
+  while i < 4
+    out.push ((str_byte_at tag i) as u8)
+    i += 1
+  for b in payload
+    out.push b
+  crc = _crc32_bytes out start (4 + payload.length)
+  _push_u32_be out crc
+
+def write_colorful_grid_png path_s:String w:i64 h:i64 -> bool
+  mut raw: Array[u8] = []
+  mut y: i64 = 0
+  while y < h
+    raw.push (0 as u8)
+    mut x: i64 = 0
+    while x < w
+      mut r: i64 = 0
+      mut g: i64 = 0
+      mut bl: i64 = 0
+      is_grid = (x % 64 < 3) or (y % 64 < 3)
+      if x < 10 or x >= w - 10 or y < 10 or y >= h - 10
+        r = 250
+        g = 250
+        bl = 250
+      elif is_grid
+        r = 25
+        g = 25
+        bl = 30
+      elif x < w / 2 and y < h / 2
+        r = 225
+        g = 65
+        bl = 75
+      elif x >= w / 2 and y < h / 2
+        r = 45
+        g = 185
+        bl = 105
+      elif x < w / 2 and y >= h / 2
+        r = 55
+        g = 125
+        bl = 235
+      else
+        r = 242
+        g = 192
+        bl = 45
+      # Distinct center bullseye square for pan tracking
+      if x >= (w / 2 - 40) and x <= (w / 2 + 40) and y >= (h / 2 - 40) and y <= (h / 2 + 40)
+        r = 160
+        g = 60
+        bl = 220
+      raw.push (r as u8)
+      raw.push (g as u8)
+      raw.push (bl as u8)
+      x += 1
+    y += 1
+  mut zbuf: Array[u8] = []
+  zbuf.push (120 as u8)
+  zbuf.push (1 as u8)
+  mut off: i64 = 0
+  while off < raw.length
+    rem = raw.length - off
+    blk = if rem > 65535 then 65535 else rem
+    is_last = (off + blk) >= raw.length
+    zbuf.push ((if is_last then 1 else 0) as u8)
+    zbuf.push ((blk & 255) as u8)
+    zbuf.push (((blk >> 8) & 255) as u8)
+    nlen = (blk ^ 65535) & 65535
+    zbuf.push ((nlen & 255) as u8)
+    zbuf.push (((nlen >> 8) & 255) as u8)
+    mut j: i64 = 0
+    while j < blk
+      zbuf.push raw[off + j]
+      j += 1
+    off += blk
+  _push_u32_be zbuf (_adler32_bytes raw)
+  mut png: Array[u8] = []
+  for sig_b in [137, 80, 78, 71, 13, 10, 26, 10]
+    png.push (sig_b as u8)
+  mut ihdr: Array[u8] = []
+  _push_u32_be ihdr w
+  _push_u32_be ihdr h
+  ihdr.push (8 as u8)
+  ihdr.push (2 as u8)
+  ihdr.push (0 as u8)
+  ihdr.push (0 as u8)
+  ihdr.push (0 as u8)
+  _append_png_chunk png "IHDR" ihdr
+  _append_png_chunk png "IDAT" zbuf
+  mut iend: Array[u8] = []
+  _append_png_chunk png "IEND" iend
+  match fs.write_bytes path_s png
+    Ok(_) -> true
+    Err(_) -> false
+
+def find_word_box pg:pdf_text.PdfPageText target:String -> (bool, f64, f64, f64, f64)
+  for ln in pg.lines
+    for w in ln.words
+      if w.text == target
+        return (true, w.left, w.top, w.width, w.height)
+  (false, 0.0, 0.0, 0.0, 0.0)
+
+def pt_to_screen rect:json.Json pw:f64 ph:f64 px:f64 py:f64 -> (i64, i64)
+  rx = rect.f "x"
+  ry = rect.f "y"
+  rw = rect.f "w"
+  rh = rect.f "h"
+  sx = rx + (px / pw) * rw
+  sy = ry + (py / ph) * rh
+  (round_i64 sx, round_i64 sy)
+
+def _subtree_first_text node:json.Json -> String
+  if not node.is_object
+    return ""
+  t = (node.s "text").trim
+  if not t.is_empty
+    return t
+  for ch in (node.arr "c")
+    sub = _subtree_first_text ch
+    if not sub.is_empty
+      return sub
+  ""
+
+def find_gmenu_item_center dump:json.Json label:String win_idx:i64=0 -> (bool, i64, i64)
+  for mi in (collect_type dump "GMenuItem" win_idx)
+    if (mi.f "w") >= 30.0 and (_subtree_first_text mi) == label
+      return (true, round_i64 ((mi.f "x") + (mi.f "w") * 0.5), round_i64 ((mi.f "y") + (mi.f "h") * 0.5))
+  (false, 0, 0)
+
+def check_probe_ok pr:ProbeResult -> String
+  if pr.cmd.rc != 0
+    return "exit rc=${pr.cmd.rc} stderr=${pr.cmd.stderr}"
+  if not pr.crashes.is_empty
+    return "crashes: ${pr.crashes.string.join ", "}"
+  if not pr.js_errors.is_empty
+    return "js errors (${pr.js_errors.length}): ${pr.js_errors[0]}"
+  ""
+
+def find_pdftotext -> String
+  path_env = env.get_env_or "PATH" ""
+  for d in path_env.split ":"
+    if not d.is_empty and (fs.path_exists "$d/pdftotext")
+      return "$d/pdftotext"
+  if fs.path_exists "/run/current-system/sw/bin/pdftotext"
+    return "/run/current-system/sw/bin/pdftotext"
+  if fs.path_exists "/nix/store"
+    for ent in fs.list_dir "/nix/store"
+      if (ent.contains "poppler-utils-") and not (ent.ends_with ".drv")
+        cand = "/nix/store/$ent/bin/pdftotext"
+        if fs.path_exists cand
+          return cand
+  ""
+
+def main -> ()
+  bin = find_binary
+  verify_dir = "/tmp/grove_verify"
+  _ = fs.mkdir_p verify_dir
+  pdf_path = "$verify_dir/01_sample_text.pdf"
+  png_path = "$verify_dir/02_sample_image.png"
+
+  print "Grove PDF Selection & Trackpad Gestures Adversarial QA Suite"
+  print "  binary: $bin"
+  print "  fixtures: $verify_dir"
+
+  mut st = CheckState { passed: 0, failed: 0, failures: [] }
+
+  # Generate clean fixtures
+  ok_pdf = write_multipage_utf8_pdf pdf_path
+  ok_png = write_colorful_grid_png png_path 640 480
+  record st "fixture_generation" (ok_pdf and ok_png) "pdf=$ok_pdf png=$ok_png"
+
+  # Extract ground-truth word coordinates via Poppler pdftotext -tsv
+  pdftotext_bin = find_pdftotext
+  pg1 = pdf_text.extract_page pdftotext_bin pdf_path 0 ""
+  w_alpha = find_word_box pg1 "Alpha"
+  w_charlie = find_word_box pg1 "Charlie"
+  w_delta = find_word_box pg1 "Delta"
+  w_golf = find_word_box pg1 "Golf"
+  w_hotel = find_word_box pg1 "Hotel"
+  w_cafe = find_word_box pg1 "café"
+  w_resume = find_word_box pg1 "résumé"
+  w_naive = find_word_box pg1 "naïve"
+  utf8_ok = w_alpha.0 and w_delta.0 and w_golf.0 and w_cafe.0 and w_resume.0 and w_naive.0
+  record st "fixture_tsv_utf8_ground_truth" utf8_ok "lines=${pg1.lines.length} page=${fmt1 pg1.page_w}x${fmt1 pg1.page_h} Alpha=(${fmt1 w_alpha.1},${fmt1 w_alpha.2}) café=(${fmt1 w_cafe.1},${fmt1 w_cafe.2})"
+  if not utf8_ok
+    print "ABORT: fixture TSV extraction failed"
+    process.exit 1
+
+  ## ═══════════════════════════════════════════════════════════════════════════
+  ## TEST 1 — PreviewWindow (--preview <pdf>): Selection, Multi-line, Double/Triple
+  ##          Click, Ctrl+A, Ctrl+C, Floating Copy Bar, Right-Click Menu, Escape
+  ## ═══════════════════════════════════════════════════════════════════════════
+  print "\n── TEST 1: PreviewWindow PDF Selection & Copy ──"
+  pr1_loc = run_probe bin ["--preview", pdf_path] [
+    "wait 900", "paint", "dump init", "quit"
+  ]
+  d1_loc = load_dump pr1_loc "init"
+  cv1_opt = find_main_pv_canvas d1_loc 0
+  cleanup_probe pr1_loc
+  if cv1_opt.is_none
+    record st "t1_pv_canvas_found" false "main PvCanvas not found in PreviewWindow"
+  else
+    cv1 = cv1_opt.unwrap
+    pw = pg1.page_w
+    ph = pg1.page_h
+    # Screen coordinates for words on Page 1:
+    # Drag from start of "Alpha" (line 1) to end of "Hotel" (line 2) -> multi-line drag!
+    p_alpha_l = pt_to_screen cv1 pw ph (w_alpha.1 + 1.0) (w_alpha.2 + w_alpha.4 * 0.5)
+    p_hotel_r = pt_to_screen cv1 pw ph (w_hotel.1 + w_hotel.3 - 1.0) (w_hotel.2 + w_hotel.4 * 0.5)
+    # Double-click center of "café" (UTF-8 word!)
+    p_cafe_mid = pt_to_screen cv1 pw ph (w_cafe.1 + w_cafe.3 * 0.5) (w_cafe.2 + w_cafe.4 * 0.5)
+    # Triple-click center of "Charlie" (line 1)
+    p_charlie_mid = pt_to_screen cv1 pw ph (w_charlie.1 + w_charlie.3 * 0.5) (w_charlie.2 + w_charlie.4 * 0.5)
+    # Empty margin point (bottom right of page, away from text)
+    p_empty = pt_to_screen cv1 pw ph 360.0 220.0
+
+    # Pass A: drag-select across 2 lines, shot 01, dump to find Copy button + check quads, Ctrl+C, Escape, empty click
+    pr1a = run_probe bin ["--preview", pdf_path] [
+      "wait 900", "paint",
+      "down ${p_alpha_l.0} ${p_alpha_l.1}",
+      "wait 40",
+      "move ${(p_alpha_l.0 + p_hotel_r.0) / 2} ${p_alpha_l.1}",
+      "wait 60",
+      "move ${p_hotel_r.0} ${p_hotel_r.1}",
+      "wait 180",
+      "up ${p_hotel_r.0} ${p_hotel_r.1}",
+      "wait 280", "paint",
+      "dump drag_sel",
+      "shot 01_pv_drag_sel",
+      "key c ctrl", "wait 100", "clip_dump drag_ctrlc",
+      "key Escape", "wait 150", "paint", "dump after_esc",
+      "wait 500",
+      "click ${p_cafe_mid.0} ${p_cafe_mid.1}",
+      "wait 70",
+      "click ${p_cafe_mid.0} ${p_cafe_mid.1}",
+      "wait 280", "paint", "dump dbl_sel",
+      "key c ctrl", "wait 100", "clip_dump dbl_ctrlc",
+      "wait 500",
+      "click ${p_charlie_mid.0} ${p_charlie_mid.1}",
+      "wait 60",
+      "click ${p_charlie_mid.0} ${p_charlie_mid.1}",
+      "wait 60",
+      "click ${p_charlie_mid.0} ${p_charlie_mid.1}",
+      "wait 280", "paint", "dump triple_sel",
+      "key c ctrl", "wait 100", "clip_dump triple_ctrlc",
+      "click ${p_empty.0} ${p_empty.1}",
+      "wait 200", "paint", "dump after_empty_click",
+      "key a ctrl", "wait 280", "paint", "dump select_all",
+      "key c ctrl", "wait 100", "clip_dump select_all_ctrlc",
+      "quit"
+    ]
+    err1a = check_probe_ok pr1a
+    _ = copy_shot pr1a "01_pv_drag_sel" "$verify_dir/01_pv_drag_sel.png"
+    d1_drag = load_dump pr1a "drag_sel"
+    d1_esc = load_dump pr1a "after_esc"
+    d1_empty = load_dump pr1a "after_empty_click"
+    d1_all = load_dump pr1a "select_all"
+    clip_drag = read_clip pr1a "drag_ctrlc"
+    clip_dbl = read_clip pr1a "dbl_ctrlc"
+    clip_triple = read_clip pr1a "triple_ctrlc"
+    clip_all = read_clip pr1a "select_all_ctrlc"
+    # Find Copy button in floating bar for Pass B
+    copy_btn_opt = find_text_exact d1_drag "Copy" 0
+    quads_drag = count_highlight_quads_in_paper d1_drag (cv1.f "x") (cv1.f "y") (cv1.f "w") (cv1.f "h") 0
+    quads_esc = count_highlight_quads_in_paper d1_esc (cv1.f "x") (cv1.f "y") (cv1.f "w") (cv1.f "h") 0
+    quads_empty = count_highlight_quads_in_paper d1_empty (cv1.f "x") (cv1.f "y") (cv1.f "w") (cv1.f "h") 0
+    quads_all = count_highlight_quads_in_paper d1_all (cv1.f "x") (cv1.f "y") (cv1.f "w") (cv1.f "h") 0
+    copy_bar_esc = (find_text_exact d1_esc "Highlight" 0).is_some
+    copy_bar_empty = (find_text_exact d1_empty "Highlight" 0).is_some
+
+    record st "t1_no_crash_js" err1a.is_empty (if err1a.is_empty then "0 crashes, 0 JS errors" else err1a)
+    drag_ok = quads_drag >= 2 and (clip_drag.contains "Alpha Bravo Charlie Delta Echo") and (clip_drag.contains "Foxtrot Golf Hotel") and copy_btn_opt.is_some
+    record st "t1_drag_multiline_and_ctrlc" drag_ok "quads=$quads_drag copy_bar=${copy_btn_opt.is_some} clip='${clip_drag.replace "\n" "\\n"}'"
+    dbl_ok = clip_dbl.trim == "café"
+    record st "t1_double_click_utf8_word" dbl_ok "clip='$clip_dbl' (want 'café')"
+    triple_ok = clip_triple.trim == "Alpha Bravo Charlie Delta Echo"
+    record st "t1_triple_click_line" triple_ok "clip='$clip_triple' (want 'Alpha Bravo Charlie Delta Echo')"
+    esc_ok = quads_esc == 0 and not copy_bar_esc
+    record st "t1_escape_clears_selection" esc_ok "quads_after_esc=$quads_esc bar_visible=$copy_bar_esc"
+    empty_ok = quads_empty == 0 and not copy_bar_empty
+    record st "t1_empty_click_clears_selection" empty_ok "quads_after_empty=$quads_empty bar_visible=$copy_bar_empty"
+    all_ok = quads_all >= 6 and (clip_all.contains "Grove PDF Selection Test") and (clip_all.contains "café résumé naïve") and (clip_all.contains "Bottom box line two")
+    record st "t1_ctrl_a_select_all" all_ok "quads=$quads_all len=${clip_all.length} has_utf8=${clip_all.contains "café résumé naïve"}"
+    cleanup_probe pr1a
+
+    # Pass B: Floating Copy button + Right-click context menu (Copy & Select All) + shot 02
+    mut cbx: i64 = 0
+    mut cby: i64 = 0
+    if let Some(cbn) = copy_btn_opt
+      cbx = round_i64 ((cbn.f "x") + (cbn.f "w") * 0.5)
+      cby = round_i64 ((cbn.f "y") + (cbn.f "h") * 0.5)
+    pr1b_loc = run_probe bin ["--preview", pdf_path] [
+      "wait 900", "paint",
+      "click ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 70",
+      "click ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 280", "paint",
+      "rclick ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 200", "paint",
+      "dump ctx_open",
+      "shot 02_pv_context_menu",
+      "quit"
+    ]
+    _ = copy_shot pr1b_loc "02_pv_context_menu" "$verify_dir/02_pv_context_menu.png"
+    d1_ctx = load_dump pr1b_loc "ctx_open"
+    menu_items_1 = collect_type d1_ctx "GMenuItem" 0
+    ctx_copy_xy = find_gmenu_item_center d1_ctx "Copy" 0
+    ctx_all_xy = find_gmenu_item_center d1_ctx "Select All" 0
+    cleanup_probe pr1b_loc
+
+    record st "t1_context_menu_items" (ctx_copy_xy.0 and ctx_all_xy.0) "GMenuItems=${menu_items_1.length} Copy=${ctx_copy_xy.0}@(${ctx_copy_xy.1},${ctx_copy_xy.2}) SelectAll=${ctx_all_xy.0}@(${ctx_all_xy.1},${ctx_all_xy.2})"
+
+    if cbx > 0 and ctx_copy_xy.0 and ctx_all_xy.0
+      pr1b = run_probe bin ["--preview", pdf_path] [
+        "wait 900", "paint",
+        # Select "café" via double-click and click floating Copy button
+        "click ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 70",
+        "click ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 280", "paint",
+        "click $cbx $cby", "wait 150", "clip_dump float_copy_btn",
+        # Clear selection, select "Delta" via double-click, right-click -> Copy
+        "key Escape", "wait 500",
+        "click ${p_charlie_mid.0} ${p_charlie_mid.1}", "wait 70",
+        "click ${p_charlie_mid.0} ${p_charlie_mid.1}", "wait 280", "paint",
+        "rclick ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 180", "paint",
+        "click ${ctx_copy_xy.1} ${ctx_copy_xy.2}", "wait 150", "clip_dump ctx_copy",
+        # Right-click -> Select All -> Ctrl+C
+        "rclick ${p_cafe_mid.0} ${p_cafe_mid.1}", "wait 180", "paint",
+        "click ${ctx_all_xy.1} ${ctx_all_xy.2}", "wait 300", "paint",
+        "key c ctrl", "wait 120", "clip_dump ctx_selectall",
+        "quit"
+      ]
+      c_float = read_clip pr1b "float_copy_btn"
+      c_ctx_cp = read_clip pr1b "ctx_copy"
+      c_ctx_all = read_clip pr1b "ctx_selectall"
+      record st "t1_floating_copy_button" (c_float.trim == "café") "clip='$c_float' (want 'café')"
+      record st "t1_ctx_menu_copy" (c_ctx_cp.trim == "Charlie") "clip='$c_ctx_cp' (want 'Charlie')"
+      record st "t1_ctx_menu_select_all" ((c_ctx_all.contains "Grove PDF Selection Test") and (c_ctx_all.contains "café")) "len=${c_ctx_all.length} has_utf8=${c_ctx_all.contains "café"}"
+      cleanup_probe pr1b
+    else
+      record st "t1_floating_copy_button" false "skipped: copy_btn=($cbx,$cby) ctx_copy=${ctx_copy_xy.0}"
+
+  ## ═══════════════════════════════════════════════════════════════════════════
+  ## TEST 2 — PreviewWindow PDF Trackpad Pinch Zoom + Zoomed Selection +
+  ##          2-Finger Diagonal / Horizontal / Vertical Pan + Momentum + Scrollbar + Ctrl+Wheel
+  ## ═══════════════════════════════════════════════════════════════════════════
+  print "\n── TEST 2: PreviewWindow PDF Pinch Zoom, Zoomed Selection, 2-Finger Pan & Scrollbars ──"
+  if cv1_opt.is_some
+    cv1 = cv1_opt.unwrap
+    cx2 = round_i64 ((cv1.f "x") + (cv1.f "w") * 0.5)
+    cy2 = round_i64 ((cv1.f "y") + (cv1.f "h") * 0.45)
+
+    pr2a = run_probe bin ["--preview", pdf_path] [
+      "wait 900", "paint",
+      "dump pre_pinch",
+      "shot pre_pinch",
+      "pinch begin $cx2 $cy2",
+      "pinch update $cx2 $cy2 1.6 0 0",
+      "wait 50", "paint",
+      "dump mid_pinch",
+      "shot 03_pv_pdf_mid_pinch",
+      "pinch end",
+      "wait 550", "paint",
+      "dump settled_zoom",
+      "shot 04_pv_pdf_settled_zoom",
+      "quit"
+    ]
+    err2a = check_probe_ok pr2a
+    _ = copy_shot pr2a "03_pv_pdf_mid_pinch" "$verify_dir/03_pv_pdf_mid_pinch.png"
+    _ = copy_shot pr2a "04_pv_pdf_settled_zoom" "$verify_dir/04_pv_pdf_settled_zoom.png"
+    d2_pre = load_dump pr2a "pre_pinch"
+    d2_set = load_dump pr2a "settled_zoom"
+    pct_pre = find_percent_label d2_pre 0
+    pct_set = find_percent_label d2_set 0
+    cv_pre = find_main_pv_canvas d2_pre 0
+    cv_set = find_main_pv_canvas d2_set 0
+    mid_diff = images_diff_count "${pr2a.out_dir}/pre_pinch.png" "${pr2a.out_dir}/03_pv_pdf_mid_pinch.png" (round_i64 (cv1.f "x")) (round_i64 (cv1.f "y")) (round_i64 (cv1.f "w")) (round_i64 (cv1.f "h"))
+    w_pre = if cv_pre.is_some then cv_pre.unwrap.f "w" else 0.0
+    w_set = if cv_set.is_some then cv_set.unwrap.f "w" else 0.0
+    ratio_w = if w_pre > 1.0 then w_set / w_pre else 0.0
+    ratio_pct = if pct_pre > 0 then (pct_set as f64) / (pct_pre as f64) else 0.0
+
+    record st "t2_pinch_mid_visual_scale" (err2a.is_empty and mid_diff > 1500) "mid_pinch changed_px=$mid_diff (err='$err2a')"
+    record st "t2_pinch_settled_zoom" (ratio_w > 1.35 and ratio_pct > 1.35) "pct: $pct_pre% -> $pct_set% (x${fmt1 ratio_pct}), PvCanvas.w: ${fmt1 w_pre} -> ${fmt1 w_set} (x${fmt1 ratio_w})"
+    cleanup_probe pr2a
+
+    # Pass 2B: While zoomed in, test zoomed text selection + 2-finger diagonal/H/V pan + momentum + scrollbars + Ctrl+wheel
+    if cv_set.is_some
+      cvz = cv_set.unwrap
+      pw = pg1.page_w
+      ph = pg1.page_h
+      # Pick words that are clearly visible inside the viewport after 1.6x zoom around center
+      # Let's pick "Foxtrot" -> "India" or "Alpha" -> "Delta" whichever is inside viewport!
+      # Actually let's check both and pick one guaranteed inside y in [100..650], x in [220..1050]
+      p_z_start = pt_to_screen cvz pw ph (w_golf.1 + 1.0) (w_golf.2 + w_golf.4 * 0.5)
+      p_z_end = pt_to_screen cvz pw ph (w_hotel.1 + w_hotel.3 - 1.0) (w_hotel.2 + w_hotel.4 * 0.5)
+      p_z_cafe0 = pt_to_screen cvz pw ph (w_cafe.1 + 1.0) (w_cafe.2 + w_cafe.4 * 0.5)
+      p_z_cafe1 = pt_to_screen cvz pw ph (w_naive.1 + w_naive.3 - 1.0) (w_naive.2 + w_naive.4 * 0.5)
+      # Choose the pair whose y is well inside [120, 620]
+      use_cafe = p_z_cafe0.1 >= 120 and p_z_cafe0.1 <= 620 and p_z_cafe0.0 >= 220 and p_z_cafe1.0 <= 1150
+      za = if use_cafe then p_z_cafe0 else p_z_start
+      zb = if use_cafe then p_z_cafe1 else p_z_end
+      z_want = if use_cafe then "café résumé naïve" else "Golf Hotel"
+
+      pr2b = run_probe bin ["--preview", pdf_path] [
+        "wait 900", "paint",
+        "pinch begin $cx2 $cy2",
+        "pinch update $cx2 $cy2 1.8 0 0",
+        "pinch end",
+        "wait 550", "paint",
+        "dump z_ready",
+        # Zoomed text selection using 1.8x coords? Wait: cv_set was at 1.6x! Keep 1.6x first for exact coords!
+        "quit"
+      ]
+      d2_z18 = load_dump pr2b "z_ready"
+      cvz18_opt = find_main_pv_canvas d2_z18 0
+      cleanup_probe pr2b
+
+      # Run with 1.8x zoom so page definitely overflows BOTH horizontally AND vertically
+      if cvz18_opt.is_some
+        cz = cvz18_opt.unwrap
+        # Find a line inside viewport [120..580] and x inside [240..1050]
+        mut sel_a = pt_to_screen cz pw ph (w_cafe.1 + 1.0) (w_cafe.2 + w_cafe.4 * 0.5)
+        mut sel_b = pt_to_screen cz pw ph (w_naive.1 + w_naive.3 - 1.0) (w_naive.2 + w_naive.4 * 0.5)
+        mut want_z = "café résumé naïve"
+        if sel_a.1 < 110 or sel_a.1 > 600 or sel_a.0 < 220 or sel_b.0 > 1100
+          sel_a = pt_to_screen cz pw ph (w_golf.1 + 1.0) (w_golf.2 + w_golf.4 * 0.5)
+          sel_b = pt_to_screen cz pw ph (w_hotel.1 + w_hotel.3 - 1.0) (w_hotel.2 + w_hotel.4 * 0.5)
+          want_z = "Golf Hotel"
+
+        pr2c = run_probe bin ["--preview", pdf_path] [
+          "wait 900", "paint",
+          "pinch begin $cx2 $cy2",
+          "pinch update $cx2 $cy2 1.8 0 0",
+          "pinch end",
+          "wait 550", "paint",
+          # 1. Zoomed text selection
+          "down ${sel_a.0} ${sel_a.1}", "wait 40",
+          "move ${sel_b.0} ${sel_b.1}", "wait 160",
+          "up ${sel_b.0} ${sel_b.1}", "wait 280", "paint",
+          "dump zoomed_sel",
+          "shot 05_pv_pdf_zoomed_sel",
+          "key c ctrl", "wait 100", "clip_dump zoomed_ctrlc",
+          "key Escape", "wait 120", "paint",
+          # 2. Diagonal 2-finger trackpad scroll + momentum + scrollbar check
+          "dump before_diag",
+          "wheel_xy $cx2 $cy2 -40 -60", "wait 20",
+          "wheel_xy $cx2 $cy2 -40 -60", "wait 20",
+          "wheel_xy $cx2 $cy2 -40 -60", "wait 20",
+          "wheel_xy $cx2 $cy2 -40 -60", "wait 16",
+          "wheel_end $cx2 $cy2",
+          "wait 50", "paint",
+          "dump after_diag_imm",
+          "shot 06_pv_pdf_scrolled",
+          "wait 260", "paint",
+          "dump after_diag_glide",
+          # 3. Pure horizontal 2-finger scroll
+          "wheel_xy $cx2 $cy2 45 0", "wait 20",
+          "wheel_xy $cx2 $cy2 45 0", "wait 20",
+          "wheel_xy $cx2 $cy2 45 0", "wait 16",
+          "wheel_end $cx2 $cy2",
+          "wait 260", "paint",
+          "dump after_pure_h",
+          # 4. Pure vertical 2-finger scroll
+          "wheel_xy $cx2 $cy2 0 -45", "wait 20",
+          "wheel_xy $cx2 $cy2 0 -45", "wait 20",
+          "wheel_xy $cx2 $cy2 0 -45", "wait 16",
+          "wheel_end $cx2 $cy2",
+          "wait 260", "paint",
+          "dump after_pure_v",
+          # 5. Ctrl+wheel zoom
+          "dump before_ctrl_wheel",
+          "wheel_xy $cx2 $cy2 0 120 ctrl",
+          "wait 350", "paint",
+          "dump after_ctrl_wheel",
+          "quit"
+        ]
+        err2c = check_probe_ok pr2c
+        _ = copy_shot pr2c "05_pv_pdf_zoomed_sel" "$verify_dir/05_pv_pdf_zoomed_sel.png"
+        _ = copy_shot pr2c "06_pv_pdf_scrolled" "$verify_dir/06_pv_pdf_scrolled.png"
+        clip_z = read_clip pr2c "zoomed_ctrlc"
+        d_zsel = load_dump pr2c "zoomed_sel"
+        d_bdiag = load_dump pr2c "before_diag"
+        d_adiag = load_dump pr2c "after_diag_imm"
+        d_glide = load_dump pr2c "after_diag_glide"
+        d_pureh = load_dump pr2c "after_pure_h"
+        d_purev = load_dump pr2c "after_pure_v"
+        d_bcw = load_dump pr2c "before_ctrl_wheel"
+        d_acw = load_dump pr2c "after_ctrl_wheel"
+
+        q_z = count_highlight_quads_in_paper d_zsel (cz.f "x") (cz.f "y") (cz.f "w") (cz.f "h") 0
+        record st "t2_zoomed_text_selection" (err2c.is_empty and q_z >= 1 and (clip_z.trim == want_z)) "quads=$q_z clip='$clip_z' want='$want_z' (at (${sel_a.0},${sel_a.1})->(${sel_b.0},${sel_b.1}))"
+
+        cv_bd = find_main_pv_canvas d_bdiag 0
+        cv_ad = find_main_pv_canvas d_adiag 0
+        cv_gl = find_main_pv_canvas d_glide 0
+        cv_ph = find_main_pv_canvas d_pureh 0
+        cv_pv = find_main_pv_canvas d_purev 0
+        cy_bd = (find_list_content_y d_bdiag 0).1
+        cy_ad = (find_list_content_y d_adiag 0).1
+        cy_gl = (find_list_content_y d_glide 0).1
+        cy_ph = (find_list_content_y d_pureh 0).1
+        cy_pv = (find_list_content_y d_purev 0).1
+        x_bd = if cv_bd.is_some then cv_bd.unwrap.f "x" else 0.0
+        x_ad = if cv_ad.is_some then cv_ad.unwrap.f "x" else 0.0
+        x_gl = if cv_gl.is_some then cv_gl.unwrap.f "x" else 0.0
+        x_ph = if cv_ph.is_some then cv_ph.unwrap.f "x" else 0.0
+        x_pv = if cv_pv.is_some then cv_pv.unwrap.f "x" else 0.0
+
+        dx_diag = x_bd - x_ad
+        dy_diag = cy_ad - cy_bd
+        dx_glide = x_ad - x_gl
+        dy_glide = cy_gl - cy_ad
+        sbs_diag = count_visible_scrollbars d_adiag 0
+        sb_v_px = count_nonwhite_pixels "$verify_dir/06_pv_pdf_scrolled.png" 1426 64 14 730
+        sb_h_px = count_nonwhite_pixels "$verify_dir/06_pv_pdf_scrolled.png" 200 796 1220 14
+
+        record st "t2_diagonal_pan_both_axes" (dx_diag > 20.0 and dy_diag > 20.0) "contentX delta=+${fmt1 dx_diag}, contentY delta=+${fmt1 dy_diag} (x: ${fmt1 x_bd}->${fmt1 x_ad}, y: ${fmt1 cy_bd}->${fmt1 cy_ad})"
+        record st "t2_diagonal_pan_momentum" (dy_glide > 5.0 and dx_glide > 5.0) "post-wheel_end glide: dx=+${fmt1 dx_glide}, dy=+${fmt1 dy_glide}"
+        record st "t2_visible_scrollbars_during_scroll" (sbs_diag.0 >= 1 and sbs_diag.1 >= 1 and sb_v_px >= 100 and sb_h_px >= 100) "visible scrollbars: vert=${sbs_diag.0} (${sb_v_px}px), horiz=${sbs_diag.1} (${sb_h_px}px)"
+
+        dx_pureh = x_ph - x_gl
+        dy_pureh = abs_f64 (cy_ph - cy_gl)
+        record st "t2_pure_horizontal_pan" (dx_pureh > 20.0 and dy_pureh < 2.0) "pure H swipe: contentX delta=-${fmt1 dx_pureh}, |dY|=${fmt1 dy_pureh}"
+
+        dx_purev = abs_f64 (x_pv - x_ph)
+        dy_purev = cy_pv - cy_ph
+        record st "t2_pure_vertical_pan" (dy_purev > 20.0 and dx_purev < 2.0) "pure V swipe: contentY delta=+${fmt1 dy_purev}, |dX|=${fmt1 dx_purev}"
+
+        pct_bcw = find_percent_label d_bcw 0
+        pct_acw = find_percent_label d_acw 0
+        record st "t2_ctrl_wheel_zoom" (pct_acw > pct_bcw) "Ctrl+wheel zoom: $pct_bcw% -> $pct_acw%"
+        cleanup_probe pr2c
+
+  ## ═══════════════════════════════════════════════════════════════════════════
+  ## TEST 3 — PreviewWindow Image (--preview <png>): Pinch Zoom & 2-Finger Diagonal Pan
+  ## ═══════════════════════════════════════════════════════════════════════════
+  print "\n── TEST 3: PreviewWindow Image Pinch Zoom & 2-Finger Diagonal Pan ──"
+  pr3_loc = run_probe bin ["--preview", png_path] ["wait 700", "paint", "dump init", "quit"]
+  d3_loc = load_dump pr3_loc "init"
+  cv3_opt = find_main_pv_canvas d3_loc 0
+  cleanup_probe pr3_loc
+  if cv3_opt.is_none
+    record st "t3_pv_image_canvas" false "main PvCanvas not found for image"
+  else
+    cv3 = cv3_opt.unwrap
+    cx3 = round_i64 ((cv3.f "x") + (cv3.f "w") * 0.5)
+    cy3 = round_i64 ((cv3.f "y") + (cv3.f "h") * 0.5)
+    pr3 = run_probe bin ["--preview", png_path] [
+      "wait 700", "paint",
+      "dump img_init",
+      "pinch begin $cx3 $cy3",
+      "pinch update $cx3 $cy3 2.0 0 0",
+      "pinch end",
+      "wait 450", "paint",
+      "dump img_zoomed",
+      "wheel_xy $cx3 $cy3 -50 -60", "wait 20",
+      "wheel_xy $cx3 $cy3 -50 -60", "wait 20",
+      "wheel_xy $cx3 $cy3 -50 -60", "wait 20",
+      "wheel_xy $cx3 $cy3 -50 -60", "wait 16",
+      "wheel_end $cx3 $cy3",
+      "wait 60", "paint",
+      "dump img_panned",
+      "shot 07_pv_image_pinch_pan",
+      "quit"
+    ]
+    err3 = check_probe_ok pr3
+    _ = copy_shot pr3 "07_pv_image_pinch_pan" "$verify_dir/07_pv_image_pinch_pan.png"
+    d3_i = load_dump pr3 "img_init"
+    d3_z = load_dump pr3 "img_zoomed"
+    d3_p = load_dump pr3 "img_panned"
+    pct3_i = find_percent_label d3_i 0
+    pct3_z = find_percent_label d3_z 0
+    c3_i = find_main_pv_canvas d3_i 0
+    c3_z = find_main_pv_canvas d3_z 0
+    c3_p = find_main_pv_canvas d3_p 0
+    w3_i = if c3_i.is_some then c3_i.unwrap.f "w" else 0.0
+    w3_z = if c3_z.is_some then c3_z.unwrap.f "w" else 0.0
+    x3_z = if c3_z.is_some then c3_z.unwrap.f "x" else 0.0
+    y3_z = if c3_z.is_some then c3_z.unwrap.f "y" else 0.0
+    x3_p = if c3_p.is_some then c3_p.unwrap.f "x" else 0.0
+    y3_p = if c3_p.is_some then c3_p.unwrap.f "y" else 0.0
+    dx3 = x3_z - x3_p
+    dy3 = y3_z - y3_p
+    sbs3 = count_visible_scrollbars d3_p 0
+
+    record st "t3_image_pinch_zoom" (err3.is_empty and w3_z > w3_i * 1.6 and pct3_z > pct3_i) "pct: $pct3_i% -> $pct3_z%, w: ${fmt1 w3_i} -> ${fmt1 w3_z} (err='$err3')"
+    record st "t3_image_diagonal_pan_both_axes" (dx3 > 20.0 and dy3 > 20.0) "pan delta: dX=+${fmt1 dx3}, dY=+${fmt1 dy3} (pos: (${fmt1 x3_z},${fmt1 y3_z})->(${fmt1 x3_p},${fmt1 y3_p}))"
+    record st "t3_image_visible_scrollbars" (sbs3.0 >= 1 and sbs3.1 >= 1) "visible scrollbars: vert=${sbs3.0}, horiz=${sbs3.1}"
+    cleanup_probe pr3
+
+  ## ═══════════════════════════════════════════════════════════════════════════
+  ## TEST 4 — QuickLook (PDF Selection/Copy/Escape/Pinch/Pan + Image ZoomView Pinch/Pan)
+  ##          AND Inline Preview (BottomPreview -> PdfPages Selection/Copy/Pill/Menu)
+  ## ═══════════════════════════════════════════════════════════════════════════
+  print "\n── TEST 4: QuickLook & Inline Preview (BottomPreview) PDF Selection, Copy, Pinch & Pan ──"
+  # Locate file rows in List View
+  pr4_loc = run_probe bin [verify_dir] [
+    "wait 450", "paint",
+    "key 2 ctrl", "wait 250", "paint",
+    "dump list_loc",
+    "quit"
+  ]
+  d4_loc = load_dump pr4_loc "list_loc"
+  row_pdf_opt = find_text_exact d4_loc "01_sample_text.pdf" 0
+  row_png_opt = find_text_exact d4_loc "02_sample_image.png" 0
+  cleanup_probe pr4_loc
+
+  if row_pdf_opt.is_none or row_png_opt.is_none
+    record st "t4_locate_files_in_browser" false "could not locate 01_sample_text.pdf / 02_sample_image.png in List view"
+  else
+    rpdf = row_pdf_opt.unwrap
+    rpng = row_png_opt.unwrap
+    pdf_rx = round_i64 ((rpdf.f "x") + 24.0)
+    pdf_ry = round_i64 ((rpdf.f "y") + (rpdf.f "h") * 0.5)
+    png_rx = round_i64 ((rpng.f "x") + 24.0)
+    png_ry = round_i64 ((rpng.f "y") + (rpng.f "h") * 0.5)
+
+    # Probe 4A: Discover exact PDF page rects inside QuickLook (win 1) and BottomPreview (win 0)
+    pr4_geo = run_probe bin [verify_dir] [
+      "wait 450", "paint",
+      "key 2 ctrl", "wait 200", "paint",
+      "click $pdf_rx $pdf_ry", "wait 700", "paint",
+      "dump inline_geo",
+      "key Space", "wait 700", "paint",
+      "dump ql_geo",
+      "quit"
+    ]
+    d4_in_geo = load_dump pr4_geo "inline_geo"
+    d4_ql_geo = load_dump pr4_geo "ql_geo"
+    in_img_opt = find_pdfpage_image d4_in_geo 0
+    ql_img_opt = find_pdfpage_image d4_ql_geo 1
+    cleanup_probe pr4_geo
+
+    pw = pg1.page_w
+    ph = pg1.page_h
+
+    # ── 4A: QuickLook PDF Selection + Copy + Ctrl+A + 1st/2nd Escape + Pinch + Diagonal Pan ──
+    if ql_img_opt.is_none
+      record st "t4_quicklook_pdf_render" false "QuickLook pdfpage Image not found in win 1 (wins=${d4_ql_geo.length})"
+    else
+      qimg = ql_img_opt.unwrap
+      qa = pt_to_screen qimg pw ph (w_alpha.1 + 1.0) (w_alpha.2 + w_alpha.4 * 0.5)
+      qb = pt_to_screen qimg pw ph (w_delta.1 + w_delta.3 - 1.0) (w_delta.2 + w_delta.4 * 0.5)
+      qcx = round_i64 ((qimg.f "x") + (qimg.f "w") * 0.5)
+      qcy = round_i64 ((qimg.f "y") + (qimg.f "h") * 0.4)
+
+      pr4_ql = run_probe bin [verify_dir] [
+        "wait 450", "paint",
+        "key 2 ctrl", "wait 200", "paint",
+        "click $pdf_rx $pdf_ry", "wait 400", "paint",
+        "key Space", "wait 700", "paint",
+        "win 1",
+        # Drag-select "Alpha Bravo Charlie Delta"
+        "down ${qa.0} ${qa.1}", "wait 40",
+        "move ${qb.0} ${qb.1}", "wait 160",
+        "up ${qb.0} ${qb.1}", "wait 280", "paint",
+        "dump ql_sel",
+        "shot 08_quicklook_pdf_sel",
+        "key c ctrl", "wait 100", "clip_dump ql_drag_ctrlc",
+        # Ctrl+A -> Ctrl+C
+        "key a ctrl", "wait 280", "paint",
+        "key c ctrl", "wait 100", "clip_dump ql_all_ctrlc",
+        # 1st Escape: clears selection WITHOUT closing QuickLook
+        "key Escape", "wait 200", "paint",
+        "dump ql_esc1",
+        # Trackpad pinch zoom on QuickLook PdfPages
+        "pinch begin $qcx $qcy",
+        "pinch update $qcx $qcy 1.7 0 0",
+        "pinch end",
+        "wait 350", "paint",
+        "dump ql_pinched",
+        # 2-finger diagonal pan on zoomed QuickLook PdfPages
+        "wheel_xy $qcx $qcy -45 -55", "wait 20",
+        "wheel_xy $qcx $qcy -45 -55", "wait 20",
+        "wheel_xy $qcx $qcy -45 -55", "wait 16",
+        "wheel_end $qcx $qcy",
+        "wait 80", "paint",
+        "dump ql_panned",
+        # 2nd Escape: closes QuickLook!
+        "key Escape", "wait 200", "paint",
+        "dump ql_esc2",
+        "quit"
+      ]
+      err_ql = check_probe_ok pr4_ql
+      _ = copy_shot pr4_ql "08_quicklook_pdf_sel" "$verify_dir/08_quicklook_pdf_sel.png"
+      c_ql_drag = read_clip pr4_ql "ql_drag_ctrlc"
+      c_ql_all = read_clip pr4_ql "ql_all_ctrlc"
+      d_ql_sel = load_dump pr4_ql "ql_sel"
+      d_ql_e1 = load_dump pr4_ql "ql_esc1"
+      d_ql_pin = load_dump pr4_ql "ql_pinched"
+      d_ql_pan = load_dump pr4_ql "ql_panned"
+      d_ql_e2 = load_dump pr4_ql "ql_esc2"
+
+      ql_q = count_highlight_quads_in_paper d_ql_sel (qimg.f "x") (qimg.f "y") (qimg.f "w") (qimg.f "h") 1
+      ql_copy_vis = (find_text_exact d_ql_sel "Copy" 1).is_some
+      record st "t4_quicklook_pdf_drag_and_ctrlc" (err_ql.is_empty and ql_q >= 1 and ql_copy_vis and (c_ql_drag.trim == "Alpha Bravo Charlie Delta")) "quads=$ql_q copy_pill=$ql_copy_vis clip='$c_ql_drag' (err='$err_ql')"
+      record st "t4_quicklook_pdf_ctrl_a" ((c_ql_all.contains "Grove PDF Selection Test") and (c_ql_all.contains "café résumé naïve")) "len=${c_ql_all.length} has_utf8=${c_ql_all.contains "café"}"
+
+      e1_open = d_ql_e1.length >= 2
+      e1_cleared = (find_text_exact d_ql_e1 "Copy" 1).is_none and (count_highlight_quads_in_paper d_ql_e1 (qimg.f "x") (qimg.f "y") (qimg.f "w") (qimg.f "h") 1) == 0
+      record st "t4_quicklook_first_escape_clears_only" (e1_open and e1_cleared) "wins=${d_ql_e1.length} sel_cleared=$e1_cleared"
+
+      pct_ql_pin = find_percent_label d_ql_pin 1
+      qimg_pin = find_pdfpage_image d_ql_pin 1
+      qimg_pan = find_pdfpage_image d_ql_pan 1
+      qw_pin = if qimg_pin.is_some then qimg_pin.unwrap.f "w" else 0.0
+      record st "t4_quicklook_pdf_pinch_zoom" (pct_ql_pin >= 145 and qw_pin > (qimg.f "w") * 1.4) "zoom=$pct_ql_pin%, w: ${fmt1 (qimg.f "w")} -> ${fmt1 qw_pin}"
+
+      qx_pin = if qimg_pin.is_some then qimg_pin.unwrap.f "x" else 0.0
+      qx_pan = if qimg_pan.is_some then qimg_pan.unwrap.f "x" else 0.0
+      qy_pin = (find_list_content_y d_ql_pin 1).1
+      qy_pan = (find_list_content_y d_ql_pan 1).1
+      q_dx = qx_pin - qx_pan
+      q_dy = qy_pan - qy_pin
+      record st "t4_quicklook_pdf_diagonal_pan" (q_dx > 15.0 and q_dy > 15.0) "dX=+${fmt1 q_dx}, dY=+${fmt1 q_dy}"
+      record st "t4_quicklook_second_escape_closes" (d_ql_e2.length == 1) "wins_after_esc2=${d_ql_e2.length}"
+      cleanup_probe pr4_ql
+
+    # ── 4B: QuickLook Image (ZoomView) Pinch Zoom + 2-Finger Diagonal Pan ──
+    pr4_zv = run_probe bin [verify_dir] [
+      "wait 450", "paint",
+      "key 2 ctrl", "wait 200", "paint",
+      "click $png_rx $png_ry", "wait 350", "paint",
+      "key Space", "wait 550", "paint",
+      "win 1",
+      "dump zv_init",
+      "pinch begin 400 320",
+      "pinch update 400 320 2.2 0 0",
+      "pinch end",
+      "wait 200", "paint",
+      "dump zv_pinched",
+      "wheel_xy 400 320 -50 -60", "wait 20",
+      "wheel_xy 400 320 -50 -60", "wait 20",
+      "wheel_xy 400 320 -50 -60", "wait 20",
+      "wheel_end 400 320",
+      "wait 100", "paint",
+      "dump zv_panned",
+      "key Escape", "wait 150", "paint",
+      "quit"
+    ]
+    err_zv = check_probe_ok pr4_zv
+    d_zvi = load_dump pr4_zv "zv_init"
+    d_zvz = load_dump pr4_zv "zv_pinched"
+    d_zvp = load_dump pr4_zv "zv_panned"
+    st_i = collect_id d_zvi "stage" 1
+    st_z = collect_id d_zvz "stage" 1
+    st_p = collect_id d_zvp "stage" 1
+    zv_pct = find_percent_label d_zvz 1
+    if st_i.is_empty or st_z.is_empty or st_p.is_empty
+      record st "t4_quicklook_zoomview_pinch_pan" false "stage Item not found in QuickLook ZoomView (err='$err_zv')"
+    else
+      sx_i = st_i[0].f "x"
+      sy_i = st_i[0].f "y"
+      sx_z = st_z[0].f "x"
+      sy_z = st_z[0].f "y"
+      sx_p = st_p[0].f "x"
+      sy_p = st_p[0].f "y"
+      # Pinching around center moves stage (x, y) negative; wheel_xy(-50,-60) pans stage further negative
+      zv_zoomed = (sx_z < sx_i - 30.0) and (sy_z < sy_i - 30.0)
+      zv_dx = sx_z - sx_p
+      zv_dy = sy_z - sy_p
+      record st "t4_quicklook_zoomview_pinch" (err_zv.is_empty and zv_zoomed) "stage: (${fmt1 sx_i},${fmt1 sy_i}) -> (${fmt1 sx_z},${fmt1 sy_z}), badge=$zv_pct% (err='$err_zv')"
+      record st "t4_quicklook_zoomview_diagonal_pan" (zv_dx > 20.0 and zv_dy > 20.0) "stage pan delta: dX=+${fmt1 zv_dx}, dY=+${fmt1 zv_dy}"
+    cleanup_probe pr4_zv
+
+    # ── 4C: Inline Preview (BottomPreview -> PdfPages) Selection + Ctrl+C + Copy Pill + Right-Click ──
+    if in_img_opt.is_none
+      record st "t4_inline_pdf_render" false "BottomPreview pdfpage Image not found in win 0"
+    else
+      iimg = in_img_opt.unwrap
+      ia = pt_to_screen iimg pw ph (w_alpha.1 + 1.0) (w_alpha.2 + w_alpha.4 * 0.5)
+      ib = pt_to_screen iimg pw ph (w_charlie.1 + w_charlie.3 - 1.0) (w_charlie.2 + w_charlie.4 * 0.5)
+      # Note: BottomPreview height is ~260px so line 1 (top ~122pt) might be near top or scrolled slightly
+      # Check if ia.1 is inside BottomPreview card!
+      pr4_in_loc = run_probe bin [verify_dir] [
+        "wait 450", "paint",
+        "key 2 ctrl", "wait 200", "paint",
+        "click $pdf_rx $pdf_ry", "wait 700", "paint",
+        "down ${ia.0} ${ia.1}", "wait 40",
+        "move ${ib.0} ${ib.1}", "wait 160",
+        "up ${ib.0} ${ib.1}", "wait 280", "paint",
+        "dump in_sel",
+        "shot 09_inline_pdf_sel",
+        "key c ctrl", "wait 120", "clip_dump in_ctrlc",
+        "rclick ${ia.0} ${ia.1}", "wait 180", "paint",
+        "dump in_ctx",
+        "quit"
+      ]
+      err_in = check_probe_ok pr4_in_loc
+      _ = copy_shot pr4_in_loc "09_inline_pdf_sel" "$verify_dir/09_inline_pdf_sel.png"
+      c_in_ctrlc = read_clip pr4_in_loc "in_ctrlc"
+      d_in_sel = load_dump pr4_in_loc "in_sel"
+      d_in_ctx = load_dump pr4_in_loc "in_ctx"
+      in_copy_pill = find_text_exact d_in_sel "Copy" 0
+      # Find Select All in right-click menu
+      in_ctx_all = find_text_exact d_in_ctx "Select All" 0
+      in_ctx_copy = find_text_exact d_in_ctx "Copy" 0
+      in_q = count_highlight_quads_in_paper d_in_sel (iimg.f "x") (iimg.f "y") (iimg.f "w") (iimg.f "h") 0
+
+      not_filepath = not (c_in_ctrlc.contains "01_sample_text.pdf") and not (c_in_ctrlc.starts_with "/")
+      record st "t4_inline_pdf_drag_and_ctrlc" (err_in.is_empty and in_q >= 1 and not_filepath and (c_in_ctrlc.trim == "Alpha Bravo Charlie")) "quads=$in_q clip='$c_in_ctrlc' (want 'Alpha Bravo Charlie', not file path!) (err='$err_in')"
+      record st "t4_inline_pdf_pill_and_ctx_menu" (in_copy_pill.is_some and in_ctx_all.is_some) "copy_pill=${in_copy_pill.is_some}, ctx_SelectAll=${in_ctx_all.is_some}, ctx_Copy=${in_ctx_copy.is_some}"
+
+      if in_copy_pill.is_some and in_ctx_all.is_some
+        ipn = in_copy_pill.unwrap
+        ipx = round_i64 ((ipn.f "x") + (ipn.f "w") * 0.5)
+        ipy = round_i64 ((ipn.f "y") + (ipn.f "h") * 0.5)
+        ian = in_ctx_all.unwrap
+        iax = round_i64 ((ian.f "x") + (ian.f "w") * 0.5)
+        iay = round_i64 ((ian.f "y") + (ian.f "h") * 0.5)
+        pr4_in2 = run_probe bin [verify_dir] [
+          "wait 450", "paint",
+          "key 2 ctrl", "wait 200", "paint",
+          "click $pdf_rx $pdf_ry", "wait 700", "paint",
+          "down ${ia.0} ${ia.1}", "wait 40",
+          "move ${ib.0} ${ib.1}", "wait 160",
+          "up ${ib.0} ${ib.1}", "wait 280", "paint",
+          # Click Copy pill -> verify "Copied" feedback + clipboard
+          "click $ipx $ipy", "wait 150", "paint",
+          "dump in_after_pill",
+          "clip_dump in_pill_clip",
+          # Right-click -> Select All -> Ctrl+C
+          "rclick ${ia.0} ${ia.1}", "wait 180", "paint",
+          "click $iax $iay", "wait 300", "paint",
+          "key c ctrl", "wait 120", "clip_dump in_ctx_all_clip",
+          "quit"
+        ]
+        d_in_pill = load_dump pr4_in2 "in_after_pill"
+        c_pill = read_clip pr4_in2 "in_pill_clip"
+        c_ctxall = read_clip pr4_in2 "in_ctx_all_clip"
+        has_copied_lbl = (find_text_exact d_in_pill "Copied" 0).is_some
+        record st "t4_inline_pdf_copy_pill_and_ctx_selectall" (has_copied_lbl and (c_pill.trim == "Alpha Bravo Charlie") and (c_ctxall.contains "café résumé naïve")) "copied_lbl=$has_copied_lbl pill_clip='$c_pill' ctx_all_len=${c_ctxall.length}"
+        cleanup_probe pr4_in2
+      cleanup_probe pr4_in_loc
+
+  print "\n========================================"
+  print "TOTAL: ${st.passed}/${st.passed + st.failed} PASSED"
+  if st.failed > 0
+    print "FAILURES (${st.failed}):"
+    for f in st.failures
+      print "  - $f"
+    process.exit 1
+  ()

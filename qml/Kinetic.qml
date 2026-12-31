@@ -105,6 +105,7 @@ QtObject {
     }
     function finishPixels() {
         lastPixelTime = 0
+        if (pixelVelocity === 0) return
         velocity = pixelVelocity
         pixelVelocity = 0
         if (Math.abs(velocity) < 40) { stop(); return }
