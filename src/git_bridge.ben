@@ -1,0 +1,1333 @@
+## Async VCS / Git backend for Grove (100% Rust parity with src/gitrepo.rs,
+## src/gitstatus.rs, and src/vcs.rs). Every QObject entry point runs off the UI
+## thread via spawned workers and delivers results through `GIT_ASYNC_CH` + `ui_wake_ui`.
+import core_fs
+import core_ops
+import core_previews
+import env
+import ffi
+import fs
+import json
+import process
+import string
+import ui
+import ui_core
+import ui_js
+
+# ── Async Channel & Worker State ─────────────────────────────────────────────
+
+struct GitAsyncReply
+  obj: i64
+  key: String
+  payload: String
+
+struct GitCmdRes
+  ok: bool
+  code: i64
+  stdout: String
+  stderr: String
+
+struct GitRepoLoc
+  is_repo: bool
+  is_bare: bool
+  root: String
+  git_dir: String
+  prefix: String
+
+static mut GIT_ASYNC_CH: Option[Channel[GitAsyncReply]] = None
+static mut GIT_PENDING: i64 = 0
+static mut GIT_DIFF_SEQ: i64 = 1
+
+def _ensure_git_ch -> ()
+  if GIT_ASYNC_CH.is_none
+    ch: Channel[GitAsyncReply] = channel 256
+    GIT_ASYNC_CH = Some ch
+
+pub def has_pending -> bool
+  GIT_PENDING > 0
+
+pub def drain_git_updates -> bool
+  mut any = false
+  if let Some(ch) = GIT_ASYNC_CH
+    while let Some(res) = ch.try_recv
+      any = true
+      if GIT_PENDING > 0
+        GIT_PENDING -= 1
+      if not res.key.is_empty and res.obj >= 0 and ui_core.alive res.obj
+        ui_core.emit res.obj "asyncReply" [(ui_js.str res.key), (ui_js.str res.payload)]
+  any
+
+def _emit_immediate obj:i64 key:String payload:String -> ()
+  if not key.is_empty and obj >= 0 and ui_core.alive obj
+    ui_core.emit obj "asyncReply" [(ui_js.str key), (ui_js.str payload)]
+
+# ── Low-level Helpers ────────────────────────────────────────────────────────
+
+def _git_bin -> String
+  if fs.path_exists "/run/current-system/sw/bin/git"
+    return "/run/current-system/sw/bin/git"
+  w = process.which "git"
+  if not w.is_empty
+    return w
+  "git"
+
+def _clean_path p:String -> String
+  mut s = p.trim
+  while s.length > 1 and s.ends_with "/"
+    s = s[0:(s.length - 1)]
+  s
+
+def _strip_trailing_slash s:String -> String
+  mut out = s
+  while out.length > 0 and out.ends_with "/"
+    out = out[0:(out.length - 1)]
+  out
+
+def _parse_i64 s:String dflt:i64 -> i64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut neg = false
+  mut i: i64 = 0
+  b0 = str_byte_at t 0
+  if b0 == 45
+    neg = true
+    i = 1
+  elif b0 == 43
+    i = 1
+  mut v: i64 = 0
+  mut got = false
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      v = v * 10 + (b - 48)
+      got = true
+    else
+      break
+    i += 1
+  if not got
+    return dflt
+  if neg then -v else v
+
+def _run_git dir:String args:Array[String] -> GitCmdRes
+  if dir.is_empty or not (fs.path_exists dir)
+    return GitCmdRes { ok: false, code: -1, stdout: "", stderr: "Directory not found." }
+  mut cmd = process.Command.new (_git_bin)
+  _ = cmd.current_dir dir
+  _ = cmd.env "GIT_TERMINAL_PROMPT" "0"
+  _ = cmd.args ["-c", "core.quotePath=false"]
+  _ = cmd.args args
+  match cmd.output
+    Ok(out) ->
+      GitCmdRes {
+        ok: out.status.success,
+        code: (out.status.raw_code) as i64,
+        stdout: out.stdout,
+        stderr: out.stderr
+      }
+    Err(e) ->
+      GitCmdRes { ok: false, code: -1, stdout: "", stderr: e }
+
+def _err_msg res:GitCmdRes fallback:String -> String
+  e = res.stderr.trim
+  if not e.is_empty
+    return e
+  o = res.stdout.trim
+  if not o.is_empty
+    return o
+  fallback
+
+def _discover_repo dir:String -> GitRepoLoc
+  cd = _clean_path dir
+  if cd.is_empty or not (fs.path_exists cd)
+    return GitRepoLoc { is_repo: false, is_bare: false, root: "", git_dir: "", prefix: "" }
+  r = _run_git cd ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--show-prefix"]
+  if r.ok
+    lns = r.stdout.lines
+    mut root = if lns.length >= 1 then _clean_path lns[0] else ""
+    mut gdir = if lns.length >= 2 then _clean_path lns[1] else ""
+    mut pref = if lns.length >= 3 then lns[2].trim else ""
+    if not root.is_empty
+      return GitRepoLoc { is_repo: true, is_bare: false, root, git_dir: gdir, prefix: pref }
+  rb = _run_git cd ["rev-parse", "--is-bare-repository", "--absolute-git-dir"]
+  if rb.ok
+    blns = rb.stdout.lines
+    if blns.length >= 1 and blns[0].trim == "true"
+      gdir = if blns.length >= 2 then _clean_path blns[1] else cd
+      return GitRepoLoc { is_repo: true, is_bare: true, root: gdir, git_dir: gdir, prefix: "" }
+  GitRepoLoc { is_repo: false, is_bare: false, root: "", git_dir: "", prefix: "" }
+
+def _detect_repo_state git_dir:String -> String
+  if git_dir.is_empty
+    return ""
+  if (fs.path_exists "$git_dir/rebase-merge") or (fs.path_exists "$git_dir/rebase-apply/rebasing")
+    return "A rebase is in progress."
+  if fs.path_exists "$git_dir/rebase-apply"
+    return "Applying patches (git am) is in progress."
+  if fs.path_exists "$git_dir/MERGE_HEAD"
+    return "A merge is in progress."
+  if fs.path_exists "$git_dir/REVERT_HEAD"
+    return "A revert is in progress."
+  if fs.path_exists "$git_dir/CHERRY_PICK_HEAD"
+    return "A cherry-pick is in progress."
+  if fs.path_exists "$git_dir/BISECT_LOG"
+    return "A bisect is in progress."
+  ""
+
+def _has_head root:String -> bool
+  r = _run_git root ["rev-parse", "--verify", "-q", "HEAD"]
+  r.ok
+
+def _parse_str_array raw:String -> Array[String]
+  mut out: Array[String] = []
+  if raw.trim.is_empty
+    return out
+  j = json.parse raw
+  if j.is_array
+    for it in j.items
+      s = it.to_str
+      if not s.is_empty
+        out.push s
+  out
+
+def _count_label rels:Array[String] -> String
+  if rels.length == 0
+    return "everything"
+  if rels.length == 1
+    return rels[0]
+  "${rels.length} files"
+
+def _first_line s:String -> String
+  nl = str_index_of s "\n"
+  if nl >= 0
+    return s[0:nl].trim
+  s.trim
+
+def _hash_hex16 s:String -> String
+  mut h: i64 = 1469598103934665603
+  mut i: i64 = 0
+  while i < s.length
+    h = (h ^ (str_byte_at s i)) * 1099511628211
+    i += 1
+  if h < 0
+    h = -h
+  mut hx = ui_js.int_to_radix h 16
+  while hx.length < 16
+    hx = "0$hx"
+  if hx.length > 16
+    hx = hx[0:16]
+  hx
+
+def _sext32 v:i64 -> i64
+  u = v & 4294967295
+  if u >= 2147483648
+    return u - 4294967296
+  u
+
+def _file_is_binary path:String -> bool
+  if path.is_empty or not (fs.path_exists path) or (core_fs.grove_is_dir path)
+    return false
+  mut is_bin = false
+  unsafe
+    libc = ffi.dlopen ""
+    fn_open = ffi.dlsym libc "open"
+    fn_read = ffi.dlsym libc "read"
+    fn_close = ffi.dlsym libc "close"
+    if fn_open != 0 and fn_read != 0 and fn_close != 0
+      cp = ffi.cstr path
+      fd = _sext32 (ffi.call3 fn_open cp 0 0)
+      ffi.free cp
+      if fd >= 0
+        buf = ffi.alloc 8192
+        if buf != 0
+          n = ffi.call3 fn_read fd buf 8192
+          mut i: i64 = 0
+          while i < n
+            if (ffi.read_u8 buf i) == 0
+              is_bin = true
+              break
+            i += 1
+          ffi.free buf
+        _ = ffi.call1 fn_close fd
+  is_bin
+
+def _skip_n_spaces s:String count:i64 -> i64
+  mut seen: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    if (str_byte_at s i) == 32
+      seen += 1
+      if seen == count
+        return i + 1
+    i += 1
+  -1
+
+def _index_of_byte s:String b_want:i64 start:i64 -> i64
+  mut i = start
+  while i < s.length
+    if (str_byte_at s i) == b_want
+      return i
+    i += 1
+  -1
+
+def _make_rel_paths loc:GitRepoLoc dir:String paths:Array[String] -> Array[String]
+  cd = _clean_path dir
+  root = loc.root
+  mut out: Array[String] = []
+  for p_raw in paths
+    p = _clean_path p_raw
+    if p.is_empty
+      continue
+    if not (p.starts_with "/")
+      if loc.prefix.is_empty
+        out.push p
+      else
+        out.push "${loc.prefix}$p"
+      continue
+    if p == root
+      continue
+    if p.starts_with "$root/"
+      out.push p[(root.length + 1):]
+      continue
+    if p == cd
+      if not loc.prefix.is_empty
+        out.push (_strip_trailing_slash loc.prefix)
+      continue
+    if p.starts_with "$cd/"
+      sub = p[(cd.length + 1):]
+      out.push (if loc.prefix.is_empty then sub else "${loc.prefix}$sub")
+      continue
+    out.push p
+  out
+
+# ── 1. gitOverview ───────────────────────────────────────────────────────────
+
+pub def git_overview_json dir:String show_ignored:bool -> String
+  loc = _discover_repo dir
+  if not loc.is_repo
+    return json.obj [json.kv "error" "This folder isn't in a git repository."]
+  if loc.is_bare
+    return json.obj [json.kv "error" "This is a bare repository: it has no files to show."]
+
+  mut st_args: Array[String] = ["status", "--porcelain=v2", "--branch", "--untracked-files=normal"]
+  if show_ignored
+    st_args.push "--ignored=traditional"
+  else
+    st_args.push "--ignored=no"
+  st_res = _run_git loc.root st_args
+  if not st_res.ok
+    return json.obj [json.kv "error" (_err_msg st_res "Failed to read git status.")]
+
+  mut head_oid = ""
+  mut branch = ""
+  mut detached = false
+  mut unborn = false
+  mut upstream = ""
+  mut ahead: i64 = 0
+  mut behind: i64 = 0
+
+  mut staged_arr: Array[String] = []
+  mut changed_arr: Array[String] = []
+  mut untracked_arr: Array[String] = []
+  mut conflicts_arr: Array[String] = []
+  mut ignored_arr: Array[String] = []
+
+  for ln in st_res.stdout.lines
+    if ln.is_empty
+      continue
+    if ln.starts_with "# branch.oid "
+      head_oid = ln[13:].trim
+      if head_oid == "(initial)"
+        unborn = true
+    elif ln.starts_with "# branch.head "
+      bh = ln[14:].trim
+      if bh == "(detached)"
+        detached = true
+        branch = if head_oid.length >= 7 then head_oid[0:7] else head_oid
+      else
+        branch = bh
+    elif ln.starts_with "# branch.upstream "
+      upstream = ln[18:].trim
+    elif ln.starts_with "# branch.ab "
+      ab_s = ln[12:].trim
+      parts = ab_s.split " "
+      if parts.length >= 2
+        ahead = _parse_i64 parts[0] 0
+        mut b_val = _parse_i64 parts[1] 0
+        if b_val < 0
+          b_val = -b_val
+        behind = b_val
+    elif ln.starts_with "1 "
+      # 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+      if ln.length >= 5
+        xc = ln[2:3]
+        yc = ln[3:4]
+        p_pos = _skip_n_spaces ln 8
+        if p_pos > 0 and p_pos < ln.length
+          fp = ln[p_pos:]
+          if xc != "."
+            staged_arr.push (json.obj [json.kv "path" fp, json.kv "code" xc, json.kv "old" ""])
+          if yc != "."
+            changed_arr.push (json.obj [json.kv "path" fp, json.kv "code" yc])
+    elif ln.starts_with "2 "
+      # 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path><TAB><origPath>
+      if ln.length >= 5
+        xc = ln[2:3]
+        yc = ln[3:4]
+        p_pos = _skip_n_spaces ln 9
+        if p_pos > 0 and p_pos < ln.length
+          rest = ln[p_pos:]
+          tab_i = _index_of_byte rest 9 0
+          mut new_p = rest
+          mut old_p = ""
+          if tab_i >= 0
+            new_p = rest[0:tab_i]
+            old_p = rest[(tab_i + 1):]
+          if old_p == new_p
+            old_p = ""
+          if xc != "."
+            staged_arr.push (json.obj [json.kv "path" new_p, json.kv "code" xc, json.kv "old" old_p])
+          if yc != "."
+            changed_arr.push (json.obj [json.kv "path" new_p, json.kv "code" yc])
+    elif ln.starts_with "u "
+      # u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+      p_pos = _skip_n_spaces ln 10
+      if p_pos > 0 and p_pos < ln.length
+        fp = ln[p_pos:]
+        conflicts_arr.push (json.obj [json.kv "path" fp, json.kv "code" "U"])
+    elif ln.starts_with "? "
+      fp = ln[2:]
+      if not fp.is_empty
+        untracked_arr.push (json.obj [json.kv "path" fp, json.kv "code" "?"])
+    elif ln.starts_with "! "
+      fp = ln[2:]
+      if not fp.is_empty
+        ignored_arr.push (json.obj [json.kv "path" fp, json.kv "code" "I"])
+
+  # Local & remote branches sorted newest-first by committerdate
+  mut branches_arr: Array[String] = []
+  mut remotes_arr: Array[String] = []
+  br_res = _run_git loc.root [
+    "for-each-ref",
+    "--sort=-committerdate",
+    "--format=%(refname)%09%(refname:short)%09%(HEAD)%09%(committerdate:unix)%09%(contents:subject)",
+    "refs/heads",
+    "refs/remotes"
+  ]
+  if br_res.ok
+    for ln in br_res.stdout.lines
+      if ln.is_empty
+        continue
+      t1 = _index_of_byte ln 9 0
+      if t1 < 0
+        continue
+      t2 = _index_of_byte ln 9 (t1 + 1)
+      if t2 < 0
+        continue
+      t3 = _index_of_byte ln 9 (t2 + 1)
+      if t3 < 0
+        continue
+      t4 = _index_of_byte ln 9 (t3 + 1)
+      if t4 < 0
+        continue
+      full_ref = ln[0:t1]
+      short_nm = ln[(t1 + 1):t2]
+      head_mk = ln[(t2 + 1):t3]
+      ts_s = ln[(t3 + 1):t4]
+      subj = if (t4 + 1) < ln.length then ln[(t4 + 1):] else ""
+      if (short_nm.ends_with "/HEAD") or (full_ref.ends_with "/HEAD")
+        continue
+      when_ts = _parse_i64 ts_s 0
+      if full_ref.starts_with "refs/heads/"
+        branches_arr.push (json.obj [
+          json.kv "name" short_nm,
+          json.kv_bool "current" (head_mk == "*"),
+          json.kv "summary" subj,
+          json.kv_int "when" when_ts
+        ])
+      elif full_ref.starts_with "refs/remotes/"
+        remotes_arr.push (json.obj [
+          json.kv "name" short_nm,
+          json.kv_bool "current" false,
+          json.kv "summary" subj,
+          json.kv_int "when" when_ts
+        ])
+
+  repo_state = _detect_repo_state loc.git_dir
+  json.obj [
+    json.kv "root" loc.root,
+    json.kv "branch" branch,
+    json.kv_bool "detached" detached,
+    json.kv_bool "unborn" unborn,
+    json.kv "upstream" upstream,
+    json.kv_int "ahead" ahead,
+    json.kv_int "behind" behind,
+    json.kv "state" repo_state,
+    "${json.quote "branches"}:${json.arr branches_arr}",
+    "${json.quote "remotes"}:${json.arr remotes_arr}",
+    "${json.quote "staged"}:${json.arr staged_arr}",
+    "${json.quote "changed"}:${json.arr changed_arr}",
+    "${json.quote "untracked"}:${json.arr untracked_arr}",
+    "${json.quote "conflicts"}:${json.arr conflicts_arr}",
+    "${json.quote "ignored"}:${json.arr ignored_arr}"
+  ]
+
+# ── 2. gitFileDiff ───────────────────────────────────────────────────────────
+
+def _synth_untracked_file_diff root:String rel:String -> String
+  full = "$root/$rel"
+  if not (fs.path_exists full) or (core_fs.grove_is_dir full)
+    return ""
+  if _file_is_binary full
+    return "diff --git a/$rel b/$rel\nnew file mode 100644\nBinary files /dev/null and b/$rel differ\n"
+  raw = (fs.read_text full) ?? ""
+  if raw.is_empty
+    return ""
+  lns = raw.lines
+  ends_nl = raw.ends_with "\n"
+  mut n_lines = lns.length
+  if ends_nl and n_lines > 0 and lns[n_lines - 1].is_empty
+    n_lines -= 1
+  if n_lines <= 0
+    return ""
+  mut out: Array[String] = [
+    "diff --git a/$rel b/$rel",
+    "new file mode 100644",
+    "--- /dev/null",
+    "+++ b/$rel",
+    if n_lines == 1 then "@@ -0,0 +1 @@" else "@@ -0,0 +1,$n_lines @@"
+  ]
+  mut i: i64 = 0
+  while i < n_lines
+    out.push "+${lns[i]}"
+    i += 1
+  if not ends_nl
+    out.push "\\ No newline at end of file"
+  "${out.join "\n"}\n"
+
+def _collect_untracked_files root:String rel_dir:String inout out:Array[String] -> ()
+  if out.length >= 64
+    return ()
+  full = "$root/$rel_dir"
+  if not (fs.path_exists full)
+    return ()
+  if not (core_fs.grove_is_dir full)
+    out.push rel_dir
+    return ()
+  for ent in fs.list_dir full
+    if out.length >= 64
+      break
+    if ent == ".git"
+      continue
+    sub_rel = "$rel_dir/$ent"
+    sub_full = "$full/$ent"
+    if core_fs.grove_is_dir sub_full
+      _collect_untracked_files root sub_rel out
+    else
+      out.push sub_rel
+
+pub def git_file_diff_text dir:String rel:String which:String -> (bool, String)
+  loc = _discover_repo dir
+  if not loc.is_repo
+    return (false, "This folder isn't in a git repository.")
+  if loc.is_bare
+    return (false, "This is a bare repository: it has no files to show.")
+  rc = _strip_trailing_slash rel
+  if rc.is_empty
+    return (true, "")
+
+  if which == "untracked"
+    full = "${loc.root}/$rc"
+    if not (fs.path_exists full)
+      return (true, "")
+    if core_fs.grove_is_dir full
+      mut files: Array[String] = []
+      _collect_untracked_files loc.root rc files
+      mut chunks: Array[String] = []
+      for f in files
+        d = _synth_untracked_file_diff loc.root f
+        if not d.is_empty
+          chunks.push d
+      return (true, chunks.join "")
+    return (true, _synth_untracked_file_diff loc.root rc)
+
+  if which == "staged"
+    mut args: Array[String] = ["diff", "--cached", "-U3"]
+    if not (_has_head loc.root)
+      args.push "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    args.push "--"
+    args.push rc
+    r = _run_git loc.root args
+    if not r.ok
+      return (false, _err_msg r "Failed to compute staged diff.")
+    return (true, r.stdout)
+
+  if which == "conflicts"
+    mut args: Array[String] = ["diff", "-U3"]
+    if _has_head loc.root
+      args.push "HEAD"
+    args.push "--"
+    args.push rc
+    r = _run_git loc.root args
+    if not r.ok
+      return (false, _err_msg r "Failed to compute conflict diff.")
+    return (true, r.stdout)
+
+  # "changed" (default): index vs workdir
+  r = _run_git loc.root ["diff", "-U3", "--", rc]
+  if not r.ok
+    return (false, _err_msg r "Failed to compute diff.")
+  (true, r.stdout)
+
+pub def git_file_diff_json dir:String rel:String which:String -> String
+  res = git_file_diff_text dir rel which
+  if not res.0
+    return json.obj [json.kv "error" res.1]
+  text = res.1
+  if text.trim.is_empty
+    return json.obj [json.kv_bool "empty" true]
+  xdg_rt = (env.get_env "XDG_RUNTIME_DIR") ?? ""
+  base_root = if not xdg_rt.is_empty then xdg_rt else "/tmp"
+  diffs_dir = "$base_root/grove/diffs"
+  mr = fs.mkdir_p diffs_dir
+  if mr.is_err
+    return json.obj [json.kv "error" "Couldn't make a place for the diff."]
+  h = _hash_hex16 "$dir\n$rel\n$which"
+  prefix = "$h-"
+  if fs.path_exists diffs_dir
+    for ent in fs.list_dir diffs_dir
+      if ent.starts_with prefix
+        _ = fs.remove_file "$diffs_dir/$ent"
+  ts_ms = time_unix_millis
+  seq = GIT_DIFF_SEQ
+  GIT_DIFF_SEQ += 1
+  out_path = "$diffs_dir/$h-${ts_ms}-${seq}.diff"
+  wr = fs.write_text out_path text
+  if wr.is_err
+    return json.obj [json.kv "error" wr.error.message]
+  json.obj [json.kv "path" out_path]
+
+# ── Shared Pull / Push / Commit / Stage Helpers ──────────────────────────────
+
+def _git_current_branch root:String -> (bool, String)
+  r = _run_git root ["symbolic-ref", "--short", "-q", "HEAD"]
+  if not r.ok or r.stdout.trim.is_empty
+    return (false, "Not on a branch (detached HEAD).")
+  (true, r.stdout.trim)
+
+def _git_do_pull root:String -> (bool, String)
+  br = _git_current_branch root
+  if not br.0
+    return (false, br.1)
+  r = _run_git root ["pull", "--ff-only"]
+  if not r.ok
+    return (false, _err_msg r "Pull failed (branch may have diverged; merge or rebase in a terminal).")
+  out = r.stdout.trim
+  if out.is_empty
+    return (true, "Already up to date.")
+  (true, out)
+
+def _git_do_push root:String -> (bool, String)
+  br = _git_current_branch root
+  if not br.0
+    return (false, br.1)
+  branch = br.1
+  up = _run_git root ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]
+  if up.ok and not up.stdout.trim.is_empty
+    r = _run_git root ["push"]
+    if not r.ok
+      return (false, _err_msg r "Push failed.")
+    return (true, "Pushed $branch.")
+  rem_r = _run_git root ["remote"]
+  mut remote_nm = ""
+  if rem_r.ok
+    for ln in rem_r.stdout.lines
+      t = ln.trim
+      if t == "origin"
+        remote_nm = "origin"
+        break
+      if remote_nm.is_empty and not t.is_empty
+        remote_nm = t
+  if remote_nm.is_empty
+    return (false, "This repository has no remotes to push to.")
+  r = _run_git root ["push", "-u", remote_nm, "HEAD"]
+  if not r.ok
+    return (false, _err_msg r "Push failed.")
+  (true, "Pushed $branch to $remote_nm.")
+
+def _git_do_stage root:String rels:Array[String] -> (bool, String)
+  mut args: Array[String] = ["add", "-A", "--"]
+  if rels.is_empty
+    args.push "."
+  else
+    for r in rels
+      args.push r
+  res = _run_git root args
+  if not res.ok
+    return (false, _err_msg res "Failed to stage files.")
+  (true, "Staged ${_count_label rels}.")
+
+def _git_do_unstage root:String rels:Array[String] -> (bool, String)
+  if _has_head root
+    mut args: Array[String] = ["reset", "-q", "HEAD", "--"]
+    if rels.is_empty
+      args.push "."
+    else
+      for r in rels
+        args.push r
+    res = _run_git root args
+    if not res.ok
+      return (false, _err_msg res "Failed to unstage files.")
+  else
+    mut args: Array[String] = ["rm", "-r", "--cached", "-q", "--ignore-unmatch", "--"]
+    if rels.is_empty
+      args.push "."
+    else
+      for r in rels
+        args.push r
+    res = _run_git root args
+    if not res.ok
+      return (false, _err_msg res "Failed to unstage files.")
+  (true, "Unstaged ${_count_label rels}.")
+
+def _git_do_discard root:String rels:Array[String] -> (bool, String)
+  mut tracked: Array[String] = []
+  mut trashed: i64 = 0
+  for r in rels
+    rc = _strip_trailing_slash r
+    if rc.is_empty
+      continue
+    mut is_untracked = r.ends_with "/"
+    if not is_untracked
+      chk = _run_git root ["ls-files", "--error-unmatch", "--", rc]
+      if not chk.ok
+        is_untracked = true
+    if is_untracked
+      full = "$root/$rc"
+      if fs.path_exists full
+        terr = core_ops.grove_trash_item full
+        if not terr.is_empty
+          # Cross-filesystem or trash error fallback: remove cleanly
+          if core_fs.grove_is_dir full
+            rr = fs.remove_tree full
+            if rr.is_err
+              return (false, "Failed to discard $rc: ${rr.error.message}")
+          else
+            rf = fs.remove_file full
+            if rf.is_err
+              return (false, "Failed to discard $rc: ${rf.error.message}")
+        trashed += 1
+    else
+      tracked.push rc
+  if not tracked.is_empty
+    mut args: Array[String] = ["checkout", "--"]
+    for t in tracked
+      args.push t
+    res = _run_git root args
+    if not res.ok
+      return (false, _err_msg res "Failed to discard changes.")
+  if tracked.length == 0
+    suf = if trashed == 1 then "" else "s"
+    return (true, "Moved $trashed untracked item$suf to the Trash.")
+  if trashed == 0
+    lbl = if tracked.length == 1 then tracked[0] else "${tracked.length} files"
+    return (true, "Put back $lbl as staged/committed.")
+  tsuf = if tracked.length == 1 then "" else "s"
+  usuf = if trashed == 1 then "" else "s"
+  (true, "Put back ${tracked.length} file$tsuf and moved $trashed untracked item$usuf to the Trash.")
+
+def _git_do_switch root:String name_in:String -> (bool, String)
+  name = name_in.trim
+  if name.is_empty
+    return (false, "No branch specified.")
+  loc_chk = _run_git root ["show-ref", "--verify", "--quiet", "refs/heads/$name"]
+  if loc_chk.ok
+    res = _run_git root ["switch", name]
+    if not res.ok
+      return (false, _err_msg res "Could not switch to $name.")
+    return (true, "Switched to $name.")
+  rem_chk = _run_git root ["show-ref", "--verify", "--quiet", "refs/remotes/$name"]
+  if rem_chk.ok
+    sl = str_index_of name "/"
+    short_nm = if sl >= 0 and (sl + 1) < name.length then name[(sl + 1):] else name
+    short_chk = _run_git root ["show-ref", "--verify", "--quiet", "refs/heads/$short_nm"]
+    if short_chk.ok
+      res = _run_git root ["switch", short_nm]
+      if not res.ok
+        return (false, _err_msg res "Could not switch to $short_nm.")
+      return (true, "Switched to $short_nm.")
+    res = _run_git root ["switch", "--track", name]
+    if not res.ok
+      return (false, _err_msg res "Could not switch to $name.")
+    return (true, "Switched to $short_nm.")
+  (false, "There's no branch “$name”.")
+
+def _git_do_newbranch root:String name_in:String -> (bool, String)
+  name = name_in.trim
+  if name.is_empty
+    return (false, "“$name” can't be a branch name (no spaces, ~ ^ : ? * [ or ..).")
+  chk_nm = _run_git root ["check-ref-format", "--branch", name]
+  if not chk_nm.ok
+    return (false, "“$name” can't be a branch name (no spaces, ~ ^ : ? * [ or ..).")
+  if not (_has_head root)
+    return (false, "Make a first commit before branching.")
+  ex = _run_git root ["show-ref", "--verify", "--quiet", "refs/heads/$name"]
+  if ex.ok
+    return (false, "There's already a branch “$name”.")
+  res = _run_git root ["switch", "-c", name]
+  if not res.ok
+    return (false, _err_msg res "Could not create branch $name.")
+  (true, "Switched to $name.")
+
+def _git_do_commit_staged root:String msg:String amend:bool -> (bool, String)
+  if msg.trim.is_empty
+    return (false, "A commit needs a message describing the change.")
+  unm = _run_git root ["ls-files", "-u"]
+  if unm.ok and not unm.stdout.trim.is_empty
+    return (false, "Some files still have conflicts: resolve them and stage them first.")
+  has_h = _has_head root
+  if amend
+    if not has_h
+      return (false, "There's no commit to amend yet.")
+    res = _run_git root ["commit", "--amend", "-m", msg]
+    if not res.ok
+      return (false, _err_msg res "Commit amend failed.")
+  else
+    if has_h
+      dq = _run_git root ["diff", "--cached", "--quiet"]
+      if dq.ok
+        return (false, "Nothing is staged: stage some changes first.")
+    else
+      lsf = _run_git root ["ls-files", "--cached"]
+      if not lsf.ok or lsf.stdout.trim.is_empty
+        return (false, "Nothing is staged: stage some changes first.")
+    res = _run_git root ["commit", "-m", msg]
+    if not res.ok
+      return (false, _err_msg res "Commit failed.")
+  sha_r = _run_git root ["rev-parse", "--short=7", "HEAD"]
+  sha = if sha_r.ok then sha_r.stdout.trim else "HEAD"
+  (true, "[$sha] ${_first_line msg}")
+
+def _git_do_fetch root:String -> (bool, String)
+  rem_r = _run_git root ["remote"]
+  mut names: Array[String] = []
+  if rem_r.ok
+    for ln in rem_r.stdout.lines
+      t = ln.trim
+      if not t.is_empty
+        names.push t
+  if names.is_empty
+    return (false, "This repository has no remotes to fetch from.")
+  res = _run_git root ["fetch", "--all", "--prune"]
+  if not res.ok
+    return (false, _err_msg res "Fetch failed.")
+  (true, "Fetched ${names.join ", "}.")
+
+# ── 3. gitChange ─────────────────────────────────────────────────────────────
+
+pub def git_change_json dir:String action:String rels_json:String arg:String -> String
+  loc = _discover_repo dir
+  if not loc.is_repo
+    return json.obj [json.kv "error" "This folder isn't in a git repository."]
+  if loc.is_bare
+    return json.obj [json.kv "error" "This is a bare repository: it has no files to show."]
+
+  if action == "lastmessage"
+    mut msg = ""
+    if _has_head loc.root
+      mr = _run_git loc.root ["log", "-1", "--pretty=%B"]
+      if mr.ok
+        msg = mr.stdout
+    return json.obj [json.kv "message" msg]
+
+  rels = _parse_str_array rels_json
+  mut res = (false, "Unknown git action “$action”.")
+  if action == "stage"
+    res = _git_do_stage loc.root rels
+  elif action == "unstage"
+    res = _git_do_unstage loc.root rels
+  elif action == "discard"
+    res = _git_do_discard loc.root rels
+  elif action == "switch"
+    res = _git_do_switch loc.root arg
+  elif action == "newbranch"
+    res = _git_do_newbranch loc.root arg
+  elif action == "commit"
+    j = json.parse arg
+    msg = j.s "message"
+    amend = j.t "amend"
+    res = _git_do_commit_staged loc.root msg amend
+  elif action == "fetch"
+    res = _git_do_fetch loc.root
+  elif action == "pull"
+    res = _git_do_pull loc.root
+  elif action == "push"
+    res = _git_do_push loc.root
+
+  if res.0
+    return json.obj [json.kv_bool "ok" true, json.kv "output" res.1]
+  json.obj [json.kv "error" res.1]
+
+# ── 4. gitAction ─────────────────────────────────────────────────────────────
+
+pub def git_action_json dir:String action:String paths_json:String arg:String dark:bool -> String
+  loc = _discover_repo dir
+  if not loc.is_repo
+    return json.obj [json.kv "error" "This folder isn't in a git repository."]
+  if loc.is_bare
+    return json.obj [json.kv "error" "This is a bare repository: it has no files to show."]
+
+  raw_paths = _parse_str_array paths_json
+  rels = _make_rel_paths loc dir raw_paths
+
+  if action == "pull"
+    r = _git_do_pull loc.root
+    return if r.0 then (json.obj [json.kv_bool "ok" true, json.kv "output" r.1]) else (json.obj [json.kv "error" r.1])
+
+  if action == "push"
+    r = _git_do_push loc.root
+    return if r.0 then (json.obj [json.kv_bool "ok" true, json.kv "output" r.1]) else (json.obj [json.kv "error" r.1])
+
+  if action == "add"
+    r = _git_do_stage loc.root rels
+    if not r.0
+      return json.obj [json.kv "error" r.1]
+    n = rels.length
+    suf = if n == 1 then "" else "s"
+    return json.obj [json.kv_bool "ok" true, json.kv "output" "Added $n item$suf."]
+
+  if action == "commit"
+    if arg.trim.is_empty
+      return json.obj [json.kv "error" "A commit needs a message describing the change."]
+    if rels.is_empty
+      # Stage tracked changes and commit (like `git commit -a`)
+      has_h = _has_head loc.root
+      mut c_args: Array[String] = ["commit"]
+      if has_h
+        c_args.push "-a"
+      c_args.push "-m"
+      c_args.push arg
+      cr = _run_git loc.root c_args
+      if not cr.ok
+        return json.obj [json.kv "error" (_err_msg cr "Nothing to commit: those files haven't changed.")]
+    else
+      sr = _git_do_stage loc.root rels
+      if not sr.0
+        return json.obj [json.kv "error" sr.1]
+      mut c_args: Array[String] = ["commit", "-m", arg, "--only", "--"]
+      for rp in rels
+        c_args.push rp
+      cr = _run_git loc.root c_args
+      if not cr.ok
+        return json.obj [json.kv "error" (_err_msg cr "Nothing to commit: those files haven't changed.")]
+    sha_r = _run_git loc.root ["rev-parse", "--short=7", "HEAD"]
+    sha = if sha_r.ok then sha_r.stdout.trim else "HEAD"
+    return json.obj [json.kv_bool "ok" true, json.kv "output" "[$sha] ${_first_line arg}"]
+
+  if action == "log"
+    if not (_has_head loc.root)
+      return json.obj [json.kv_bool "ok" true, json.kv "output" ""]
+    mut args: Array[String] = ["log", "-n", "300", "--abbrev=7", "--date=short", "--pretty=format:%h  %ad  %an  %s"]
+    if not rels.is_empty
+      args.push "--"
+      for rp in rels
+        args.push rp
+    lr = _run_git loc.root args
+    if not lr.ok
+      return json.obj [json.kv "error" (_err_msg lr "Failed to read git log.")]
+    return json.obj [json.kv_bool "ok" true, json.kv "output" lr.stdout]
+
+  if action == "diff"
+    mut args: Array[String] = ["diff", "-U3"]
+    if _has_head loc.root
+      args.push "HEAD"
+    else
+      args.push "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    if not rels.is_empty
+      args.push "--"
+      for rp in rels
+        args.push rp
+    dr = _run_git loc.root args
+    if not dr.ok
+      return json.obj [json.kv "error" (_err_msg dr "Failed to compute git diff.")]
+    patch = dr.stdout
+    html = if patch.trim.is_empty then "" else core_previews.grove_highlight_block_html (patch.lines) "Diff" dark
+    return json.obj [
+      json.kv_bool "ok" true,
+      json.kv "output" patch,
+      json.kv "html" html
+    ]
+
+  json.obj [json.kv "error" "Unknown git action “$action”."]
+
+# ── 5. repoChanges, gitSummary, & gitStatus Helpers ──────────────────────────
+
+def _repo_kind dir:String -> String
+  if fs.path_exists "$dir/.jj"
+    return "jj"
+  if fs.path_exists "$dir/.git"
+    return "git"
+  if fs.path_exists "$dir/.hg"
+    return "hg"
+  if fs.path_exists "$dir/.svn"
+    return "svn"
+  if (fs.path_exists "$dir/.fslckout") or (fs.path_exists "$dir/_FOSSIL_")
+    return "fossil"
+  if fs.path_exists "$dir/.bzr"
+    return "bzr"
+  ""
+
+## Fast branch reader from `.git/HEAD` (follows worktree/submodule `gitdir:` pointer).
+pub def fast_git_branch dir:String -> String
+  dotgit = "$dir/.git"
+  if not (fs.path_exists dotgit)
+    return ""
+  mut gdir = dotgit
+  if not (core_fs.grove_is_dir dotgit)
+    raw_ptr = ((fs.read_text dotgit) ?? "").trim
+    if raw_ptr.starts_with "gitdir:"
+      p = raw_ptr[7:].trim
+      gdir = if p.starts_with "/" then p else "$dir/$p"
+    else
+      return ""
+  head_p = "$gdir/HEAD"
+  if not (fs.path_exists head_p)
+    return ""
+  head_s = ((fs.read_text head_p) ?? "").trim
+  if head_s.starts_with "ref:"
+    r = head_s[4:].trim
+    if r.starts_with "refs/heads/"
+      return r[11:]
+    return r
+  if head_s.length >= 7
+    return head_s[0:7]
+  head_s
+
+pub def repo_changes_json dir:String -> String
+  cd = _clean_path dir
+  if cd.is_empty or not (fs.path_exists cd) or not (core_fs.grove_is_dir cd)
+    return "{}"
+  mut pairs: Array[String] = []
+  for ent in fs.list_dir cd
+    if ent == "." or ent == ".."
+      continue
+    child_p = if cd == "/" then "/$ent" else "$cd/$ent"
+    if not (core_fs.grove_is_dir child_p)
+      continue
+    kind = _repo_kind child_p
+    if kind != "git" and kind != "jj"
+      continue
+    if kind == "jj" and not (fs.path_exists "$child_p/.git")
+      continue
+    br_chk = _run_git child_p ["rev-parse", "--is-bare-repository"]
+    if br_chk.ok and br_chk.stdout.trim == "true"
+      continue
+    st = _run_git child_p ["status", "--porcelain=v1", "--untracked-files=normal", "--ignored=no", "--ignore-submodules=all"]
+    if not st.ok
+      continue
+    mut c_cnt: i64 = 0
+    for ln in st.stdout.lines
+      if not ln.is_empty
+        c_cnt += 1
+    mut obj_fields: Array[String] = [json.kv_int "c" c_cnt]
+    rem_r = _run_git child_p ["remote"]
+    if rem_r.ok and not rem_r.stdout.trim.is_empty and (_has_head child_p)
+      al = _run_git child_p ["rev-list", "--count", "--max-count=1000", "HEAD", "--not", "--remotes"]
+      if al.ok
+        a_cnt = _parse_i64 al.stdout 0
+        obj_fields.push (json.kv_int "a" a_cnt)
+    pairs.push "${json.quote child_p}:${json.obj obj_fields}"
+  json.obj pairs
+
+pub def git_summary_json dir:String -> String
+  loc = _discover_repo dir
+  if not loc.is_repo or loc.is_bare
+    return json.obj [
+      json.kv_bool "isRepo" false,
+      json.kv "branch" "",
+      json.kv "root" "",
+      json.kv_bool "detached" false,
+      json.kv_int "changes" 0,
+      json.kv_int "changed" 0
+    ]
+  st = _run_git loc.root ["status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignored=no"]
+  if not st.ok
+    return json.obj [
+      json.kv_bool "isRepo" false,
+      json.kv "branch" "",
+      json.kv "root" "",
+      json.kv_bool "detached" false,
+      json.kv_int "changes" 0,
+      json.kv_int "changed" 0
+    ]
+  mut head_oid = ""
+  mut branch = ""
+  mut detached = false
+  mut changes: i64 = 0
+  for ln in st.stdout.lines
+    if ln.is_empty
+      continue
+    if ln.starts_with "# branch.oid "
+      head_oid = ln[13:].trim
+    elif ln.starts_with "# branch.head "
+      bh = ln[14:].trim
+      if bh == "(detached)"
+        detached = true
+        branch = if head_oid.length >= 7 then head_oid[0:7] else head_oid
+      else
+        branch = bh
+    elif not (ln.starts_with "#")
+      changes += 1
+  json.obj [
+    json.kv_bool "isRepo" true,
+    json.kv "root" loc.root,
+    json.kv "branch" branch,
+    json.kv_bool "detached" detached,
+    json.kv_int "changes" changes,
+    json.kv_int "changed" changes
+  ]
+
+def _git_code_rank code:String -> i64
+  if code == "U"
+    return 8
+  if code == "M"
+    return 7
+  if code == "D"
+    return 6
+  if code == "R"
+    return 5
+  if code == "A"
+    return 4
+  if code == "?"
+    return 3
+  if code == "C"
+    return 2
+  if code == "I"
+    return 1
+  0
+
+pub def git_status_json dir:String -> String
+  clean_dir = _clean_path dir
+  if clean_dir.is_empty or not (clean_dir.starts_with "/") or not (fs.path_exists clean_dir)
+    return "{}"
+  st = core_ops.grove_git_dir_status clean_dir true
+  mut badges: Dict[String, String] = Dict.new
+  mut pairs: Array[String] = []
+  if st.is_repo
+    pairs.push (json.kv "__repo" "1")
+    pairs.push (json.kv "__vcs" "git")
+    pairs.push (json.kv "__branch" st.branch)
+    pairs.push (json.kv "__root" st.root)
+    dir_pref = if clean_dir == "/" then "/" else "$clean_dir/"
+    for ln in st.lines
+      if ln.length < 4
+        continue
+      xc = ln[0:1]
+      yc = ln[1:2]
+      rel = ln[3:].trim
+      if rel.is_empty
+        continue
+      mut code = "M"
+      if xc == "U" or yc == "U"
+        code = "U"
+      elif xc == "?" or yc == "?"
+        code = "?"
+      elif xc == "D" or yc == "D"
+        code = "D"
+      elif xc == "R" or yc == "R"
+        code = "R"
+      elif xc == "A" or yc == "A"
+        code = "A"
+      full = if st.root == "/" then "/$rel" else "${st.root}/$rel"
+      badges[full] = "$code/git"
+      if full.starts_with dir_pref
+        rest = full[dir_pref.length:]
+        sl = str_index_of rest "/"
+        if sl > 0
+          child_p = "$dir_pref${rest[0:sl]}"
+          if badges.contains child_p
+            old_v = badges[child_p]
+            old_c = if old_v.length >= 1 then old_v[0:1] else ""
+            if (_git_code_rank code) > (_git_code_rank old_c)
+              badges[child_p] = "$code/git"
+          else
+            badges[child_p] = "$code/git"
+
+  # Always scan immediate subdirectories for nested/child repositories (matching vcs.rs:386-398)
+  if core_fs.grove_is_dir clean_dir
+    for ent in fs.list_dir clean_dir
+      if ent == "." or ent == ".." or ent == ".git"
+        continue
+      child_p = if clean_dir == "/" then "/$ent" else "$clean_dir/$ent"
+      if not (core_fs.grove_is_dir child_p)
+        continue
+      rk = _repo_kind child_p
+      if not rk.is_empty
+        if rk == "git" or rk == "jj"
+          br = fast_git_branch child_p
+          badges[child_p] = if br.is_empty then "@/$rk" else "@/$rk/$br"
+        else
+          badges[child_p] = "@/$rk"
+
+  for k in badges.keys
+    pairs.push (json.kv k badges[k])
+  json.obj pairs
+
+# ── Async Worker Entry Points & QObject Native Methods ───────────────────────
+
+def _w_git_overview ch:Channel[GitAsyncReply] obj:i64 key:String dir:String ignored:bool -> i64
+  payload = git_overview_json dir ignored
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_git_overview r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  ignored = ui_js.truthy (ui_js.arg r.args 2)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{\"error\":\"This folder isn't in a git repository.\"}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_git_overview ch obj_h key dir ignored)
+  ui_js.Val.Undef
+
+def _w_git_file_diff ch:Channel[GitAsyncReply] obj:i64 key:String dir:String rel:String which:String -> i64
+  payload = git_file_diff_json dir rel which
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_git_file_diff r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  rel = ui_js.to_str (ui_js.arg r.args 2)
+  which = ui_js.to_str (ui_js.arg r.args 3)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{\"error\":\"This folder isn't in a git repository.\"}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_git_file_diff ch obj_h key dir rel which)
+  ui_js.Val.Undef
+
+def _w_git_change ch:Channel[GitAsyncReply] obj:i64 key:String dir:String action:String rels_json:String arg:String -> i64
+  payload = git_change_json dir action rels_json arg
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_git_change r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  action = ui_js.to_str (ui_js.arg r.args 2)
+  rels_json = ui_js.to_str (ui_js.arg r.args 3)
+  arg = ui_js.to_str (ui_js.arg r.args 4)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{\"error\":\"This folder isn't in a git repository.\"}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_git_change ch obj_h key dir action rels_json arg)
+  ui_js.Val.Undef
+
+def _w_git_action ch:Channel[GitAsyncReply] obj:i64 key:String dir:String action:String paths_json:String arg:String dark:bool -> i64
+  payload = git_action_json dir action paths_json arg dark
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_git_action r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  action = ui_js.to_str (ui_js.arg r.args 2)
+  paths_json = ui_js.to_str (ui_js.arg r.args 3)
+  arg = ui_js.to_str (ui_js.arg r.args 4)
+  dark = if r.args.length >= 6 then ui_js.truthy (ui_js.arg r.args 5) else true
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{\"error\":\"This folder isn't in a git repository.\"}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_git_action ch obj_h key dir action paths_json arg dark)
+  ui_js.Val.Undef
+
+def _w_repo_changes ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
+  payload = repo_changes_json dir
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_repo_changes r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_repo_changes ch obj_h key dir)
+  ui_js.Val.Undef
+
+def _w_git_summary ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
+  payload = git_summary_json dir
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_git_summary r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{\"isRepo\":false,\"branch\":\"\",\"root\":\"\",\"detached\":false,\"changes\":0,\"changed\":0}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_git_summary ch obj_h key dir)
+  ui_js.Val.Undef
+
+def _w_git_status ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
+  payload = git_status_json dir
+  _ = ch.send (GitAsyncReply { obj, key, payload })
+  ui.ui_wake_ui
+  0
+
+pub def g_git_status r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  dir = ui_js.to_str (ui_js.arg r.args 1)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if dir.is_empty or not (dir.starts_with "/")
+    _emit_immediate r.h key "{}"
+    return ui_js.Val.Undef
+  _ensure_git_ch
+  obj_h = r.h
+  if let Some(ch) = GIT_ASYNC_CH
+    GIT_PENDING += 1
+    _ = spawn (fn () -> i64 = _w_git_status ch obj_h key dir)
+  ui_js.Val.Undef

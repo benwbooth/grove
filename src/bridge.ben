@@ -11,6 +11,7 @@ import du_bridge
 import env
 import ffi
 import fs
+import git_bridge
 import jobs_bridge
 import json
 import math
@@ -2529,128 +2530,33 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
   ])
   ui_js.Val.Undef
 
-def _git_code_rank code:String -> i64
-  if code == "U"
-    return 6
-  if code == "M"
-    return 5
-  if code == "A"
-    return 4
-  if code == "D"
-    return 3
-  if code == "R"
-    return 2
-  if code == "?"
-    return 1
-  0
-
-def _build_git_status_json dir:String -> String
-  mut clean_dir = dir
-  while clean_dir.length > 1 and clean_dir.ends_with "/"
-    clean_dir = clean_dir[0:(clean_dir.length - 1)]
-  st = core_ops.grove_git_dir_status clean_dir true
-  mut badges: Dict[String, String] = Dict.new
-  mut pairs: Array[String] = []
-  if st.is_repo
-    pairs.push (json.kv "__vcs" "git")
-    pairs.push (json.kv "__branch" st.branch)
-    pairs.push (json.kv "__root" st.root)
-    dir_pref = if clean_dir == "/" then "/" else "$clean_dir/"
-    for ln in st.lines
-      if ln.length < 4
-        continue
-      xc = ln[0:1]
-      yc = ln[1:2]
-      rel = ln[3:].trim
-      if rel.is_empty
-        continue
-      mut code = "M"
-      if xc == "U" or yc == "U"
-        code = "U"
-      elif xc == "?" or yc == "?"
-        code = "?"
-      elif xc == "D" or yc == "D"
-        code = "D"
-      elif xc == "R" or yc == "R"
-        code = "R"
-      elif xc == "A" or yc == "A"
-        code = "A"
-      full = if st.root == "/" then "/$rel" else "${st.root}/$rel"
-      badges[full] = "$code/git"
-      if full.starts_with dir_pref
-        rest = full[dir_pref.length:]
-        sl = str_index_of rest "/"
-        if sl > 0
-          child_p = "$dir_pref${rest[0:sl]}"
-          if badges.contains child_p
-            old_v = badges[child_p]
-            old_c = if old_v.length >= 1 then old_v[0:1] else ""
-            if (_git_code_rank code) > (_git_code_rank old_c)
-              badges[child_p] = "$code/git"
-          else
-            badges[child_p] = "$code/git"
-  elif clean_dir.starts_with "/" and (fs.path_exists clean_dir)
-    ents = fs.list_dir clean_dir
-    if ents.length <= 256
-      for ent in ents
-        if ent.starts_with "."
-          continue
-        child_p = if clean_dir == "/" then "/$ent" else "$clean_dir/$ent"
-        if fs.path_exists "$child_p/.git"
-          br = core_ops.grove_git_branch_only child_p
-          badges[child_p] = if br.is_empty then "@/git" else "@/git/$br"
-  for k in badges.keys
-    pairs.push (json.kv k badges[k])
-  json.obj pairs
-
-def _worker_git_status ch:Channel[GroveAsyncDone] obj_h:i64 key:String dir:String -> i64
-  payload = _build_git_status_json dir
-  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
-  ui.ui_wake_ui
-  0
-
 def g_git_status r:ui_js.HostReq -> ui_js.Val
-  key = ui_js.to_str (ui_js.arg r.args 0)
-  dir = ui_js.to_str (ui_js.arg r.args 1)
-  if key.is_empty
-    return ui_js.Val.Undef
-  if dir.is_empty or not (dir.starts_with "/")
-    _emit_async r.h key "{}"
-    return ui_js.Val.Undef
   _ensure_async_pump
-  obj_h = r.h
-  if let Some(ch) = G_ASYNC_DONE
-    G_ASYNC_PENDING += 1
-    _ = spawn (fn () -> i64 = _worker_git_status ch obj_h key dir)
-  ui_js.Val.Undef
-
-def _worker_git_summary ch:Channel[GroveAsyncDone] obj_h:i64 key:String dir:String -> i64
-  st = core_ops.grove_git_dir_status dir false
-  payload = json.obj [
-    json.kv_bool "isRepo" st.is_repo,
-    json.kv "branch" st.branch,
-    json.kv "root" st.root,
-    json.kv_int "changes" st.changed_count,
-    json.kv_int "changed" st.changed_count
-  ]
-  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
-  ui.ui_wake_ui
-  0
+  git_bridge.g_git_status r
 
 def g_git_summary r:ui_js.HostReq -> ui_js.Val
-  key = ui_js.to_str (ui_js.arg r.args 0)
-  dir = ui_js.to_str (ui_js.arg r.args 1)
-  if key.is_empty
-    return ui_js.Val.Undef
-  if dir.is_empty or not (dir.starts_with "/")
-    _emit_async r.h key "{\"isRepo\":false,\"branch\":\"\",\"root\":\"\",\"changes\":0,\"changed\":0}"
-    return ui_js.Val.Undef
   _ensure_async_pump
-  obj_h = r.h
-  if let Some(ch) = G_ASYNC_DONE
-    G_ASYNC_PENDING += 1
-    _ = spawn (fn () -> i64 = _worker_git_summary ch obj_h key dir)
-  ui_js.Val.Undef
+  git_bridge.g_git_summary r
+
+def g_git_overview r:ui_js.HostReq -> ui_js.Val
+  _ensure_async_pump
+  git_bridge.g_git_overview r
+
+def g_git_file_diff r:ui_js.HostReq -> ui_js.Val
+  _ensure_async_pump
+  git_bridge.g_git_file_diff r
+
+def g_git_change r:ui_js.HostReq -> ui_js.Val
+  _ensure_async_pump
+  git_bridge.g_git_change r
+
+def g_git_action r:ui_js.HostReq -> ui_js.Val
+  _ensure_async_pump
+  git_bridge.g_git_action r
+
+def g_repo_changes r:ui_js.HostReq -> ui_js.Val
+  _ensure_async_pump
+  git_bridge.g_repo_changes r
 
 pub def canopy_folder_status_sock sock_path:String dir:String -> String
   if sock_path.is_empty or not (dir.starts_with "/") or not (fs.path_exists sock_path)
@@ -3033,12 +2939,14 @@ def _drain_grove_async -> ()
     any = true
   if sys_bridge.drain_sys_updates
     any = true
+  if git_bridge.drain_git_updates
+    any = true
   if _is_headless_mode
     if ui_canvas.image_drain_async
       any = true
   if any
     ui_core.mark_dirty
-  if G_ASYNC_PENDING <= 0 and FM_LOAD_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0 and PV_TEXT_PENDING <= 0
+  if G_ASYNC_PENDING <= 0 and FM_LOAD_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0 and PV_TEXT_PENDING <= 0 and not git_bridge.has_pending
     if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and (ui_core.peek_bool G_ASYNC_TIMER "running")
       ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool false)
 
@@ -4328,6 +4236,11 @@ pub def register_grove -> ()
   ui_core.native_method "Grove" "preview" g_preview
   ui_core.native_method "Grove" "gitStatus" g_git_status
   ui_core.native_method "Grove" "gitSummary" g_git_summary
+  ui_core.native_method "Grove" "gitOverview" g_git_overview
+  ui_core.native_method "Grove" "gitFileDiff" g_git_file_diff
+  ui_core.native_method "Grove" "gitChange" g_git_change
+  ui_core.native_method "Grove" "gitAction" g_git_action
+  ui_core.native_method "Grove" "repoChanges" g_repo_changes
   ui_core.native_method "Grove" "cloudStatus" g_cloud_status
   ui_core.native_method "Grove" "knownTags" g_known_tags
   ui_core.native_method "Grove" "clipboard" g_clipboard
@@ -4360,14 +4273,14 @@ pub def register_grove -> ()
   for m_obj in [
     "checksum", "completePath", "connectServer", "compareFiles", "diskApply",
     "diskInfo", "diskMount", "diskUnmount", "diskUsage", "docPdf", "driveFormat",
-    "driveLookup", "gdocExport", "gitAction", "gitChange", "gitFileDiff",
-    "gitOverview", "googleSignIn", "googleSignOut", "googleStatus", "markupSave",
+    "driveLookup", "gdocExport",
+    "googleSignIn", "googleSignOut", "googleStatus", "markupSave",
     "mediaTrim", "mountDevice", "mountImage", "officePdf", "playerProbe",
     "playerScreenRecording", "pvAnnots", "pvCopyRegion", "pvExportImage",
     "pvExportPage", "pvImagesPdf", "pvLinks",
     "pvSavePdf", "pvSetSignatures", "pvSignatures",
     "pvWidgets", "quickAction", "rcloneDelete", "rcloneStep", "renameApply",
-    "renamePreview", "repoChanges", "restoreSubvolume", "restoreTrash",
+    "renamePreview", "restoreSubvolume", "restoreTrash",
     "runCommand", "setComment", "setDefaultApp", "setFolderIcon", "setMode",
     "setOwner", "setRating", "setTags", "shareLocalsend", "snapshotSubvolume",
     "subvolInfo", "subvolTopInfo", "toggleTag", "versions", "adminFiles",

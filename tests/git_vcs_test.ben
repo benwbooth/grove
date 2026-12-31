@@ -1,0 +1,493 @@
+## Comprehensive unit & integration test suite for Grove's async VCS / Git backend
+## (gitOverview, gitFileDiff, gitChange, gitAction, repoChanges, gitSummary, gitStatus).
+import bridge
+import env
+import fs
+import git_bridge
+import json
+import process
+import string
+import ui_controls_basic
+import ui_core
+import ui_js
+import viewers
+
+static mut GIT_REPLIES: Dict[String, String] = Dict.new
+static mut GIT_KEY_SEQ: i64 = 1
+
+def chk_true label:String ok:bool -> ()
+  if not ok
+    print "FAIL [$label]: expected true"
+    process.exit 1
+
+def chk_eq_str label:String got:String want:String -> ()
+  if got != want
+    print "FAIL [$label]: got='$got' want='$want'"
+    process.exit 1
+
+def chk_eq_i64 label:String got:i64 want:i64 -> ()
+  if got != want
+    print "FAIL [$label]: got=$got want=$want"
+    process.exit 1
+
+def _on_async a:Array[ui_js.Val] -> ui_js.Val
+  k = ui_js.to_str (ui_js.arg a 0)
+  p = ui_js.to_str (ui_js.arg a 1)
+  GIT_REPLIES[k] = p
+  ui_js.Val.Undef
+
+def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
+  ui_js.call_method (ui_js.ref obj) method args
+
+def _next_key prefix:String -> String
+  s = "${prefix}_${GIT_KEY_SEQ}"
+  GIT_KEY_SEQ += 1
+  s
+
+def _wait_reply k:String -> String
+  mut i: i64 = 0
+  while i < 200
+    bridge.drain_grove_async
+    if GIT_REPLIES.contains k
+      return GIT_REPLIES[k]
+    os_sleep_ms 15
+    i += 1
+  print "FAIL [timeout waiting for asyncReply key=$k]"
+  process.exit 1
+  ""
+
+def _run_git_ok dir:String args:Array[String] -> ()
+  mut cmd = process.Command.new "git"
+  _ = cmd.current_dir dir
+  _ = cmd.env "GIT_CONFIG_GLOBAL" "/dev/null"
+  _ = cmd.env "GIT_CONFIG_SYSTEM" "/dev/null"
+  _ = cmd.args args
+  match cmd.output
+    Ok(out) ->
+      if not out.status.success
+        print "FAIL [git ${args.join " "}]: ${out.stderr}"
+        process.exit 1
+    Err(e) ->
+      print "FAIL [git spawn]: $e"
+      process.exit 1
+
+def _init_repo dir:String -> ()
+  _ = fs.mkdir_p dir
+  _run_git_ok dir ["init", "-q", "-b", "main"]
+  _run_git_ok dir ["config", "user.name", "Test User"]
+  _run_git_ok dir ["config", "user.email", "test@example.com"]
+
+def _write_binary_file p:String -> ()
+  # Write bytes including NUL via python-free raw file write (using FFI open/write/close)
+  _ = fs.write_text p "PNG_HEADER_FAKE"
+  mut cmd = process.Command.new "sh"
+  _ = cmd.args ["-c", "printf 'ABC\\000DEF\\000\\001' > \"$1\"", "_", p]
+  match cmd.output
+    Ok(_) -> ()
+    Err(_) -> ()
+
+def _has_path arr:Json want:String -> bool
+  if not arr.is_array
+    return false
+  for it in arr.items
+    if (it.s "path") == want
+      return true
+  false
+
+def _find_entry arr:Json want:String -> Json
+  if arr.is_array
+    for it in arr.items
+      if (it.s "path") == want
+        return it
+  json.parse "{}"
+
+def main -> ()
+  ui_controls_basic.init
+  bridge.register_grove
+  g = ui_core.create "Grove" ui_core.root_ctx -1
+  chk_true "grove.created" (g >= 0)
+  ui_core.on g "asyncReply" _on_async
+
+  base = "/tmp/grove_git_vcs_test_${time_unix_millis}"
+  if fs.path_exists base
+    _ = fs.remove_tree base
+  _ = fs.mkdir_p base
+
+  # ── 1. Non-repo directory & Bare repo error handling ────────────────────────
+  plain_dir = "$base/plain"
+  _ = fs.mkdir_p plain_dir
+  k_nr = _next_key "nonrepo"
+  _ = _call_m g "gitOverview" [ui_js.str k_nr, ui_js.str plain_dir, ui_js.bool false]
+  j_nr = json.parse (_wait_reply k_nr)
+  chk_true "nonrepo.overview.error" (not (j_nr.s "error").is_empty)
+
+  k_nrs = _next_key "nonrepo_sum"
+  _ = _call_m g "gitSummary" [ui_js.str k_nrs, ui_js.str plain_dir]
+  j_nrs = json.parse (_wait_reply k_nrs)
+  chk_true "nonrepo.summary.isRepo==false" (not (j_nrs.t "isRepo"))
+  chk_eq_str "nonrepo.summary.root" (j_nrs.s "root") ""
+
+  bare_dir = "$base/origin.git"
+  _ = fs.mkdir_p bare_dir
+  _run_git_ok bare_dir ["init", "--bare", "-q", "-b", "main"]
+  k_bare = _next_key "bare"
+  _ = _call_m g "gitOverview" [ui_js.str k_bare, ui_js.str bare_dir, ui_js.bool false]
+  j_bare = json.parse (_wait_reply k_bare)
+  chk_true "bare.overview.error" ((j_bare.s "error").contains "bare")
+
+  # ── 2. Unborn repo: overview, stage, diff, unstage ────────────────────────
+  unborn_dir = "$base/unborn"
+  _init_repo unborn_dir
+  _ = fs.write_text "$unborn_dir/hello.txt" "first line\n"
+  j_ub0 = json.parse (git_bridge.git_overview_json unborn_dir false)
+  chk_eq_str "unborn.branch" (j_ub0.s "branch") "main"
+  chk_true "unborn.flag" (j_ub0.t "unborn")
+  chk_true "unborn.not_detached" (not (j_ub0.t "detached"))
+  chk_true "unborn.untracked" (_has_path (j_ub0.get "untracked") "hello.txt")
+
+  j_ubs = json.parse (git_bridge.git_change_json unborn_dir "stage" "[\"hello.txt\"]" "")
+  chk_true "unborn.stage.ok" (j_ubs.t "ok")
+  j_ubd = json.parse (git_bridge.git_file_diff_json unborn_dir "hello.txt" "staged")
+  chk_true "unborn.staged_diff.path" (not (j_ubd.s "path").is_empty)
+  chk_true "unborn.staged_diff.content" (((fs.read_text (j_ubd.s "path")) ?? "").contains "+first line")
+  j_ubu = json.parse (git_bridge.git_change_json unborn_dir "unstage" "[\"hello.txt\"]" "")
+  chk_true "unborn.unstage.ok" (j_ubu.t "ok")
+  j_ub1 = json.parse (git_bridge.git_overview_json unborn_dir false)
+  chk_eq_i64 "unborn.staged.empty_after_unstage" ((j_ub1.get "staged").items.length) 0
+
+  # ── 3. Main test repo with remote, branches, rename, ignored, binary ──────
+  repo = "$base/repo"
+  _init_repo repo
+  _ = fs.write_text "$repo/.gitignore" "build/\n*.tmp\n"
+  _ = fs.write_text "$repo/a.txt" "line one\nline two\nline three\n"
+  _ = fs.write_text "$repo/b.txt" "keep me\n"
+  _ = fs.write_text "$repo/rename_me.txt" "same content for rename detection\nline 2\nline 3\n"
+  _run_git_ok repo ["add", "."]
+  _run_git_ok repo ["commit", "-q", "-m", "initial commit"]
+  _run_git_ok repo ["remote", "add", "origin", bare_dir]
+  _run_git_ok repo ["push", "-q", "-u", "origin", "main"]
+
+  # Create a second branch
+  _run_git_ok repo ["branch", "side-branch"]
+
+  # Create diverse working tree & index states:
+  # - a.txt: modified in workdir (changed)
+  # - b.txt: staged modification
+  # - rename_me.txt -> renamed.txt: staged rename
+  # - new.txt: untracked text file
+  # - empty.txt: untracked empty file
+  # - blob.bin: untracked binary file
+  # - build/x.o: ignored directory
+  _ = fs.write_text "$repo/a.txt" "line one\nLINE TWO\nline three\n"
+  _ = fs.write_text "$repo/b.txt" "keep me\nstaged line\n"
+  _run_git_ok repo ["add", "b.txt"]
+  _run_git_ok repo ["mv", "rename_me.txt", "renamed.txt"]
+  _ = fs.write_text "$repo/new.txt" "hello new\nsecond line\n"
+  _ = fs.write_text "$repo/empty.txt" ""
+  _write_binary_file "$repo/blob.bin"
+  _ = fs.mkdir_p "$repo/build"
+  _ = fs.write_text "$repo/build/x.o" "obj"
+
+  # 3a. gitOverview (async QObject call) with ignored = false
+  k_ov0 = _next_key "ov0"
+  _ = _call_m g "gitOverview" [ui_js.str k_ov0, ui_js.str repo, ui_js.bool false]
+  j_ov0 = json.parse (_wait_reply k_ov0)
+  chk_eq_str "ov0.error" (j_ov0.s "error") ""
+  chk_eq_str "ov0.root" (j_ov0.s "root") repo
+  chk_eq_str "ov0.branch" (j_ov0.s "branch") "main"
+  chk_true "ov0.not_detached" (not (j_ov0.t "detached"))
+  chk_true "ov0.not_unborn" (not (j_ov0.t "unborn"))
+  chk_eq_str "ov0.upstream" (j_ov0.s "upstream") "origin/main"
+  chk_eq_i64 "ov0.ahead" (j_ov0.i "ahead") 0
+  chk_eq_i64 "ov0.behind" (j_ov0.i "behind") 0
+  chk_eq_str "ov0.state" (j_ov0.s "state") ""
+  chk_eq_i64 "ov0.branches.len" ((j_ov0.get "branches").items.length) 2
+  chk_eq_i64 "ov0.remotes.len" ((j_ov0.get "remotes").items.length) 1
+  chk_true "ov0.staged.b" (_has_path (j_ov0.get "staged") "b.txt")
+  chk_true "ov0.staged.renamed" (_has_path (j_ov0.get "staged") "renamed.txt")
+  ren_ent = _find_entry (j_ov0.get "staged") "renamed.txt"
+  chk_eq_str "ov0.staged.renamed.code" (ren_ent.s "code") "R"
+  chk_eq_str "ov0.staged.renamed.old" (ren_ent.s "old") "rename_me.txt"
+  chk_true "ov0.changed.a" (_has_path (j_ov0.get "changed") "a.txt")
+  chk_true "ov0.untracked.new" (_has_path (j_ov0.get "untracked") "new.txt")
+  chk_eq_i64 "ov0.ignored.empty" ((j_ov0.get "ignored").items.length) 0
+
+  # 3b. gitOverview with ignored = true
+  k_ov1 = _next_key "ov1"
+  _ = _call_m g "gitOverview" [ui_js.str k_ov1, ui_js.str repo, ui_js.bool true]
+  j_ov1 = json.parse (_wait_reply k_ov1)
+  chk_true "ov1.ignored.build" (_has_path (j_ov1.get "ignored") "build/")
+
+  # ── 4. gitFileDiff (changed, staged, untracked text/binary/empty) + DiffDoc
+  k_dc = _next_key "diff_changed"
+  _ = _call_m g "gitFileDiff" [ui_js.str k_dc, ui_js.str repo, ui_js.str "a.txt", ui_js.str "changed"]
+  j_dc = json.parse (_wait_reply k_dc)
+  diff_p_a = j_dc.s "path"
+  chk_true "diff.changed.path" (not diff_p_a.is_empty and (fs.path_exists diff_p_a))
+  diff_txt_a = (fs.read_text diff_p_a) ?? ""
+  chk_true "diff.changed.has_plus" (diff_txt_a.contains "+LINE TWO")
+  chk_true "diff.changed.has_minus" (diff_txt_a.contains "-line two")
+
+  # Verify DiffDoc loads the generated .diff file cleanly!
+  dd = ui_core.create "DiffDoc" ui_core.root_ctx -1
+  chk_true "diffdoc.created" (dd >= 0)
+  _ = _call_m dd "load" [ui_js.str diff_p_a, ui_js.bool true]
+  chk_eq_str "diffdoc.error" (ui_core.peek_str dd "error") ""
+  chk_eq_i64 "diffdoc.files" ((ui_core.peek_num dd "files") as i64) 1
+  chk_eq_i64 "diffdoc.added" ((ui_core.peek_num dd "added") as i64) 1
+  chk_eq_i64 "diffdoc.removed" ((ui_core.peek_num dd "removed") as i64) 1
+
+  # Re-request same diff and confirm old file was cleaned up and new path returned
+  k_dc2 = _next_key "diff_changed2"
+  _ = _call_m g "gitFileDiff" [ui_js.str k_dc2, ui_js.str repo, ui_js.str "a.txt", ui_js.str "changed"]
+  j_dc2 = json.parse (_wait_reply k_dc2)
+  diff_p_a2 = j_dc2.s "path"
+  chk_true "diff.changed2.new_path" (diff_p_a2 != diff_p_a and (fs.path_exists diff_p_a2))
+  chk_true "diff.changed2.cleaned_old" (not (fs.path_exists diff_p_a))
+
+  # Staged diff
+  k_ds = _next_key "diff_staged"
+  _ = _call_m g "gitFileDiff" [ui_js.str k_ds, ui_js.str repo, ui_js.str "b.txt", ui_js.str "staged"]
+  j_ds = json.parse (_wait_reply k_ds)
+  diff_txt_b = (fs.read_text (j_ds.s "path")) ?? ""
+  chk_true "diff.staged.has_plus" (diff_txt_b.contains "+staged line")
+
+  # Untracked text diff + DiffDoc load
+  k_du = _next_key "diff_untracked"
+  _ = _call_m g "gitFileDiff" [ui_js.str k_du, ui_js.str repo, ui_js.str "new.txt", ui_js.str "untracked"]
+  j_du = json.parse (_wait_reply k_du)
+  diff_p_u = j_du.s "path"
+  chk_true "diff.untracked.path" (not diff_p_u.is_empty and (fs.path_exists diff_p_u))
+  diff_txt_u = (fs.read_text diff_p_u) ?? ""
+  chk_true "diff.untracked.header" (diff_txt_u.contains "new file mode 100644")
+  chk_true "diff.untracked.body" (diff_txt_u.contains "+hello new")
+  _ = _call_m dd "load" [ui_js.str diff_p_u, ui_js.bool true]
+  chk_eq_str "diffdoc.untracked.err" (ui_core.peek_str dd "error") ""
+  chk_eq_i64 "diffdoc.untracked.added" ((ui_core.peek_num dd "added") as i64) 2
+
+  # Untracked binary diff
+  j_dbin = json.parse (git_bridge.git_file_diff_json repo "blob.bin" "untracked")
+  diff_txt_bin = (fs.read_text (j_dbin.s "path")) ?? ""
+  chk_true "diff.binary.marker" (diff_txt_bin.contains "Binary files /dev/null and b/blob.bin differ")
+
+  # Empty untracked file & non-existent file -> empty: true
+  j_demp = json.parse (git_bridge.git_file_diff_json repo "empty.txt" "untracked")
+  chk_true "diff.empty_file" (j_demp.t "empty")
+  j_dno = json.parse (git_bridge.git_file_diff_json repo "does_not_exist.txt" "changed")
+  chk_true "diff.nonexistent" (j_dno.t "empty")
+
+  # ── 5. gitChange: stage, unstage, discard, newbranch, switch, commit, amend
+  # Stage a.txt
+  k_st = _next_key "stage"
+  _ = _call_m g "gitChange" [ui_js.str k_st, ui_js.str repo, ui_js.str "stage", ui_js.str "[\"a.txt\"]", ui_js.str ""]
+  chk_true "change.stage.ok" ((json.parse (_wait_reply k_st)).t "ok")
+  j_after_st = json.parse (git_bridge.git_overview_json repo false)
+  chk_true "change.stage.in_staged" (_has_path (j_after_st.get "staged") "a.txt")
+  chk_true "change.stage.not_in_changed" (not (_has_path (j_after_st.get "changed") "a.txt"))
+
+  # Unstage a.txt
+  k_ust = _next_key "unstage"
+  _ = _call_m g "gitChange" [ui_js.str k_ust, ui_js.str repo, ui_js.str "unstage", ui_js.str "[\"a.txt\"]", ui_js.str ""]
+  chk_true "change.unstage.ok" ((json.parse (_wait_reply k_ust)).t "ok")
+  j_after_ust = json.parse (git_bridge.git_overview_json repo false)
+  chk_true "change.unstage.in_changed" (_has_path (j_after_ust.get "changed") "a.txt")
+
+  # Discard tracked change on a.txt
+  k_dis = _next_key "discard"
+  _ = _call_m g "gitChange" [ui_js.str k_dis, ui_js.str repo, ui_js.str "discard", ui_js.str "[\"a.txt\"]", ui_js.str ""]
+  chk_true "change.discard.ok" ((json.parse (_wait_reply k_dis)).t "ok")
+  chk_eq_str "change.discard.restored" ((fs.read_text "$repo/a.txt") ?? "") "line one\nline two\nline three\n"
+
+  # Discard untracked empty.txt (moves to trash or removes)
+  j_dis_u = json.parse (git_bridge.git_change_json repo "discard" "[\"empty.txt\"]" "")
+  chk_true "change.discard_untracked.ok" (j_dis_u.t "ok")
+  chk_true "change.discard_untracked.gone" (not (fs.path_exists "$repo/empty.txt"))
+
+  # Commit staged changes (b.txt + rename)
+  # First reject empty message
+  j_c_err = json.parse (git_bridge.git_change_json repo "commit" "[]" "{\"message\":\"  \",\"amend\":false}")
+  chk_true "change.commit.empty_msg_err" (not (j_c_err.s "error").is_empty)
+
+  k_cm = _next_key "commit"
+  _ = _call_m g "gitChange" [ui_js.str k_cm, ui_js.str repo, ui_js.str "commit", ui_js.str "[]", ui_js.str "{\"message\":\"second commit\",\"amend\":false}"]
+  j_cm = json.parse (_wait_reply k_cm)
+  chk_true "change.commit.ok" (j_cm.t "ok")
+  chk_true "change.commit.output" ((j_cm.s "output").contains "second commit")
+
+  # lastmessage
+  k_lm = _next_key "lastmsg"
+  _ = _call_m g "gitChange" [ui_js.str k_lm, ui_js.str repo, ui_js.str "lastmessage", ui_js.str "[]", ui_js.str ""]
+  j_lm = json.parse (_wait_reply k_lm)
+  chk_eq_str "change.lastmessage" ((j_lm.s "message").trim) "second commit"
+
+  # Commit with amend: true
+  k_am = _next_key "amend"
+  _ = _call_m g "gitChange" [ui_js.str k_am, ui_js.str repo, ui_js.str "commit", ui_js.str "[]", ui_js.str "{\"message\":\"second commit amended\",\"amend\":true}"]
+  chk_true "change.amend.ok" ((json.parse (_wait_reply k_am)).t "ok")
+  j_lm2 = json.parse (git_bridge.git_change_json repo "lastmessage" "[]" "")
+  chk_eq_str "change.amend.lastmessage" ((j_lm2.s "message").trim) "second commit amended"
+
+  # Check ahead == 1 vs origin/main, then fetch & push & pull
+  j_ov_ah = json.parse (git_bridge.git_overview_json repo false)
+  chk_eq_i64 "ov.ahead_1" (j_ov_ah.i "ahead") 1
+  j_fe = json.parse (git_bridge.git_change_json repo "fetch" "[]" "")
+  chk_true "change.fetch.ok" (j_fe.t "ok")
+  j_pu = json.parse (git_bridge.git_change_json repo "push" "[]" "")
+  chk_true "change.push.ok" (j_pu.t "ok")
+  j_ov_pu = json.parse (git_bridge.git_overview_json repo false)
+  chk_eq_i64 "ov.ahead_0_after_push" (j_ov_pu.i "ahead") 0
+  j_pl = json.parse (git_bridge.git_change_json repo "pull" "[]" "")
+  chk_true "change.pull.ok" (j_pl.t "ok")
+
+  # newbranch (reject invalid name, create valid, switch back)
+  j_nb_bad = json.parse (git_bridge.git_change_json repo "newbranch" "[]" "bad branch name")
+  chk_true "change.newbranch.bad" (not (j_nb_bad.s "error").is_empty)
+  k_nb = _next_key "newbranch"
+  _ = _call_m g "gitChange" [ui_js.str k_nb, ui_js.str repo, ui_js.str "newbranch", ui_js.str "[]", ui_js.str "feat-ui"]
+  chk_true "change.newbranch.ok" ((json.parse (_wait_reply k_nb)).t "ok")
+  chk_eq_str "change.newbranch.on_feat" ((json.parse (git_bridge.git_overview_json repo false)).s "branch") "feat-ui"
+
+  k_sw = _next_key "switch"
+  _ = _call_m g "gitChange" [ui_js.str k_sw, ui_js.str repo, ui_js.str "switch", ui_js.str "[]", ui_js.str "main"]
+  chk_true "change.switch.ok" ((json.parse (_wait_reply k_sw)).t "ok")
+  chk_eq_str "change.switch.on_main" ((json.parse (git_bridge.git_overview_json repo false)).s "branch") "main"
+
+  # ── 6. gitAction: add, commit, log, diff ──────────────────────────────────
+  k_ga_add = _next_key "ga_add"
+  _ = _call_m g "gitAction" [ui_js.str k_ga_add, ui_js.str repo, ui_js.str "add", ui_js.str "[\"$repo/new.txt\"]", ui_js.str ""]
+  j_ga_add = json.parse (_wait_reply k_ga_add)
+  chk_true "action.add.ok" (j_ga_add.t "ok")
+
+  k_ga_cm = _next_key "ga_commit"
+  _ = _call_m g "gitAction" [ui_js.str k_ga_cm, ui_js.str repo, ui_js.str "commit", ui_js.str "[\"$repo/new.txt\"]", ui_js.str "add new.txt via action"]
+  j_ga_cm = json.parse (_wait_reply k_ga_cm)
+  chk_true "action.commit.ok" (j_ga_cm.t "ok")
+
+  # Modify a.txt and test gitAction("diff") + gitAction("log")
+  _ = fs.write_text "$repo/a.txt" "line one\nline two action diff\nline three\n"
+  k_ga_df = _next_key "ga_diff"
+  _ = _call_m g "gitAction" [ui_js.str k_ga_df, ui_js.str repo, ui_js.str "diff", ui_js.str "[]", ui_js.str ""]
+  j_ga_df = json.parse (_wait_reply k_ga_df)
+  chk_true "action.diff.ok" (j_ga_df.t "ok")
+  chk_true "action.diff.output" ((j_ga_df.s "output").contains "+line two action diff")
+  chk_true "action.diff.html" ((j_ga_df.s "html").contains "<pre")
+
+  k_ga_lg = _next_key "ga_log"
+  _ = _call_m g "gitAction" [ui_js.str k_ga_lg, ui_js.str repo, ui_js.str "log", ui_js.str "[]", ui_js.str ""]
+  j_ga_lg = json.parse (_wait_reply k_ga_lg)
+  chk_true "action.log.ok" (j_ga_lg.t "ok")
+  log_out = j_ga_lg.s "output"
+  chk_true "action.log.has_action_commit" (log_out.contains "add new.txt via action")
+  chk_true "action.log.has_author" (log_out.contains "Test User")
+  chk_true "action.log.has_initial" (log_out.contains "initial commit")
+
+  # Filtered log on new.txt should have only 1 line
+  j_lg_f = json.parse (git_bridge.git_action_json repo "log" "[\"$repo/new.txt\"]" "" true)
+  chk_true "action.log_filtered.ok" (j_lg_f.t "ok")
+  chk_eq_i64 "action.log_filtered.lines" ((j_lg_f.s "output").trim.lines.length) 1
+
+  # ── 7. repoChanges, gitSummary, gitStatus ─────────────────────────────────
+  # repo currently has: 1 modified (a.txt), 1 untracked (blob.bin) => c == 2, and 1 unpushed commit => a == 1!
+  # unborn has 1 untracked file (hello.txt) and no remotes => c == 1, no "a" key!
+  # plain is not a git repo => omitted!
+  k_rc = _next_key "repo_changes"
+  _ = _call_m g "repoChanges" [ui_js.str k_rc, ui_js.str base]
+  j_rc = json.parse (_wait_reply k_rc)
+  rc_repo = j_rc.get repo
+  chk_true "repoChanges.repo.found" rc_repo.found
+  chk_eq_i64 "repoChanges.repo.c" (rc_repo.i "c") 2
+  chk_eq_i64 "repoChanges.repo.a" (rc_repo.i "a") 1
+  rc_unborn = j_rc.get unborn_dir
+  chk_true "repoChanges.unborn.found" rc_unborn.found
+  chk_eq_i64 "repoChanges.unborn.c" (rc_unborn.i "c") 1
+  chk_true "repoChanges.unborn.no_a" (not (rc_unborn.has "a"))
+  chk_true "repoChanges.plain.absent" (not (j_rc.has plain_dir))
+
+  # gitSummary: check detached=false, changes=2 (and untracked dir with 5 files counts as 1!)
+  _ = fs.mkdir_p "$repo/untracked_dir"
+  _ = fs.write_text "$repo/untracked_dir/f1.txt" "1"
+  _ = fs.write_text "$repo/untracked_dir/f2.txt" "2"
+  k_sum = _next_key "git_summary"
+  _ = _call_m g "gitSummary" [ui_js.str k_sum, ui_js.str repo]
+  j_sum = json.parse (_wait_reply k_sum)
+  chk_true "summary.isRepo" (j_sum.t "isRepo")
+  chk_eq_str "summary.branch" (j_sum.s "branch") "main"
+  chk_eq_str "summary.root" (j_sum.s "root") repo
+  chk_true "summary.not_detached" (not (j_sum.t "detached"))
+  # a.txt + blob.bin + untracked_dir/ = 3 (NOT 4!)
+  chk_eq_i64 "summary.changes_non_recursive" (j_sum.i "changes") 3
+
+  # gitStatus: inside repo (__repo == "1", __vcs == "git", a.txt == M/git) AND parent dir child badges (@/git/main)
+  k_gs = _next_key "git_status"
+  _ = _call_m g "gitStatus" [ui_js.str k_gs, ui_js.str repo]
+  j_gs = json.parse (_wait_reply k_gs)
+  chk_eq_str "status.repo.__repo" (j_gs.s "__repo") "1"
+  chk_eq_str "status.repo.__vcs" (j_gs.s "__vcs") "git"
+  chk_eq_str "status.repo.a" (j_gs.s "$repo/a.txt") "M/git"
+
+  k_gsp = _next_key "git_status_parent"
+  _ = _call_m g "gitStatus" [ui_js.str k_gsp, ui_js.str base]
+  j_gsp = json.parse (_wait_reply k_gsp)
+  chk_eq_str "status.parent.repo_badge" (j_gsp.s repo) "@/git/main"
+  chk_eq_str "status.parent.unborn_badge" (j_gsp.s unborn_dir) "@/git/main"
+
+  # ── 8. Extra edge cases: nested repo in gitStatus, remote-branch switch,
+  #       detached HEAD, and merge conflict overview + diff ─────────────────
+  nested = "$repo/nested_sub"
+  _init_repo nested
+  _ = fs.write_text "$nested/n.txt" "nested\n"
+  _run_git_ok nested ["add", "."]
+  _run_git_ok nested ["commit", "-q", "-m", "nested init"]
+  j_gs_n = json.parse (git_bridge.git_status_json repo)
+  chk_eq_str "status.nested_repo_badge" (j_gs_n.s nested) "@/git/main"
+  _ = fs.remove_tree nested
+
+  # Remote-only branch switch (creates local tracking branch)
+  _run_git_ok repo ["push", "-q", "origin", "HEAD:refs/heads/remote-only"]
+  _run_git_ok repo ["fetch", "-q", "origin"]
+  j_sw_r = json.parse (git_bridge.git_change_json repo "switch" "[]" "origin/remote-only")
+  chk_true "change.switch_remote.ok" (j_sw_r.t "ok")
+  j_ov_r = json.parse (git_bridge.git_overview_json repo false)
+  chk_eq_str "change.switch_remote.branch" (j_ov_r.s "branch") "remote-only"
+  chk_eq_str "change.switch_remote.upstream" (j_ov_r.s "upstream") "origin/remote-only"
+  chk_true "change.switch_back_main.ok" ((json.parse (git_bridge.git_change_json repo "switch" "[]" "main")).t "ok")
+
+  # Detached HEAD detection in gitOverview and gitSummary
+  _run_git_ok repo ["checkout", "-q", "--detach", "HEAD"]
+  j_ov_det = json.parse (git_bridge.git_overview_json repo false)
+  chk_true "detached.overview.flag" (j_ov_det.t "detached")
+  chk_eq_i64 "detached.overview.sha7_len" ((j_ov_det.s "branch").length) 7
+  j_sum_det = json.parse (git_bridge.git_summary_json repo)
+  chk_true "detached.summary.flag" (j_sum_det.t "detached")
+  chk_true "detached.switch_main" ((json.parse (git_bridge.git_change_json repo "switch" "[]" "main")).t "ok")
+
+  # Merge conflict detection (state + conflicts list + conflict diff + commit blocked)
+  conf_repo = "$base/conflict_repo"
+  _init_repo conf_repo
+  _ = fs.write_text "$conf_repo/c.txt" "base\n"
+  _run_git_ok conf_repo ["add", "."]
+  _run_git_ok conf_repo ["commit", "-q", "-m", "base"]
+  _run_git_ok conf_repo ["checkout", "-q", "-b", "other"]
+  _ = fs.write_text "$conf_repo/c.txt" "theirs\n"
+  _run_git_ok conf_repo ["commit", "-q", "-am", "theirs"]
+  _run_git_ok conf_repo ["checkout", "-q", "main"]
+  _ = fs.write_text "$conf_repo/c.txt" "ours\n"
+  _run_git_ok conf_repo ["commit", "-q", "-am", "ours"]
+  mut mcmd = process.Command.new "git"
+  _ = mcmd.current_dir conf_repo
+  _ = mcmd.args ["merge", "other"]
+  _ = mcmd.output
+  j_ov_cf = json.parse (git_bridge.git_overview_json conf_repo false)
+  chk_true "conflict.state_merge" ((j_ov_cf.s "state").contains "merge")
+  chk_true "conflict.in_list" (_has_path (j_ov_cf.get "conflicts") "c.txt")
+  j_cf_diff = json.parse (git_bridge.git_file_diff_json conf_repo "c.txt" "conflicts")
+  chk_true "conflict.diff.path" (not (j_cf_diff.s "path").is_empty)
+  chk_true "conflict.diff.markers" (((fs.read_text (j_cf_diff.s "path")) ?? "").contains "<<<<<<<")
+  j_cf_cm = json.parse (git_bridge.git_change_json conf_repo "commit" "[]" "{\"message\":\"blocked\",\"amend\":false}")
+  chk_true "conflict.commit_blocked" ((j_cf_cm.s "error").contains "conflicts")
+
+  # Cleanup temp dir & QObjects
+  ui_core.destroy dd
+  ui_core.destroy g
+  _ = fs.remove_tree base
+  print "PASS: git_vcs_test (all assertions passed)"
