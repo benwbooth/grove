@@ -48,14 +48,16 @@ def _read_cstr ptr:i64 max_len:i64 -> String
   out
 
 pub def mpv_open_lib -> i64
-  if MPV_LIB_PROBED
+  if MPV_LIB_CACHE != 0
     return MPV_LIB_CACHE
-  MPV_LIB_PROBED = true
+  if MPV_LIB_PROBED
+    return 0
   names = ["libmpv.so.2", "libmpv.so.1", "libmpv.so"]
   unsafe
     self_h = ffi.dlopen ""
     if self_h != 0 and (ffi.dlsym self_h "mpv_create") != 0
       MPV_LIB_CACHE = self_h
+      MPV_LIB_PROBED = true
       return self_h
     if fs.path_exists "/ben/store"
       for ent in fs.list_dir "/ben/store"
@@ -66,11 +68,13 @@ pub def mpv_open_lib -> i64
               h = ffi.dlopen p
               if h != 0
                 MPV_LIB_CACHE = h
+                MPV_LIB_PROBED = true
                 return h
     for nm in names
       h = ffi.dlopen nm
       if h != 0
         MPV_LIB_CACHE = h
+        MPV_LIB_PROBED = true
         return h
     for dir in ["/run/current-system/sw/lib", "/etc/profiles/per-user/ben/lib", "/usr/lib", "/usr/lib64"]
       for nm in names
@@ -79,6 +83,7 @@ pub def mpv_open_lib -> i64
           h = ffi.dlopen p
           if h != 0
             MPV_LIB_CACHE = h
+            MPV_LIB_PROBED = true
             return h
     if fs.path_exists "/nix/store"
       for ent in fs.list_dir "/nix/store"
@@ -89,7 +94,9 @@ pub def mpv_open_lib -> i64
               h = ffi.dlopen p
               if h != 0
                 MPV_LIB_CACHE = h
+                MPV_LIB_PROBED = true
                 return h
+  MPV_LIB_PROBED = true
   0
 
 def _ensure_c_locale -> ()
@@ -279,6 +286,9 @@ static mut MP_UPDATES: Option[Channel[MediaPlayerUpdate]] = None
 static mut MPV_P_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
 static mut MPV_J_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
 static mut MP_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
+static mut MPV_P_TASKS: Dict[i64, Task[i64]] = Dict.new
+static mut MPV_J_TASKS: Dict[i64, Task[i64]] = Dict.new
+static mut MP_TASKS: Dict[i64, Task[i64]] = Dict.new
 static mut MP_STATE_PLAYING: Dict[i64, i64] = Dict.new
 static mut MP_LAST_SOURCE: Dict[i64, String] = Dict.new
 
@@ -337,9 +347,16 @@ def _mpv_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvPlayerUp
   mut prev_eof = false
   mut prev_idle = true
   mut ticks: i64 = 0
+  mut pending_cmd: Option[MpvCmd] = None
   while running
     mut got_cmd = false
+    mut batch: Array[MpvCmd] = []
+    if let Some(pc) = pending_cmd
+      batch.push pc
+      pending_cmd = None
     while let Some(cmd) = cmd_ch.try_recv
+      batch.push cmd
+    for cmd in batch
       got_cmd = true
       if cmd.kind == 2
         running = false
@@ -406,7 +423,11 @@ def _mpv_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvPlayerUp
         ui.ui_wake_ui
       prev_idle = cur_idle
     ticks += 1
-    os_sleep_ms 50
+    pending_cmd = cmd_ch.recv_timeout 50
+    if let Some(pc) = pending_cmd
+      if pc.kind == 2
+        running = false
+        break
   if ctx != 0
     _mpv_destroy lib_h ctx
   0
@@ -419,7 +440,7 @@ def _ensure_mpv_player_worker obj:i64 -> Channel[MpvCmd]
   MPV_P_CHANS[obj] = cmd_ch
   dummy = _is_dummy_mode
   if let Some(upd_ch) = MPV_P_UPDATES
-    _ = spawn (fn () -> i64 = _mpv_player_worker obj cmd_ch upd_ch dummy)
+    MPV_P_TASKS[obj] = spawn (fn () -> i64 = _mpv_player_worker obj cmd_ch upd_ch dummy)
   cmd_ch
 
 pub def init_mpv_player obj:i64 -> ()
@@ -553,7 +574,13 @@ def _mpv_job_worker obj:i64 spec_str:String cmd_ch:Channel[MpvCmd] upd_ch:Channe
     if eof_s == "yes" or (started_play and idle_s == "yes") or (loops > 60 and pos_s.is_empty and idle_s == "yes")
       break
     loops += 1
-    os_sleep_ms 100
+    if let Some(cmd) = cmd_ch.recv_timeout 100
+      if cmd.kind == 3 or cmd.kind == 2
+        keep = cmd.val == "1"
+        cancelled = not keep
+        _ = _mpv_exec_cmd lib_h ctx ["quit"]
+        stopped = true
+        break
 
   _mpv_destroy lib_h ctx
   mut out_ok = false
@@ -570,6 +597,9 @@ def _mpv_job_worker obj:i64 spec_str:String cmd_ch:Channel[MpvCmd] upd_ch:Channe
 pub def mpv_job_start r:ui_js.HostReq -> ui_js.Val
   if MPV_J_CHANS.contains r.h
     return ui_js.bool false
+  if MPV_J_TASKS.contains r.h
+    _ = MPV_J_TASKS[r.h].join
+    MPV_J_TASKS.delete r.h
   spec = ui_js.to_str (ui_js.arg r.args 0)
   _ensure_mpv_channels
   cmd_ch: Channel[MpvCmd] = channel 16
@@ -579,7 +609,7 @@ pub def mpv_job_start r:ui_js.HostReq -> ui_js.Val
   ui_core.write_raw r.h "running" (ui_js.bool true)
   obj_h = r.h
   if let Some(upd_ch) = MPV_J_UPDATES
-    _ = spawn (fn () -> i64 = _mpv_job_worker obj_h spec cmd_ch upd_ch)
+    MPV_J_TASKS[obj_h] = spawn (fn () -> i64 = _mpv_job_worker obj_h spec cmd_ch upd_ch)
   ui_js.bool true
 
 pub def mpv_job_stop r:ui_js.HostReq -> ui_js.Val
@@ -626,8 +656,15 @@ def _media_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MediaPlay
   mut running = true
   mut active_play = false
   mut loaded_src = ""
+  mut pending_cmd: Option[MpvCmd] = None
   while running
+    mut batch: Array[MpvCmd] = []
+    if let Some(pc) = pending_cmd
+      batch.push pc
+      pending_cmd = None
     while let Some(cmd) = cmd_ch.try_recv
+      batch.push cmd
+    for cmd in batch
       if cmd.kind == 2
         running = false
         break
@@ -660,7 +697,11 @@ def _media_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MediaPlay
         active_play = false
       _ = upd_ch.send (MediaPlayerUpdate { obj, playback_state: pstate, media_status: mstat, position_ms: pos_s * 1000.0, duration_ms: dur_s * 1000.0 })
       ui.ui_wake_ui
-    os_sleep_ms 100
+    pending_cmd = cmd_ch.recv_timeout 100
+    if let Some(pc) = pending_cmd
+      if pc.kind == 2
+        running = false
+        break
   if ctx != 0
     _mpv_destroy lib_h ctx
   0
@@ -673,7 +714,7 @@ def _ensure_media_player_worker obj:i64 -> Channel[MpvCmd]
   MP_CHANS[obj] = cmd_ch
   dummy = _is_dummy_mode
   if let Some(upd_ch) = MP_UPDATES
-    _ = spawn (fn () -> i64 = _media_player_worker obj cmd_ch upd_ch dummy)
+    MP_TASKS[obj] = spawn (fn () -> i64 = _media_player_worker obj cmd_ch upd_ch dummy)
   cmd_ch
 
 def _on_media_source_changed obj:i64 -> ui_js.Val
@@ -768,6 +809,9 @@ pub def drain_mpv_updates -> bool
       if ju.done
         if MPV_J_CHANS.contains ju.obj
           MPV_J_CHANS.delete ju.obj
+        if MPV_J_TASKS.contains ju.obj
+          _ = MPV_J_TASKS[ju.obj].join
+          MPV_J_TASKS.delete ju.obj
         ui_core.emit ju.obj "finished" [(ui_js.bool ju.ok), (ui_js.str ju.error), (ui_js.str ju.output)]
 
   if let Some(mch) = MP_UPDATES
@@ -786,12 +830,21 @@ pub def mpv_destroy obj:i64 -> ()
   if MPV_P_CHANS.contains obj
     _ = MPV_P_CHANS[obj].send (MpvCmd { kind: 2, name: "", val: "", args: [] })
     MPV_P_CHANS.delete obj
+  if MPV_P_TASKS.contains obj
+    _ = MPV_P_TASKS[obj].join
+    MPV_P_TASKS.delete obj
   if MPV_J_CHANS.contains obj
     _ = MPV_J_CHANS[obj].send (MpvCmd { kind: 2, name: "", val: "0", args: [] })
     MPV_J_CHANS.delete obj
+  if MPV_J_TASKS.contains obj
+    _ = MPV_J_TASKS[obj].join
+    MPV_J_TASKS.delete obj
   if MP_CHANS.contains obj
     _ = MP_CHANS[obj].send (MpvCmd { kind: 2, name: "", val: "", args: [] })
     MP_CHANS.delete obj
+  if MP_TASKS.contains obj
+    _ = MP_TASKS[obj].join
+    MP_TASKS.delete obj
   if MP_STATE_PLAYING.contains obj
     MP_STATE_PLAYING.delete obj
   if MP_LAST_SOURCE.contains obj

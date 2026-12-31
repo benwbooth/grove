@@ -129,10 +129,63 @@ def test_treedoc -> ()
   _ = _call_m o "copy" [ui_js.num 2.0, ui_js.str "path"]
   chk_eq_str "tree.copied" TST_COPIED_WHAT "path"
 
-  # Load TOML & YAML
+  # Load TOML & YAML (including Cargo.toml multi-line arrays & nested inline tables)
   _ = _call_m o "load" [ui_js.str toml_p, ui_js.str "toml"]
   chk_eq_str "tree.toml.err" (ui_core.peek_str o "error") ""
   chk_eq_i64 "tree.toml.vals" ((ui_core.peek_num o "values") as i64) 3
+
+  cargo_p = "$td/Cargo.toml"
+  cargo_txt = "[workspace]\nmembers = [\n    # comment inside array\n    \"crates/k8top-common\", # inline comment\n    \"crates/k8top-agent\",\n    \"crates/k8top-tui\",\n]\nresolver = \"2\"\n\n[workspace.dependencies]\nkube = { version = \"1\", features = [\"runtime\", \"client\", \"derive\"] }\nnested = { a = { b = true }, list = [1, 2] }\n"
+  _ = fs.write_text cargo_p cargo_txt
+  _ = _call_m o "load" [ui_js.str cargo_p, ui_js.str "toml"]
+  chk_eq_str "tree.cargo.err" (ui_core.peek_str o "error") ""
+  # Values: 3 members + resolver + kube.version + 3 kube.features + nested.a.b + 2 nested.list = 11 leaf values
+  chk_eq_i64 "tree.cargo.vals" ((ui_core.peek_num o "values") as i64) 11
+  _ = _call_m o "expandAll" []
+  crows = ui_js.items (ui_core.peek o "@rows")
+  # Verify workspace.members is an expandable array with 3 children, not string "["
+  mut found_members = false
+  mut found_member_0 = false
+  mut found_kube = false
+  mut found_kube_ver = false
+  mut found_kube_feats = false
+  mut found_kube_feat_0 = false
+  mut found_nested_a = false
+  mut found_nested_b = false
+  mut ri: i64 = 0
+  while ri < crows.length
+    r = crows[ri]
+    rk = ui_js.to_str (ui_js.get r "key")
+    rkind = ui_js.to_str (ui_js.get r "kind")
+    rvkind = ui_js.to_str (ui_js.get r "vkind")
+    rval = ui_js.to_str (ui_js.get r "value")
+    rexp = ui_js.truthy (ui_js.get r "expandable")
+    rpath = ui_js.to_str (_call_m o "pathOf" [ui_js.num (ri as f64)])
+    if rpath == "workspace.members"
+      found_members = (rkind == "array" and rvkind == "container" and rexp)
+    if rpath == "workspace.members[0]"
+      found_member_0 = (rval == "\"crates/k8top-common\"")
+    if rpath == "workspace.dependencies.kube"
+      found_kube = (rkind == "table" and rvkind == "container" and rexp)
+    if rpath == "workspace.dependencies.kube.version"
+      found_kube_ver = (rval == "\"1\"")
+    if rpath == "workspace.dependencies.kube.features"
+      found_kube_feats = (rkind == "array" and rvkind == "container" and rexp)
+    if rpath == "workspace.dependencies.kube.features[0]"
+      found_kube_feat_0 = (rval == "\"runtime\"")
+    if rpath == "workspace.dependencies.nested.a"
+      found_nested_a = (rkind == "table" and rvkind == "container" and rexp)
+    if rpath == "workspace.dependencies.nested.a.b"
+      found_nested_b = (rkind == "boolean" and rval == "true")
+    ri += 1
+  chk_true "tree.cargo.members.array" found_members
+  chk_true "tree.cargo.members[0]" found_member_0
+  chk_true "tree.cargo.kube.table" found_kube
+  chk_true "tree.cargo.kube.version" found_kube_ver
+  chk_true "tree.cargo.kube.features.array" found_kube_feats
+  chk_true "tree.cargo.kube.features[0]" found_kube_feat_0
+  chk_true "tree.cargo.nested.a.table" found_nested_a
+  chk_true "tree.cargo.nested.a.b" found_nested_b
 
   _ = _call_m o "load" [ui_js.str yaml_p, ui_js.str "yaml"]
   chk_eq_str "tree.yaml.err" (ui_core.peek_str o "error") ""
@@ -325,9 +378,10 @@ def test_system_integrations -> ()
   _ = fs.remove_file sock_p
   lfd = net.unix_listen sock_p
   chk_true "canopy.listen" (lfd >= 0)
-  _ = spawn (fn () -> i64 = _mock_canopy_worker lfd)
+  srv_task = spawn (fn () -> i64 = _mock_canopy_worker lfd)
   os_sleep_ms 30
   cs_json = bridge.canopy_folder_status_sock sock_p "/tmp/sync"
+  _ = srv_task.join
   cj = json.parse cs_json
   chk_true "canopy.obj" cj.is_object
   chk_eq_str "canopy.root" (cj.s "__root") "/tmp/sync"

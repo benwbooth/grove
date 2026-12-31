@@ -120,8 +120,8 @@ ApplicationWindow {
         for (let i = 0; i < tabRepeater.count; i++) { const t = tabRepeater.itemAt(i); if (t && t.activePane) out.push(t.activePane.path.indexOf("search:") === 0 ? t.activePane.folderBeforeSearch : t.activePane.path) }
         return out
     }
-    onActivePaneChanged: if (app) app.saveSession()
-    Connections { target: bw.activePane; function onPathChanged() { bw.app.saveSession() } }
+    onActivePaneChanged: if (app) app.scheduleSessionSave()
+    Connections { target: bw.activePane; function onPathChanged() { bw.app.scheduleSessionSave() } }
     function go(path) { if (activePane) { activePane.navigate(path); activePane.forceActiveFocus() } }
     function setSetting(name, value) { app.grove.setSetting(name, JSON.stringify(value)) }
     function toggleUsage() {
@@ -656,15 +656,17 @@ ApplicationWindow {
                 readonly property real panelW: dragW > 0 ? dragW : savedW
                 width: Math.round(panelW * bw.infoReveal)
                 property var item: null
-                readonly property var viewerItem: sidePreview.viewer
+                readonly property var viewerItem: sidePreviewLoader.item ? sidePreviewLoader.item.viewer : null
                 // Shown again (moved here from under the files): the selection now.
                 onVisibleChanged: if (visible) refresh()
                 Connections {
                     target: bw.activePane ? bw.activePane.model : null
+                    enabled: infoPanel.visible
                     function onCurrentRowChanged() { infoPanel.refresh() }
                     function onSelectionCountChanged() { infoPanel.refresh() }
                 }
                 function refresh() {
+                    if (!visible) return
                     const p = bw.activePane
                     if (!p) { item = null; return }
                     item = p.model.currentRow >= 0 && p.model.selectionCount > 0 ? p.itemAt(p.model.currentRow) : null
@@ -687,13 +689,15 @@ ApplicationWindow {
                         tip: "Show the Information panel under the files instead (View > Information Panel Below Files)"
                         onClicked: bw.placeInfo(true)
                     }
-                    PreviewPanel {
-                        id: sidePreview
+                    Loader {
+                        id: sidePreviewLoader
                         anchors.fill: parent
                         anchors.bottomMargin: 50
-                        pane: bw.activePane
-                        item: infoPanel.item
-                        visible: infoPanel.item !== null
+                        active: infoPanel.visible && infoPanel.item !== null
+                        sourceComponent: PreviewPanel {
+                            pane: bw.activePane
+                            item: infoPanel.item
+                        }
                     }
                     GLabel {
                         anchors.centerIn: parent

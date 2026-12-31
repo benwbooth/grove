@@ -165,20 +165,22 @@ def grove_is_dir p:String -> bool
   fs_is_dir p
 
 def grove_ext name:String -> String
-  if not (name.contains ".")
+  n = name.length
+  if n == 0
     return ""
-  parts = name.split "."
-  if parts.length <= 1
+  mut i = n - 1
+  while i >= 0 and (str_byte_at name i) != 46
+    i -= 1
+  if i < 0
     return ""
-  last = parts[parts.length - 1]
-  if last.length == 0 or last.length > 12
+  ext_len = n - i - 1
+  if ext_len == 0 or ext_len > 12
     return ""
-  last.to_ascii_lower
+  name[(i + 1):].to_ascii_lower
 
-def grove_kind_label name:String is_dir:bool -> String
+def _kind_label_ext name:String ext:String is_dir:bool -> String
   if is_dir
     return "Folder"
-  ext = grove_ext name
   if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "svg" or ext == "heic" or ext == "avif" or ext == "bmp" or ext == "tiff"
     return "Image"
   if ext == "mp4" or ext == "mkv" or ext == "webm" or ext == "mov" or ext == "avi" or ext == "m4v"
@@ -197,7 +199,7 @@ def grove_kind_label name:String is_dir:bool -> String
     return "Patch"
   if ext == "csv" or ext == "tsv"
     return "Data file"
-  if (" code ben bensh tsh tessh rs py pyw pyi js mjs cjs jsx ts tsx mts cts c h cpp cxx cc hpp hh hxx m mm go java kt kts swift cs rb php pl pm lua r sh bash zsh fish sql qml html htm xhtml css scss sass less styl json jsonc json5 geojson ipynb yaml yml toml xml xsl xslt hs lhs ml mli fs fsx clj cljs cljc ex exs erl hrl dart zig nim groovy gradle ps1 pwsh bat cmd asm s tex latex proto graphql gql tf nix vim vue svelte astro mk make ").contains (" " + ext + " ")
+  if not ext.is_empty and (" code ben bensh tsh tessh rs py pyw pyi js mjs cjs jsx ts tsx mts cts c h cpp cxx cc hpp hh hxx m mm go java kt kts swift cs rb php pl pm lua r sh bash zsh fish sql qml html htm xhtml css scss sass less styl json jsonc json5 geojson ipynb yaml yml toml xml xsl xslt hs lhs ml mli fs fsx clj cljs cljc ex exs erl hrl dart zig nim groovy gradle ps1 pwsh bat cmd asm s tex latex proto graphql gql tf nix vim vue svelte astro mk make ").contains (" " + ext + " ")
     return "Source code"
   low = name.to_ascii_lower
   if low == "makefile" or low == "gnumakefile" or low == "dockerfile" or low == "containerfile" or low == "cmakelists.txt" or low == "meson.build" or low == "justfile" or low == "flake.lock" or low == "cargo.lock"
@@ -209,6 +211,11 @@ def grove_kind_label name:String is_dir:bool -> String
   if ext.is_empty
     return "Document"
   "${grove_to_upper ext} file"
+
+def grove_kind_label name:String is_dir:bool -> String
+  if is_dir
+    return "Folder"
+  _kind_label_ext name (grove_ext name) false
 
 def grove_format_size bytes:i64 -> String
   if bytes < 0
@@ -246,21 +253,27 @@ static mut G_STAT_INITED: bool = false
 static mut G_FN_STATX: i64 = 0
 static mut G_FN_STAT: i64 = 0
 static mut G_FN_LSTAT: i64 = 0
+static mut G_FN_LOCALTIME_R: i64 = 0
+static mut G_FN_GETPWUID: i64 = 0
 
 def _ensure_stat_syms -> ()
   if G_STAT_INITED
     return ()
-  G_STAT_INITED = true
   unsafe
     h = ffi.dlopen ""
     G_FN_STATX = ffi.dlsym h "statx"
     G_FN_STAT = ffi.dlsym h "stat"
     G_FN_LSTAT = ffi.dlsym h "lstat"
+    G_FN_LOCALTIME_R = ffi.dlsym h "localtime_r"
+    G_FN_GETPWUID = ffi.dlsym h "getpwuid"
+  G_STAT_INITED = true
 
-def _stat_call path:String follow_links:bool -> StatMeta
-  if path.is_empty
-    return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
+def grove_fs_init_once -> ()
   _ensure_stat_syms
+
+def _stat_into path:String follow_links:bool statx_mask:i64 buf:i64 -> StatMeta
+  if path.is_empty or buf == 0
+    return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
   mut ok = false
   mut mode: i64 = 0
   mut uid: i64 = 0
@@ -271,47 +284,53 @@ def _stat_call path:String follow_links:bool -> StatMeta
   mut ct: i64 = 0
   unsafe
     if G_FN_STATX != 0
-      buf = ffi.alloc 256
-      if buf != 0
-        ffi.memset buf 0 256
-        flags = if follow_links then 0 else 256
-        pstr = ffi.cstr path
-        rc = (ffi.call5 G_FN_STATX -100 pstr flags 4095 buf) & 4294967295
-        ffi.free pstr
-        if rc == 0
-          ok = true
-          mask = (ffi.read_i32 buf 0) & 4294967295
-          uid = (ffi.read_i32 buf 20) & 4294967295
-          mode = (ffi.read_i32 buf 28) & 65535
-          sz = ffi.read_i64 buf 40
-          blks = ffi.read_i64 buf 48
-          if (mask & 2048) != 0
-            bt = ffi.read_i64 buf 80
-          ct = ffi.read_i64 buf 96
-          mt = ffi.read_i64 buf 112
-          if bt <= 0
-            bt = if ct > 0 then ct else mt
-        ffi.free buf
+      ffi.memset buf 0 256
+      flags = if follow_links then 0 else 256
+      pstr = ffi.cstr path
+      rc = (ffi.call5 G_FN_STATX -100 pstr flags statx_mask buf) & 4294967295
+      ffi.free pstr
+      if rc == 0
+        ok = true
+        mask = (ffi.read_i32 buf 0) & 4294967295
+        uid = (ffi.read_i32 buf 20) & 4294967295
+        mode = (ffi.read_i32 buf 28) & 65535
+        sz = ffi.read_i64 buf 40
+        blks = ffi.read_i64 buf 48
+        if (mask & 2048) != 0
+          bt = ffi.read_i64 buf 80
+        ct = ffi.read_i64 buf 96
+        mt = ffi.read_i64 buf 112
+        if bt <= 0
+          bt = if ct > 0 then ct else mt
     if not ok
       fn_st = if follow_links then G_FN_STAT else G_FN_LSTAT
       if fn_st != 0
-        buf = ffi.alloc 160
-        if buf != 0
-          ffi.memset buf 0 160
-          pstr = ffi.cstr path
-          rc = (ffi.call2 fn_st pstr buf) & 4294967295
-          ffi.free pstr
-          if rc == 0
-            ok = true
-            mode = (ffi.read_i32 buf 24) & 4294967295
-            uid = (ffi.read_i32 buf 28) & 4294967295
-            sz = ffi.read_i64 buf 48
-            blks = ffi.read_i64 buf 64
-            mt = ffi.read_i64 buf 88
-            ct = ffi.read_i64 buf 104
-            bt = if ct > 0 then ct else mt
-          ffi.free buf
+        ffi.memset buf 0 160
+        pstr = ffi.cstr path
+        rc = (ffi.call2 fn_st pstr buf) & 4294967295
+        ffi.free pstr
+        if rc == 0
+          ok = true
+          mode = (ffi.read_i32 buf 24) & 4294967295
+          uid = (ffi.read_i32 buf 28) & 4294967295
+          sz = ffi.read_i64 buf 48
+          blks = ffi.read_i64 buf 64
+          mt = ffi.read_i64 buf 88
+          ct = ffi.read_i64 buf 104
+          bt = if ct > 0 then ct else mt
   StatMeta { ok: ok, mode: mode, uid: uid, size: sz, blocks: blks, mtime: mt, btime: bt, ctime: ct }
+
+def _stat_call path:String follow_links:bool -> StatMeta
+  if path.is_empty
+    return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
+  _ensure_stat_syms
+  mut res = StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
+  unsafe
+    buf = ffi.alloc 256
+    if buf != 0
+      res = _stat_into path follow_links 4095 buf
+      ffi.free buf
+  res
 
 def grove_stat path:String -> StatMeta
   _stat_call path true
@@ -352,23 +371,15 @@ def grove_mode_str mode:i64 -> String
   s
 
 def grove_uid_name uid:i64 -> String
+  _ensure_stat_syms
   mut name = "$uid"
   unsafe
-    h = ffi.dlopen ""
-    fn_pw = ffi.dlsym h "getpwuid"
-    if fn_pw != 0
-      pw = ffi.call1 fn_pw uid
+    if G_FN_GETPWUID != 0
+      pw = ffi.call1 G_FN_GETPWUID uid
       if pw != 0
         np = ffi.read_i64 pw 0
         if np != 0
-          mut tmp = ""
-          mut i: i64 = 0
-          while i < 128
-            b = ffi.read_u8 np i
-            if b == 0
-              break
-            tmp += str_from_byte b
-            i += 1
+          tmp = ffi.read_cstr np
           if not tmp.is_empty
             name = tmp
   name
@@ -381,29 +392,47 @@ def _pad2 n:i64 -> String
 def grove_format_mtime sec:i64 -> String
   if sec <= 0
     return ""
+  _ensure_stat_syms
   mut out = ""
   unsafe
-    h = ffi.dlopen ""
-    fn_lt = ffi.dlsym h "localtime_r"
-    if fn_lt != 0
-      tbuf = ffi.alloc 8
-      tmbuf = ffi.alloc 64
-      if tbuf != 0 and tmbuf != 0
-        ffi.write_i64 tbuf 0 sec
-        ffi.memset tmbuf 0 64
-        res = ffi.call2 fn_lt tbuf tmbuf
+    if G_FN_LOCALTIME_R != 0
+      ## Single thread-safe scratch block:
+      ## [0..63] = struct tm (56 bytes), [64..71] = time_t, [72..90] = "YYYY-MM-DD HH:MM:SS"
+      buf = ffi.alloc 96
+      if buf != 0
+        ffi.write_i64 buf 64 sec
+        res = ffi.call2 G_FN_LOCALTIME_R (buf + 64) buf
         if res != 0
-          s_sec = ffi.read_i32 tmbuf 0
-          s_min = ffi.read_i32 tmbuf 4
-          s_hr = ffi.read_i32 tmbuf 8
-          s_day = ffi.read_i32 tmbuf 12
-          s_mon = (ffi.read_i32 tmbuf 16) + 1
-          s_yr = (ffi.read_i32 tmbuf 20) + 1900
-          out = "${s_yr}-${_pad2 s_mon}-${_pad2 s_day} ${_pad2 s_hr}:${_pad2 s_min}:${_pad2 s_sec}"
-      if tbuf != 0
-        ffi.free tbuf
-      if tmbuf != 0
-        ffi.free tmbuf
+          s_sec = ffi.read_i32 buf 0
+          s_min = ffi.read_i32 buf 4
+          s_hr = ffi.read_i32 buf 8
+          s_day = ffi.read_i32 buf 12
+          s_mon = (ffi.read_i32 buf 16) + 1
+          s_yr = (ffi.read_i32 buf 20) + 1900
+          if s_yr >= 1000 and s_yr <= 9999 and s_mon >= 1 and s_mon <= 12 and s_day >= 1 and s_day <= 31 and s_hr >= 0 and s_hr <= 23 and s_min >= 0 and s_min <= 59 and s_sec >= 0 and s_sec <= 60
+            ffi.write_u8 buf 72 (48 + ((s_yr / 1000) % 10))
+            ffi.write_u8 buf 73 (48 + ((s_yr / 100) % 10))
+            ffi.write_u8 buf 74 (48 + ((s_yr / 10) % 10))
+            ffi.write_u8 buf 75 (48 + (s_yr % 10))
+            ffi.write_u8 buf 76 45
+            ffi.write_u8 buf 77 (48 + (s_mon / 10))
+            ffi.write_u8 buf 78 (48 + (s_mon % 10))
+            ffi.write_u8 buf 79 45
+            ffi.write_u8 buf 80 (48 + (s_day / 10))
+            ffi.write_u8 buf 81 (48 + (s_day % 10))
+            ffi.write_u8 buf 82 32
+            ffi.write_u8 buf 83 (48 + (s_hr / 10))
+            ffi.write_u8 buf 84 (48 + (s_hr % 10))
+            ffi.write_u8 buf 85 58
+            ffi.write_u8 buf 86 (48 + (s_min / 10))
+            ffi.write_u8 buf 87 (48 + (s_min % 10))
+            ffi.write_u8 buf 88 58
+            ffi.write_u8 buf 89 (48 + (s_sec / 10))
+            ffi.write_u8 buf 90 (48 + (s_sec % 10))
+            out = ffi.read_bytes (buf + 72) 19
+          else
+            out = "${s_yr}-${_pad2 s_mon}-${_pad2 s_day} ${_pad2 s_hr}:${_pad2 s_min}:${_pad2 s_sec}"
+        ffi.free buf
   out
 
 def _cmp_entries a:GroveDirEntry b:GroveDirEntry sort_key:String descending:bool folders_first:bool -> i64
@@ -627,7 +656,7 @@ def grove_read_recents -> DirListing
     free_text: ""
   }
 
-def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool -> DirListing
+def _read_dir_impl path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool with_sort:bool with_free_space:bool -> DirListing
   if path == "trash:///"
     return grove_read_trash
   if path == "recent:///"
@@ -638,8 +667,15 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
 
   mut raw_empty: Array[String] = []
   names = (fs_list_dir real_path) ?? raw_empty
-  need_stats = with_stats or sort_key == "size" or sort_key == "modified"
+  need_stats = with_stats or (with_sort and (sort_key == "size" or sort_key == "modified"))
 
+  mut sbuf: i64 = 0
+  if need_stats
+    _ensure_stat_syms
+    unsafe
+      sbuf = ffi.alloc 256
+
+  is_root = real_path == "/"
   mut entries: Array[GroveDirEntry] = []
   mut dirs: i64 = 0
   mut files: i64 = 0
@@ -649,21 +685,29 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
     hid = nm.starts_with "."
     if hid and (not show_hidden)
       continue
-    mut fp = "$real_path/$nm"
-    if real_path == "/"
-      fp = "/$nm"
-    is_d = fs_is_dir fp
+    fp = if is_root then "/$nm" else "$real_path/$nm"
+    mut is_d = false
+    mut fsz: i64 = 0
+    mut fmt: i64 = 0
+    if need_stats and sbuf != 0
+      ## Single statx(AT_SYMLINK_NOFOLLOW) per entry; only follow symlinks to check dir target.
+      ## STATX_TYPE (1) | STATX_MODE (2) | STATX_MTIME (64) | STATX_SIZE (512) = 579
+      st = _stat_into fp false 579 sbuf
+      if st.ok
+        fsz = st.size
+        fmt = st.mtime
+        ftype = st.mode & 61440
+        if ftype == 16384
+          is_d = true
+        elif ftype == 40960
+          is_d = fs_is_dir fp
+    else
+      is_d = fs_is_dir fp
     if is_d
       dirs += 1
     else
       files += 1
-    mut fsz: i64 = 0
-    mut fmt: i64 = 0
-    if need_stats
-      st = grove_lstat fp
-      if st.ok
-        fsz = st.size
-        fmt = st.mtime
+    ext = grove_ext nm
     entries.push (GroveDirEntry {
       name: nm,
       full_path: fp,
@@ -671,30 +715,43 @@ def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:
       is_hidden: hid,
       size: fsz,
       mtime: fmt,
-      kind: grove_kind_label nm is_d,
-      ext: grove_ext nm,
+      kind: _kind_label_ext nm ext is_d,
+      ext: ext,
       tag: "",
       is_subvol: false,
       git_badge: ""
     })
 
-  sorted = grove_sort_entries entries sort_key descending folders_first
-  sp = grove_free_space real_path
-  avail_b = sp[0]
-  tot_b = sp[1]
+  if sbuf != 0
+    unsafe
+      ffi.free sbuf
+
+  final_entries = if with_sort then grove_sort_entries entries sort_key descending folders_first else entries
+  mut avail_b: i64 = 0
+  mut tot_b: i64 = 0
   mut ftxt = ""
-  if tot_b > 0
-    ftxt = "${grove_format_size avail_b} available"
+  if with_free_space
+    sp = grove_free_space real_path
+    avail_b = sp[0]
+    tot_b = sp[1]
+    if tot_b > 0
+      ftxt = "${grove_format_size avail_b} available"
   DirListing {
     path: real_path,
     title: grove_basename real_path,
-    entries: sorted,
+    entries: final_entries,
     folder_count: dirs,
     file_count: files,
     free_bytes: avail_b,
     total_bytes: tot_b,
     free_text: ftxt
   }
+
+def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool -> DirListing
+  _read_dir_impl path show_hidden sort_key descending folders_first with_stats true true
+
+def grove_read_dir_fast path:String show_hidden:bool with_sort:bool with_free_space:bool -> DirListing
+  _read_dir_impl path show_hidden "name" false true true with_sort with_free_space
 
 def grove_read_dir path:String -> DirListing
   grove_read_dir_opts path false "name" false true false
@@ -771,3 +828,64 @@ test "fs_path_and_sort_basics"
   sorted = grove_sort_entries [e1, e2] "name" false true
   assert_eq sorted[0].name "a_dir"
   assert_eq sorted[1].name "b.txt"
+
+test "fs_ext_mtime_and_read_dir_fast"
+  grove_fs_init_once
+  assert_eq (grove_ext "main.rs") "rs"
+  assert_eq (grove_ext "archive.tar.GZ") "gz"
+  assert_eq (grove_ext ".bashrc") "bashrc"
+  assert_eq (grove_ext "noext") ""
+  assert_eq (grove_ext "trailing.") ""
+  assert_eq (grove_ext "file.waytoolongextension") ""
+
+  assert_eq (grove_format_mtime 0) ""
+  assert_eq (grove_format_mtime -5) ""
+  mt_str = grove_format_mtime 1700000000
+  assert_eq mt_str.length 19
+  assert_eq mt_str[4:5] "-"
+  assert_eq mt_str[7:8] "-"
+  assert_eq mt_str[10:11] " "
+  assert_eq mt_str[13:14] ":"
+  assert_eq mt_str[16:17] ":"
+
+  ## Test grove_read_dir_fast: hidden skipping, single-syscall statx, symlink-to-dir & symlink-to-file, no-sort & no-free-space
+  td = "/tmp/grove_fs_fast_test"
+  _ = fs.remove_tree td
+  _ = fs.mkdir_p "$td/real_dir"
+  _ = fs.write_text "$td/visible.txt" "hello world"
+  _ = fs.write_text "$td/.secret" "hidden"
+  _ = fs.symlink "$td/real_dir" "$td/link_to_dir"
+  _ = fs.symlink "$td/visible.txt" "$td/link_to_file"
+
+  dl_nohid = grove_read_dir_fast td false false false
+  assert_eq dl_nohid.folder_count 2
+  assert_eq dl_nohid.file_count 2
+  assert_eq dl_nohid.entries.length 4
+  assert_eq dl_nohid.free_bytes 0
+  assert_eq dl_nohid.total_bytes 0
+  assert_eq dl_nohid.free_text ""
+  mut saw_vis = false
+  mut saw_l2d = false
+  mut saw_l2f = false
+  mut saw_hid = false
+  for e in dl_nohid.entries
+    if e.name == "visible.txt"
+      saw_vis = (not e.is_dir) and e.size == 11 and e.mtime > 0 and e.ext == "txt"
+    elif e.name == "link_to_dir"
+      saw_l2d = e.is_dir and e.kind == "Folder"
+    elif e.name == "link_to_file"
+      saw_l2f = not e.is_dir
+    elif e.name == ".secret"
+      saw_hid = true
+  assert_eq saw_vis true
+  assert_eq saw_l2d true
+  assert_eq saw_l2f true
+  assert_eq saw_hid false
+
+  dl_hid_sort_sp = grove_read_dir_fast td true true true
+  assert_eq dl_hid_sort_sp.folder_count 2
+  assert_eq dl_hid_sort_sp.file_count 3
+  assert_eq dl_hid_sort_sp.entries.length 5
+  assert_eq (dl_hid_sort_sp.entries[0].is_dir and dl_hid_sort_sp.entries[1].is_dir) true
+  assert_eq (dl_hid_sort_sp.total_bytes > 0 and not dl_hid_sort_sp.free_text.is_empty) true
+  _ = fs.remove_tree td

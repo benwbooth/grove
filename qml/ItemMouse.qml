@@ -14,6 +14,7 @@ MouseArea {
     drag.target: proxy
     drag.threshold: 6
     property bool wasSelected: false
+    property bool suppressDoubleClick: false
     signal leftPressed(int modifiers)
 
     onPressed: (m) => {
@@ -30,10 +31,12 @@ MouseArea {
         proxy.x = 0; proxy.y = 0
     }
     onClicked: (m) => {
+        if (suppressDoubleClick) return
         if (m.button === Qt.LeftButton && pane.app.settings.single_click && !pane.selectionMode && !(m.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)))
             pane.openRow(row, false)
     }
     onDoubleClicked: (m) => {
+        if (suppressDoubleClick) return
         if (m.button === Qt.LeftButton && !pane.app.settings.single_click && !pane.selectionMode) pane.openRow(row, (m.modifiers & Qt.ControlModifier) !== 0)
     }
 

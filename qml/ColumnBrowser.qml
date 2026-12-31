@@ -16,6 +16,7 @@ Item {
     property var current: null      // selected item in the last column
 
     function computeChain() {
+        if (!pane) return
         const p = pane.path
         // Inside an archive: the folders down to the archive, the archive
         // itself ("archive://…#"), then its folders, each a column.
@@ -113,7 +114,8 @@ Item {
         if (n > keep) cols.remove(keep, n - keep)
         for (let j = keep; j < chain.length; j++) cols.insert(j, { folder: chain[j] })
     }
-    Component.onCompleted: computeChain()
+    Component.onCompleted: { computeChain(); autoGlide(); settleCurrent(); Qt.callLater(settleCurrent) }
+    onFmChanged: if (fm) { settleCurrent(); updateCurrent() }
     Connections {
         target: root.pane
         function onPathChanged() { root.computeChain() }
@@ -122,6 +124,7 @@ Item {
         target: root.fm
         function onCurrentRowChanged() { root.updateCurrent() }
         function onSelectionCountChanged() { root.updateCurrent() }
+        function onLoaded() { root.updateCurrent() }
     }
     // Until when layout changes may still slide the strip to the current
     // column (set on navigation, cleared when you scroll it yourself).
@@ -134,7 +137,7 @@ Item {
     function updateCurrent() {
         // Right-click (Finder): nothing moves while its menu is open, and the
         // preview catches up in place when it closes (see onItemMenuOpenChanged).
-        if (pane.itemMenuOpen) return
+        if (!pane || !fm || pane.itemMenuOpen) return
         autoGlide()
         Qt.callLater(settleCurrent)
     }
@@ -143,12 +146,14 @@ Item {
         function onItemMenuOpenChanged() { if (!root.pane.itemMenuOpen) root.settleCurrent(true) }
     }
     function settleCurrent(stay) {
+        if (!pane || !fm) return
         const r = fm.currentRow
-        const it = r >= 0 && fm.selectionCount === 1 ? pane.itemAt(r) : null
+        const raw = r >= 0 && fm.selectionCount === 1 ? pane.itemAt(r) : null
+        const it = raw && raw.path && !raw.isDir ? raw : null
         if (it && current && it.path === current.path && it.mtime === current.mtime && it.size === current.size) return
         if (!it && !current) return
         current = it
-        if (!stay) Qt.callLater(() => strip.glideToEnd())
+        if (!stay) strip.requestGlide()
     }
 
     // Tests (GROVE_TEST dumpcols): each column's folder, scroll and model.
@@ -197,23 +202,33 @@ Item {
         displaced: Transition { NumberAnimation { property: "x"; duration: 220 * strip.animMs; easing.type: Easing.OutCubic } }
         // Glide to show the newest column instead of jumping there.
         NumberAnimation { id: glide; target: strip; property: "contentX"; duration: 260 * strip.animMs; easing.type: Easing.OutCubic }
+        property bool pendingGlide: false
+        function requestGlide() {
+            if (pendingGlide) return
+            pendingGlide = true
+            Qt.callLater(() => { pendingGlide = false; glideToEnd() })
+        }
         function glideToEnd() {
             // Show the current folder's column at the right edge; the preview
             // column only when a file is selected (an empty preview at the end
             // made a narrow pane, e.g. a new split, look blank).
             let end = Math.max(originX, originX + contentWidth - width)
             const last = itemAtIndex(root.chain.length - 1)
-            if (last && !root.current)
+            if (last && (!root.current || root.current.isDir))
                 end = Math.max(originX, Math.min(end, last.x + last.width - width))
-            if (Math.abs(contentX - end) < 1) return
+            if (Math.abs(contentX - end) < 1) {
+                if (glide.running) glide.stop()
+                return
+            }
+            if (glide.running && Math.abs(glide.to - end) < 1) return
             stripKinetic.stop(); glide.stop(); glide.from = contentX; glide.to = end; glide.start()
         }
-        onCountChanged: { root.autoGlide(); Qt.callLater(glideToEnd) }
+        onCountChanged: { root.autoGlide(); requestGlide() }
         // Column widths settle after layout: aim again so the current column
         // ends at the edge, but only just after opening something. (The
         // width also changes while you scroll, as columns are made; aiming
         // then pulled a swipe back: "stutter and reverse".)
-        onContentWidthChanged: if (Date.now() < root.autoGlideUntil) Qt.callLater(glideToEnd)
+        onContentWidthChanged: if (Date.now() < root.autoGlideUntil) requestGlide()
         // Keep every column made, so the width is exact while scrolling.
         cacheBuffer: 100000
 
@@ -269,9 +284,9 @@ Item {
             // this folder loaded: until then its own (already filled) copy,
             // so clicking an item in an earlier column doesn't empty the
             // column and draw everything again.
-            readonly property bool fmReady: root.fm.path === folder && !root.fm.loading
-            readonly property bool ownReady: ownLoaded && own.path === folder && !own.loading
-            readonly property var colModel: isLast && (fmReady || !ownReady) ? root.fm : own
+            readonly property bool fmReady: root.fm.loadedPath === folder
+            readonly property bool ownReady: ownLoaded && own.loadedPath === folder
+            readonly property var colModel: isLast && fmReady ? root.fm : own
             // A column that isn't the last lists its folder itself (the last one
             // shows the pane's model); one that stops being last loads then.
             property bool ownLoaded: false
@@ -281,6 +296,10 @@ Item {
             function loadOwn() {
                 if (isPreview || isLast || ownLoaded) return
                 ownLoaded = true
+                if (root.fm && root.fm.path === folder && !root.fm.loading && own.cloneFrom(root.fm)) {
+                    if (column.selectedChild) own.selectPaths(JSON.stringify([root.rowPathOf(column.selectedChild)]))
+                    return
+                }
                 own.applyShowHidden(root.fm.showHidden)
                 own.applyFoldersFirst(root.fm.foldersFirst)
                 own.applySort(root.fm.sortKey || "name", root.fm.descending)
@@ -505,8 +524,14 @@ Item {
                         pane: root.pane
                         row: r.index
                         iconUrl: Theme.iconUrl(r.iconName)
-                        onLeftPressed: (mods) => { if (r.clickOpens() && !(mods & (Qt.ShiftModifier | Qt.ControlModifier))) openTimer.restart() }
-                        Timer { id: openTimer; interval: 1; onTriggered: if (root.fm.selectionCount === 1) root.pane.navigate(root.pane.browsePath(r)) }
+                        suppressDoubleClick: r.clickOpens()
+                        onLeftPressed: (mods) => {
+                            if (r.clickOpens() && !(mods & (Qt.ShiftModifier | Qt.ControlModifier))) {
+                                const target = root.pane.browsePath(r)
+                                if (target && root.pane.path !== target)
+                                    Qt.callLater(() => { if (root.pane.path !== target && root.fm.selectionCount === 1) root.pane.navigate(target) })
+                            }
+                        }
                     }
                     FolderDrop { id: drop; anchors.fill: parent; pane: root.pane; path: r.path; enabledFor: r.isDir }
                     // An archive's arrow: show what's inside (as a folder).

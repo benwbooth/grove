@@ -38,6 +38,7 @@ struct TermState
 
 static mut TERM_STATES: Array[TermState] = []
 static mut TERM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
+static mut TERM_WORKERS: Dict[i64, Task[i64]] = Dict.new
 static mut TERM_CHUNKS: Option[Channel[TermChunk]] = None
 
 def _sext32 v:i64 -> i64
@@ -165,6 +166,8 @@ def _term_reader_worker obj:i64 gen:i64 mfd:i64 cpid:i64 stop_ch:Channel[i64] ou
     if let Some(_) = stop_ch.try_recv
       break
     res = _term_read_raw_fd mfd 40
+    if let Some(_) = stop_ch.try_recv
+      break
     if not res.0.is_empty
       _ = out_ch.send (TermChunk { obj, gen, data: res.0, exited: false, exit_code: 0 })
       ui.ui_wake_ui
@@ -313,9 +316,16 @@ def _term_sync_props st:TermState -> ()
 
 def _term_stop_idx idx:i64 -> ()
   mut st = TERM_STATES[idx]
+  obj = st.obj
   if let Some(sc) = st.stop_ch
     _ = sc.send 1
   st.stop_ch = None
+  # Signal child first so slave PTY closes and poll() wakes promptly, then join reader before closing master_fd.
+  if st.child_pid > 0
+    core_terminal.grove_pty_stop -1 st.child_pid
+  if TERM_WORKERS.contains obj
+    _ = TERM_WORKERS[obj].join
+    TERM_WORKERS.delete obj
   if st.master_fd >= 0 or st.child_pid > 0
     core_terminal.grove_pty_stop st.master_fd st.child_pid
   st.master_fd = -1
@@ -376,7 +386,7 @@ pub def term_start r:ui_js.HostReq -> ui_js.Val
     mfd = sess.master_fd
     cpid = sess.child_pid
     if let Some(out_ch) = TERM_CHUNKS
-      _ = spawn (fn () -> i64 = _term_reader_worker obj_h g mfd cpid sc out_ch)
+      TERM_WORKERS[obj_h] = spawn (fn () -> i64 = _term_reader_worker obj_h g mfd cpid sc out_ch)
 
   TERM_STATES[idx] = st
   _term_sync_props st
@@ -567,6 +577,9 @@ pub def drain_term_chunks -> bool
       if not ck.data.is_empty
         _term_feed_output st ck.data
       if ck.exited
+        if TERM_WORKERS.contains ck.obj
+          _ = TERM_WORKERS[ck.obj].join
+          TERM_WORKERS.delete ck.obj
         st.alive = false
         if st.master_fd >= 0
           core_terminal.grove_pty_stop st.master_fd 0

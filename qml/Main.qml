@@ -54,6 +54,10 @@ Item {
         for (const w of windows) { const st = w.windowState(); st.tabs = w.tabPaths(); ws.push(st) }
         if (ws.length) grove.saveSession(JSON.stringify({ windows: ws }))
     }
+    function scheduleSessionSave() {
+        if (!sessionOn || portalMode) return
+        sessionTimer.restart()
+    }
     Timer { id: sessionTimer; interval: 2000; onTriggered: app.saveSession() }
     // GROVE_PERF=1: say whenever the UI thread was held up (this ticks every 16 ms when it isn't).
     Timer {

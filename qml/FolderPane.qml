@@ -470,9 +470,7 @@ FocusScope {
     }
     function expandedPaths() {
         if (viewMode !== "list") return []
-        const out = []
-        for (let r = 0; r < fm.count; r++) { const it = itemAt(r); if (it && it.expanded) out.push(it.path) }
-        return out
+        try { return JSON.parse(fm.expandedPaths() || "[]") } catch (e) { return [] }
     }
     // The session's scroll, open folders and viewer, once the folder is in
     // (open folders list in the background: tried again until they're there).

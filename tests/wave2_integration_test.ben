@@ -1,0 +1,179 @@
+import bridge
+import env
+import fs
+import json
+import process
+import ui_canvas
+import ui_controls_basic
+import ui_core
+import ui_js
+
+static mut GOT_KEY: String = ""
+static mut GOT_JSON: String = ""
+static mut ASYNC_MAP: Dict[String, String] = Dict.new
+
+def chk label:String ok:bool -> ()
+  if not ok
+    print "FAIL [$label]"
+    process.exit 1
+
+def _on_async a:Array[ui_js.Val] -> ui_js.Val
+  k = ui_js.to_str (ui_js.arg a 0)
+  p = ui_js.to_str (ui_js.arg a 1)
+  GOT_KEY = k
+  GOT_JSON = p
+  ASYNC_MAP[k] = p
+  ui_js.Val.Undef
+
+def _call obj:i64 m:String args:Array[ui_js.Val] -> ui_js.Val
+  ui_js.call_method (ui_js.ref obj) m args
+
+def main -> ()
+  td = "/tmp/grove-wave2-test"
+  _ = fs.remove_tree td
+  _ = fs.mkdir_p "$td/cfg"
+  _ = fs.mkdir_p "$td/dir/sub"
+  env.set_env "XDG_CONFIG_HOME" "$td/cfg"
+
+  ui_controls_basic.init
+  bridge.register_grove
+
+  # 1. Glyph aliases & WhiteSur startup icon theme
+  mk_alias = ui_canvas.lookup_image_alias "grove-glyph:markup"
+  chk "glyph.markup" (mk_alias.ends_with "/glyphs/markup.svg" and (fs.path_exists mk_alias))
+  fold_svg = ui_canvas.resolve_icon_svg_ext "folder" 20 false
+  chk "whitesur.folder.20px" (fold_svg.contains "/whitesur/" and fold_svg.ends_with "/folder.svg")
+
+  # 2. TextDoc syntax highlighting (dark & light), .txt plain-no-guess, chooseSyntax persistence + live reload
+  rs_p = "$td/dir/demo.rs"
+  txt_p = "$td/dir/notes.txt"
+  _ = fs.write_text rs_p "pub fn main() {\n    let msg = \"hello\";\n    // comment\n}\n"
+  _ = fs.write_text txt_p "fn not_highlighted() { let x = 1; }\n"
+
+  doc = ui_core.create "TextDoc" ui_core.root_ctx -1
+  _ = _call doc "requestLanguages" []
+  langs = ui_core.peek_str doc "languages"
+  chk "td.langs.100+" ((langs.contains "\"Rust\"") and (langs.contains "\"BenLang\"") and (langs.contains "\"Typst\"") and (langs.contains "\"WGSL\""))
+
+  _ = _call doc "load" [ui_js.str rs_p, ui_js.str "code", ui_js.bool true]
+  chk "td.rs.detected" ((ui_core.peek_str doc "detected") == "Rust")
+  rows_dark = ui_js.items (ui_core.peek doc "@rows")
+  chk "td.rs.rows_dark" (rows_dark.length == 1)
+  chk "td.rs.rich_dark" (ui_js.truthy (ui_js.get rows_dark[0] "rich"))
+  dark_html = ui_js.to_str (ui_js.get rows_dark[0] "text")
+  chk "td.rs.pre_dark" ((dark_html.starts_with "<pre style=\"margin:0\">") and (dark_html.contains "<span style=\"color:"))
+
+  _ = _call doc "load" [ui_js.str rs_p, ui_js.str "code", ui_js.bool false]
+  rows_light = ui_js.items (ui_core.peek doc "@rows")
+  chk "td.rs.rich_light" (ui_js.truthy (ui_js.get rows_light[0] "rich"))
+  light_html = ui_js.to_str (ui_js.get rows_light[0] "text")
+  chk "td.rs.theme_switched" (light_html != dark_html)
+
+  # TOML syntax highlighting colors match Rust InspiredGitHub (light) and base16-ocean.dark (dark)
+  toml_p = "$td/Cargo.toml"
+  _ = fs.write_text toml_p "[workspace]\n# comment\nmembers = [\"a\"]\nkube = { version = \"1\", ok = true }\n"
+  _ = _call doc "load" [ui_js.str toml_p, ui_js.str "code", ui_js.bool false]
+  toml_l_rows = ui_js.items (ui_core.peek doc "@rows")
+  toml_l_html = ui_js.to_str (ui_js.get toml_l_rows[0] "text")
+  chk "td.toml.light.section" (toml_l_html.contains "<span style=\"color:#323232\">[workspace]</span>")
+  chk "td.toml.light.comment" (toml_l_html.contains "<span style=\"color:#969896\"># comment</span>")
+  chk "td.toml.light.key" (toml_l_html.contains "<span style=\"color:#63a35c\">members</span>")
+  chk "td.toml.light.inline_key" (toml_l_html.contains "<span style=\"color:#63a35c\">version</span>")
+  chk "td.toml.light.string" (toml_l_html.contains "<span style=\"color:#183691\">\"1\"</span>")
+  chk "td.toml.light.bool" (toml_l_html.contains "<span style=\"color:#0086b3\">true</span>")
+
+  _ = _call doc "load" [ui_js.str toml_p, ui_js.str "code", ui_js.bool true]
+  toml_d_rows = ui_js.items (ui_core.peek doc "@rows")
+  toml_d_html = ui_js.to_str (ui_js.get toml_d_rows[0] "text")
+  chk "td.toml.dark.section" (toml_d_html.contains "<span style=\"color:#c0c5ce\">[workspace]</span>")
+  chk "td.toml.dark.comment" (toml_d_html.contains "<span style=\"color:#65737e\"># comment</span>")
+  chk "td.toml.dark.key" (toml_d_html.contains "<span style=\"color:#bf616a\">members</span>")
+  chk "td.toml.dark.inline_key" (toml_d_html.contains "<span style=\"color:#bf616a\">version</span>")
+  chk "td.toml.dark.string" (toml_d_html.contains "<span style=\"color:#a3be8c\">\"1\"</span>")
+  chk "td.toml.dark.bool" (toml_d_html.contains "<span style=\"color:#d08770\">true</span>")
+
+  # .txt stays Plain Text (not rich) by default
+  _ = _call doc "load" [ui_js.str txt_p, ui_js.str "code", ui_js.bool true]
+  chk "td.txt.detected" ((ui_core.peek_str doc "detected") == "Plain Text")
+  rows_txt = ui_js.items (ui_core.peek doc "@rows")
+  chk "td.txt.plain" (not (ui_js.truthy (ui_js.get rows_txt[0] "rich")))
+
+  # chooseSyntax persists to syntax.json and re-highlights live!
+  _ = _call doc "chooseSyntax" [ui_js.str "Rust"]
+  chk "td.choose.prop" ((ui_core.peek_str doc "syntax") == "Rust")
+  rows_ov = ui_js.items (ui_core.peek doc "@rows")
+  chk "td.choose.live_rich" (ui_js.truthy (ui_js.get rows_ov[0] "rich"))
+  sp_raw = (fs.read_text "$td/cfg/grove/syntax.json") ?? ""
+  chk "td.choose.persisted" (sp_raw.contains "\"Rust\"")
+
+  # Reload in fresh TextDoc picks up persisted syntax.json
+  doc2 = ui_core.create "TextDoc" ui_core.root_ctx -1
+  _ = _call doc2 "load" [ui_js.str txt_p, ui_js.str "code", ui_js.bool true]
+  chk "td.reloaded.syntax" ((ui_core.peek_str doc2 "syntax") == "Rust")
+  rows_ov2 = ui_js.items (ui_core.peek doc2 "@rows")
+  chk "td.reloaded.rich" (ui_js.truthy (ui_js.get rows_ov2[0] "rich"))
+
+  # Reset to Auto clears syntax.json
+  _ = _call doc2 "chooseSyntax" [ui_js.str ""]
+  chk "td.clear.prop" ((ui_core.peek_str doc2 "syntax") == "")
+  rows_clr = ui_js.items (ui_core.peek doc2 "@rows")
+  chk "td.clear.plain" (not (ui_js.truthy (ui_js.get rows_clr[0] "rich")))
+
+  # 3. FolderModel cloneFrom & expandedPaths
+  _ = fs.write_text "$td/dir/sub/nested.txt" "hi"
+  fm1 = ui_core.create "FolderModel" ui_core.root_ctx -1
+  _ = _call fm1 "loadPath" [ui_js.str "$td/dir"]
+  chk "fm1.loadedPath" ((ui_core.peek_str fm1 "loadedPath") == "$td/dir")
+  chk "fm1.count" (((ui_core.peek_num fm1 "count") as i64) == 3)
+  r_sub = ui_js.to_i64 (_call fm1 "rowOf" [ui_js.str "$td/dir/sub"])
+  _ = _call fm1 "toggleExpanded" [ui_js.num (r_sub as f64)]
+  exp_j = ui_js.to_str (_call fm1 "expandedPaths" [])
+  chk "fm1.expandedPaths" (exp_j == "[\"$td/dir/sub\"]")
+
+  fm2 = ui_core.create "FolderModel" ui_core.root_ctx -1
+  cloned = ui_js.truthy (_call fm2 "cloneFrom" [ui_js.ref fm1])
+  chk "fm2.cloned" cloned
+  chk "fm2.path" ((ui_core.peek_str fm2 "path") == "$td/dir")
+  chk "fm2.loadedPath" ((ui_core.peek_str fm2 "loadedPath") == "$td/dir")
+
+  # 4. Async gitStatus, gitSummary, freeSpace (wait + drain via Grove async)
+  g = ui_core.create "Grove" ui_core.root_ctx -1
+  ui_core.on g "asyncReply" _on_async
+  _ = _call g "gitStatus" [ui_js.str "k_gs", ui_js.str "/home/ben/src/grove"]
+  _ = _call g "gitSummary" [ui_js.str "k_sum", ui_js.str "/home/ben/src/grove"]
+  _ = _call g "freeSpace" [ui_js.str "k_fs", ui_js.str "/tmp"]
+  # Also test setIconTheme(true, false) then (true, true)
+  _ = _call g "setIconTheme" [ui_js.bool true, ui_js.bool false]
+  fold_nonmac = ui_canvas.resolve_icon_svg_ext "folder" 20 false
+  chk "nonmac.not_whitesur" (not (fold_nonmac.contains "/grove/icons/whitesur/"))
+  _ = _call g "setIconTheme" [ui_js.bool true, ui_js.bool true]
+  fold_mac2 = ui_canvas.resolve_icon_svg_ext "folder" 20 false
+  chk "mac2.whitesur" (fold_mac2.contains "/whitesur/")
+
+  mut tries: i64 = 0
+  while tries < 80
+    bridge.drain_grove_async
+    if (ASYNC_MAP.contains "k_gs") and (ASYNC_MAP.contains "k_sum") and (ASYNC_MAP.contains "k_fs")
+      break
+    os_sleep_ms 25
+    tries += 1
+  chk "async.gs.arrived" (ASYNC_MAP.contains "k_gs")
+  chk "async.sum.arrived" (ASYNC_MAP.contains "k_sum")
+  chk "async.fs.arrived" (ASYNC_MAP.contains "k_fs")
+  gs_j = json.parse ASYNC_MAP["k_gs"]
+  chk "async.gs.__vcs" ((gs_j.s "__vcs") == "git")
+  chk "async.gs.__root" ((gs_j.s "__root") == "/home/ben/src/grove")
+  sum_j = json.parse ASYNC_MAP["k_sum"]
+  chk "async.sum.isRepo" (sum_j.t "isRepo")
+  chk "async.sum.root" ((sum_j.s "root") == "/home/ben/src/grove")
+  chk "async.sum.branch" (not (sum_j.s "branch").is_empty)
+  fs_j = json.parse ASYNC_MAP["k_fs"]
+  chk "async.fs.total>0" ((fs_j.i "total") > 0)
+
+  ui_core.destroy doc
+  ui_core.destroy doc2
+  ui_core.destroy fm1
+  ui_core.destroy fm2
+  ui_core.destroy g
+  _ = fs.remove_tree td
+  print "ALL WAVE 2 INTEGRATION CHECKS PASSED"
