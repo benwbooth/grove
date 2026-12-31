@@ -23,6 +23,11 @@ struct CodeToken
   text: String
   kind: String
 
+struct HighlightState
+  mode: i64
+  depth: i64
+  fence_lang: String
+
 struct TextChunk
   lines: Array[String]
   next_offset: i64
@@ -33,13 +38,50 @@ struct HexChunk
   next_offset: i64
   eof: bool
 
+pub def grove_is_markdown_ext ext:String -> bool
+  e = ext.to_ascii_lower
+  e == "md" or e == "markdown" or e == "mdown" or e == "mkd" or e == "mkdn" or e == "markdn"
+
+pub def grove_is_plain_no_guess path:String -> bool
+  nm = (core_fs.grove_basename path).to_ascii_lower
+  ext = core_fs.grove_ext nm
+  ext == "txt" or ext == "text" or ext == "asc" or ext == "nfo" or ext == "diz"
+
 def _grove_text_ext ext:String -> bool
-  (" txt text rst org ben bensh tsh tessh rs py pyw pyi js mjs cjs jsx ts tsx mts cts qml html htm xhtml xml xsl xslt css scss sass less styl json jsonc json5 geojson ipynb yaml yml toml ini cfg conf properties service socket desktop editorconfig gitconfig c cpp cxx cc h hpp hh hxx m mm go java kt kts swift cs rb rake gemspec php pl pm lua r sh bash zsh ksh fish ash dash sql diff patch mk make vue svelte astro hs lhs ml mli fs fsx clj cljs cljc ex exs erl hrl dart zig nim groovy gradle ps1 pwsh bat cmd asm s tex latex proto graphql gql tf nix vim csv tsv log env lock md markdown mdown mkd ").contains (" " + ext + " ")
+  if ext.is_empty
+    return false
+  p1 = " txt text log md markdown mdown mkd mkdn markdn rst rest adoc ad asciidoc org csv tsv ini cfg conf config properties env toml tml yaml yml eyaml cff json jsonc json5 jsonl ndjson jsonlines geojson topojson ipynb har webmanifest jsonld avsc gltf mcmeta sarif xml xsd xsl xslt plist rss atom opml kml gpx xaml csproj vbproj fsproj vcxproj props targets nuspec resx xib storyboard wsdl fodt fods fodp fodg xliff xlf tmx glade ttml dae x3d mml rdf owl xspf iml urdf xul jnlp pom smil musicxml xmp graphml gexf nzb osm tcx xbel kdenlive mlt drawio dita ditamap docbook manifest appxmanifest html htm shtml xhtml vue svelte svlt astro css scss sass less styl stylus "
+  if p1.contains (" " + ext + " ")
+    return true
+  p2 = " js mjs cjs jsx ts tsx mts cts htc babel es6 pac qml qmlproject qrc pro pri ui c h cc cpp cxx cp hpp hh hxx inl ipp m mm rs ron go java bsh jsp kt kts scala sbt sc mill groovy gvy gradle cs csx fs fsi fsx vb vbs vba bas frm cls swift dart py py3 pyw pyi pyx pxd pxi rpy cpy gyp gypi vpy xsh xonshrc rb rake gemspec cgi fcgi irbrc jbuilder podspec prawn rabl rbx rjs simplecov thor haml rxml builder slim skim pl pc pm pmc pod t php php3 php4 php5 php7 phps phpt phtml lua nse tcl r rd jl nim nims nimble zig zon d di v sv svh vh vhd vhdl vho vht hs lhs cabal ml mli mll mly sml cm sig elm purs idr lean ex exs erl hrl escript clj cljs cljc edn lisp cl clisp l mud el scm ss lsp fasl sld rkt vim vimhelp sql ddl dml erbsql graphql graphqls gql proto protobuf protodevel textpb pbtxt prototxt textproto "
+  if p2.contains (" " + ext + " ")
+    return true
+  p3 = " sh bash zsh fish ksh csh ash dash ebuild eclass kshrc ben bensh tsh tessh bat cmd btm ps1 psm1 psd1 ahk au3 asm s inc a51 yasm nasm mac ll nix cmake mk mak make ninja meson bazel bzl dockerfile glsl hlsl vs gs vsh fsh gsh vshader fshader gshader vert frag geom tesc tese comp mesh task rgen rint rahit rchit rmiss rcall shader cg wgsl diff patch debdiff rej srt ass ssa vtt tex ltx sty bib typ nfo diz asc reg inf lng url desktop directory service socket timer mount automount target path slice scope network netdev link swap device dnssd nspawn flatpakref flatpakrepo hook theme nmconnection container volume pod kube gitignore gitattributes gitconfig gitmodules editorconfig lock cue m3u pls "
+  if p3.contains (" " + ext + " ")
+    return true
+  p4 = " as adb ads gpr applescript asa asp awk cfml cfm cfc coffee cson cr eml msg f f77 for fpp f90 f95 f03 f08 gd gp gpl gnuplot gnu plot plt dot gv groff troff man yaws adp twig http j2 jinja2 jinja jq jsonnet libsonnet libjsonnet ls matlab mediawiki wikipedia wiki nsi nsh bnsi bnsh nsdinc odin pas p dpr pp epp rego re pip robot resource sls sol strace syslog tf tfvars hcl textile varlink vy sublime-settings sublime-menu sublime-keymap sublime-mousemap sublime-theme sublime-build sublime-project sublime-completions sublime-commands sublime-macro sublime-color-scheme sublime-syntax code-workspace code-snippets babelrc arcconfig tfstate "
+  if p4.contains (" " + ext + " ")
+    return true
+  ext == "c++" or ext == "h++" or ext == "1" or ext == "2" or ext == "3" or ext == "4" or ext == "5" or ext == "6" or ext == "7" or ext == "8" or ext == "9"
 
 def _grove_special_text_name low:String -> bool
-  if low == "makefile" or low == "gnumakefile" or low == "dockerfile" or low == "containerfile" or low == "cmakelists.txt" or low == "meson.build" or low == "justfile" or low == "rakefile" or low == "gemfile" or low == "vagrantfile" or low == "procfile" or low == "pkgbuild"
+  if low.is_empty
+    return false
+  if (low.starts_with ".env.") or (low.starts_with "dockerfile.") or (low.starts_with "containerfile.")
     return true
-  low == ".gitignore" or low == ".gitattributes" or low == ".editorconfig" or low == ".bashrc" or low == ".zshrc" or low == ".profile" or low == ".bash_profile" or low == ".env" or low == ".vimrc" or low == "flake.lock" or low == "cargo.lock" or low == "package-lock.json"
+  if (low.ends_with ".bashrc") or (low.ends_with ".bash_profile") or (low.ends_with ".bash_login") or (low.ends_with ".bash_logout") or (low.ends_with ".zshrc") or (low.ends_with ".zprofile") or (low.ends_with ".zlogin") or (low.ends_with ".zlogout") or (low.ends_with ".zshenv")
+    return true
+  n1 = " makefile gnumakefile dockerfile .dockerfile containerfile cmakelists.txt cmakecache.txt meson.build meson_options.txt readme license copying changelog authors install news todo pkgbuild vagrantfile gemfile rakefile procfile justfile cakefile slakefile emakefile ocamlmakefile jenkinsfile sconstruct sconscript snakefile wscript appfile appraisals berksfile brewfile capfile cheffile config.ru deliverfile fastfile guardfile podfile rantfile scanfile snapfile thorfile makefile.am makefile.in "
+  if n1.contains (" " + low + " ")
+    return true
+  n2 = " cargo.lock flake.lock composer.lock pipfile pipfile.lock poetry.lock uv.lock pdm.lock gopkg.lock deno.lock bun.lock package-lock.json go.mod go.work go.sum .gitignore gitignore .gitattributes gitattributes .gitconfig gitconfig .gitmodules .gitlint .mailmap mailmap commit_editmsg merge_msg tag_editmsg git-rebase-todo gitlog .editorconfig .coveragerc .pylintrc pylintrc .hgrc hgrc .npmrc .flake8 mimeapps.list mimeinfo.cache pacman.conf paru.conf "
+  if n2.contains (" " + low + " ")
+    return true
+  n3 = " .bashrc .bash_aliases .bash_completions .bash_functions .bash_login .bash_logout .bash_profile .bash_variables .profile .textmate_init .zlogin .zlogout .zprofile .zshenv .zshrc bashrc bash_profile bash_login bash_logout zshrc zprofile zlogin zlogout zshenv os-release initrd-release .env .envrc .flaskenv env env.example env.sample env.template .vimrc .gvimrc .exrc .nvimrc vimrc gvimrc _vimrc _gvimrc _exrc "
+  if n3.contains (" " + low + " ")
+    return true
+  n4 = " .babelrc .jshintrc .swcrc .jscsrc .bowerrc .watchmanconfig .luaurc .clang-format .clang-tidy .yamllint .prettierrc .eslintrc .stylelintrc .markdownlint .gemrc citation.cff fish_history authorized_keys authorized_keys2 known_hosts known_hosts.old ssh_config sshd_config hosts fstab crypttab mtab passwd group crontab resolv.conf cpuinfo meminfo sources.list envvars htaccess .htaccess htgroups .htgroups htpasswd .htpasswd httpd.conf nginx.conf mime.types fastcgi_params scgi_params uwsgi_params requirements.txt requirements.in todo.txt done.txt rprofile .rprofile "
+  n4.contains (" " + low + " ")
 
 def _grove_looks_text path:String -> bool
   if not (fs.path_exists path) or (core_fs.grove_is_dir path)
@@ -78,6 +120,16 @@ def _grove_looks_text path:String -> bool
         _ = ffi.call1 fn_close fd
   is_txt
 
+pub def grove_is_text_file path:String -> bool
+  if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
+    return false
+  nm = core_fs.grove_basename path
+  low = nm.to_ascii_lower
+  ext = (core_fs.grove_ext nm).to_ascii_lower
+  if _grove_text_ext ext or _grove_special_text_name low
+    return true
+  _grove_looks_text path
+
 def grove_preview_kind path:String -> String
   if core_fs.grove_is_dir path
     return "folder"
@@ -91,7 +143,7 @@ def grove_preview_kind path:String -> String
     return "av"
   if ext == "zip" or ext == "tar" or ext == "gz" or ext == "xz" or ext == "zst" or ext == "7z" or ext == "rar" or ext == "iso"
     return "archive"
-  if ext == "md" or ext == "markdown" or ext == "mdown" or ext == "mkd"
+  if grove_is_markdown_ext ext
     return "markdown"
   if _grove_text_ext ext or _grove_special_text_name nm.to_ascii_lower
     return "text"
@@ -100,113 +152,750 @@ def grove_preview_kind path:String -> String
   "binary"
 
 def _grove_lang_for_ext ext:String -> String
-  if ext == "ben" or ext == "bensh" or ext == "tsh" or ext == "tessh"
-    return "BenLang"
-  if ext == "rs"
-    return "Rust"
-  if ext == "py" or ext == "pyw" or ext == "pyi"
-    return "Python"
-  if ext == "js" or ext == "mjs" or ext == "cjs" or ext == "jsx"
-    return "JavaScript"
-  if ext == "ts" or ext == "tsx" or ext == "mts" or ext == "cts"
-    return "TypeScript"
-  if ext == "go"
-    return "Go"
-  if ext == "java"
-    return "Java"
-  if ext == "kt" or ext == "kts"
-    return "Kotlin"
-  if ext == "swift"
-    return "Swift"
-  if ext == "cs"
-    return "C#"
-  if ext == "c" or ext == "h"
-    return "C"
-  if ext == "cc" or ext == "cpp" or ext == "cxx" or ext == "hpp" or ext == "hh" or ext == "hxx"
-    return "C++"
-  if ext == "m" or ext == "mm"
-    return "Objective-C"
-  if ext == "rb" or ext == "rake" or ext == "gemspec"
-    return "Ruby"
-  if ext == "php"
-    return "PHP"
-  if ext == "pl" or ext == "pm"
-    return "Perl"
-  if ext == "lua"
-    return "Lua"
-  if ext == "r"
-    return "R"
-  if ext == "sh" or ext == "bash" or ext == "zsh" or ext == "ksh" or ext == "fish" or ext == "ash" or ext == "dash"
+  match ext
+    "ben" -> "BenLang"
+    "bensh" -> "BenLang"
+    "tsh" -> "BenLang"
+    "tessh" -> "BenLang"
+    "rs" -> "Rust"
+    "ron" -> "Rust"
+    "py" -> "Python"
+    "py3" -> "Python"
+    "pyw" -> "Python"
+    "pyi" -> "Python"
+    "pyx" -> "Python"
+    "pxd" -> "Python"
+    "pxi" -> "Python"
+    "rpy" -> "Python"
+    "cpy" -> "Python"
+    "gyp" -> "Python"
+    "gypi" -> "Python"
+    "vpy" -> "Python"
+    "bazel" -> "Python"
+    "bzl" -> "Python"
+    "xsh" -> "Python"
+    "xonshrc" -> "Python"
+    "js" -> "JavaScript"
+    "mjs" -> "JavaScript"
+    "cjs" -> "JavaScript"
+    "jsx" -> "JavaScript"
+    "babel" -> "JavaScript"
+    "es6" -> "JavaScript"
+    "pac" -> "JavaScript"
+    "htc" -> "JavaScript"
+    "ts" -> "TypeScript"
+    "mts" -> "TypeScript"
+    "cts" -> "TypeScript"
+    "tsx" -> "TypeScriptReact"
+    "go" -> "Go"
+    "java" -> "Java"
+    "bsh" -> "Java"
+    "jsp" -> "Java Server Page (JSP)"
+    "kt" -> "Kotlin"
+    "kts" -> "Kotlin"
+    "swift" -> "Swift"
+    "cs" -> "C#"
+    "csx" -> "C#"
+    "c" -> "C"
+    "h" -> "C"
+    "cc" -> "C++"
+    "cpp" -> "C++"
+    "cp" -> "C++"
+    "cxx" -> "C++"
+    "c++" -> "C++"
+    "hpp" -> "C++"
+    "hh" -> "C++"
+    "hxx" -> "C++"
+    "h++" -> "C++"
+    "inl" -> "C++"
+    "ipp" -> "C++"
+    "m" -> "Objective-C"
+    "mm" -> "Objective-C++"
+    "rb" -> "Ruby"
+    "rake" -> "Ruby"
+    "gemspec" -> "Ruby"
+    "cgi" -> "Ruby"
+    "fcgi" -> "Ruby"
+    "irbrc" -> "Ruby"
+    "jbuilder" -> "Ruby"
+    "podspec" -> "Ruby"
+    "prawn" -> "Ruby"
+    "rabl" -> "Ruby"
+    "rbx" -> "Ruby"
+    "rjs" -> "Ruby"
+    "simplecov" -> "Ruby"
+    "thor" -> "Ruby"
+    "haml" -> "Ruby Haml"
+    "rxml" -> "Ruby on Rails"
+    "builder" -> "Ruby on Rails"
+    "slim" -> "Ruby Slim"
+    "skim" -> "Ruby Slim"
+    "php" -> "PHP"
+    "php3" -> "PHP"
+    "php4" -> "PHP"
+    "php5" -> "PHP"
+    "php7" -> "PHP"
+    "phps" -> "PHP"
+    "phpt" -> "PHP"
+    "phtml" -> "PHP"
+    "pl" -> "Perl"
+    "pc" -> "Perl"
+    "pm" -> "Perl"
+    "pmc" -> "Perl"
+    "pod" -> "Perl"
+    "t" -> "Perl"
+    "lua" -> "Lua"
+    "nse" -> "Lua"
+    "r" -> "R"
+    "rd" -> "Rd (R Documentation)"
+    "sh" -> "Shell"
+    "bash" -> "Shell"
+    "zsh" -> "Shell"
+    "ksh" -> "Shell"
+    "kshrc" -> "Shell"
+    "csh" -> "Shell"
+    "ash" -> "Shell"
+    "dash" -> "Shell"
+    "ebuild" -> "Shell"
+    "eclass" -> "Shell"
+    "fish" -> "Fish"
+    "ps1" -> "PowerShell"
+    "psm1" -> "PowerShell"
+    "psd1" -> "PowerShell"
+    "pwsh" -> "PowerShell"
+    "qml" -> "QML"
+    "qmlproject" -> "QML"
+    "html" -> "HTML"
+    "htm" -> "HTML"
+    "shtml" -> "HTML"
+    "xhtml" -> "HTML"
+    "astro" -> "HTML"
+    "vue" -> "Vue Component"
+    "svelte" -> "Svelte"
+    "svlt" -> "Svelte"
+    "asp" -> "HTML (ASP)"
+    "asa" -> "ASP"
+    "vb" -> "ASP"
+    "vbs" -> "ASP"
+    "vba" -> "ASP"
+    "bas" -> "ASP"
+    "frm" -> "ASP"
+    "yaws" -> "HTML (Erlang)"
+    "rails" -> "HTML (Rails)"
+    "rhtml" -> "HTML (Rails)"
+    "erb" -> "HTML (Rails)"
+    "adp" -> "HTML (Tcl)"
+    "twig" -> "HTML (Twig)"
+    "j2" -> "Jinja2"
+    "jinja2" -> "Jinja2"
+    "jinja" -> "Jinja2"
+    "xml" -> "XML"
+    "xsd" -> "XML"
+    "xsl" -> "XML"
+    "xslt" -> "XML"
+    "tld" -> "XML"
+    "dtml" -> "XML"
+    "rng" -> "XML"
+    "rss" -> "XML"
+    "atom" -> "XML"
+    "opml" -> "XML"
+    "plist" -> "XML"
+    "xaml" -> "XML"
+    "csproj" -> "XML"
+    "vbproj" -> "XML"
+    "fsproj" -> "XML"
+    "vcxproj" -> "XML"
+    "props" -> "XML"
+    "targets" -> "XML"
+    "nuspec" -> "XML"
+    "resx" -> "XML"
+    "xib" -> "XML"
+    "storyboard" -> "XML"
+    "wsdl" -> "XML"
+    "kml" -> "XML"
+    "gpx" -> "XML"
+    "qrc" -> "XML"
+    "ui" -> "XML"
+    "glade" -> "XML"
+    "svg" -> "SVG"
+    "css" -> "CSS"
+    "scss" -> "SCSS"
+    "sass" -> "Sass"
+    "less" -> "Less"
+    "styl" -> "Stylus"
+    "stylus" -> "Stylus"
+    "json" -> "JSON"
+    "jsonc" -> "JSON"
+    "json5" -> "JSON"
+    "jsonl" -> "JSON"
+    "ndjson" -> "JSON"
+    "jsonlines" -> "JSON"
+    "geojson" -> "JSON"
+    "topojson" -> "JSON"
+    "ipynb" -> "JSON"
+    "har" -> "JSON"
+    "webmanifest" -> "JSON"
+    "jsonld" -> "JSON"
+    "avsc" -> "JSON"
+    "gltf" -> "JSON"
+    "mcmeta" -> "JSON"
+    "sarif" -> "JSON"
+    "code-workspace" -> "JSON"
+    "code-snippets" -> "JSON"
+    "sublime-settings" -> "JSON"
+    "sublime-menu" -> "JSON"
+    "sublime-keymap" -> "JSON"
+    "sublime-mousemap" -> "JSON"
+    "sublime-theme" -> "JSON"
+    "sublime-build" -> "JSON"
+    "sublime-project" -> "JSON"
+    "sublime-completions" -> "JSON"
+    "sublime-commands" -> "JSON"
+    "sublime-macro" -> "JSON"
+    "sublime-color-scheme" -> "JSON"
+    "babelrc" -> "JSON"
+    "arcconfig" -> "JSON"
+    "tfstate" -> "JSON"
+    "jsonnet" -> "jsonnet"
+    "libsonnet" -> "jsonnet"
+    "libjsonnet" -> "jsonnet"
+    "yaml" -> "YAML"
+    "yml" -> "YAML"
+    "eyaml" -> "YAML"
+    "sublime-syntax" -> "YAML"
+    "cff" -> "YAML"
+    "sls" -> "Salt State (SLS)"
+    "toml" -> "TOML"
+    "tml" -> "TOML"
+    "ini" -> "INI"
+    "inf" -> "INI"
+    "reg" -> "INI"
+    "lng" -> "INI"
+    "cfg" -> "INI"
+    "conf" -> "INI"
+    "desktop" -> "INI"
+    "directory" -> "INI"
+    "url" -> "INI"
+    "flatpakref" -> "INI"
+    "flatpakrepo" -> "INI"
+    "hook" -> "INI"
+    "automount" -> "INI"
+    "device" -> "INI"
+    "dnssd" -> "INI"
+    "link" -> "INI"
+    "mount" -> "INI"
+    "netdev" -> "INI"
+    "network" -> "INI"
+    "nspawn" -> "INI"
+    "path" -> "INI"
+    "service" -> "INI"
+    "scope" -> "INI"
+    "slice" -> "INI"
+    "socket" -> "INI"
+    "swap" -> "INI"
+    "target" -> "INI"
+    "timer" -> "INI"
+    "theme" -> "INI"
+    "nmconnection" -> "INI"
+    "container" -> "INI"
+    "volume" -> "INI"
+    "kube" -> "INI"
+    "editorconfig" -> "INI"
+    "gitconfig" -> "Git Config"
+    "gitmodules" -> "Git Config"
+    "gitignore" -> "Git Ignore"
+    "gitattributes" -> "Git Attributes"
+    "properties" -> "Java Properties"
+    "env" -> "DotENV"
+    "md" -> "Markdown"
+    "markdown" -> "Markdown"
+    "mdown" -> "Markdown"
+    "mkd" -> "Markdown"
+    "mkdn" -> "Markdown"
+    "markdn" -> "Markdown"
+    "rst" -> "reStructuredText"
+    "rest" -> "reStructuredText"
+    "adoc" -> "AsciiDoc (Asciidoctor)"
+    "ad" -> "AsciiDoc (Asciidoctor)"
+    "asciidoc" -> "AsciiDoc (Asciidoctor)"
+    "org" -> "orgmode"
+    "mediawiki" -> "MediaWiki"
+    "wikipedia" -> "MediaWiki"
+    "wiki" -> "MediaWiki"
+    "textile" -> "Textile"
+    "sql" -> "SQL"
+    "ddl" -> "SQL"
+    "dml" -> "SQL"
+    "erbsql" -> "SQL (Rails)"
+    "diff" -> "Diff"
+    "patch" -> "Diff"
+    "debdiff" -> "Diff"
+    "rej" -> "Diff"
+    "mk" -> "Makefile"
+    "mak" -> "Makefile"
+    "make" -> "Makefile"
+    "cmake" -> "CMake"
+    "meson" -> "Meson"
+    "ninja" -> "Ninja"
+    "dockerfile" -> "Dockerfile"
+    "hs" -> "Haskell"
+    "lhs" -> "Literate Haskell"
+    "cabal" -> "Cabal"
+    "elm" -> "Elm"
+    "purs" -> "PureScript"
+    "idr" -> "Idris"
+    "lean" -> "Lean 4"
+    "ml" -> "OCaml"
+    "mli" -> "OCaml"
+    "mll" -> "OCamllex"
+    "mly" -> "OCamlyacc"
+    "sml" -> "SML"
+    "cm" -> "SML"
+    "sig" -> "SML"
+    "fs" -> "F#"
+    "fsi" -> "F#"
+    "fsx" -> "F#"
+    "clj" -> "Clojure"
+    "cljs" -> "Clojure"
+    "cljc" -> "Clojure"
+    "edn" -> "Clojure"
+    "lisp" -> "Lisp"
+    "cl" -> "Lisp"
+    "clisp" -> "Lisp"
+    "l" -> "Lisp"
+    "mud" -> "Lisp"
+    "el" -> "Lisp"
+    "scm" -> "Lisp"
+    "ss" -> "Lisp"
+    "lsp" -> "Lisp"
+    "fasl" -> "Lisp"
+    "sld" -> "Lisp"
+    "rkt" -> "Racket"
+    "ex" -> "Elixir"
+    "exs" -> "Elixir"
+    "erl" -> "Erlang"
+    "hrl" -> "Erlang"
+    "escript" -> "Erlang"
+    "dart" -> "Dart"
+    "zig" -> "Zig"
+    "zon" -> "Zig"
+    "odin" -> "Odin"
+    "nim" -> "Nim"
+    "nims" -> "Nim"
+    "nimble" -> "Nim"
+    "d" -> "D"
+    "di" -> "D"
+    "jl" -> "Julia"
+    "cr" -> "Crystal"
+    "gd" -> "GDScript (Godot Engine)"
+    "scala" -> "Scala"
+    "sbt" -> "Scala"
+    "sc" -> "Scala"
+    "mill" -> "Scala"
+    "groovy" -> "Groovy"
+    "gvy" -> "Groovy"
+    "gradle" -> "Groovy"
+    "as" -> "ActionScript"
+    "adb" -> "Ada"
+    "ads" -> "Ada"
+    "gpr" -> "Ada"
+    "applescript" -> "AppleScript"
+    "awk" -> "AWK"
+    "bat" -> "Batch File"
+    "cmd" -> "Batch File"
+    "btm" -> "Batch File"
+    "ahk" -> "Batch File"
+    "au3" -> "Batch File"
+    "bib" -> "BibTeX"
+    "cfml" -> "CFML"
+    "cfm" -> "CFML"
+    "cfc" -> "CFML"
+    "coffee" -> "CoffeeScript"
+    "cson" -> "CoffeeScript"
+    "ls" -> "LiveScript"
+    "eml" -> "Email"
+    "msg" -> "Email"
+    "mbx" -> "Email"
+    "f" -> "Fortran (Fixed Form)"
+    "f77" -> "Fortran (Fixed Form)"
+    "for" -> "Fortran (Fixed Form)"
+    "fpp" -> "Fortran (Fixed Form)"
+    "f90" -> "Fortran (Modern)"
+    "f95" -> "Fortran (Modern)"
+    "f03" -> "Fortran (Modern)"
+    "f08" -> "Fortran (Modern)"
+    "namelist" -> "Fortran Namelist"
+    "glsl" -> "GLSL"
+    "vs" -> "GLSL"
+    "gs" -> "GLSL"
+    "vsh" -> "GLSL"
+    "fsh" -> "GLSL"
+    "gsh" -> "GLSL"
+    "vshader" -> "GLSL"
+    "fshader" -> "GLSL"
+    "gshader" -> "GLSL"
+    "vert" -> "GLSL"
+    "frag" -> "GLSL"
+    "geom" -> "GLSL"
+    "tesc" -> "GLSL"
+    "tese" -> "GLSL"
+    "comp" -> "GLSL"
+    "mesh" -> "GLSL"
+    "task" -> "GLSL"
+    "rgen" -> "GLSL"
+    "rint" -> "GLSL"
+    "rahit" -> "GLSL"
+    "rchit" -> "GLSL"
+    "rmiss" -> "GLSL"
+    "rcall" -> "GLSL"
+    "hlsl" -> "HLSL"
+    "shader" -> "GLSL"
+    "cg" -> "GLSL"
+    "wgsl" -> "WGSL"
+    "gp" -> "gnuplot"
+    "gpl" -> "gnuplot"
+    "gnuplot" -> "gnuplot"
+    "gnu" -> "gnuplot"
+    "plot" -> "gnuplot"
+    "plt" -> "gnuplot"
+    "dot" -> "Graphviz (DOT)"
+    "gv" -> "Graphviz (DOT)"
+    "groff" -> "Groff/troff"
+    "troff" -> "Groff/troff"
+    "man" -> "Manpage"
+    "http" -> "HTTP Request and Response"
+    "jq" -> "JQ"
+    "tex" -> "LaTeX"
+    "ltx" -> "LaTeX"
+    "sty" -> "TeX"
+    "cls" -> "TeX"
+    "typ" -> "Typst"
+    "ll" -> "LLVM"
+    "log" -> "log"
+    "syslog" -> "syslog"
+    "strace" -> "Strace"
+    "matlab" -> "MATLAB"
+    "nsi" -> "NSIS"
+    "nsh" -> "NSIS"
+    "bnsi" -> "NSIS"
+    "bnsh" -> "NSIS"
+    "nsdinc" -> "NSIS"
+    "pas" -> "Pascal"
+    "p" -> "Pascal"
+    "dpr" -> "Pascal"
+    "proto" -> "Protocol Buffer"
+    "protobuf" -> "Protocol Buffer"
+    "protodevel" -> "Protocol Buffer"
+    "textpb" -> "Protocol Buffer (TEXT)"
+    "pbtxt" -> "Protocol Buffer (TEXT)"
+    "prototxt" -> "Protocol Buffer (TEXT)"
+    "textproto" -> "Protocol Buffer (TEXT)"
+    "graphql" -> "GraphQL"
+    "graphqls" -> "GraphQL"
+    "gql" -> "GraphQL"
+    "pp" -> "Puppet"
+    "epp" -> "Puppet"
+    "rego" -> "Rego"
+    "re" -> "Regular Expression"
+    "pip" -> "Requirements.txt"
+    "robot" -> "Robot Framework"
+    "resource" -> "Robot Framework"
+    "sol" -> "Solidity"
+    "vy" -> "Vyper"
+    "sv" -> "SystemVerilog"
+    "svh" -> "SystemVerilog"
+    "vh" -> "SystemVerilog"
+    "v" -> "Verilog"
+    "vhd" -> "VHDL"
+    "vhdl" -> "VHDL"
+    "vho" -> "VHDL"
+    "vht" -> "VHDL"
+    "tcl" -> "Tcl"
+    "tf" -> "Terraform"
+    "tfvars" -> "Terraform"
+    "hcl" -> "Terraform"
+    "nix" -> "Nix"
+    "vim" -> "VimL"
+    "vimhelp" -> "VimHelp"
+    "varlink" -> "varlink"
+    "asm" -> "x86_64 Assembly"
+    "yasm" -> "x86_64 Assembly"
+    "nasm" -> "x86_64 Assembly"
+    "inc" -> "x86_64 Assembly"
+    "mac" -> "x86_64 Assembly"
+    "a51" -> "x86_64 Assembly"
+    "s" -> "ARM Assembly"
+    "csv" -> "Separated Values"
+    "tsv" -> "Tab Separated Values"
+    "build" -> "NAnt Build File"
+    "pub" -> "Authorized Keys"
+    "tab" -> "Crontab"
+    "gitlog" -> "Git Log"
+    "1" -> "Groff/troff"
+    "2" -> "Groff/troff"
+    "3" -> "Groff/troff"
+    "4" -> "Groff/troff"
+    "5" -> "Groff/troff"
+    "6" -> "Groff/troff"
+    "7" -> "Groff/troff"
+    "8" -> "Groff/troff"
+    "9" -> "Groff/troff"
+    _ -> ""
+
+def _grove_lang_for_name path:String -> String
+  nm = core_fs.grove_basename path
+  low = nm.to_ascii_lower
+  if low.is_empty
+    return ""
+  ## Exact filenames (highest precedence, matching two-face + structured.rs + Rust preview.rs)
+  match low
+    "makefile" -> return "Makefile"
+    "gnumakefile" -> return "Makefile"
+    "makefile.am" -> return "Makefile"
+    "makefile.in" -> return "Makefile"
+    "ocamlmakefile" -> return "Makefile"
+    "justfile" -> return "Makefile"
+    "dockerfile" -> return "Dockerfile"
+    ".dockerfile" -> return "Dockerfile"
+    "containerfile" -> return "Dockerfile"
+    "cmakelists.txt" -> return "CMake"
+    "cmakecache.txt" -> return "CMakeCache"
+    "meson.build" -> return "Meson"
+    "meson_options.txt" -> return "Meson"
+    "cargo.lock" -> return "TOML"
+    "pipfile" -> return "TOML"
+    "poetry.lock" -> return "TOML"
+    "uv.lock" -> return "TOML"
+    "pdm.lock" -> return "TOML"
+    "gopkg.lock" -> return "TOML"
+    "flake.lock" -> return "JSON"
+    "composer.lock" -> return "JSON"
+    "pipfile.lock" -> return "JSON"
+    "deno.lock" -> return "JSON"
+    "bun.lock" -> return "JSON"
+    ".babelrc" -> return "JSON"
+    ".jshintrc" -> return "JSON"
+    ".swcrc" -> return "JSON"
+    ".jscsrc" -> return "JSON"
+    ".bowerrc" -> return "JSON"
+    ".watchmanconfig" -> return "JSON"
+    ".luaurc" -> return "JSON"
+    ".clang-format" -> return "YAML"
+    ".clang-tidy" -> return "YAML"
+    ".yamllint" -> return "YAML"
+    ".prettierrc" -> return "YAML"
+    ".eslintrc" -> return "YAML"
+    ".stylelintrc" -> return "YAML"
+    ".markdownlint" -> return "YAML"
+    ".gemrc" -> return "YAML"
+    "citation.cff" -> return "YAML"
+    "fish_history" -> return "YAML"
+    ".gitconfig" -> return "INI"
+    ".gitmodules" -> return "INI"
+    ".editorconfig" -> return "INI"
+    ".npmrc" -> return "INI"
+    ".flake8" -> return "INI"
+    ".coveragerc" -> return "INI"
+    ".pylintrc" -> return "INI"
+    "pylintrc" -> return "INI"
+    ".gitlint" -> return "INI"
+    ".hgrc" -> return "INI"
+    "hgrc" -> return "INI"
+    "mimeapps.list" -> return "INI"
+    "mimeinfo.cache" -> return "INI"
+    "pacman.conf" -> return "INI"
+    "paru.conf" -> return "INI"
+    ".gitignore" -> return "Git Ignore"
+    "gitignore" -> return "Git Ignore"
+    ".gitattributes" -> return "Git Attributes"
+    "gitattributes" -> return "Git Attributes"
+    ".mailmap" -> return "Git Mailmap"
+    "mailmap" -> return "Git Mailmap"
+    "commit_editmsg" -> return "Git Commit"
+    "merge_msg" -> return "Git Commit"
+    "tag_editmsg" -> return "Git Commit"
+    "git-rebase-todo" -> return "Git Rebase Todo"
+    "sconstruct" -> return "Python"
+    "sconscript" -> return "Python"
+    "snakefile" -> return "Python"
+    "wscript" -> return "Python"
+    "jenkinsfile" -> return "Groovy"
+    "go.mod" -> return "Go"
+    "go.work" -> return "Go"
+    "go.sum" -> return "Gosum"
+    "rakefile" -> return "Ruby"
+    "gemfile" -> return "Ruby"
+    "vagrantfile" -> return "Ruby"
+    "brewfile" -> return "Ruby"
+    "podfile" -> return "Ruby"
+    "fastfile" -> return "Ruby"
+    "guardfile" -> return "Ruby"
+    "berksfile" -> return "Ruby"
+    "appfile" -> return "Ruby"
+    "appraisals" -> return "Ruby"
+    "capfile" -> return "Ruby"
+    "cheffile" -> return "Ruby"
+    "config.ru" -> return "Ruby"
+    "deliverfile" -> return "Ruby"
+    "rantfile" -> return "Ruby"
+    "scanfile" -> return "Ruby"
+    "snapfile" -> return "Ruby"
+    "thorfile" -> return "Ruby"
+    "cakefile" -> return "CoffeeScript"
+    "slakefile" -> return "LiveScript"
+    "emakefile" -> return "Erlang"
+    "pkgbuild" -> return "Shell"
+    ".bashrc" -> return "Shell"
+    ".bash_aliases" -> return "Shell"
+    ".bash_completions" -> return "Shell"
+    ".bash_functions" -> return "Shell"
+    ".bash_login" -> return "Shell"
+    ".bash_logout" -> return "Shell"
+    ".bash_profile" -> return "Shell"
+    ".bash_variables" -> return "Shell"
+    ".profile" -> return "Shell"
+    ".textmate_init" -> return "Shell"
+    ".zlogin" -> return "Shell"
+    ".zlogout" -> return "Shell"
+    ".zprofile" -> return "Shell"
+    ".zshenv" -> return "Shell"
+    ".zshrc" -> return "Shell"
+    "bashrc" -> return "Shell"
+    "bash_profile" -> return "Shell"
+    "bash_login" -> return "Shell"
+    "bash_logout" -> return "Shell"
+    "zshrc" -> return "Shell"
+    "zprofile" -> return "Shell"
+    "zlogin" -> return "Shell"
+    "zlogout" -> return "Shell"
+    "zshenv" -> return "Shell"
+    "os-release" -> return "Shell"
+    "initrd-release" -> return "Shell"
+    ".env" -> return "DotENV"
+    ".envrc" -> return "DotENV"
+    ".flaskenv" -> return "DotENV"
+    "env" -> return "DotENV"
+    "env.example" -> return "DotENV"
+    "env.sample" -> return "DotENV"
+    "env.template" -> return "DotENV"
+    ".vimrc" -> return "VimL"
+    ".gvimrc" -> return "VimL"
+    ".exrc" -> return "VimL"
+    ".nvimrc" -> return "VimL"
+    "vimrc" -> return "VimL"
+    "gvimrc" -> return "VimL"
+    "_vimrc" -> return "VimL"
+    "_gvimrc" -> return "VimL"
+    "_exrc" -> return "VimL"
+    "requirements.txt" -> return "Requirements.txt"
+    "requirements.in" -> return "Requirements.txt"
+    "todo.txt" -> return "Todo.txt"
+    "done.txt" -> return "Todo.txt"
+    "nginx.conf" -> return "nginx"
+    "mime.types" -> return "nginx"
+    "fastcgi_params" -> return "nginx"
+    "scgi_params" -> return "nginx"
+    "uwsgi_params" -> return "nginx"
+    "httpd.conf" -> return "Apache Conf"
+    "envvars" -> return "Apache Conf"
+    "htaccess" -> return "Apache Conf"
+    ".htaccess" -> return "Apache Conf"
+    "htgroups" -> return "Apache Conf"
+    ".htgroups" -> return "Apache Conf"
+    "htpasswd" -> return "Apache Conf"
+    ".htpasswd" -> return "Apache Conf"
+    "ssh_config" -> return "SSH Config"
+    "sshd_config" -> return "SSHD Config"
+    "authorized_keys" -> return "Authorized Keys"
+    "authorized_keys2" -> return "Authorized Keys"
+    "known_hosts" -> return "Known Hosts"
+    "known_hosts.old" -> return "Known Hosts"
+    "hosts" -> return "Hosts File"
+    "fstab" -> return "fstab"
+    "crypttab" -> return "fstab"
+    "mtab" -> return "fstab"
+    "passwd" -> return "passwd"
+    "group" -> return "group"
+    "crontab" -> return "Crontab"
+    "resolv.conf" -> return "resolv"
+    "sources.list" -> return "debsources"
+    "cpuinfo" -> return "CpuInfo"
+    "meminfo" -> return "MemInfo"
+    "rprofile" -> return "R"
+    ".rprofile" -> return "R"
+    "readme" -> return "Plain Text"
+    "license" -> return "Plain Text"
+    "copying" -> return "Plain Text"
+    "changelog" -> return "Plain Text"
+    "authors" -> return "Plain Text"
+    "install" -> return "Plain Text"
+    "news" -> return "Plain Text"
+    "todo" -> return "Plain Text"
+    "procfile" -> return "YAML"
+    _ -> ()
+  ## Prefix / suffix / compound-extension rules
+  if low.starts_with ".env."
+    return "DotENV"
+  if (low.starts_with "dockerfile.") or (low.starts_with "containerfile.")
+    return "Dockerfile"
+  if (low.ends_with ".bashrc") or (low.ends_with ".bash_profile") or (low.ends_with ".bash_login") or (low.ends_with ".bash_logout") or (low.ends_with ".zshrc") or (low.ends_with ".zprofile") or (low.ends_with ".zlogin") or (low.ends_with ".zlogout") or (low.ends_with ".zshenv")
     return "Shell"
-  if ext == "ps1" or ext == "pwsh"
-    return "PowerShell"
-  if ext == "qml"
-    return "QML"
-  if ext == "html" or ext == "htm" or ext == "xhtml" or ext == "vue" or ext == "svelte" or ext == "astro"
-    return "HTML"
-  if ext == "xml" or ext == "xsl" or ext == "xslt" or ext == "plist"
-    return "XML"
-  if ext == "svg"
-    return "SVG"
-  if ext == "css" or ext == "scss" or ext == "sass" or ext == "less" or ext == "styl"
+  if (low.ends_with ".html.erb") or (low.ends_with ".rhtml")
+    return "HTML (Rails)"
+  if low.ends_with ".js.erb"
+    return "JavaScript (Rails)"
+  if low.ends_with ".css.erb" or low.ends_with ".css.liquid"
     return "CSS"
-  if ext == "json" or ext == "jsonc" or ext == "json5" or ext == "geojson" or ext == "ipynb"
-    return "JSON"
-  if ext == "yaml" or ext == "yml"
-    return "YAML"
-  if ext == "toml"
+  if low.ends_with ".css.less"
+    return "Less"
+  if low.ends_with ".sql.erb"
+    return "SQL (Rails)"
+  if low.ends_with ".conf.erb"
+    return "nginx"
+  if low.ends_with ".coffee.erb"
+    return "CoffeeScript"
+  if low.ends_with ".ls.erb"
+    return "LiveScript"
+  if (low.ends_with ".html.j2") or (low.ends_with ".htm.j2") or (low.ends_with ".xhtml.j2") or (low.ends_with ".xml.j2")
+    return "HTML (Jinja2)"
+  if (low.ends_with ".html.eex") or (low.ends_with ".html.leex")
+    return "HTML (EEx)"
+  if low.ends_with ".html.twig"
+    return "HTML (Twig)"
+  if (low.ends_with ".pb.txt") or (low.ends_with ".proto.text")
+    return "Protocol Buffer (TEXT)"
+  if low.ends_with ".h.in"
+    return "CMake C Header"
+  if (low.ends_with ".hh.in") or (low.ends_with ".hpp.in") or (low.ends_with ".hxx.in") or (low.ends_with ".h++.in")
+    return "CMake C++ Header"
+  if (low.ends_with ".pyx.in") or (low.ends_with ".pxd.in") or (low.ends_with ".pxi.in")
+    return "Python"
+  if low.ends_with ".ruby.rail"
+    return "Ruby"
+  ## Path-based rules (nginx/apache/ssh/containers/systemd)
+  pl = path.to_ascii_lower
+  if pl.ends_with "/.ssh/config"
+    return "SSH Config"
+  if (pl.contains "/etc/nginx/") and (low.ends_with ".conf" or pl.contains "/sites-")
+    return "nginx"
+  if ((pl.contains "/etc/apache2/") or (pl.contains "/etc/httpd/")) and (low.ends_with ".conf" or pl.contains "/sites-")
+    return "Apache Conf"
+  if (pl.contains "/containers/") and (low.ends_with ".conf")
     return "TOML"
-  if ext == "ini" or ext == "cfg" or ext == "conf" or ext == "properties" or ext == "service" or ext == "socket" or ext == "desktop" or ext == "editorconfig" or ext == "gitconfig"
+  if (pl.contains "/.aws/credentials") or (pl.contains "/.aws/config") or (pl.contains "/etc/wireguard/")
     return "INI"
-  if ext == "md" or ext == "markdown" or ext == "mdown" or ext == "mkd"
-    return "Markdown"
-  if ext == "sql"
-    return "SQL"
-  if ext == "diff" or ext == "patch"
-    return "Diff"
-  if ext == "mk" or ext == "make"
-    return "Makefile"
-  if ext == "hs" or ext == "lhs"
-    return "Haskell"
-  if ext == "ml" or ext == "mli"
-    return "OCaml"
-  if ext == "fs" or ext == "fsx"
-    return "F#"
-  if ext == "clj" or ext == "cljs" or ext == "cljc"
-    return "Clojure"
-  if ext == "ex" or ext == "exs"
-    return "Elixir"
-  if ext == "erl" or ext == "hrl"
-    return "Erlang"
-  if ext == "dart"
-    return "Dart"
-  if ext == "zig"
-    return "Zig"
-  if ext == "nim"
-    return "Nim"
-  if ext == "groovy" or ext == "gradle"
-    return "Groovy"
-  if ext == "bat" or ext == "cmd"
-    return "Batch"
-  if ext == "asm" or ext == "s"
-    return "Assembly"
-  if ext == "tex" or ext == "latex"
-    return "LaTeX"
-  if ext == "proto"
-    return "Protobuf"
-  if ext == "graphql" or ext == "gql"
-    return "GraphQL"
-  if ext == "tf"
-    return "Terraform"
-  if ext == "nix"
-    return "Nix"
-  if ext == "vim"
-    return "Vim"
-  if ext == "csv"
-    return "CSV"
-  if ext == "tsv"
-    return "TSV"
+  ext = (core_fs.grove_ext nm).to_ascii_lower
+  if not ext.is_empty
+    lang = _grove_lang_for_ext ext
+    if not lang.is_empty
+      return lang
   ""
+
+pub def grove_guess_lang_by_name name:String -> String
+  l = _grove_lang_for_name name
+  if not l.is_empty
+    return l
+  "Plain Text"
 
 def _grove_shebang_lang line:String -> String
   l = line.trim.to_ascii_lower
@@ -218,8 +907,10 @@ def _grove_shebang_lang line:String -> String
     return "Python"
   if l.contains "node" or l.contains "deno" or l.contains "bun"
     return "JavaScript"
-  if l.contains "bash" or l.contains "zsh" or l.contains "fish" or l.contains "dash" or l.contains "ksh" or l.contains "/sh" or l.contains " sh" or l.contains "ash"
+  if l.contains "bash" or l.contains "zsh" or l.contains "dash" or l.contains "ksh" or l.contains "/sh" or l.contains " sh" or l.contains "ash"
     return "Shell"
+  if l.contains "fish"
+    return "Fish"
   if l.contains "ruby"
     return "Ruby"
   if l.contains "perl"
@@ -234,8 +925,14 @@ def _grove_shebang_lang line:String -> String
     return "R"
   if l.contains "elixir"
     return "Elixir"
+  if l.contains "escript"
+    return "Erlang"
+  if l.contains "awk" or l.contains "gawk"
+    return "AWK"
   if l.contains "nix-shell"
     return "Nix"
+  if l.contains "tclsh" or l.contains "wish"
+    return "Tcl"
   ""
 
 def _grove_guess_content ext:String txt:String -> String
@@ -294,7 +991,7 @@ def _grove_guess_content ext:String txt:String -> String
   if sections >= 1 and pairs >= 1 and sections + pairs + comments >= nonempty
     return "INI"
   if sections == 0 and pairs >= 5 and pairs + comments >= nonempty
-    return "Properties"
+    return "Java Properties"
   if mk_lines >= 2 and comments >= 0 and h.contains "\n\t" and sections == 0 and pairs <= mk_lines
     return "Makefile"
   mut headings: i64 = 0
@@ -343,31 +1040,30 @@ def _grove_read_head path:String limit:i64 -> String
         _ = ffi.call1 fn_close fd
   out
 
-def grove_guess_lang path:String -> String
+pub def grove_guess_lang_ex path:String guess_txt:bool -> String
+  by_nm = _grove_lang_for_name path
+  if not by_nm.is_empty
+    return by_nm
+  ## Names that explicitly say plain text (.txt, .text, .asc, .nfo, .diz): skip guessing unless enabled
+  if (not guess_txt) and (grove_is_plain_no_guess path)
+    return "Plain Text"
   nm = core_fs.grove_basename path
-  low = nm.to_ascii_lower
   ext = (core_fs.grove_ext nm).to_ascii_lower
-  if low == "makefile" or low == "gnumakefile" or low == "justfile" or low == "rakefile" or low == "gemfile" or low == "vagrantfile" or low == "procfile" or low == "pkgbuild"
-    return "Makefile"
-  if low == "dockerfile" or low == "containerfile"
-    return "Dockerfile"
-  if low == "cmakelists.txt"
-    return "CMake"
-  if low == "meson.build"
-    return "Meson"
-  if low == ".gitignore" or low == ".gitattributes" or low == ".editorconfig" or low == ".bashrc" or low == ".zshrc" or low == ".profile" or low == ".bash_profile" or low == ".env" or low == ".vimrc"
-    return "INI"
-  if low == "flake.lock" or low == "cargo.lock"
-    return "JSON"
-  lang = _grove_lang_for_ext ext
-  if not lang.is_empty
-    return lang
   txt = _grove_read_head path 131072
   if not txt.is_empty
     gl = _grove_guess_content ext txt
     if not gl.is_empty
       return gl
   "Plain Text"
+
+def grove_guess_lang path:String -> String
+  grove_guess_lang_ex path false
+
+pub def grove_supported_languages_json -> String
+  a = "[\"Plain Text\",\"ActionScript\",\"Ada\",\"Apache Conf\",\"AppleScript\",\"ARM Assembly\",\"AsciiDoc (Asciidoctor)\",\"ASP\",\"Authorized Keys\",\"AWK\",\"Batch File\",\"BenLang\",\"BibTeX\",\"Bourne Again Shell (bash)\",\"C\",\"C#\",\"C++\",\"Cabal\",\"CFML\",\"Clojure\",\"CMake\",\"CMake C Header\",\"CMake C++ Header\",\"CMakeCache\",\"CoffeeScript\",\"Command Help\",\"CpuInfo\",\"Crontab\",\"Crystal\",\"CSS\",\"D\",\"Dart\",\"debsources\",\"Diff\",\"Dockerfile\",\"DotENV\",\"Elixir\",\"Elm\",\"Email\",\"Erlang\",\"F#\",\"Fish\",\"Fortran (Fixed Form)\",\"Fortran (Modern)\",\"Fortran Namelist\",\"fstab\",\"GDScript (Godot Engine)\",\"Git Attributes\",\"Git Commit\",\"Git Config\",\"Git Ignore\",\"Git Link\",\"Git Log\",\"Git Mailmap\",\"Git Rebase Todo\",\"GLSL\",\"gnuplot\",\"Go\",\"Gomod\",\"Gosum\",\"GraphQL\",\"Graphviz (DOT)\",\"Groff/troff\",\"Groovy\",\"group\","
+  b = "\"Haskell\",\"Highlight non-printables\",\"HLSL\",\"Hosts File\",\"HTML\",\"HTML (ASP)\",\"HTML (EEx)\",\"HTML (Erlang)\",\"HTML (Jinja2)\",\"HTML (Rails)\",\"HTML (Tcl)\",\"HTML (Twig)\",\"HTTP Request and Response\",\"Idris\",\"INI\",\"Java\",\"Java Properties\",\"Java Server Page (JSP)\",\"JavaScript\",\"JavaScript (Babel)\",\"JavaScript (Rails)\",\"Jinja2\",\"JQ\",\"JSON\",\"jsonnet\",\"Julia\",\"Known Hosts\",\"Kotlin\",\"LaTeX\",\"Lean 4\",\"Less\",\"Lisp\",\"Literate Haskell\",\"LiveScript\",\"LLVM\",\"log\",\"Lua\",\"Makefile\",\"Manpage\",\"Markdown\",\"MATLAB\",\"MediaWiki\",\"MemInfo\",\"Meson\",\"NAnt Build File\",\"nginx\",\"Nim\",\"Ninja\",\"Nix\",\"NSIS\",\"Objective-C\",\"Objective-C++\",\"OCaml\",\"OCamllex\",\"OCamlyacc\",\"Odin\",\"orgmode\",\"Pascal\",\"passwd\",\"Perl\",\"PHP\",\"PowerShell\",\"Protocol Buffer\",\"Protocol Buffer (TEXT)\",\"Puppet\",\"PureScript\",\"Python\","
+  c = "\"QML\",\"R\",\"Racket\",\"Rd (R Documentation)\",\"Rego\",\"Regular Expression\",\"Requirements.txt\",\"resolv\",\"reStructuredText\",\"Robot Framework\",\"Ruby\",\"Ruby Haml\",\"Ruby on Rails\",\"Ruby Slim\",\"Rust\",\"Salt State (SLS)\",\"Sass\",\"Scala\",\"SCSS\",\"Separated Values\",\"Shell\",\"SML\",\"Solidity\",\"SQL\",\"SQL (Rails)\",\"SSH Config\",\"SSHD Config\",\"Strace\",\"Stylus\",\"Svelte\",\"SVG\",\"Swift\",\"syslog\",\"SystemVerilog\",\"Tab Separated Values\",\"Tcl\",\"Terraform\",\"TeX\",\"Textile\",\"Todo.txt\",\"TOML\",\"TypeScript\",\"TypeScriptReact\",\"Typst\",\"varlink\",\"Verilog\",\"VHDL\",\"VimHelp\",\"VimL\",\"Vue Component\",\"Vyper\",\"WGSL\",\"x86_64 Assembly\",\"XML\",\"YAML\",\"Zig\"]"
+  a + b + c
 
 def _sanitize_display_line ln:String -> String
   mut s = ln
@@ -1117,28 +1813,147 @@ def grove_pdf_preview path:String out_ppm:String -> i64
             _ = ffi.call1 fn_unref doc
   pages
 
-## ── Lightweight syntax highlighting for previews (pure BenLang) ──────────────
+## ── Syntax highlighting for previews (pure BenLang, Rust syntect parity) ─────
+
+pub def grove_highlight_state_new -> HighlightState
+  HighlightState { mode: 0, depth: 0, fence_lang: "" }
+
+pub def grove_syntax_color kind:String dark:bool -> String
+  if dark
+    ## base16-ocean.dark (exact Rust syntect ThemeSet hex values)
+    match kind
+      "comment" -> "#65737e"
+      "keyword" -> "#b48ead"
+      "storage" -> "#b48ead"
+      "changed" -> "#b48ead"
+      "italic" -> "#b48ead"
+      "string" -> "#a3be8c"
+      "symbol" -> "#a3be8c"
+      "code" -> "#a3be8c"
+      "added" -> "#a3be8c"
+      "number" -> "#d08770"
+      "constant" -> "#d08770"
+      "bool" -> "#d08770"
+      "null" -> "#d08770"
+      "attr" -> "#d08770"
+      "unit" -> "#d08770"
+      "quote" -> "#d08770"
+      "function" -> "#8fa1b3"
+      "section" -> "#c0c5ce"
+      "heading" -> "#8fa1b3"
+      "hunk" -> "#8fa1b3"
+      "builtin" -> "#96b5b4"
+      "support" -> "#96b5b4"
+      "escape" -> "#96b5b4"
+      "regex" -> "#96b5b4"
+      "bensh-op" -> "#96b5b4"
+      "color" -> "#96b5b4"
+      "type" -> "#ebcb8b"
+      "class" -> "#ebcb8b"
+      "bold" -> "#ebcb8b"
+      "key" -> "#bf616a"
+      "tag" -> "#bf616a"
+      "variable" -> "#bf616a"
+      "list" -> "#bf616a"
+      "deleted" -> "#bf616a"
+      "invalid" -> "#bf616a"
+      "link" -> "#bf616a"
+      "embedded" -> "#ab7967"
+      "interpolation" -> "#ab7967"
+      "meta" -> "#4f5b66"
+      _ -> "#c0c5ce"
+  else
+    ## InspiredGitHub (exact Rust syntect ThemeSet hex values)
+    match kind
+      "comment" -> "#969896"
+      "hunk" -> "#969896"
+      "keyword" -> "#a71d5d"
+      "storage" -> "#a71d5d"
+      "embedded" -> "#a71d5d"
+      "interpolation" -> "#a71d5d"
+      "regex" -> "#a71d5d"
+      "string" -> "#183691"
+      "symbol" -> "#183691"
+      "code" -> "#183691"
+      "number" -> "#0086b3"
+      "constant" -> "#0086b3"
+      "bool" -> "#0086b3"
+      "null" -> "#0086b3"
+      "type" -> "#0086b3"
+      "class" -> "#0086b3"
+      "changed" -> "#0086b3"
+      "unit" -> "#0086b3"
+      "function" -> "#795da3"
+      "attr" -> "#795da3"
+      "key" -> "#63a35c"
+      "section" -> "#323232"
+      "heading" -> "#795da3"
+      "builtin" -> "#63a35c"
+      "support" -> "#63a35c"
+      "tag" -> "#63a35c"
+      "escape" -> "#63a35c"
+      "bensh-op" -> "#63a35c"
+      "list" -> "#ed6a43"
+      "color" -> "#ed6a43"
+      "quote" -> "#ed6a43"
+      "link" -> "#4183c4"
+      "added" -> "#55a532"
+      "deleted" -> "#bd2c00"
+      "invalid" -> "#b52a1d"
+      "meta" -> "#b3b3b3"
+      _ -> "#323232"
+
+def _syntax_style kind:String -> i64
+  if kind == "bold" or kind == "heading"
+    return 1
+  if kind == "italic"
+    return 2
+  0
 
 def _code_family lang:String -> String
   l = lang.trim.to_ascii_lower
-  if l.is_empty or l == "plain text" or l == "text"
+  if l.is_empty or l == "plain text" or l == "text" or l == "command help" or l == "highlight non-printables"
     return "plain"
+  if l == "toml"
+    return "toml"
+  if l == "rust"
+    return "rust"
   if l.contains "json"
     return "json"
-  if l.contains "markdown" or l == "md" or l.contains "mdown" or l.contains "mkd"
+  if l == "yaml" or l.contains "salt state"
+    return "yaml"
+  if l == "ini" or l.contains "properties" or l == "dotenv" or l.starts_with "git " or l == "ssh config" or l == "sshd config" or l == "hosts file" or l == "fstab" or l == "passwd" or l == "group" or l == "crontab" or l == "resolv" or l == "debsources" or l == "authorized keys" or l == "known hosts" or l == "cpuinfo" or l == "meminfo" or l == "requirements.txt" or l == "todo.txt" or l == "cmakecache" or l == "gosum"
+    return "ini"
+  if l.contains "markdown" or l == "md" or l.contains "asciidoc" or l == "restructuredtext" or l == "orgmode" or l == "mediawiki" or l == "textile" or l == "vimhelp"
     return "markdown"
   if l.contains "diff" or l.contains "patch"
     return "diff"
-  if l.contains "html" or l.contains "xml" or l.contains "svg" or l.contains "plist"
+  if l.contains "html" or l.contains "xml" or l == "svg" or l == "plist" or l.contains "vue" or l == "svelte" or l == "astro" or l == "cfml" or l.contains "jsp" or l == "ruby on rails" or l == "nant build file"
     return "markup"
+  if l == "css" or l == "scss" or l == "sass" or l == "less" or l == "stylus"
+    return "css"
+  if l.contains "sql"
+    return "sql"
+  if l == "dockerfile"
+    return "dockerfile"
   if l.contains "benlang" or l.contains "bensh" or l.contains "tessh"
     return "ben"
-  if l.contains "python" or l == "r" or l.contains "elixir" or l.contains "ruby" or l.contains "perl"
+  if l.contains "batch" or l == "asp" or l == "vb" or l.starts_with "fortran" or l == "pascal" or l == "cobol"
+    return "batch"
+  if l == "lua" or l.contains "haskell" or l == "ada" or l == "vhdl" or l == "elm" or l == "purescript" or l == "idris" or l == "cabal" or l == "applescript" or l == "lean 4"
+    return "dash"
+  if l == "python" or l == "ruby" or l == "ruby haml" or l == "ruby slim" or l == "perl" or l == "r" or l.starts_with "rd " or l == "julia" or l == "crystal" or l.starts_with "gdscript" or l == "nim" or l == "elixir" or l == "coffeescript" or l == "livescript" or l == "vyper"
     return "python"
-  if l.contains "shell" or l == "sh" or l.contains "bash" or l.contains "zsh" or l.contains "fish" or l.contains "makefile" or l.contains "dockerfile" or l.contains "powershell" or l.contains "batch" or l.contains "cmake" or l.contains "nix"
+  if l == "clojure" or l == "lisp" or l == "racket" or l == "erlang" or l.starts_with "ocaml" or l == "sml" or l == "f#"
+    return "lisp"
+  if l == "latex" or l == "tex" or l == "bibtex" or l == "typst"
+    return "latex"
+  if l.contains "assembly" or l == "llvm"
+    return "asm"
+  if l == "log" or l == "syslog" or l == "strace" or l.starts_with "http " or l == "email" or l.contains "separated values" or l == "csv" or l == "tsv" or l == "regular expression" or l == "groff/troff" or l == "manpage"
+    return "log"
+  if l == "shell" or l.contains "bash" or l == "sh" or l == "zsh" or l == "fish" or l == "powershell" or l == "awk" or l == "makefile" or l == "cmake" or l == "meson" or l == "ninja" or l == "nix" or l == "terraform" or l == "hcl" or l == "nginx" or l == "apache conf" or l == "puppet" or l == "rego" or l == "jq" or l == "gnuplot" or l.starts_with "graphviz" or l == "robot framework" or l == "viml" or l == "vim" or l == "tcl" or l == "nsis" or l == "protocol buffer (text)"
     return "shell"
-  if l.contains "toml" or l.contains "yaml" or l.contains "ini" or l.contains "properties" or l.contains "config"
-    return "hash"
   "clike"
 
 def _code_push inout out:Array[CodeToken] txt:String kind:String -> ()
@@ -1152,13 +1967,16 @@ def _code_push inout out:Array[CodeToken] txt:String kind:String -> ()
   out.push (CodeToken { text: txt, kind })
 
 def _code_ident_start b:i64 -> bool
-  (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95 or b == 36
+  (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
 
 def _code_ident b:i64 -> bool
   _code_ident_start b or (b >= 48 and b <= 57)
 
 def _code_digit b:i64 -> bool
   b >= 48 and b <= 57
+
+def _code_hex b:i64 -> bool
+  (b >= 48 and b <= 57) or (b >= 65 and b <= 70) or (b >= 97 and b <= 102)
 
 def _code_utf8_len b:i64 -> i64
   if b >= 240
@@ -1170,169 +1988,502 @@ def _code_utf8_len b:i64 -> i64
   1
 
 def _code_is_punct b:i64 -> bool
-  b == 123 or b == 125 or b == 91 or b == 93 or b == 40 or b == 41 or b == 44 or b == 59 or b == 58 or b == 46 or b == 61 or b == 43 or b == 45 or b == 42 or b == 47 or b == 37 or b == 60 or b == 62 or b == 33 or b == 38 or b == 124 or b == 63 or b == 126
+  b == 123 or b == 125 or b == 91 or b == 93 or b == 40 or b == 41 or b == 44 or b == 59 or b == 58 or b == 46 or b == 61 or b == 43 or b == 45 or b == 42 or b == 47 or b == 37 or b == 60 or b == 62 or b == 33 or b == 38 or b == 124 or b == 63 or b == 126 or b == 94
 
-def _code_kw_kind low:String -> String
-  if low == "true" or low == "false" or low == "null" or low == "none" or low == "nil" or low == "undefined" or low == "nan" or low == "inf"
-    return "constant"
-  kws = " def let mut fn return if elif else for while in match struct enum impl import from as pub const static test assert and or not break continue try catch throw class function var this self super new async await yield type interface extends implements public private protected void int float double char bool string i64 f64 u8 usize use mod crate trait where loop ref move unsafe extern package namespace using switch case default do final select delete update insert echo fi done then local export set unset var func go defer chan range fallthrough select package map boolean byte short long float32 float64 number object unknown any never readonly declare abstract override virtual sealed synchronized volatile transient throws instanceof native strictfp record fun val when object companion data inner suspend lateinit by get set constructor init operator infix tailrec inline reified guard repeat switch foreach elseif unless until begin rescue ensure module end alias undef defined require include require_relative attr_accessor attr_reader attr_writer puts nil true false none null self super FROM RUN CMD COPY ADD ENV ARG WORKDIR ENTRYPOINT EXPOSE VOLUME USER LABEL ONBUILD HEALTHCHECK SHELL STOPSIGNAL SELECT INSERT UPDATE DELETE CREATE TABLE JOIN GROUP ORDER BY LIMIT WHERE VALUES INTO SET ALTER DROP INDEX VIEW UNION ALL AS ON HAVING DISTINCT PRIMARY KEY FOREIGN REFERENCES DEFAULT"
-  if kws.contains (" " + low + " ")
-    return "keyword"
-  ""
-
-def _code_highlight_markup line:String -> Array[CodeToken]
-  mut out: Array[CodeToken] = []
-  n = line.length
+def _hl_escape s:String -> String
+  n = s.length
   mut i: i64 = 0
+  mut needs = false
+  while i < n
+    b = str_byte_at s i
+    if b == 38 or b == 60 or b == 62
+      needs = true
+      break
+    i += 1
+  if not needs
+    return s
+  mut out = ""
+  mut seg: i64 = 0
+  i = 0
+  while i < n
+    b = str_byte_at s i
+    if b == 38
+      if i > seg
+        out += s[seg:i]
+      out += "&amp;"
+      seg = i + 1
+    elif b == 60
+      if i > seg
+        out += s[seg:i]
+      out += "&lt;"
+      seg = i + 1
+    elif b == 62
+      if i > seg
+        out += s[seg:i]
+      out += "&gt;"
+      seg = i + 1
+    i += 1
+  if seg < n
+    out += s[seg:n]
+  out
+
+## Scan a quoted string emitting escape sequences as "escape" tokens (and optional ${...} interpolation).
+def _hl_scan_quoted inout out:Array[CodeToken] line:String start:i64 q:i64 allow_esc:bool allow_interp:bool -> i64
+  n = line.length
+  mut i = start + 1
+  mut seg = start
   while i < n
     b = str_byte_at line i
-    if b == 60
-      ## <!-- comment --> (or the rest of the line)
-      if i + 3 < n and (str_byte_at line (i + 1)) == 33 and (str_byte_at line (i + 2)) == 45 and (str_byte_at line (i + 3)) == 45
-        mut e = i + 4
-        while e + 2 < n
-          if (str_byte_at line e) == 45 and (str_byte_at line (e + 1)) == 45 and (str_byte_at line (e + 2)) == 62
-            e += 3
-            break
-          e += 1
-        if e + 2 >= n and not ((str_byte_at line (n - 3)) == 45 and (str_byte_at line (n - 2)) == 45 and (str_byte_at line (n - 1)) == 62)
-          e = n
-        _code_push out line[i:e] "comment"
-        i = e
-        continue
-      _code_push out line[i:(i + 1)] "punct"
+    if allow_esc and b == 92 and i + 1 < n
+      if i > seg
+        _code_push out line[seg:i] "string"
+      mut elen: i64 = 2
+      nb = str_byte_at line (i + 1)
+      if nb == 120 and i + 3 < n
+        elen = 4
+      elif nb == 117 and i + 2 < n and (str_byte_at line (i + 2)) == 123
+        mut u = i + 3
+        while u < n and (str_byte_at line u) != 125 and u < i + 12
+          u += 1
+        if u < n and (str_byte_at line u) == 125
+          elen = (u + 1) - i
+      _code_push out line[i:(i + elen)] "escape"
+      i += elen
+      seg = i
+      continue
+    if allow_interp and b == 36 and i + 1 < n and (str_byte_at line (i + 1)) == 123
+      if i > seg
+        _code_push out line[seg:i] "string"
+      mut d: i64 = 1
+      mut k = i + 2
+      while k < n and d > 0
+        kb = str_byte_at line k
+        if kb == 123
+          d += 1
+        elif kb == 125
+          d -= 1
+        k += 1
+      _code_push out line[i:k] "interpolation"
+      i = k
+      seg = i
+      continue
+    if b == q
       i += 1
-      if i < n
-        sb = str_byte_at line i
-        if sb == 47 or sb == 33 or sb == 63
-          _code_push out line[i:(i + 1)] "punct"
-          i += 1
-      mut ts = i
+      _code_push out line[seg:i] "string"
+      return i
+    if b >= 128
+      mut step = _code_utf8_len b
+      if i + step > n
+        step = n - i
+      i += step
+    else
+      i += 1
+  if seg < n
+    _code_push out line[seg:n] "string"
+  n
+
+## Scan a triple-quoted multi-line string (""" or '''), updating st.mode (4 or 5).
+def _hl_scan_triple inout out:Array[CodeToken] line:String start:i64 q:i64 inout st:HighlightState -> i64
+  n = line.length
+  mut i = start
+  while i < n
+    b = str_byte_at line i
+    if b == 92 and q == 34 and i + 1 < n
+      i += 2
+      continue
+    if b == q and i + 2 < n and (str_byte_at line (i + 1)) == q and (str_byte_at line (i + 2)) == q
+      end_i = i + 3
+      _code_push out line[start:end_i] "string"
+      st.mode = 0
+      return end_i
+    i += 1
+  _code_push out line[start:n] "string"
+  st.mode = if q == 34 then 4 else 5
+  n
+
+## Scan a C-style /* ... */ block comment (optionally nested), updating st.mode = 1.
+def _hl_scan_block_comment inout out:Array[CodeToken] line:String start:i64 nested:bool inout st:HighlightState -> i64
+  n = line.length
+  mut i = start
+  if st.depth <= 0
+    st.depth = 1
+  while i < n
+    b = str_byte_at line i
+    if nested and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      st.depth += 1
+      i += 2
+      continue
+    if b == 42 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      st.depth -= 1
+      i += 2
+      if st.depth <= 0
+        st.mode = 0
+        st.depth = 0
+        _code_push out line[start:i] "comment"
+        return i
+      continue
+    i += 1
+  _code_push out line[start:n] "comment"
+  st.mode = 1
+  n
+
+## Scan a number starting at i (hex/bin/oct/float/exponent/underscores/suffixes).
+def _hl_scan_number line:String start:i64 -> i64
+  n = line.length
+  mut i = start
+  if i < n and (str_byte_at line i) == 45
+    i += 1
+  if i + 1 < n and (str_byte_at line i) == 48
+    nb = str_byte_at line (i + 1)
+    if nb == 120 or nb == 88 or nb == 98 or nb == 66 or nb == 111 or nb == 79
+      i += 2
       while i < n
-        tb = str_byte_at line i
-        if _code_ident tb or tb == 45 or tb == 58
+        eb = str_byte_at line i
+        if _code_hex eb or eb == 95 or _code_ident eb
           i += 1
         else
           break
-      if i > ts
-        _code_push out line[ts:i] "keyword"
-      while i < n and (str_byte_at line i) != 62
-        tb = str_byte_at line i
-        if tb == 34 or tb == 39
-          q = tb
-          mut e = i + 1
-          while e < n
-            eb = str_byte_at line e
-            if eb == 92 and e + 1 < n
-              e += 2
-              continue
-            if eb == q
-              e += 1
-              break
-            e += 1
-          _code_push out line[i:e] "string"
-          i = e
-          continue
-        if _code_ident_start tb
-          mut e = i + 1
-          while e < n
-            eb = str_byte_at line e
-            if _code_ident eb or eb == 45 or eb == 58
-              e += 1
-            else
-              break
-          mut j = e
-          while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+      return i
+  mut has_dot = false
+  while i < n
+    eb = str_byte_at line i
+    if _code_digit eb or eb == 95
+      i += 1
+    elif eb == 46 and (not has_dot) and i + 1 < n and (_code_digit (str_byte_at line (i + 1)))
+      has_dot = true
+      i += 1
+    elif (eb == 101 or eb == 69) and i + 1 < n
+      nb = str_byte_at line (i + 1)
+      if _code_digit nb or ((nb == 43 or nb == 45) and i + 2 < n and (_code_digit (str_byte_at line (i + 2))))
+        i += 2
+      else
+        break
+    else
+      break
+  ## Optional numeric suffix (u32, usize, f64, px, rem, ms, etc.)
+  while i < n and (_code_ident (str_byte_at line i))
+    i += 1
+  i
+
+## ── TOML highlighter ─────────────────────────────────────────────────────────
+
+def _toml_key_char b:i64 -> bool
+  _code_ident b or b == 45
+
+def _toml_ahead_is_eq line:String pos:i64 -> bool
+  n = line.length
+  mut j = pos
+  while j < n
+    while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+      j += 1
+    if j >= n
+      return false
+    b = str_byte_at line j
+    if b == 61
+      return true
+    if b == 46
+      j += 1
+      while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+        j += 1
+      if j >= n
+        return false
+      kb = str_byte_at line j
+      if kb == 34 or kb == 39
+        j += 1
+        while j < n
+          eb = str_byte_at line j
+          if kb == 34 and eb == 92 and j + 1 < n
+            j += 2
+            continue
+          if eb == kb
             j += 1
-          if j < n and (str_byte_at line j) == 61
-            _code_push out line[i:e] "key"
-          else
-            _code_push out line[i:e] "plain"
-          i = e
+            break
+          j += 1
+      elif _toml_key_char kb
+        while j < n and (_toml_key_char (str_byte_at line j))
+          j += 1
+      else
+        return false
+    else
+      return false
+  false
+
+def _hl_toml line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 4
+    i = _hl_scan_triple out line 0 34 st
+  elif st.mode == 5
+    i = _hl_scan_triple out line 0 39 st
+  if i >= n
+    return out
+  ## Leading whitespace
+  mut ws = i
+  while ws < n and ((str_byte_at line ws) == 32 or (str_byte_at line ws) == 9)
+    ws += 1
+  if ws > i
+    _code_push out line[i:ws] "plain"
+    i = ws
+  if i >= n
+    return out
+  ## Section header: [table] or [[array.of.tables]]
+  if i == ws and (str_byte_at line i) == 91
+    mut is_arr = i + 1 < n and (str_byte_at line (i + 1)) == 91
+    mut open_len = if is_arr then 2 else 1
+    ## Find matching closing ] or ]] outside quotes
+    mut k = i + open_len
+    mut in_q: i64 = 0
+    mut close_pos: i64 = -1
+    while k < n
+      kb = str_byte_at line k
+      if in_q != 0
+        if in_q == 34 and kb == 92 and k + 1 < n
+          k += 2
           continue
-        if tb == 61
-          _code_push out "=" "punct"
-          i += 1
-          continue
-        if tb == 47
-          _code_push out "/" "punct"
-          i += 1
-          continue
+        if kb == in_q
+          in_q = 0
+        k += 1
+        continue
+      if kb == 34 or kb == 39
+        in_q = kb
+        k += 1
+        continue
+      if kb == 35
+        break
+      if kb == 93
+        if is_arr
+          if k + 1 < n and (str_byte_at line (k + 1)) == 93
+            close_pos = k
+            break
+        else
+          close_pos = k
+          break
+      k += 1
+    if close_pos >= 0
+      _code_push out line[i:(i + open_len)] "punct"
+      if close_pos > i + open_len
+        _code_push out line[(i + open_len):close_pos] "section"
+      _code_push out line[close_pos:(close_pos + open_len)] "punct"
+      i = close_pos + open_len
+      while i < n
+        b = str_byte_at line i
+        if b == 35
+          _code_push out line[i:n] "comment"
+          break
         _code_push out line[i:(i + 1)] "plain"
         i += 1
-      if i < n and (str_byte_at line i) == 62
-        _code_push out ">" "punct"
-        i += 1
-      continue
-    _code_push out line[i:(i + 1)] "plain"
-    i += 1
-  out
-
-def grove_highlight_line lang:String line:String -> Array[CodeToken]
-  mut out: Array[CodeToken] = []
-  if line.is_empty
-    return out
-  fam = _code_family lang
-  if fam == "plain"
-    out.push (CodeToken { text: line, kind: "plain" })
-    return out
-  n = line.length
-  if fam == "markdown"
-    t = line.trim
-    if t.starts_with "#"
-      out.push (CodeToken { text: line, kind: "keyword" })
       return out
-    if t.starts_with "- " or t.starts_with "* " or t.starts_with "+ "
-      out.push (CodeToken { text: line[0:(n - t.length + 2)], kind: "punct" })
-      out.push (CodeToken { text: t[2:], kind: "string" })
-      return out
-    out.push (CodeToken { text: line, kind: "plain" })
-    return out
-  if fam == "diff"
-    if line.starts_with "diff " or line.starts_with "index " or line.starts_with "--- " or line.starts_with "+++ "
-      _code_push out line "comment"
-    elif line.starts_with "@@"
-      _code_push out line "function"
-    elif line.starts_with "+"
-      _code_push out line "string"
-    elif line.starts_with "-"
-      _code_push out line "keyword"
-    elif line.starts_with "!"
-      _code_push out line "number"
-    else
-      _code_push out line "plain"
-    return out
-  if fam == "markup"
-    return _code_highlight_markup line
-
-  mut i: i64 = 0
+  ## Line body: keys (top-level and inside inline tables) and values
   while i < n
     b = str_byte_at line i
-    ## Comments
-    if (fam == "ben" or fam == "python" or fam == "shell" or fam == "hash") and b == 35
-      _code_push out line[i:n] "comment"
-      break
-    if (fam == "clike" or fam == "json") and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
-      if fam == "json"
-        _code_push out line[i:(i + 1)] "punct"
-        i += 1
-        continue
-      _code_push out line[i:n] "comment"
-      break
-    if fam == "clike" and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
-      mut e = i + 2
-      while e + 1 < n
-        if (str_byte_at line e) == 42 and (str_byte_at line (e + 1)) == 47
-          e += 2
-          break
+    if b == 32 or b == 9
+      mut e = i + 1
+      while e < n and ((str_byte_at line e) == 32 or (str_byte_at line e) == 9)
         e += 1
-      if e >= n
-        e = n
-      _code_push out line[i:e] "comment"
+      _code_push out line[i:e] "plain"
       i = e
       continue
-    ## Strings
-    if b == 34 or b == 39 or (b == 96 and (fam == "clike" or fam == "shell"))
+    if b == 35
+      _code_push out line[i:n] "comment"
+      break
+    ## Triple-quoted strings
+    if (b == 34 or b == 39) and i + 2 < n and (str_byte_at line (i + 1)) == b and (str_byte_at line (i + 2)) == b
+      _code_push out line[i:(i + 3)] "string"
+      i = _hl_scan_triple out line (i + 3) b st
+      continue
+    ## Quoted key or string value
+    if b == 34 or b == 39
+      mut e = i + 1
+      while e < n
+        eb = str_byte_at line e
+        if b == 34 and eb == 92 and e + 1 < n
+          e += 2
+          continue
+        if eb == b
+          e += 1
+          break
+        e += 1
+      if _toml_ahead_is_eq line e
+        _code_push out line[i:e] "key"
+        i = e
+      else
+        i = _hl_scan_quoted out line i b (b == 34) false
+      continue
+    ## Bare key (including hyphenated/numeric keys like k8s-openapi, 2021, default-features) or bool/number
+    if _toml_key_char b
+      mut e = i + 1
+      while e < n and (_toml_key_char (str_byte_at line e))
+        e += 1
+      if _toml_ahead_is_eq line e
+        _code_push out line[i:e] "key"
+        i = e
+        continue
+      tok = line[i:e]
+      if tok == "true" or tok == "false"
+        _code_push out tok "bool"
+        i = e
+        continue
+      if tok == "inf" or tok == "nan"
+        _code_push out tok "number"
+        i = e
+        continue
+      ## Date/time or number starting with digit
+      if _code_digit b
+        mut ne = i
+        while ne < n
+          nb = str_byte_at line ne
+          if _code_digit nb or _code_ident nb or nb == 45 or nb == 58 or nb == 46 or nb == 43
+            ne += 1
+          else
+            break
+        _code_push out line[i:ne] "number"
+        i = ne
+        continue
+      _code_push out tok "plain"
+      i = e
+      continue
+    ## Signed number (+1, -42, +inf, -nan)
+    if (b == 43 or b == 45) and i + 1 < n
+      nb = str_byte_at line (i + 1)
+      if _code_digit nb
+        ne = _hl_scan_number line i
+        _code_push out line[i:ne] "number"
+        i = ne
+        continue
+      if nb == 105 or nb == 110
+        mut ne = i + 1
+        while ne < n and (_code_ident (str_byte_at line ne))
+          ne += 1
+        sub = line[(i + 1):ne]
+        if sub == "inf" or sub == "nan"
+          _code_push out line[i:ne] "number"
+          i = ne
+          continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── INI / Properties / DotENV / Config highlighter ───────────────────────────
+
+def _hl_ini line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  while i < n and ((str_byte_at line i) == 32 or (str_byte_at line i) == 9)
+    i += 1
+  if i > 0
+    _code_push out line[0:i] "plain"
+  if i >= n
+    return out
+  b0 = str_byte_at line i
+  if b0 == 35 or b0 == 59
+    _code_push out line[i:n] "comment"
+    return out
+  if b0 == 91
+    mut rb = i + 1
+    while rb < n and (str_byte_at line rb) != 93
+      rb += 1
+    if rb < n
+      _code_push out "[" "punct"
+      if rb > i + 1
+        _code_push out line[(i + 1):rb] "section"
+      _code_push out "]" "punct"
+      if rb + 1 < n
+        _code_push out line[(rb + 1):n] "comment"
+      return out
+  ## Check for export prefix (dotenv)
+  if i + 7 <= n and line[i:(i + 7)] == "export "
+    _code_push out "export" "keyword"
+    _code_push out " " "plain"
+    i += 7
+  ## Look for key = value or key: value
+  mut eq = -1
+  mut k = i
+  while k < n
+    kb = str_byte_at line k
+    if kb == 61 or kb == 58
+      eq = k
+      break
+    if kb == 35 or kb == 59
+      break
+    k += 1
+  if eq > i
+    _code_push out line[i:eq] "key"
+    _code_push out line[eq:(eq + 1)] "punct"
+    i = eq + 1
+  while i < n
+    b = str_byte_at line i
+    if b == 35 or b == 59
+      if i == 0 or (str_byte_at line (i - 1)) == 32 or (str_byte_at line (i - 1)) == 9
+        _code_push out line[i:n] "comment"
+        break
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true true
+      continue
+    if b == 36 and i + 1 < n
+      mut e = i + 1
+      if (str_byte_at line e) == 123
+        e += 1
+        while e < n and (str_byte_at line e) != 125
+          e += 1
+        if e < n
+          e += 1
+      else
+        while e < n and (_code_ident (str_byte_at line e))
+          e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if _code_digit b or (b == 45 and i + 1 < n and (_code_digit (str_byte_at line (i + 1))))
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      low = tok.to_ascii_lower
+      if low == "true" or low == "false" or low == "yes" or low == "no" or low == "on" or low == "off" or low == "null" or low == "none"
+        _code_push out tok "constant"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── JSON / JSONC / JSON5 highlighter ─────────────────────────────────────────
+
+def _hl_json line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 1
+    i = _hl_scan_block_comment out line 0 false st
+  while i < n
+    b = str_byte_at line i
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      _code_push out "/*" "comment"
+      i = _hl_scan_block_comment out line (i + 2) false st
+      continue
+    if b == 34 or b == 39
       mut e = i + 1
       while e < n
         eb = str_byte_at line e
@@ -1342,73 +2493,1814 @@ def grove_highlight_line lang:String line:String -> Array[CodeToken]
         if eb == b
           e += 1
           break
-        if eb >= 128
-          e += _code_utf8_len eb
-        else
-          e += 1
-      tok = line[i:e]
-      mut kind = "string"
-      if fam == "json" and b == 34
-        mut j = e
-        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
-          j += 1
-        if j < n and (str_byte_at line j) == 58
-          kind = "key"
-      _code_push out tok kind
-      i = e
+        e += 1
+      mut j = e
+      while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+        j += 1
+      if j < n and (str_byte_at line j) == 58
+        _code_push out line[i:e] "key"
+        i = e
+      else
+        i = _hl_scan_quoted out line i b true false
       continue
-    ## Numbers
     if _code_digit b or (b == 45 and i + 1 < n and (_code_digit (str_byte_at line (i + 1))))
-      mut e = i + 1
-      while e < n
-        eb = str_byte_at line e
-        if _code_digit eb or _code_ident eb or eb == 46
-          e += 1
-        else
-          break
+      e = _hl_scan_number line i
       _code_push out line[i:e] "number"
       i = e
       continue
-    ## Identifiers / keywords
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      mut j = e
+      while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+        j += 1
+      if j < n and (str_byte_at line j) == 58
+        _code_push out tok "key"
+      elif tok == "true" or tok == "false" or tok == "null" or tok == "NaN" or tok == "Infinity"
+        _code_push out tok "constant"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── YAML highlighter ─────────────────────────────────────────────────────────
+
+def _hl_yaml line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  while i < n and ((str_byte_at line i) == 32 or (str_byte_at line i) == 9)
+    i += 1
+  if i > 0
+    _code_push out line[0:i] "plain"
+  if i >= n
+    return out
+  rem = line[i:n]
+  if rem.starts_with "#"
+    _code_push out rem "comment"
+    return out
+  if rem == "---" or rem == "..." or rem.starts_with "--- "
+    _code_push out rem "keyword"
+    return out
+  ## Leading list dash "- "
+  if (str_byte_at line i) == 45 and (i + 1 == n or (str_byte_at line (i + 1)) == 32 or (str_byte_at line (i + 1)) == 9)
+    _code_push out "-" "list"
+    i += 1
+    while i < n and ((str_byte_at line i) == 32 or (str_byte_at line i) == 9)
+      _code_push out line[i:(i + 1)] "plain"
+      i += 1
+  ## Check for mapping key before ": " or trailing ":"
+  mut k_end: i64 = -1
+  if i < n and (str_byte_at line i) != 34 and (str_byte_at line i) != 39 and (str_byte_at line i) != 91 and (str_byte_at line i) != 123
+    mut k = i
+    while k < n
+      kb = str_byte_at line k
+      if kb == 35 and k > i and ((str_byte_at line (k - 1)) == 32 or (str_byte_at line (k - 1)) == 9)
+        break
+      if kb == 58 and (k + 1 == n or (str_byte_at line (k + 1)) == 32 or (str_byte_at line (k + 1)) == 9)
+        k_end = k
+        break
+      k += 1
+  if k_end > i
+    _code_push out line[i:k_end] "key"
+    _code_push out ":" "punct"
+    i = k_end + 1
+  while i < n
+    b = str_byte_at line i
+    if b == 35 and (i == 0 or (str_byte_at line (i - 1)) == 32 or (str_byte_at line (i - 1)) == 9)
+      _code_push out line[i:n] "comment"
+      break
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b (b == 34) false
+      continue
+    if (b == 38 or b == 42 or b == 33) and i + 1 < n and (str_byte_at line (i + 1)) > 32
+      mut e = i + 1
+      while e < n and (str_byte_at line e) > 32 and (str_byte_at line e) != 44 and (str_byte_at line e) != 93 and (str_byte_at line e) != 125
+        e += 1
+      _code_push out line[i:e] (if b == 33 then "type" else "attr")
+      i = e
+      continue
+    if _code_digit b or (b == 45 and i + 1 < n and (_code_digit (str_byte_at line (i + 1))))
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      tok = line[i:e]
+      mut j = e
+      while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+        j += 1
+      if j < n and (str_byte_at line j) == 58 and (j + 1 == n or (str_byte_at line (j + 1)) == 32)
+        _code_push out tok "key"
+      else
+        low = tok.to_ascii_lower
+        if low == "true" or low == "false" or low == "null" or low == "yes" or low == "no" or low == "on" or low == "off"
+          _code_push out tok "constant"
+        else
+          _code_push out tok "plain"
+      i = e
+      continue
+    if b == 126
+      _code_push out "~" "constant"
+      i += 1
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── XML / HTML / SVG / Template Markup highlighter ───────────────────────────
+
+def _hl_scan_xml_comment inout out:Array[CodeToken] line:String start:i64 inout st:HighlightState -> i64
+  n = line.length
+  mut e = start
+  while e + 2 < n
+    if (str_byte_at line e) == 45 and (str_byte_at line (e + 1)) == 45 and (str_byte_at line (e + 2)) == 62
+      end_i = e + 3
+      _code_push out line[start:end_i] "comment"
+      st.mode = 0
+      return end_i
+    e += 1
+  _code_push out line[start:n] "comment"
+  st.mode = 2
+  n
+
+def _hl_markup line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 2
+    i = _hl_scan_xml_comment out line 0 st
+  while i < n
+    b = str_byte_at line i
+    ## Template tags {{ ... }} or {% ... %}
+    if b == 123 and i + 1 < n and ((str_byte_at line (i + 1)) == 123 or (str_byte_at line (i + 1)) == 37)
+      tb = str_byte_at line (i + 1)
+      close_b = if tb == 123 then 125 else 37
+      mut e = i + 2
+      while e + 1 < n
+        if (str_byte_at line e) == close_b and (str_byte_at line (e + 1)) == 125
+          e += 2
+          break
+        e += 1
+      if e >= n
+        e = n
+      _code_push out line[i:e] "embedded"
+      i = e
+      continue
+    ## HTML/XML entity &amp; &#x20;
+    if b == 38
+      mut e = i + 1
+      while e < n and e < i + 12 and (str_byte_at line e) != 59 and (str_byte_at line e) > 32
+        e += 1
+      if e < n and (str_byte_at line e) == 59 and e > i + 1
+        _code_push out line[i:(e + 1)] "escape"
+        i = e + 1
+        continue
+    if b == 60
+      ## <!-- comment -->
+      if i + 3 < n and (str_byte_at line (i + 1)) == 33 and (str_byte_at line (i + 2)) == 45 and (str_byte_at line (i + 3)) == 45
+        _code_push out "<!--" "comment"
+        i = _hl_scan_xml_comment out line (i + 4) st
+        continue
+      ## <% ... %> embedded
+      if i + 1 < n and (str_byte_at line (i + 1)) == 37
+        mut e = i + 2
+        while e + 1 < n
+          if (str_byte_at line e) == 37 and (str_byte_at line (e + 1)) == 62
+            e += 2
+            break
+          e += 1
+        if e >= n
+          e = n
+        _code_push out line[i:e] "embedded"
+        i = e
+        continue
+      _code_push out "<" "punct"
+      i += 1
+      if i < n
+        sb = str_byte_at line i
+        if sb == 47 or sb == 33 or sb == 63
+          _code_push out line[i:(i + 1)] "punct"
+          i += 1
+      ts = i
+      while i < n
+        tb = str_byte_at line i
+        if _code_ident tb or tb == 45 or tb == 58
+          i += 1
+        else
+          break
+      if i > ts
+        _code_push out line[ts:i] "tag"
+      while i < n and (str_byte_at line i) != 62
+        tb = str_byte_at line i
+        if tb == 34 or tb == 39
+          i = _hl_scan_quoted out line i tb true false
+          continue
+        if _code_ident_start tb or tb == 58 or tb == 64 or tb == 118
+          mut e = i + 1
+          while e < n
+            eb = str_byte_at line e
+            if _code_ident eb or eb == 45 or eb == 58 or eb == 46
+              e += 1
+            else
+              break
+          mut j = e
+          while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+            j += 1
+          if j < n and (str_byte_at line j) == 61
+            _code_push out line[i:e] "attr"
+          else
+            _code_push out line[i:e] "attr"
+          i = e
+          continue
+        if tb == 61 or tb == 47 or tb == 63
+          _code_push out line[i:(i + 1)] "punct"
+          i += 1
+          continue
+        _code_push out line[i:(i + 1)] "plain"
+        i += 1
+      if i < n and (str_byte_at line i) == 62
+        _code_push out ">" "punct"
+        i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── CSS / SCSS / Sass / Less / Stylus highlighter ────────────────────────────
+
+def _hl_css line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 1
+    i = _hl_scan_block_comment out line 0 false st
+  while i < n
+    b = str_byte_at line i
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      _code_push out "/*" "comment"
+      i = _hl_scan_block_comment out line (i + 2) false st
+      continue
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true false
+      continue
+    if b == 64
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    if b == 36
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if b == 35
+      mut e = i + 1
+      mut all_hex = true
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        if not (_code_hex (str_byte_at line e))
+          all_hex = false
+        e += 1
+      hl = e - i - 1
+      if all_hex and (hl == 3 or hl == 4 or hl == 6 or hl == 8)
+        _code_push out line[i:e] "color"
+      else
+        _code_push out line[i:e] "function"
+      i = e
+      continue
+    if b == 46 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)) or (str_byte_at line (i + 1)) == 45)
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "attr"
+      i = e
+      continue
+    if b == 45 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+      mut e = i + 2
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if b == 58 and i + 1 < n and ((str_byte_at line (i + 1)) == 58 or (_code_ident_start (str_byte_at line (i + 1))))
+      mut e = i + 1
+      if (str_byte_at line e) == 58
+        e += 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    if _code_digit b or (b == 45 and i + 1 < n and (_code_digit (str_byte_at line (i + 1))))
+      mut e = _hl_scan_number line i
+      if e < n and (str_byte_at line e) == 37
+        e += 1
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      tok = line[i:e]
+      mut j = e
+      while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+        j += 1
+      if j < n and (str_byte_at line j) == 58
+        _code_push out tok "support"
+      elif j < n and (str_byte_at line j) == 40
+        _code_push out tok "function"
+      elif tok == "important"
+        _code_push out tok "keyword"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Markdown inline & block highlighter ──────────────────────────────────────
+
+def _hl_md_inline inout out:Array[CodeToken] s:String -> ()
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    ## Inline code `...`
+    if b == 96
+      mut e = i + 1
+      while e < n and (str_byte_at s e) != 96
+        e += 1
+      if e < n
+        e += 1
+      _code_push out s[i:e] "code"
+      i = e
+      continue
+    ## Bold **...** or __...__
+    if (b == 42 or b == 95) and i + 1 < n and (str_byte_at s (i + 1)) == b
+      mut e = i + 2
+      while e + 1 < n
+        if (str_byte_at s e) == b and (str_byte_at s (e + 1)) == b
+          e += 2
+          break
+        e += 1
+      if e + 1 >= n and not (e >= 2 and (str_byte_at s (e - 1)) == b and (str_byte_at s (e - 2)) == b)
+        _code_push out s[i:(i + 2)] "plain"
+        i += 2
+      else
+        _code_push out s[i:e] "bold"
+        i = e
+      continue
+    ## Italic *...*
+    if b == 42 and i + 1 < n and (str_byte_at s (i + 1)) != 32
+      mut e = i + 1
+      while e < n and (str_byte_at s e) != 42
+        e += 1
+      if e < n and e > i + 1
+        _code_push out s[i:(e + 1)] "italic"
+        i = e + 1
+        continue
+    ## Link [text](url)
+    if b == 91
+      mut rb = i + 1
+      while rb < n and (str_byte_at s rb) != 93
+        rb += 1
+      if rb + 1 < n and (str_byte_at s rb) == 93 and (str_byte_at s (rb + 1)) == 40
+        mut rp = rb + 2
+        while rp < n and (str_byte_at s rp) != 41
+          rp += 1
+        if rp < n
+          _code_push out s[i:(rb + 1)] "link"
+          _code_push out s[(rb + 1):(rp + 1)] "attr"
+          i = rp + 1
+          continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out s[i:(i + step)] "plain"
+    i += step
+
+## ── Diff highlighter ─────────────────────────────────────────────────────────
+
+def _hl_diff line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  if line.starts_with "diff " or line.starts_with "index " or line.starts_with "--- " or line.starts_with "+++ "
+    _code_push out line "comment"
+  elif line.starts_with "@@"
+    _code_push out line "hunk"
+  elif line.starts_with "+"
+    _code_push out line "added"
+  elif line.starts_with "-"
+    _code_push out line "deleted"
+  elif line.starts_with "!"
+    _code_push out line "changed"
+  else
+    _code_push out line "plain"
+  out
+
+## ── Rust highlighter (lifetimes vs chars, raw strings, attrs, macros, nested /* */) ─
+
+def _hl_scan_rust_raw inout out:Array[CodeToken] line:String start:i64 inout st:HighlightState -> i64
+  n = line.length
+  mut i = start
+  hashes = st.depth
+  while i < n
+    if (str_byte_at line i) == 34
+      mut h: i64 = 0
+      while h < hashes and i + 1 + h < n and (str_byte_at line (i + 1 + h)) == 35
+        h += 1
+      if h == hashes
+        end_i = i + 1 + hashes
+        _code_push out line[start:end_i] "string"
+        st.mode = 0
+        st.depth = 0
+        return end_i
+    i += 1
+  _code_push out line[start:n] "string"
+  st.mode = 8
+  n
+
+def _hl_rust line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 1
+    i = _hl_scan_block_comment out line 0 true st
+  elif st.mode == 8
+    i = _hl_scan_rust_raw out line 0 st
+  kws = " as async await break const continue crate default dyn else enum extern fn for if impl in let loop macro_rules match mod move mut pub raw ref return self static struct super trait try type union unsafe use where while yield "
+  prims = " bool char f32 f64 i8 i16 i32 i64 i128 isize str u8 u16 u32 u64 u128 usize Self "
+  while i < n
+    b = str_byte_at line i
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      _code_push out "/*" "comment"
+      st.depth = 1
+      i = _hl_scan_block_comment out line (i + 2) true st
+      continue
+    ## Attributes #[...] or #![...]
+    if b == 35 and i + 1 < n and ((str_byte_at line (i + 1)) == 91 or ((str_byte_at line (i + 1)) == 33 and i + 2 < n and (str_byte_at line (i + 2)) == 91))
+      mut k = if (str_byte_at line (i + 1)) == 33 then i + 3 else i + 2
+      _code_push out line[i:k] "attr"
+      mut a_end = k
+      while a_end < n and (_code_ident (str_byte_at line a_end) or (str_byte_at line a_end) == 58)
+        a_end += 1
+      if a_end > k
+        _code_push out line[k:a_end] "attr"
+      i = a_end
+      continue
+    ## Raw string r"...", r#"..."#, br#"..."#, cr#"..."#
+    if (b == 114 or b == 98 or b == 99) and i + 1 < n
+      mut rp = i
+      if (b == 98 or b == 99) and (str_byte_at line (i + 1)) == 114
+        rp = i + 1
+      if (str_byte_at line rp) == 114
+        mut k = rp + 1
+        mut hc: i64 = 0
+        while k < n and (str_byte_at line k) == 35
+          hc += 1
+          k += 1
+        if k < n and (str_byte_at line k) == 34
+          _code_push out line[i:(k + 1)] "string"
+          st.depth = hc
+          i = _hl_scan_rust_raw out line (k + 1) st
+          continue
+      ## Byte / C string b"...", c"..."
+      if (b == 98 or b == 99) and (str_byte_at line (i + 1)) == 34
+        _code_push out line[i:(i + 1)] "string"
+        i = _hl_scan_quoted out line (i + 1) 34 true false
+        continue
+    ## Double-quoted string
+    if b == 34
+      i = _hl_scan_quoted out line i 34 true false
+      continue
+    ## Single quote: char literal ('x', '\n', '\u{...}') vs lifetime ('a, 'static, '_)
+    if b == 39
+      mut is_char = false
+      mut char_end: i64 = i + 1
+      if i + 2 < n
+        b1 = str_byte_at line (i + 1)
+        if b1 == 92
+          ## Escaped char literal: find closing ' within 12 bytes
+          mut k = i + 2
+          if k < n
+            k += 1
+          while k < n and k <= i + 13
+            if (str_byte_at line k) == 39
+              is_char = true
+              char_end = k + 1
+              break
+            k += 1
+        elif b1 != 39
+          clen = if b1 >= 128 then _code_utf8_len b1 else 1
+          if i + 1 + clen < n and (str_byte_at line (i + 1 + clen)) == 39
+            is_char = true
+            char_end = i + 1 + clen + 1
+      if is_char
+        _code_push out line[i:char_end] "string"
+        i = char_end
+        continue
+      ## Lifetime: 'a, 'static, '_
+      if i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+        mut e = i + 2
+        while e < n and (_code_ident (str_byte_at line e))
+          e += 1
+        _code_push out line[i:e] "storage"
+        i = e
+        continue
+      _code_push out "'" "punct"
+      i += 1
+      continue
+    ## Numbers
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    ## Identifiers, macros, keywords, primitive types, PascalCase types, functions
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      if e < n and (str_byte_at line e) == 33 and (e + 1 >= n or (str_byte_at line (e + 1)) != 61)
+        _code_push out line[i:(e + 1)] "builtin"
+        i = e + 1
+        continue
+      if tok == "true" or tok == "false"
+        _code_push out tok "constant"
+      elif kws.contains (" " + tok + " ")
+        _code_push out tok "keyword"
+      elif prims.contains (" " + tok + " ")
+        _code_push out tok "type"
+      else
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 40
+          _code_push out tok "function"
+        elif b >= 65 and b <= 90
+          _code_push out tok "type"
+        else
+          _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── BenLang / bensh highlighter ──────────────────────────────────────────────
+
+def _hl_ben line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  kws = " def pub let mut fn return if elif else then for while in match struct enum impl trait import from as const static test assert and or not break continue unsafe inout try catch with defer type extern module end do "
+  prims = " i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool str String Array Dict Option Result Set Tuple "
+  while i < n
+    b = str_byte_at line i
+    if b == 35
+      _code_push out line[i:n] "comment"
+      break
+    if b == 34
+      i = _hl_scan_quoted out line i 34 true true
+      continue
+    if b == 39
+      i = _hl_scan_quoted out line i 39 true false
+      continue
+    ## Pipeline & bensh operators: |>, <>, ??, ->, =>
+    if i + 1 < n
+      b1 = str_byte_at line (i + 1)
+      if (b == 124 and b1 == 62) or (b == 60 and b1 == 62) or (b == 63 and b1 == 63) or (b == 45 and b1 == 62) or (b == 61 and b1 == 62)
+        _code_push out line[i:(i + 2)] "bensh-op"
+        i += 2
+        continue
+    if _code_digit b or (b == 45 and i + 1 < n and (_code_digit (str_byte_at line (i + 1))) and (i == 0 or not (_code_ident (str_byte_at line (i - 1)))))
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      if tok == "true" or tok == "false" or tok == "none" or tok == "null" or tok == "nil"
+        _code_push out tok "constant"
+      elif kws.contains (" " + tok + " ")
+        _code_push out tok "keyword"
+      elif prims.contains (" " + tok + " ")
+        _code_push out tok "type"
+      elif b >= 65 and b <= 90
+        _code_push out tok "type"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── SQL highlighter (case-insensitive keywords & types, -- and /* */) ────────
+
+def _hl_sql line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 1
+    i = _hl_scan_block_comment out line 0 false st
+  kws = " select from where insert into values update set delete create alter drop table index view trigger procedure function database schema join inner left right full outer cross natural on using group order by asc desc limit offset fetch having distinct all union intersect except as and or not in is like ilike between exists case when then else end primary foreign key references constraint unique check default auto_increment serial begin commit rollback transaction grant revoke with recursive returning conflict do nothing replace truncate explain analyze vacuum pragma if temp temporary cascade restrict over partition window rows range preceding following unbounded current row cast coalesce nullif "
+  types = " int integer bigint smallint tinyint real float double numeric decimal boolean bool char varchar text blob bytea date time timestamp timestamptz interval uuid json jsonb xml array "
+  funcs = " count sum avg min max length substr substring upper lower trim concat now current_timestamp current_date "
+  while i < n
+    b = str_byte_at line i
+    if b == 45 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+      _code_push out line[i:n] "comment"
+      break
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      _code_push out "/*" "comment"
+      i = _hl_scan_block_comment out line (i + 2) false st
+      continue
+    if b == 39
+      mut e = i + 1
+      while e < n
+        if (str_byte_at line e) == 39
+          if e + 1 < n and (str_byte_at line (e + 1)) == 39
+            e += 2
+            continue
+          e += 1
+          break
+        e += 1
+      _code_push out line[i:e] "string"
+      i = e
+      continue
+    if b == 34 or b == 96
+      i = _hl_scan_quoted out line i b true false
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
     if _code_ident_start b
       mut e = i + 1
       while e < n and (_code_ident (str_byte_at line e))
         e += 1
       tok = line[i:e]
       low = tok.to_ascii_lower
-      mut kind = _code_kw_kind low
-      if kind.is_empty
-        if fam == "json"
-          if low == "true" or low == "false" or low == "null"
-            kind = "constant"
-        if kind.is_empty
-          mut j = e
-          while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
-            j += 1
-          if j < n and (str_byte_at line j) == 40
-            kind = "function"
-          elif fam == "hash" and j < n and ((str_byte_at line j) == 58 or (str_byte_at line j) == 61)
-            kind = "key"
-          elif b >= 65 and b <= 90 and fam != "json"
-            kind = "type"
-      if kind.is_empty
-        kind = "plain"
-      _code_push out tok kind
+      if low == "true" or low == "false" or low == "null"
+        _code_push out tok "constant"
+      elif kws.contains (" " + low + " ")
+        _code_push out tok "keyword"
+      elif types.contains (" " + low + " ")
+        _code_push out tok "type"
+      elif funcs.contains (" " + low + " ")
+        _code_push out tok "builtin"
+      else
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 40
+          _code_push out tok "function"
+        else
+          _code_push out tok "plain"
       i = e
       continue
-    ## Punctuation / operators
     if _code_is_punct b
       _code_push out line[i:(i + 1)] "punct"
       i += 1
       continue
-    ## Whitespace / anything else (keep UTF-8 whole)
-    if b < 128
-      _code_push out line[i:(i + 1)] "plain"
-      i += 1
-    else
-      mut step = _code_utf8_len b
-      if i + step > n
-        step = n - i
-      _code_push out line[i:(i + step)] "plain"
-      i += step
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
   out
+
+## ── Dockerfile highlighter (case-insensitive instructions) ───────────────────
+
+def _hl_dockerfile line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  kws = " from run cmd label maintainer expose env add copy entrypoint volume user workdir arg onbuild stopsignal healthcheck shell as "
+  while i < n
+    b = str_byte_at line i
+    if b == 35
+      _code_push out line[i:n] "comment"
+      break
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true true
+      continue
+    if b == 36 and i + 1 < n
+      mut e = i + 1
+      if (str_byte_at line e) == 123
+        e += 1
+        while e < n and (str_byte_at line e) != 125
+          e += 1
+        if e < n
+          e += 1
+      else
+        while e < n and (_code_ident (str_byte_at line e))
+          e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if b == 45 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+      mut e = i + 2
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "attr"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      low = tok.to_ascii_lower
+      if kws.contains (" " + low + " ")
+        _code_push out tok "keyword"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Shell / Bash / Fish / PS1 / Makefile / CMake / Nix / HCL / Nginx / VimL ──
+
+def _hl_shell line:String lang:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  ll = lang.to_ascii_lower
+  is_vim = ll == "viml" or ll == "vim"
+  is_mk = ll == "makefile"
+  is_ci = ll == "cmake" or ll == "apache conf" or ll == "powershell"
+  kws = " if then else elif elseif fi for foreach in do done while until case esac switch select function param begin process end local export readonly declare typeset unset return exit break continue shift trap eval exec source alias unalias set shopt and or not try catch finally throw class enum using filter let with rec inherit import assert builtins resource data variable output locals module provider terraform backend ifeq ifneq ifdef ifndef endif include define endef override vpath phony server location http events upstream stream listen root index proxy_pass rewrite virtualhost directory files loadmodule require allowoverride cmake_minimum_required project add_executable add_library target_link_libraries target_include_directories find_package option endforeach endwhile endfunction macro endmacro add_subdirectory install message file string list rule build default pool subninja "
+  builtins = " echo printf read test cd pwd ls cp mv rm mkdir grep sed awk find xargs curl wget git cargo rustc npm python pip true false null derivation "
+  ## Makefile target at column 0 (foo:)
+  if is_mk and n > 0 and (_code_ident_start (str_byte_at line 0) or (str_byte_at line 0) == 46)
+    mut c = 0
+    while c < n and (str_byte_at line c) != 58 and (str_byte_at line c) != 61 and (str_byte_at line c) != 35
+      c += 1
+    if c < n and (str_byte_at line c) == 58 and (c + 1 >= n or (str_byte_at line (c + 1)) != 61)
+      _code_push out line[0:c] "function"
+      _code_push out ":" "punct"
+      i = c + 1
+  while i < n
+    b = str_byte_at line i
+    if b == 35 and (not is_vim)
+      _code_push out line[i:n] "comment"
+      break
+    if is_vim and b == 34 and i == 0
+      _code_push out line[i:n] "comment"
+      break
+    if b == 34 or b == 39 or b == 96
+      i = _hl_scan_quoted out line i b (b != 39) (b == 34)
+      continue
+    if b == 36 and i + 1 < n
+      mut e = i + 1
+      nb = str_byte_at line e
+      if nb == 123 or nb == 40
+        close_b = if nb == 123 then 125 else 41
+        e += 1
+        while e < n and (str_byte_at line e) != close_b
+          e += 1
+        if e < n
+          e += 1
+      elif nb == 64 or nb == 63 or nb == 42 or nb == 35 or nb == 36 or nb == 33
+        e += 1
+      else
+        while e < n and (_code_ident (str_byte_at line e))
+          e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if b == 45 and i > 0 and ((str_byte_at line (i - 1)) == 32 or (str_byte_at line (i - 1)) == 9) and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)) or (str_byte_at line (i + 1)) == 45)
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "attr"
+      i = e
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      key = if is_ci then tok.to_ascii_lower else tok
+      if key == "true" or key == "false" or key == "null" or key == "none"
+        _code_push out tok "constant"
+      elif kws.contains (" " + key + " ")
+        _code_push out tok "keyword"
+      elif builtins.contains (" " + key + " ")
+        _code_push out tok "builtin"
+      else
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 61 and (j + 1 >= n or (str_byte_at line (j + 1)) != 61)
+          _code_push out tok "variable"
+        elif j < n and (str_byte_at line j) == 40
+          _code_push out tok "function"
+        else
+          _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Case-insensitive legacy family: Batch, ASP/VB, Fortran, Pascal, Cobol ────
+
+def _hl_batch line:String lang:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  ll = lang.to_ascii_lower
+  is_bat = ll.contains "batch"
+  is_fort = ll.starts_with "fortran"
+  is_pas = ll == "pascal"
+  is_vb = ll == "asp" or ll == "vb"
+  if st.mode == 10
+    ## Pascal (* ... *)
+    while i + 1 < n
+      if (str_byte_at line i) == 42 and (str_byte_at line (i + 1)) == 41
+        _code_push out line[0:(i + 2)] "comment"
+        st.mode = 0
+        i += 2
+        break
+      i += 1
+    if st.mode == 10
+      _code_push out line "comment"
+      return out
+  kws = " echo off on set setlocal endlocal if else elseif not exist defined errorlevel for in do goto call exit shift start pause rem choice title cd dir copy move del mkdir rmdir type find findstr equ neq lss leq gtr geq dim sub function end then to step next while wend loop until select case with let const redim private public class property get option explicit resume and or xor mod is new byval byref as program module use implicit none parameter dimension allocatable intent out inout endif enddo where forall return stop print write read open close allocate deallocate contains interface only save common data format unit implementation uses var record array of packed procedure begin downto repeat div object constructor destructor inherited virtual override protected published try except finally raise "
+  types = " integer real double precision complex logical character string boolean long variant byte word cardinal single extended "
+  while i < n
+    b = str_byte_at line i
+    if is_bat and b == 58 and i + 1 < n and (str_byte_at line (i + 1)) == 58
+      _code_push out line[i:n] "comment"
+      break
+    if is_vb and b == 39
+      _code_push out line[i:n] "comment"
+      break
+    if is_fort and b == 33
+      _code_push out line[i:n] "comment"
+      break
+    if is_pas and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if is_pas and b == 40 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      mut e = i + 2
+      mut closed = false
+      while e + 1 < n
+        if (str_byte_at line e) == 42 and (str_byte_at line (e + 1)) == 41
+          e += 2
+          closed = true
+          break
+        e += 1
+      if not closed
+        e = n
+        st.mode = 10
+      _code_push out line[i:e] "comment"
+      i = e
+      continue
+    if is_bat and b == 37 and i + 1 < n
+      mut e = i + 1
+      while e < n and (str_byte_at line e) != 37 and (str_byte_at line e) > 32
+        e += 1
+      if e < n and (str_byte_at line e) == 37
+        e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if b == 34 or (b == 39 and not is_vb)
+      i = _hl_scan_quoted out line i b true false
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      low = tok.to_ascii_lower
+      if is_bat and low == "rem" and (e == n or (str_byte_at line e) == 32 or (str_byte_at line e) == 9)
+        _code_push out line[i:n] "comment"
+        break
+      if low == "true" or low == "false" or low == "nil" or low == "null" or low == "nothing" or low == "empty"
+        _code_push out tok "constant"
+      elif kws.contains (" " + low + " ")
+        _code_push out tok "keyword"
+      elif types.contains (" " + low + " ")
+        _code_push out tok "type"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Dash-comment family: Lua, Haskell, Ada, VHDL, Elm, PureScript, Idris, Lean ─
+
+def _hl_scan_hs_comment inout out:Array[CodeToken] line:String start:i64 inout st:HighlightState -> i64
+  n = line.length
+  mut i = start
+  if st.depth <= 0
+    st.depth = 1
+  while i < n
+    b = str_byte_at line i
+    if b == 123 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+      st.depth += 1
+      i += 2
+      continue
+    if b == 45 and i + 1 < n and (str_byte_at line (i + 1)) == 125
+      st.depth -= 1
+      i += 2
+      if st.depth <= 0
+        st.mode = 0
+        st.depth = 0
+        _code_push out line[start:i] "comment"
+        return i
+      continue
+    i += 1
+  _code_push out line[start:n] "comment"
+  st.mode = 3
+  n
+
+def _hl_dash line:String lang:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  ll = lang.to_ascii_lower
+  is_ci = ll == "ada" or ll == "vhdl"
+  is_lua = ll == "lua"
+  if st.mode == 3
+    i = _hl_scan_hs_comment out line 0 st
+  elif st.mode == 9
+    ## Lua --[[ ... ]]
+    while i + 1 < n
+      if (str_byte_at line i) == 93 and (str_byte_at line (i + 1)) == 93
+        _code_push out line[0:(i + 2)] "comment"
+        st.mode = 0
+        i += 2
+        break
+      i += 1
+    if st.mode == 9
+      _code_push out line "comment"
+      return out
+  kws = " local function end if then else elseif elsif for in do while repeat until return break goto and or not xor nand nor xnor mod rem module where import qualified as hiding data type subtype newtype class instance deriving let case of infix infixl infixr forall foreign def theorem lemma inductive structure namespace open match with fun by have show sorry exposing port procedure package body is begin out inout buffer reverse exit record array range to downto with use private limited tagged abstract new constant access all exception raise declare generic task protected entry select accept delay pragma entity architecture signal variable map process generate component library wait after report severity assert "
+  types = " std_logic std_logic_vector unsigned signed integer natural positive boolean string float char int "
+  while i < n
+    b = str_byte_at line i
+    if is_lua and b == 45 and i + 3 < n and (str_byte_at line (i + 1)) == 45 and (str_byte_at line (i + 2)) == 91 and (str_byte_at line (i + 3)) == 91
+      mut e = i + 4
+      mut closed = false
+      while e + 1 < n
+        if (str_byte_at line e) == 93 and (str_byte_at line (e + 1)) == 93
+          e += 2
+          closed = true
+          break
+        e += 1
+      if not closed
+        e = n
+        st.mode = 9
+      _code_push out line[i:e] "comment"
+      i = e
+      continue
+    if b == 45 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+      _code_push out line[i:n] "comment"
+      break
+    if b == 123 and i + 1 < n and (str_byte_at line (i + 1)) == 45
+      _code_push out "{-" "comment"
+      st.depth = 1
+      i = _hl_scan_hs_comment out line (i + 2) st
+      continue
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true false
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      key = if is_ci then tok.to_ascii_lower else tok
+      if key == "true" or key == "false" or key == "nil" or key == "null" or key == "True" or key == "False"
+        _code_push out tok "constant"
+      elif kws.contains (" " + key + " ")
+        _code_push out tok "keyword"
+      elif types.contains (" " + key + " ")
+        _code_push out tok "type"
+      elif (not is_ci) and b >= 65 and b <= 90
+        _code_push out tok "type"
+      else
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 40
+          _code_push out tok "function"
+        else
+          _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Python / Ruby / Perl / R / Julia / Crystal / GDScript / Nim / Elixir ─────
+
+def _hl_python line:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  if st.mode == 4
+    i = _hl_scan_triple out line 0 34 st
+  elif st.mode == 5
+    i = _hl_scan_triple out line 0 39 st
+  kws = " def class return if elif elsif elseif else for while in is not and or pass break continue try except finally raise with as import from lambda yield async await global nonlocal del assert match case struct enum module end do begin rescue ensure unless until when then next redo retry alias undef defined require include extend attr_accessor attr_reader attr_writer my our local sub use package function repeat proc func method macro template iterator converter concept object tuple var let const type discard defer export signal onready var preload extends defmodule defp defmacro defstruct defprotocol defimpl quote unquote receive after cond fn abstract mutable primitive baremodule using "
+  builtins = " print println puts printf len range str int float list dict set tuple bool type isinstance issubclass enumerate zip map filter open super self cls self_ echo spawn load typeof sizeof "
+  while i < n
+    b = str_byte_at line i
+    if b == 35
+      _code_push out line[i:n] "comment"
+      break
+    if (b == 34 or b == 39) and i + 2 < n and (str_byte_at line (i + 1)) == b and (str_byte_at line (i + 2)) == b
+      _code_push out line[i:(i + 3)] "string"
+      i = _hl_scan_triple out line (i + 3) b st
+      continue
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true false
+      continue
+    ## Decorator / Ruby ivar @foo
+    if b == 64 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)) or (str_byte_at line (i + 1)) == 64)
+      mut e = i + 1
+      if (str_byte_at line e) == 64
+        e += 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 46)
+        e += 1
+      _code_push out line[i:e] "attr"
+      i = e
+      continue
+    ## Ruby/Elixir/Julia symbol :foo
+    if b == 58 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1))) and (i == 0 or not (_code_ident (str_byte_at line (i - 1))))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "symbol"
+      i = e
+      continue
+    ## Perl/Ruby $var
+    if b == 36 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      if tok == "True" or tok == "False" or tok == "None" or tok == "true" or tok == "false" or tok == "nil" or tok == "null" or tok == "NA" or tok == "NaN" or tok == "Inf" or tok == "NULL" or tok == "TRUE" or tok == "FALSE" or tok == "nothing" or tok == "missing"
+        _code_push out tok "constant"
+      elif kws.contains (" " + tok + " ")
+        _code_push out tok "keyword"
+      elif builtins.contains (" " + tok + " ")
+        _code_push out tok "builtin"
+      else
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 40
+          _code_push out tok "function"
+        elif b >= 65 and b <= 90
+          _code_push out tok "type"
+        else
+          _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Lisp / Clojure / Racket / Erlang / OCaml / SML / F# highlighter ──────────
+
+def _hl_lisp line:String lang:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  ll = lang.to_ascii_lower
+  is_ml = ll.starts_with "ocaml" or ll == "sml" or ll == "f#"
+  is_erl = ll == "erlang"
+  if st.mode == 10
+    while i + 1 < n
+      if (str_byte_at line i) == 42 and (str_byte_at line (i + 1)) == 41
+        _code_push out line[0:(i + 2)] "comment"
+        st.mode = 0
+        i += 2
+        break
+      i += 1
+    if st.mode == 10
+      _code_push out line "comment"
+      return out
+  kws = " def defn defn- defmacro defmulti defmethod defprotocol defrecord deftype ns require import fn let loop recur if when cond case do try catch finally throw lambda define defun defvar defparameter setq setf progn quote module export receive after end of fun match with type val open struct sig functor rec and in then else elif member override abstract static mutable use yield async "
+  while i < n
+    b = str_byte_at line i
+    if (not is_ml) and (not is_erl) and b == 59
+      _code_push out line[i:n] "comment"
+      break
+    if is_erl and b == 37
+      _code_push out line[i:n] "comment"
+      break
+    if ll == "f#" and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if is_ml and b == 40 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      mut e = i + 2
+      mut closed = false
+      while e + 1 < n
+        if (str_byte_at line e) == 42 and (str_byte_at line (e + 1)) == 41
+          e += 2
+          closed = true
+          break
+        e += 1
+      if not closed
+        e = n
+        st.mode = 10
+      _code_push out line[i:e] "comment"
+      i = e
+      continue
+    if b == 34
+      i = _hl_scan_quoted out line i 34 true false
+      continue
+    if b == 58 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "symbol"
+      i = e
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      tok = line[i:e]
+      if tok == "true" or tok == "false" or tok == "nil" or tok == "null"
+        _code_push out tok "constant"
+      elif kws.contains (" " + tok + " ")
+        _code_push out tok "keyword"
+      elif is_ml and b >= 65 and b <= 90
+        _code_push out tok "type"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── LaTeX / TeX / BibTeX / Typst highlighter ─────────────────────────────────
+
+def _hl_latex line:String lang:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  is_typ = lang.to_ascii_lower == "typst"
+  if is_typ and st.mode == 1
+    i = _hl_scan_block_comment out line 0 false st
+  if is_typ and i == 0 and (line.trim.starts_with "=")
+    _code_push out line "heading"
+    return out
+  while i < n
+    b = str_byte_at line i
+    if (not is_typ) and b == 37
+      _code_push out line[i:n] "comment"
+      break
+    if is_typ and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if is_typ and b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      _code_push out "/*" "comment"
+      i = _hl_scan_block_comment out line (i + 2) false st
+      continue
+    if (not is_typ) and b == 92 and i + 1 < n
+      mut e = i + 1
+      if _code_ident_start (str_byte_at line e)
+        while e < n and (_code_ident (str_byte_at line e))
+          e += 1
+      else
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    if is_typ and b == 35 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    if b == 64 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    if b == 36
+      mut e = i + 1
+      while e < n and (str_byte_at line e) != 36
+        e += 1
+      if e < n
+        e += 1
+      _code_push out line[i:e] "embedded"
+      i = e
+      continue
+    if b == 34
+      i = _hl_scan_quoted out line i 34 true false
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Assembly & LLVM IR highlighter ───────────────────────────────────────────
+
+def _hl_asm line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  ops = " mov movq movl movb movw movzx movsx lea add sub mul imul div idiv inc dec neg and or xor not shl shr sar rol ror cmp test jmp je jne jz jnz jg jge jl jle ja jae jb jbe call ret push pop nop syscall sysenter int leave enter ldr str stp ldp bl bx b cbz cbnz adr adrp define declare type target attributes alloca load store getelementptr icmp fcmp br phi sext zext trunc bitcast ptrtoint inttoptr switch invoke unreachable select extractvalue insertvalue tail "
+  regs = " rax rbx rcx rdx rsi rdi rsp rbp rip r8 r9 r10 r11 r12 r13 r14 r15 eax ebx ecx edx esi edi esp ebp al bl cl dl sp lr pc x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x29 x30 w0 w1 w2 w3 w4 w5 w6 w7 "
+  types = " void i1 i8 i16 i32 i64 i128 float double ptr label metadata "
+  while i < n
+    b = str_byte_at line i
+    if b == 59 or (b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47)
+      _code_push out line[i:n] "comment"
+      break
+    if b == 34
+      i = _hl_scan_quoted out line i 34 true false
+      continue
+    if (b == 37 or b == 64) and i + 1 < n and (_code_ident (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 46)
+        e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if b == 46 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    if _code_digit b or ((b == 36 or b == 35) and i + 1 < n and (_code_digit (str_byte_at line (i + 1)) or (str_byte_at line (i + 1)) == 45))
+      e = _hl_scan_number line (if b == 36 or b == 35 then i + 1 else i)
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      low = tok.to_ascii_lower
+      if e < n and (str_byte_at line e) == 58
+        _code_push out tok "function"
+      elif ops.contains (" " + low + " ")
+        _code_push out tok "keyword"
+      elif regs.contains (" " + low + " ")
+        _code_push out tok "variable"
+      elif types.contains (" " + low + " ")
+        _code_push out tok "type"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Log / HTTP / Email / CSV / TSV / Manpage highlighter ─────────────────────
+
+def _hl_log line:String -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at line i
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true false
+      continue
+    if _code_digit b
+      mut e = i
+      while e < n
+        eb = str_byte_at line e
+        if _code_digit eb or eb == 45 or eb == 58 or eb == 46 or eb == 84 or eb == 90
+          e += 1
+        else
+          break
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e) or (str_byte_at line e) == 45)
+        e += 1
+      tok = line[i:e]
+      up = tok.to_ascii_upper
+      if up == "ERROR" or up == "FATAL" or up == "CRIT" or up == "CRITICAL" or up == "FAIL" or up == "FAILED" or up == "PANIC"
+        _code_push out tok "deleted"
+      elif up == "WARN" or up == "WARNING"
+        _code_push out tok "type"
+      elif up == "INFO" or up == "OK" or up == "PASS" or up == "PASSED"
+        _code_push out tok "added"
+      elif up == "DEBUG" or up == "TRACE"
+        _code_push out tok "comment"
+      elif up == "GET" or up == "POST" or up == "PUT" or up == "DELETE" or up == "PATCH" or up == "HEAD" or up == "OPTIONS" or up == "HTTP"
+        _code_push out tok "keyword"
+      elif i == 0 and e < n and (str_byte_at line e) == 58
+        _code_push out tok "key"
+      else
+        _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── C-like family: C/C++/ObjC/Java/Kotlin/Scala/C#/Swift/Dart/Go/Zig/JS/TS/QML/PHP/GLSL/etc. ─
+
+def _hl_clike line:String lang:String inout st:HighlightState -> Array[CodeToken]
+  mut out: Array[CodeToken] = []
+  n = line.length
+  mut i: i64 = 0
+  ll = lang.to_ascii_lower
+  allow_hash_comment = ll == "php" or ll == "graphql" or ll == "gomod" or ll == "matlab" or ll == "varlink"
+  allow_preproc = ll == "c" or ll == "c++" or ll == "c#" or ll == "objective-c" or ll == "objective-c++" or ll == "glsl" or ll == "hlsl" or ll == "cmake c header" or ll == "cmake c++ header"
+  allow_backtick = ll.contains "javascript" or ll.contains "typescript" or ll == "go" or ll == "qml" or ll == "solidity" or ll == "php"
+  if st.mode == 1
+    i = _hl_scan_block_comment out line 0 false st
+  elif st.mode == 4
+    i = _hl_scan_triple out line 0 34 st
+  elif st.mode == 6
+    mut e = 0
+    mut closed = false
+    while e < n
+      eb = str_byte_at line e
+      if eb == 92 and e + 1 < n
+        e += 2
+        continue
+      if eb == 96
+        e += 1
+        closed = true
+        break
+      e += 1
+    _code_push out line[0:e] "string"
+    if closed
+      st.mode = 0
+    i = e
+  kws = " if else elif switch case default for while do break continue return goto try catch finally throw throws new delete class struct union enum interface trait protocol extension impl extends implements public private protected internal static final const readonly volatile mutable extern inline virtual override abstract sealed synchronized transient native strictfp typedef typename template namespace using package import export from as module require fn func fun function def var let val auto register sizeof alignof typeof instanceof is in of out ref inout params async await yield defer go chan range fallthrough select map property signal alias readonly component on comptime errdefer orelse orelse_ catch_ packed align nosuspend suspend resume threadlocal linksection addrspace contract library pragma solidity event emit modifier payable view pure memory storage calldata mapping syntax option message repeated optional oneof rpc service returns query mutation subscription fragment schema scalar input directive uniform varying attribute layout binding location group workgroup storage_buffer vertex fragment compute "
+  types = " void bool boolean char byte short int long float double signed unsigned size_t ssize_t ptrdiff_t int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f16 f32 f64 usize isize string number object symbol bigint any unknown never rune error uint int32 int64 uint32 uint64 float32 float64 vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 mat2 mat3 mat4 sampler2D samplerCube bytes address uint256 int256 "
+  while i < n
+    b = str_byte_at line i
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 47
+      _code_push out line[i:n] "comment"
+      break
+    if b == 47 and i + 1 < n and (str_byte_at line (i + 1)) == 42
+      _code_push out "/*" "comment"
+      i = _hl_scan_block_comment out line (i + 2) false st
+      continue
+    if allow_hash_comment and b == 35
+      _code_push out line[i:n] "comment"
+      break
+    if allow_preproc and b == 35
+      mut e = i + 1
+      while e < n and ((str_byte_at line e) == 32 or (str_byte_at line e) == 9)
+        e += 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "keyword"
+      i = e
+      continue
+    ## Triple-quoted string (Kotlin/Java/Swift/Scala/Dart/GraphQL)
+    if b == 34 and i + 2 < n and (str_byte_at line (i + 1)) == 34 and (str_byte_at line (i + 2)) == 34
+      _code_push out "\"\"\"" "string"
+      i = _hl_scan_triple out line (i + 3) 34 st
+      continue
+    if b == 34 or b == 39
+      i = _hl_scan_quoted out line i b true false
+      continue
+    if allow_backtick and b == 96
+      mut e = i + 1
+      mut closed = false
+      while e < n
+        eb = str_byte_at line e
+        if eb == 92 and e + 1 < n
+          e += 2
+          continue
+        if eb == 96
+          e += 1
+          closed = true
+          break
+        e += 1
+      _code_push out line[i:e] "string"
+      if not closed
+        st.mode = 6
+      i = e
+      continue
+    ## Annotations / decorators @Override, @Component
+    if b == 64 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "attr"
+      i = e
+      continue
+    ## PHP $variable
+    if ll == "php" and b == 36 and i + 1 < n and (_code_ident_start (str_byte_at line (i + 1)))
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      _code_push out line[i:e] "variable"
+      i = e
+      continue
+    if _code_digit b
+      e = _hl_scan_number line i
+      _code_push out line[i:e] "number"
+      i = e
+      continue
+    if _code_ident_start b
+      mut e = i + 1
+      while e < n and (_code_ident (str_byte_at line e))
+        e += 1
+      tok = line[i:e]
+      if tok == "true" or tok == "false" or tok == "null" or tok == "nil" or tok == "nullptr" or tok == "undefined" or tok == "NaN" or tok == "Infinity" or tok == "NULL" or tok == "YES" or tok == "NO"
+        _code_push out tok "constant"
+      elif kws.contains (" " + tok + " ")
+        _code_push out tok "keyword"
+      elif types.contains (" " + tok + " ")
+        _code_push out tok "type"
+      else
+        mut j = e
+        while j < n and ((str_byte_at line j) == 32 or (str_byte_at line j) == 9)
+          j += 1
+        if j < n and (str_byte_at line j) == 40
+          _code_push out tok "function"
+        elif b >= 65 and b <= 90
+          _code_push out tok "type"
+        else
+          _code_push out tok "plain"
+      i = e
+      continue
+    if _code_is_punct b
+      _code_push out line[i:(i + 1)] "punct"
+      i += 1
+      continue
+    mut step = _code_utf8_len b
+    if i + step > n
+      step = n - i
+    _code_push out line[i:(i + step)] "plain"
+    i += step
+  out
+
+## ── Unified stateful dispatch ────────────────────────────────────────────────
+
+def _hl_dispatch fam:String lang:String line:String inout st:HighlightState -> Array[CodeToken]
+  if line.is_empty
+    return []
+  ## Cap long lines at 2000 chars (COLOUR_MAX_LINE, matching Rust src/textdoc.rs)
+  if line.length > 2000
+    return [CodeToken { text: line, kind: "plain" }]
+  if fam == "plain"
+    return [CodeToken { text: line, kind: "plain" }]
+  if fam == "toml"
+    return _hl_toml line st
+  if fam == "ini"
+    return _hl_ini line
+  if fam == "json"
+    return _hl_json line st
+  if fam == "yaml"
+    return _hl_yaml line
+  if fam == "markup"
+    return _hl_markup line st
+  if fam == "css"
+    return _hl_css line st
+  if fam == "diff"
+    return _hl_diff line
+  if fam == "rust"
+    return _hl_rust line st
+  if fam == "ben"
+    return _hl_ben line
+  if fam == "sql"
+    return _hl_sql line st
+  if fam == "dockerfile"
+    return _hl_dockerfile line
+  if fam == "shell"
+    return _hl_shell line lang
+  if fam == "batch"
+    return _hl_batch line lang st
+  if fam == "dash"
+    return _hl_dash line lang st
+  if fam == "python"
+    return _hl_python line st
+  if fam == "lisp"
+    return _hl_lisp line lang st
+  if fam == "latex"
+    return _hl_latex line lang st
+  if fam == "asm"
+    return _hl_asm line
+  if fam == "log"
+    return _hl_log line
+  if fam == "markdown"
+    mut out: Array[CodeToken] = []
+    t = line.trim
+    ## Fenced code block toggle ```lang or ~~~lang
+    if t.starts_with "```" or t.starts_with "~~~"
+      if st.mode == 7
+        st.mode = 0
+        st.fence_lang = ""
+      else
+        st.mode = 7
+        fl = t[3:].trim
+        st.fence_lang = if fl.is_empty then "" else (_grove_lang_for_ext fl.to_ascii_lower)
+        if st.fence_lang.is_empty and not fl.is_empty
+          st.fence_lang = fl
+      _code_push out line "code"
+      return out
+    if st.mode == 7
+      if not st.fence_lang.is_empty
+        inner_fam = _code_family st.fence_lang
+        if inner_fam != "markdown" and inner_fam != "plain"
+          mut inner_st = grove_highlight_state_new
+          return _hl_dispatch inner_fam st.fence_lang line inner_st
+      _code_push out line "code"
+      return out
+    if t.starts_with "#"
+      _code_push out line "heading"
+      return out
+    if t.starts_with "> " or t == ">"
+      _code_push out line "quote"
+      return out
+    if t == "---" or t == "***" or t == "___"
+      _code_push out line "meta"
+      return out
+    if t.starts_with "- " or t.starts_with "* " or t.starts_with "+ "
+      lead = line.length - t.length
+      if lead > 0
+        _code_push out line[0:lead] "plain"
+      _code_push out t[0:2] "list"
+      _hl_md_inline out t[2:]
+      return out
+    _hl_md_inline out line
+    return out
+  _hl_clike line lang st
+
+pub def grove_highlight_line_tokens_stateful lang:String line:String inout st:HighlightState -> Array[CodeToken]
+  fam = _code_family lang
+  _hl_dispatch fam lang line st
+
+pub def grove_highlight_line_tokens lang:String line:String -> Array[CodeToken]
+  mut st = grove_highlight_state_new
+  grove_highlight_line_tokens_stateful lang line st
+
+## Backwards-compatible token API (preserves legacy kind names expected by parity_test.ben)
+def grove_highlight_line lang:String line:String -> Array[CodeToken]
+  toks = grove_highlight_line_tokens lang line
+  fam = _code_family lang
+  mut out: Array[CodeToken] = []
+  for tk in toks
+    mut k = tk.kind
+    if fam == "markup"
+      if k == "tag"
+        k = "keyword"
+      elif k == "attr"
+        k = "key"
+    elif fam == "diff"
+      if k == "added"
+        k = "string"
+      elif k == "deleted"
+        k = "keyword"
+      elif k == "hunk"
+        k = "function"
+    elif k == "bool" or k == "null"
+      k = "constant"
+    elif k == "heading" or k == "section"
+      k = "keyword"
+    _code_push out tk.text k
+  out
+
+## Render a line's tokens into coalesced <span style="color:#rrggbb">...</span> HTML (no <pre>, no trailing \n)
+def _tokens_to_html toks:Array[CodeToken] dark:bool -> String
+  if toks.is_empty
+    return ""
+  mut out = ""
+  mut cur_col = ""
+  mut cur_sty: i64 = 0
+  mut cur_buf = ""
+  for tk in toks
+    col = grove_syntax_color tk.kind dark
+    sty = _syntax_style tk.kind
+    if cur_buf.is_empty
+      cur_col = col
+      cur_sty = sty
+      cur_buf = tk.text
+    elif col == cur_col and sty == cur_sty
+      cur_buf += tk.text
+    else
+      esc = _hl_escape cur_buf
+      if cur_sty == 1
+        out += "<span style=\"color:$cur_col\"><b>$esc</b></span>"
+      elif cur_sty == 2
+        out += "<span style=\"color:$cur_col\"><i>$esc</i></span>"
+      else
+        out += "<span style=\"color:$cur_col\">$esc</span>"
+      cur_col = col
+      cur_sty = sty
+      cur_buf = tk.text
+  if not cur_buf.is_empty
+    esc = _hl_escape cur_buf
+    if cur_sty == 1
+      out += "<span style=\"color:$cur_col\"><b>$esc</b></span>"
+    elif cur_sty == 2
+      out += "<span style=\"color:$cur_col\"><i>$esc</i></span>"
+    else
+      out += "<span style=\"color:$cur_col\">$esc</span>"
+  out
+
+pub def grove_highlight_line_html line:String lang:String dark:bool -> String
+  if line.is_empty
+    return ""
+  mut st = grove_highlight_state_new
+  toks = grove_highlight_line_tokens_stateful lang line st
+  _tokens_to_html toks dark
+
+pub def grove_highlight_block_html_stateful lines:Array[String] lang:String dark:bool inout st:HighlightState -> String
+  fam = _code_family lang
+  mut parts: Array[String] = []
+  mut i: i64 = 0
+  while i < lines.length
+    ln = lines[i]
+    if ln.is_empty
+      parts.push ""
+    else
+      toks = _hl_dispatch fam lang ln st
+      parts.push (_tokens_to_html toks dark)
+    i += 1
+  "<pre style=\"margin:0\">${parts.join "\n"}</pre>"
+
+pub def grove_highlight_block_html lines:Array[String] lang:String dark:bool -> String
+  mut st = grove_highlight_state_new
+  grove_highlight_block_html_stateful lines lang dark st

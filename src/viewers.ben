@@ -471,49 +471,300 @@ def _tree_strip_inline_comment s:String -> String
     i += 1
   s.trim
 
-def _tree_parse_toml_ini raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+def _toml_strip_comment s:String is_toml:bool -> String
+  mut in_dq = false
+  mut in_sq = false
+  mut in_tq: i64 = 0
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if in_tq != 0
+      if in_tq == 34 and b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == in_tq and i + 2 < n and (str_byte_at s (i + 1)) == in_tq and (str_byte_at s (i + 2)) == in_tq
+        in_tq = 0
+        i += 3
+        continue
+      i += 1
+      continue
+    if in_dq
+      if b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == 34
+        in_dq = false
+      i += 1
+      continue
+    if in_sq
+      if b == 39
+        in_sq = false
+      i += 1
+      continue
+    if (b == 34 or b == 39) and i + 2 < n and (str_byte_at s (i + 1)) == b and (str_byte_at s (i + 2)) == b
+      in_tq = b
+      i += 3
+      continue
+    if b == 34
+      in_dq = true
+      i += 1
+      continue
+    if b == 39
+      in_sq = true
+      i += 1
+      continue
+    if b == 35
+      if is_toml or i == 0 or (str_byte_at s (i - 1)) == 32 or (str_byte_at s (i - 1)) == 9
+        return s[0:i].trim
+    i += 1
+  s.trim
+
+def _toml_bracket_balance s:String -> (i64, i64, i64)
+  mut sq: i64 = 0
+  mut br: i64 = 0
+  mut in_dq = false
+  mut in_sq = false
+  mut in_tq: i64 = 0
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if in_tq != 0
+      if in_tq == 34 and b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == in_tq and i + 2 < n and (str_byte_at s (i + 1)) == in_tq and (str_byte_at s (i + 2)) == in_tq
+        in_tq = 0
+        i += 3
+        continue
+      i += 1
+      continue
+    if in_dq
+      if b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == 34
+        in_dq = false
+      i += 1
+      continue
+    if in_sq
+      if b == 39
+        in_sq = false
+      i += 1
+      continue
+    if (b == 34 or b == 39) and i + 2 < n and (str_byte_at s (i + 1)) == b and (str_byte_at s (i + 2)) == b
+      in_tq = b
+      i += 3
+      continue
+    if b == 34
+      in_dq = true
+      i += 1
+      continue
+    if b == 39
+      in_sq = true
+      i += 1
+      continue
+    if b == 91
+      sq += 1
+    elif b == 93
+      sq -= 1
+    elif b == 123
+      br += 1
+    elif b == 125
+      br -= 1
+    i += 1
+  (sq, br, in_tq)
+
+def _toml_find_eq s:String -> i64
+  mut in_dq = false
+  mut in_sq = false
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if in_dq
+      if b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == 34
+        in_dq = false
+      i += 1
+      continue
+    if in_sq
+      if b == 39
+        in_sq = false
+      i += 1
+      continue
+    if b == 34
+      in_dq = true
+    elif b == 39
+      in_sq = true
+    elif b == 61
+      return i
+    i += 1
+  -1
+
+def _toml_unquote_key k:String -> String
+  t = k.trim
+  if t.length >= 2
+    if (t.starts_with "\"") and (t.ends_with "\"")
+      return t[1:(t.length - 1)]
+    if (t.starts_with "'") and (t.ends_with "'")
+      return t[1:(t.length - 1)]
+  t
+
+def _toml_split_top_level s:String sep:i64 -> Array[String]
+  mut parts: Array[String] = []
+  mut sq: i64 = 0
+  mut br: i64 = 0
+  mut in_dq = false
+  mut in_sq = false
+  mut in_tq: i64 = 0
+  mut start: i64 = 0
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if in_tq != 0
+      if in_tq == 34 and b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == in_tq and i + 2 < n and (str_byte_at s (i + 1)) == in_tq and (str_byte_at s (i + 2)) == in_tq
+        in_tq = 0
+        i += 3
+        continue
+      i += 1
+      continue
+    if in_dq
+      if b == 92 and i + 1 < n
+        i += 2
+        continue
+      if b == 34
+        in_dq = false
+      i += 1
+      continue
+    if in_sq
+      if b == 39
+        in_sq = false
+      i += 1
+      continue
+    if (b == 34 or b == 39) and i + 2 < n and (str_byte_at s (i + 1)) == b and (str_byte_at s (i + 2)) == b
+      in_tq = b
+      i += 3
+      continue
+    if b == 34
+      in_dq = true
+      i += 1
+      continue
+    if b == 39
+      in_sq = true
+      i += 1
+      continue
+    if b == 91
+      sq += 1
+    elif b == 93
+      if sq > 0
+        sq -= 1
+    elif b == 123
+      br += 1
+    elif b == 125
+      if br > 0
+        br -= 1
+    elif b == sep and sq == 0 and br == 0
+      parts.push s[start:i]
+      start = i + 1
+    i += 1
+  if start <= n
+    parts.push s[start:n]
+  parts
+
+def _tree_parse_toml_value raw_v:String inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 key:String key_kind:String depth:i64 -> i64
+  v = raw_v.trim
+  if depth <= 32 and v.starts_with "[" and v.ends_with "]" and v.length >= 2
+    inner = v[1:(v.length - 1)].trim
+    arr_id = _tree_add_node nodes parent key key_kind "array" "container" "" "" "[ 0 items ]" false
+    if not inner.is_empty
+      parts = _toml_split_top_level inner 44
+      mut ai: i64 = 0
+      for pt in parts
+        ps = pt.trim
+        if not ps.is_empty
+          _ = _tree_parse_toml_value ps nodes val_cnt arr_id "[$ai]" "index" (depth + 1)
+          ai += 1
+      nodes[arr_id].expandable = ai > 0
+      nodes[arr_id].summary = "[ $ai ${if ai == 1 then "item" else "items"} ]"
+    return arr_id
+  if depth <= 32 and v.starts_with "{" and v.ends_with "}" and v.length >= 2
+    inner = v[1:(v.length - 1)].trim
+    tbl_id = _tree_add_node nodes parent key key_kind "table" "container" "" "" "{ 0 keys }" false
+    if not inner.is_empty
+      parts = _toml_split_top_level inner 44
+      mut ki: i64 = 0
+      for pt in parts
+        ps = pt.trim
+        if ps.is_empty
+          continue
+        eq = _toml_find_eq ps
+        if eq > 0
+          ck = _toml_unquote_key ps[0:eq]
+          cv = ps[(eq + 1):].trim
+          _ = _tree_parse_toml_value cv nodes val_cnt tbl_id ck "key" (depth + 1)
+          ki += 1
+      nodes[tbl_id].expandable = ki > 0
+      nodes[tbl_id].summary = "{ $ki ${if ki == 1 then "key" else "keys"} }"
+    return tbl_id
+  if v.length >= 6 and ((v.starts_with "\"\"\"" and v.ends_with "\"\"\"") or (v.starts_with "'''" and v.ends_with "'''"))
+    mut inner = v[3:(v.length - 3)]
+    if inner.starts_with "\n"
+      inner = inner[1:]
+    val_cnt += 1
+    return _tree_add_node nodes parent key key_kind "string" "string" inner "\"${_tree_trunc (_tree_clean_oneline inner) 160}\"" "" false
+  cls = _tree_classify_scalar v
+  val_cnt += 1
+  _tree_add_node nodes parent key key_kind cls.0 cls.1 cls.2 cls.3 "" false
+
+def _tree_parse_toml_ini raw:String is_toml:bool inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
   root = _tree_add_node nodes -1 "" "special" "table" "container" "" "" "" true
   mut cur_sec = root
   mut sec_map: Dict[String, i64] = Dict.new
-  for ln in raw.lines
-    t = ln.trim
-    if t.is_empty or (t.starts_with "#") or (t.starts_with ";")
+  lines = raw.lines
+  mut li: i64 = 0
+  while li < lines.length
+    t = lines[li].trim
+    li += 1
+    if t.is_empty or (t.starts_with "#") or ((not is_toml) and (t.starts_with ";"))
       continue
-    if t.starts_with "[[" and t.ends_with "]]" and t.length > 4
-      sec = t[2:(t.length - 2)].trim
+    tc = _toml_strip_comment t is_toml
+    if tc.starts_with "[[" and tc.ends_with "]]" and tc.length > 4
+      sec = tc[2:(tc.length - 2)].trim
       cur_sec = _tree_add_node nodes root sec "key" "table" "container" "" "" "{ 0 keys }" true
       continue
-    if t.starts_with "[" and t.ends_with "]" and t.length > 2
-      sec = t[1:(t.length - 1)].trim
+    if tc.starts_with "[" and tc.ends_with "]" and tc.length > 2
+      sec = tc[1:(tc.length - 1)].trim
       if sec_map.contains sec
         cur_sec = sec_map[sec]
       else
         cur_sec = _tree_add_node nodes root sec "key" "table" "container" "" "" "{ 0 keys }" true
         sec_map[sec] = cur_sec
       continue
-    eq = str_index_of t "="
+    eq = _toml_find_eq t
     if eq > 0
-      k = t[0:eq].trim
-      v_raw = _tree_strip_inline_comment t[(eq + 1):]
-      if v_raw.starts_with "[" and v_raw.ends_with "]" and v_raw.length >= 2
-        inner = v_raw[1:(v_raw.length - 1)].trim
-        arr_id = _tree_add_node nodes cur_sec k "key" "array" "container" "" "" "[ 0 items ]" false
-        if not inner.is_empty
-          parts = inner.split ","
-          mut ai: i64 = 0
-          for pt in parts
-            ps = pt.trim
-            if not ps.is_empty
-              cls = _tree_classify_scalar ps
-              val_cnt += 1
-              _ = _tree_add_node nodes arr_id "[$ai]" "index" cls.0 cls.1 cls.2 cls.3 "" false
-              ai += 1
-          nodes[arr_id].expandable = ai > 0
-          nodes[arr_id].summary = "[ $ai ${if ai == 1 then "item" else "items"} ]"
-      else
-        cls = _tree_classify_scalar v_raw
-        val_cnt += 1
-        _ = _tree_add_node nodes cur_sec k "key" cls.0 cls.1 cls.2 cls.3 "" false
+      k = _toml_unquote_key t[0:eq]
+      mut v_acc = _toml_strip_comment t[(eq + 1):] is_toml
+      if is_toml
+        mut bal = _toml_bracket_balance v_acc
+        while (bal.0 > 0 or bal.1 > 0 or bal.2 != 0) and li < lines.length and v_acc.length < 262144
+          nxt = lines[li]
+          li += 1
+          if bal.2 != 0
+            v_acc = v_acc + "\n" + nxt
+          else
+            cl = _toml_strip_comment nxt true
+            if not cl.is_empty
+              v_acc = v_acc + " " + cl
+          bal = _toml_bracket_balance v_acc
+      _ = _tree_parse_toml_value v_acc nodes val_cnt cur_sec k "key" 0
   # Update section summaries
   mut ni: i64 = 0
   while ni < nodes.length
@@ -815,16 +1066,67 @@ def _tree_node_path st:TreeState nid:i64 -> String
 
 pub def tree_format_for r:ui_js.HostReq -> ui_js.Val
   p = ui_js.to_str (ui_js.arg r.args 0)
-  ext = (core_fs.grove_ext (core_fs.grove_basename p)).to_ascii_lower
-  if ext == "json" or ext == "geojson" or ext == "jsonc"
+  base = core_fs.grove_basename p
+  lower = base.to_ascii_lower
+  ## Exact filenames (100% parity with Rust core/src/structured.rs:67-84)
+  match lower
+    "flake.lock" -> return ui_js.str "json"
+    "composer.lock" -> return ui_js.str "json"
+    "pipfile.lock" -> return ui_js.str "json"
+    "deno.lock" -> return ui_js.str "json"
+    "bun.lock" -> return ui_js.str "json"
+    ".babelrc" -> return ui_js.str "json"
+    ".jshintrc" -> return ui_js.str "json"
+    ".swcrc" -> return ui_js.str "json"
+    ".jscsrc" -> return ui_js.str "json"
+    ".bowerrc" -> return ui_js.str "json"
+    ".watchmanconfig" -> return ui_js.str "json"
+    ".luaurc" -> return ui_js.str "json"
+    "cargo.lock" -> return ui_js.str "toml"
+    "pipfile" -> return ui_js.str "toml"
+    "poetry.lock" -> return ui_js.str "toml"
+    "uv.lock" -> return ui_js.str "toml"
+    "pdm.lock" -> return ui_js.str "toml"
+    "gopkg.lock" -> return ui_js.str "toml"
+    ".clang-format" -> return ui_js.str "yaml"
+    ".clang-tidy" -> return ui_js.str "yaml"
+    ".yamllint" -> return ui_js.str "yaml"
+    ".prettierrc" -> return ui_js.str "yaml"
+    ".eslintrc" -> return ui_js.str "yaml"
+    ".stylelintrc" -> return ui_js.str "yaml"
+    ".markdownlint" -> return ui_js.str "yaml"
+    ".gemrc" -> return ui_js.str "yaml"
+    ".editorconfig" -> return ui_js.str "ini"
+    ".gitconfig" -> return ui_js.str "ini"
+    ".gitmodules" -> return ui_js.str "ini"
+    ".pylintrc" -> return ui_js.str "ini"
+    "pylintrc" -> return ui_js.str "ini"
+    ".coveragerc" -> return ui_js.str "ini"
+    "mimeapps.list" -> return ui_js.str "ini"
+    "mimeinfo.cache" -> return ui_js.str "ini"
+    ".npmrc" -> return ui_js.str "ini"
+    ".flake8" -> return ui_js.str "ini"
+    _ -> ()
+  ## Extension (only when '.' is at index > 0, matching Rust core/src/structured.rs:85-105)
+  mut dot_pos: i64 = -1
+  mut di = lower.length - 1
+  while di >= 0
+    if (str_byte_at lower di) == 46
+      dot_pos = di
+      break
+    di -= 1
+  if dot_pos <= 0 or dot_pos + 1 >= lower.length
+    return ui_js.str ""
+  ext = lower[(dot_pos + 1):]
+  if (" json jsonc json5 jsonl ndjson jsonlines geojson topojson ipynb har webmanifest jsonld avsc gltf mcmeta code-workspace code-snippets sublime-settings sublime-project sublime-keymap sublime-commands sublime-menu sublime-build babelrc arcconfig tfstate jsonnet-lock ").contains (" " + ext + " ")
     return ui_js.str "json"
-  if ext == "yaml" or ext == "yml"
+  if (" yaml yml eyaml sublime-syntax cff ").contains (" " + ext + " ")
     return ui_js.str "yaml"
   if ext == "toml"
     return ui_js.str "toml"
-  if ext == "xml" or ext == "xsl" or ext == "xslt" or ext == "plist" or ext == "xaml" or ext == "rss" or ext == "atom"
+  if (" xml xsd xsl xslt plist rss atom opml kml gpx xaml csproj vbproj fsproj vcxproj props targets nuspec resx xib storyboard wsdl svg fodt fods fodp fodg xliff xlf tmx ui qrc glade ttml dae x3d mml rdf owl xspf iml urdf xul jnlp pom smil musicxml mxl xmp graphml gexf nzb osm tcx xbel kdenlive mlt drawio dita ditamap docbook manifest appxmanifest config ").contains (" " + ext + " ")
     return ui_js.str "xml"
-  if ext == "ini" or ext == "cfg" or ext == "conf" or ext == "properties" or ext == "desktop" or ext == "service" or ext == "editorconfig" or ext == "gitconfig"
+  if (" ini desktop directory service socket timer mount automount target path slice scope network netdev link swap inf url flatpakref flatpakrepo theme nmconnection container volume pod kube lnk-ini ").contains (" " + ext + " ")
     return ui_js.str "ini"
   ui_js.str ""
 
@@ -884,7 +1186,7 @@ pub def tree_load r:ui_js.HostReq -> ui_js.Val
       Err(e) ->
         err_msg = e
   elif fmt == "toml" or fmt == "ini"
-    root = _tree_parse_toml_ini raw nodes val_cnt
+    root = _tree_parse_toml_ini raw (fmt == "toml") nodes val_cnt
     if nodes.length <= 1
       err_msg = "empty"
   elif fmt == "yaml"
@@ -1200,33 +1502,108 @@ pub def diff_destroy obj:i64 -> ()
       DIFF_STATES[idx].obj = -1
     DIFF_OBJ_TO_IDX.delete obj
 
-def _diff_word_highlight old_s:String new_s:String dark:bool -> (String, String)
-  # Find common prefix and suffix to highlight changed middle span (like delta/diffdoc.rs)
+def _diff_emph_color dark:bool added:bool -> String
+  if dark
+    return if added then "#006000" else "#901011"
+  if added then "#9ae99a" else "#ffb3b3"
+
+def _diff_esc_tabs s:String inout col:i64 -> String
+  mut out = ""
+  mut seg: i64 = 0
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 38 or b == 60 or b == 62 or b == 9
+      if i > seg
+        out += s[seg:i]
+      if b == 38
+        out += "&amp;"
+        col += 1
+      elif b == 60
+        out += "&lt;"
+        col += 1
+      elif b == 62
+        out += "&gt;"
+        col += 1
+      else
+        sp = 4 - (col % 4)
+        mut si: i64 = 0
+        while si < sp
+          out += " "
+          si += 1
+        col += sp
+      seg = i + 1
+    else
+      if b < 128 or b >= 192
+        col += 1
+    i += 1
+  if seg < n
+    out += s[seg:n]
+  out
+
+## Render a diff code line with syntax coloring + optional word-diff background span (matching Rust src/diffdoc.rs:268-305)
+def _diff_render_line text:String lang:String dark:bool mark_s:i64 mark_e:i64 mark_bg:String colour:bool -> String
+  if text.is_empty
+    return ""
+  mut toks: Array[CodeToken] = []
+  if colour and (not lang.is_empty) and lang != "Plain Text" and text.length <= 2000
+    toks = core_previews.grove_highlight_line_tokens lang text
+  else
+    toks = [CodeToken { text: text, kind: "plain" }]
+  has_mark = mark_e > mark_s and (not mark_bg.is_empty)
+  mut out = ""
+  mut at: i64 = 0
+  mut col: i64 = 0
+  for tk in toks
+    tlen = tk.text.length
+    end_at = at + tlen
+    fg = core_previews.grove_syntax_color tk.kind dark
+    if (not has_mark) or end_at <= mark_s or at >= mark_e
+      esc = _diff_esc_tabs tk.text col
+      out += "<span style=\"color:$fg\">$esc</span>"
+    else
+      ## Token overlaps [mark_s, mark_e): split up to 3 segments
+      mut p0 = at
+      if p0 < mark_s
+        sub = tk.text[0:(mark_s - at)]
+        esc = _diff_esc_tabs sub col
+        out += "<span style=\"color:$fg\">$esc</span>"
+        p0 = mark_s
+      m_end = if mark_e < end_at then mark_e else end_at
+      if m_end > p0
+        sub = tk.text[(p0 - at):(m_end - at)]
+        esc = _diff_esc_tabs sub col
+        out += "<span style=\"color:$fg;background-color:$mark_bg\">$esc</span>"
+        p0 = m_end
+      if p0 < end_at
+        sub = tk.text[(p0 - at):tlen]
+        esc = _diff_esc_tabs sub col
+        out += "<span style=\"color:$fg\">$esc</span>"
+    at = end_at
+  out
+
+def _diff_word_highlight old_s:String new_s:String lang:String dark:bool colour:bool -> (String, String)
   ol = old_s.length
   nl = new_s.length
+  if ol > 4000 or nl > 4000 or old_s == new_s
+    return (_diff_render_line old_s lang dark 0 0 "" colour, _diff_render_line new_s lang dark 0 0 "" colour)
   mut pref: i64 = 0
   while pref < ol and pref < nl and (str_byte_at old_s pref) == (str_byte_at new_s pref)
     pref += 1
   mut suff: i64 = 0
   while (pref + suff) < ol and (pref + suff) < nl and (str_byte_at old_s (ol - 1 - suff)) == (str_byte_at new_s (nl - 1 - suff))
     suff += 1
-  # If completely different (no common prefix/suffix at all), don't highlight whole line
-  if pref == 0 and suff == 0
-    return (_html_escape old_s, _html_escape new_s)
-  del_hi = if dark then "#901011" else "#ff818266"
-  add_hi = if dark then "#006000" else "#abf2bc"
+  ## Skip marks if lines are mostly different (< 40% shared, matching Rust diffdoc.rs)
+  same = pref + suff
+  if same == 0 or (same * 5) < ((ol + nl) * 2)
+    return (_diff_render_line old_s lang dark 0 0 "" colour, _diff_render_line new_s lang dark 0 0 "" colour)
+  del_hi = _diff_emph_color dark false
+  add_hi = _diff_emph_color dark true
   o_mid_end = ol - suff
   n_mid_end = nl - suff
-  mut o_html = _html_escape old_s[0:pref]
-  if o_mid_end > pref
-    o_html += "<span style=\"background-color:$del_hi\">${_html_escape old_s[pref:o_mid_end]}</span>"
-  if suff > 0
-    o_html += _html_escape old_s[o_mid_end:]
-  mut n_html = _html_escape new_s[0:pref]
-  if n_mid_end > pref
-    n_html += "<span style=\"background-color:$add_hi\">${_html_escape new_s[pref:n_mid_end]}</span>"
-  if suff > 0
-    n_html += _html_escape new_s[n_mid_end:]
+  o_html = _diff_render_line old_s lang dark pref o_mid_end del_hi colour
+  n_html = _diff_render_line new_s lang dark pref n_mid_end add_hi colour
   (o_html, n_html)
 
 def _diff_parse_hunk_nums hdr:String -> (i64, i64, String)
@@ -1259,32 +1636,40 @@ def _diff_clean_file_path s:String -> String
     p = p[2:]
   p
 
-def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] rems:Array[(i64, String)] adds:Array[(i64, String)] dark:bool -> ()
-  # Emit unified: removed then added
-  mut ri: i64 = 0
+def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] rems:Array[(i64, String)] adds:Array[(i64, String)] lang:String dark:bool colour:bool -> ()
+  # Precompute paired word-diff + syntax-highlighted HTML once for both unified and side-by-side
+  pair_cnt = math.min_i64 rems.length adds.length
+  mut rem_htmls: Array[String] = []
+  mut add_htmls: Array[String] = []
+  mut pi: i64 = 0
+  while pi < pair_cnt
+    pair = _diff_word_highlight rems[pi].1 adds[pi].1 lang dark colour
+    rem_htmls.push pair.0
+    add_htmls.push pair.1
+    pi += 1
+  mut ri = pair_cnt
   while ri < rems.length
-    o_no = rems[ri].0
-    o_txt = rems[ri].1
-    mut lh = _html_escape o_txt
-    if ri < adds.length
-      lh = (_diff_word_highlight o_txt adds[ri].1 dark).0
+    rem_htmls.push (_diff_render_line rems[ri].1 lang dark 0 0 "" colour)
+    ri += 1
+  mut ai = pair_cnt
+  while ai < adds.length
+    add_htmls.push (_diff_render_line adds[ai].1 lang dark 0 0 "" colour)
+    ai += 1
+  # Emit unified: removed then added
+  ri = 0
+  while ri < rems.length
     uni.push (DiffRow {
-      kind: "line", old_no: o_no, new_no: 0,
-      left: lh, right: "", left_type: 2, right_type: 0,
-      sub: "", left_plain: o_txt, right_plain: ""
+      kind: "line", old_no: rems[ri].0, new_no: 0,
+      left: rem_htmls[ri], right: "", left_type: 2, right_type: 0,
+      sub: "", left_plain: rems[ri].1, right_plain: ""
     })
     ri += 1
-  mut ai: i64 = 0
+  ai = 0
   while ai < adds.length
-    n_no = adds[ai].0
-    n_txt = adds[ai].1
-    mut nh = _html_escape n_txt
-    if ai < rems.length
-      nh = (_diff_word_highlight rems[ai].1 n_txt dark).1
     uni.push (DiffRow {
-      kind: "line", old_no: 0, new_no: n_no,
-      left: nh, right: "", left_type: 3, right_type: 0,
-      sub: "", left_plain: n_txt, right_plain: ""
+      kind: "line", old_no: 0, new_no: adds[ai].0,
+      left: add_htmls[ai], right: "", left_type: 3, right_type: 0,
+      sub: "", left_plain: adds[ai].1, right_plain: ""
     })
     ai += 1
   # Emit side-by-side: paired rows
@@ -1294,22 +1679,21 @@ def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] re
     has_l = k < rems.length
     has_r = k < adds.length
     if has_l and has_r
-      pair = _diff_word_highlight rems[k].1 adds[k].1 dark
       side.push (DiffRow {
         kind: "line", old_no: rems[k].0, new_no: adds[k].0,
-        left: pair.0, right: pair.1, left_type: 2, right_type: 3,
+        left: rem_htmls[k], right: add_htmls[k], left_type: 2, right_type: 3,
         sub: "", left_plain: rems[k].1, right_plain: adds[k].1
       })
     elif has_l
       side.push (DiffRow {
         kind: "line", old_no: rems[k].0, new_no: 0,
-        left: _html_escape rems[k].1, right: "", left_type: 2, right_type: 0,
+        left: rem_htmls[k], right: "", left_type: 2, right_type: 0,
         sub: "", left_plain: rems[k].1, right_plain: ""
       })
     else
       side.push (DiffRow {
         kind: "line", old_no: 0, new_no: adds[k].0,
-        left: "", right: _html_escape adds[k].1, left_type: 0, right_type: 3,
+        left: "", right: add_htmls[k], left_type: 0, right_type: 3,
         sub: "", left_plain: "", right_plain: adds[k].1
       })
     k += 1
@@ -1398,6 +1782,7 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
   mut in_hunk = false
   mut cur_file_uni_idx: i64 = -1
   mut cur_file_side_idx: i64 = -1
+  mut cur_lang = "Plain Text"
   mut file_add: i64 = 0
   mut file_rem: i64 = 0
   mut old_no: i64 = 0
@@ -1411,12 +1796,13 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
   mut n_lines = lines.length
   if n_lines > 0 and (raw.ends_with "\n") and lines[n_lines - 1].is_empty
     n_lines -= 1
+  colour = n_lines <= 200000
   mut li: i64 = 0
   while li < n_lines
     ln = lines[li]
     if ln.starts_with "diff --git " or (((not in_file) or in_hunk) and (ln.starts_with "--- ") and (li + 1) < lines.length and (lines[li + 1].starts_with "+++ "))
       if rems.length > 0 or adds.length > 0
-        _diff_flush_change_run uni side rems adds dark
+        _diff_flush_change_run uni side rems adds cur_lang dark colour
         rems = []
         adds = []
       if cur_file_uni_idx >= 0
@@ -1447,6 +1833,7 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
       files_cnt += 1
       in_file = true
       in_hunk = false
+      cur_lang = core_previews.grove_guess_lang_by_name fname
       file_add = 0
       file_rem = 0
       cur_file_uni_idx = uni.length
@@ -1465,6 +1852,7 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
       if ln.starts_with "+++ " and cur_file_uni_idx >= 0
         cand = _diff_clean_file_path ln[4:]
         if not cand.is_empty and cand != "/dev/null"
+          cur_lang = core_previews.grove_guess_lang_by_name cand
           uni[cur_file_uni_idx].left = cand
           side[cur_file_side_idx].left = cand
           uni[cur_file_uni_idx].left_plain = cand
@@ -1474,12 +1862,13 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
 
     if ln.starts_with "@@ "
       if rems.length > 0 or adds.length > 0
-        _diff_flush_change_run uni side rems adds dark
+        _diff_flush_change_run uni side rems adds cur_lang dark colour
         rems = []
         adds = []
       if not in_file
         files_cnt += 1
         in_file = true
+        cur_lang = core_previews.grove_guess_lang_by_name (core_fs.grove_basename p)
         file_add = 0
         file_rem = 0
         cur_file_uni_idx = uni.length
@@ -1493,9 +1882,10 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
       hctx = parsed_h.2
       in_hunk = true
       hunks_cnt += 1
+      hctx_html = if hctx.is_empty then "" else _diff_render_line hctx cur_lang dark 0 0 "" colour
       hr = DiffRow {
         kind: "hunk", old_no: old_no, new_no: new_no,
-        left: _html_escape hctx, right: "", left_type: 0, right_type: 0,
+        left: hctx_html, right: "", left_type: 0, right_type: 0,
         sub: "line $new_no", left_plain: hctx, right_plain: ""
       }
       uni.push hr
@@ -1524,11 +1914,11 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
         ()
       else
         if rems.length > 0 or adds.length > 0
-          _diff_flush_change_run uni side rems adds dark
+          _diff_flush_change_run uni side rems adds cur_lang dark colour
           rems = []
           adds = []
         txt = if ln.starts_with " " then ln[1:] else ln
-        esc = _html_escape txt
+        esc = _diff_render_line txt cur_lang dark 0 0 "" colour
         if old_no > max_no
           max_no = old_no
         if new_no > max_no
@@ -1544,7 +1934,7 @@ pub def diff_load r:ui_js.HostReq -> ui_js.Val
     li += 1
 
   if rems.length > 0 or adds.length > 0
-    _diff_flush_change_run uni side rems adds dark
+    _diff_flush_change_run uni side rems adds cur_lang dark colour
   if cur_file_uni_idx >= 0
     sub_s = "+$file_add −$file_rem"
     uni[cur_file_uni_idx].sub = sub_s
