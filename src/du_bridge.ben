@@ -110,10 +110,10 @@ struct UsageDone
   payload: String
 
 static mut DU_NEXT_ID: i64 = 1
-static mut DU_SCANS: Dict[i64, DuScan] = Dict.new ()
+static mut DU_SCANS: Dict[i64, DuScan] = Dict.new
 static mut DU_DONE_CH: Option[Channel[DuScanDone]] = None
 static mut USAGE_DONE_CH: Option[Channel[UsageDone]] = None
-static mut USAGE_CACHE: Dict[String, String] = Dict.new ()
+static mut USAGE_CACHE: Dict[String, String] = Dict.new
 static mut USAGE_GEN: i64 = 0
 
 def _ensure_du_channels -> ()
@@ -191,7 +191,7 @@ def _du_roll_up inout nodes:Array[DuNode] -> ()
 def _du_worker id:i64 root:String started_ms:i64 cancel_ch:Channel[i64] done_ch:Channel[DuScanDone] -> i64
   if root.is_empty or not (fs.path_exists root)
     _ = done_ch.send (DuScanDone { id, nodes: [], files: 0, dirs: 0, errors: 1, bytes: 0, error: "Folder not found: $root", secs: 0.0, cancelled: false })
-    ui.ui_wake_ui ()
+    ui.ui_wake_ui
     return 0
   st0 = core_fs.grove_lstat root
   rname = core_fs.grove_basename root
@@ -216,11 +216,11 @@ def _du_worker id:i64 root:String started_ms:i64 cancel_ch:Channel[i64] done_ch:
   mut cancelled = false
   _du_scan_walk root 0 0 24 nodes files dirs errs cancel_ch cancelled
   _du_roll_up nodes
-  el_ms = (os_monotonic_ms ()) - started_ms
+  el_ms = os_monotonic_ms - started_ms
   secs = (el_ms as f64) / 1000.0
   tot_b = if nodes.length > 0 then nodes[0].disk else 0
   _ = done_ch.send (DuScanDone { id, nodes, files, dirs, errors: errs, bytes: tot_b, error: "", secs, cancelled })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 # ── Squarified-Strip Treemap Layout ──────────────────────────────────────────
@@ -336,11 +336,11 @@ pub def drain_du_updates -> bool
 
 pub def g_du_start r:ui_js.HostReq -> ui_js.Val
   p = ui_js.to_str (ui_js.arg r.args 0)
-  _ensure_du_channels ()
+  _ensure_du_channels
   id = DU_NEXT_ID
   DU_NEXT_ID += 1
   cch: Channel[i64] = channel 4
-  t0 = os_monotonic_ms ()
+  t0 = os_monotonic_ms
   DU_SCANS[id] = DuScan {
     id, root: p, ready: false, cancelled: false, error: "",
     files: 0, dirs: 0, errors: 0, bytes: 0, started_ms: t0, secs: 0.0,
@@ -351,12 +351,12 @@ pub def g_du_start r:ui_js.HostReq -> ui_js.Val
   ui_js.num (id as f64)
 
 pub def g_du_progress r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   if not (DU_SCANS.contains id)
     return ui_js.str (json.obj [json.kv "error" "No such scan."])
   sc = DU_SCANS[id]
-  secs = if sc.ready then sc.secs else (((os_monotonic_ms ()) - sc.started_ms) as f64) / 1000.0
+  secs = if sc.ready then sc.secs else ((os_monotonic_ms - sc.started_ms) as f64) / 1000.0
   ui_js.str (json.obj [
     json.kv "root" sc.root,
     json.kv_bool "ready" sc.ready,
@@ -391,7 +391,7 @@ pub def g_du_forget r:ui_js.HostReq -> ui_js.Val
   ui_js.Val.Undef
 
 pub def g_du_removed r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   nid = ui_js.to_i64 (ui_js.arg r.args 1)
   if not (DU_SCANS.contains id)
@@ -506,7 +506,7 @@ def _du_walk_rows nodes:Array[DuNode] nid:i64 depth:i64 apparent:bool sort_key:S
     ])
 
 pub def g_du_rows r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   key = ui_js.to_str (ui_js.arg r.args 0)
   id = ui_js.to_i64 (ui_js.arg r.args 1)
   exp_raw = ui_js.to_str (ui_js.arg r.args 2)
@@ -515,7 +515,7 @@ pub def g_du_rows r:ui_js.HostReq -> ui_js.Val
   mut out: Array[String] = []
   if DU_SCANS.contains id and DU_SCANS[id].ready and DU_SCANS[id].nodes.length > 0
     nodes = DU_SCANS[id].nodes
-    mut open_set: Dict[i64, bool] = Dict.new ()
+    mut open_set: Dict[i64, bool] = Dict.new
     j = json.parse exp_raw
     if j.is_array
       for it in j.items
@@ -530,23 +530,23 @@ pub def g_du_rows r:ui_js.HostReq -> ui_js.Val
   ui_js.str payload
 
 pub def g_du_types r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   key = ui_js.to_str (ui_js.arg r.args 0)
   id = ui_js.to_i64 (ui_js.arg r.args 1)
   node = ui_js.to_i64 (ui_js.arg r.args 2)
   apparent = ui_js.truthy (ui_js.arg r.args 3)
   mut cat_sz: Array[i64] = [0, 0, 0, 0, 0, 0, 0, 0]
   mut cat_cnt: Array[i64] = [0, 0, 0, 0, 0, 0, 0, 0]
-  mut ext_sz: Dict[String, i64] = Dict.new ()
-  mut ext_cnt: Dict[String, i64] = Dict.new ()
-  mut ext_cat: Dict[String, i64] = Dict.new ()
+  mut ext_sz: Dict[String, i64] = Dict.new
+  mut ext_cnt: Dict[String, i64] = Dict.new
+  mut ext_cat: Dict[String, i64] = Dict.new
   if DU_SCANS.contains id and DU_SCANS[id].ready
     nodes = DU_SCANS[id].nodes
     if node >= 0 and node < nodes.length
       mut stk: Array[i64] = [node]
       while stk.length > 0
         cur = stk[stk.length - 1]
-        _ = stk.pop ()
+        _ = stk.pop
         for ch in nodes[cur].children
           nd = nodes[ch]
           if nd.removed
@@ -609,7 +609,7 @@ pub def g_du_types r:ui_js.HostReq -> ui_js.Val
   ui_js.str payload
 
 pub def g_du_path r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   nid = ui_js.to_i64 (ui_js.arg r.args 1)
   if DU_SCANS.contains id
@@ -619,7 +619,7 @@ pub def g_du_path r:ui_js.HostReq -> ui_js.Val
   ui_js.str ""
 
 pub def g_du_parent r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   nid = ui_js.to_i64 (ui_js.arg r.args 1)
   if DU_SCANS.contains id
@@ -629,7 +629,7 @@ pub def g_du_parent r:ui_js.HostReq -> ui_js.Val
   ui_js.num -1.0
 
 pub def g_du_ancestors r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   mut cur = ui_js.to_i64 (ui_js.arg r.args 1)
   mut rev: Array[i64] = []
@@ -646,7 +646,7 @@ pub def g_du_ancestors r:ui_js.HostReq -> ui_js.Val
   ui_js.str (json.arr out)
 
 pub def g_du_rect r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   nid = ui_js.to_i64 (ui_js.arg r.args 1)
   _du_ensure_layout id 0 false
@@ -657,7 +657,7 @@ pub def g_du_rect r:ui_js.HostReq -> ui_js.Val
   ui_js.str "[]"
 
 pub def g_du_hit r:ui_js.HostReq -> ui_js.Val
-  _ = drain_du_updates ()
+  _ = drain_du_updates
   id = ui_js.to_i64 (ui_js.arg r.args 0)
   x = ui_js.to_num (ui_js.arg r.args 1)
   y = ui_js.to_num (ui_js.arg r.args 2)
@@ -745,7 +745,7 @@ def _usage_worker obj:i64 folder:String gen_expected:i64 out_ch:Channel[UsageDon
     json.kv_bool "done" true
   ]
   _ = out_ch.send (UsageDone { obj, folder, payload })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_usage_scan r:ui_js.HostReq -> ui_js.Val
@@ -756,7 +756,7 @@ pub def g_usage_scan r:ui_js.HostReq -> ui_js.Val
     if ui_core.alive r.h
       ui_core.emit r.h "usageReady" [(ui_js.str folder), (ui_js.str USAGE_CACHE[folder])]
     return ui_js.Val.Undef
-  _ensure_du_channels ()
+  _ensure_du_channels
   USAGE_GEN += 1
   g = USAGE_GEN
   obj_h = r.h

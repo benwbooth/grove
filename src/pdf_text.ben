@@ -1,0 +1,659 @@
+## Poppler `pdftotext -tsv` PDF page text extraction, caching, text selection, and search.
+import json
+import math
+import process
+import string
+
+struct PdfWord
+  left: f64
+  top: f64
+  width: f64
+  height: f64
+  text: String
+  char_offsets: Array[i64]
+  num_chars: i64
+
+struct PdfLine
+  left: f64
+  top: f64
+  right: f64
+  bottom: f64
+  par_num: i64
+  block_num: i64
+  line_num: i64
+  words: Array[PdfWord]
+
+struct PdfPageText
+  page_num: i64
+  page_w: f64
+  page_h: f64
+  lines: Array[PdfLine]
+
+struct PdfPos
+  line_idx: i64
+  word_idx: i64
+  char_idx: i64
+
+pub def empty_page -> PdfPageText
+  PdfPageText { page_num: 1, page_w: 612.0, page_h: 792.0, lines: [] }
+
+def _parse_i64 s:String dflt:i64 -> i64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut i: i64 = 0
+  mut neg = false
+  b0 = str_byte_at t 0
+  if b0 == 45
+    neg = true
+    i = 1
+  elif b0 == 43
+    i = 1
+  mut v: i64 = 0
+  mut got = false
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      v = v * 10 + (b - 48)
+      got = true
+    else
+      break
+    i += 1
+  if not got
+    return dflt
+  if neg then -v else v
+
+def _parse_f64 s:String dflt:f64 -> f64
+  t = s.trim
+  if t.is_empty
+    return dflt
+  mut i: i64 = 0
+  mut neg = false
+  b0 = str_byte_at t 0
+  if b0 == 45
+    neg = true
+    i = 1
+  elif b0 == 43
+    i = 1
+  mut whole: i64 = 0
+  mut frac: i64 = 0
+  mut fdiv: f64 = 1.0
+  mut in_frac = false
+  mut got = false
+  while i < t.length
+    b = str_byte_at t i
+    if b >= 48 and b <= 57
+      got = true
+      if in_frac
+        if fdiv < 1000000.0
+          frac = frac * 10 + (b - 48)
+          fdiv = fdiv * 10.0
+      else
+        whole = whole * 10 + (b - 48)
+    elif b == 46 and not in_frac
+      in_frac = true
+    else
+      break
+    i += 1
+  if not got
+    return dflt
+  val = (whole as f64) + ((frac as f64) / fdiv)
+  if neg then -val else val
+
+def _utf8_char_offsets s:String -> Array[i64]
+  mut offs: Array[i64] = []
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    if (b & 192) != 128
+      offs.push i
+    i += 1
+  offs.push n
+  offs
+
+def _word_slice w:PdfWord c0:i64 c1:i64 -> String
+  if w.num_chars <= 0
+    return ""
+  a = math.max_i64 0 (math.min_i64 w.num_chars c0)
+  b = math.max_i64 a (math.min_i64 w.num_chars c1)
+  if b <= a
+    return ""
+  b0 = w.char_offsets[a]
+  b1 = w.char_offsets[b]
+  w.text[b0:b1]
+
+def _strip_cr s:String -> String
+  n = s.length
+  if n > 0 and (str_byte_at s (n - 1)) == 13
+    return s[0:(n - 1)]
+  s
+
+def _split_tsv_12 ln:String -> Array[String]
+  mut cols: Array[String] = []
+  n = ln.length
+  mut start: i64 = 0
+  mut i: i64 = 0
+  while i < n and cols.length < 11
+    if (str_byte_at ln i) == 9
+      cols.push ln[start:i]
+      start = i + 1
+    i += 1
+  if cols.length == 11
+    cols.push (_strip_cr ln[start:n])
+  cols
+
+def _flush_line inout lines:Array[PdfLine] words:Array[PdfWord] par_num:i64 block_num:i64 line_num:i64 -> ()
+  if words.length == 0
+    return ()
+  mut min_x = words[0].left
+  mut min_y = words[0].top
+  mut max_x = words[0].left + words[0].width
+  mut max_y = words[0].top + words[0].height
+  mut i: i64 = 1
+  while i < words.length
+    w = words[i]
+    if w.left < min_x
+      min_x = w.left
+    if w.top < min_y
+      min_y = w.top
+    rx = w.left + w.width
+    by = w.top + w.height
+    if rx > max_x
+      max_x = rx
+    if by > max_y
+      max_y = by
+    i += 1
+  lines.push (PdfLine {
+    left: min_x,
+    top: min_y,
+    right: max_x,
+    bottom: max_y,
+    par_num,
+    block_num,
+    line_num,
+    words
+  })
+
+## Parse `pdftotext -tsv` output into one or more `PdfPageText` structs.
+pub def parse_tsv_pages raw:String -> Array[PdfPageText]
+  mut pages: Array[PdfPageText] = []
+  mut cur_page_num: i64 = -1
+  mut cur_pw: f64 = 612.0
+  mut cur_ph: f64 = 792.0
+  mut cur_lines: Array[PdfLine] = []
+  mut cur_words: Array[PdfWord] = []
+  mut cur_par: i64 = -1
+  mut cur_blk: i64 = -1
+  mut cur_ln: i64 = -1
+
+  for ln in raw.lines
+    if ln.is_empty
+      continue
+    b0 = str_byte_at ln 0
+    if b0 < 48 or b0 > 57
+      continue
+    cols = _split_tsv_12 ln
+    if cols.length < 12
+      continue
+    lvl = _parse_i64 cols[0] 0
+    pnum = _parse_i64 cols[1] 1
+    if lvl == 1
+      if cur_page_num >= 0
+        _flush_line cur_lines cur_words cur_par cur_blk cur_ln
+        cur_words = []
+        pages.push (PdfPageText { page_num: cur_page_num, page_w: cur_pw, page_h: cur_ph, lines: cur_lines })
+        cur_lines = []
+      cur_page_num = pnum
+      cur_pw = _parse_f64 cols[8] 612.0
+      cur_ph = _parse_f64 cols[9] 792.0
+      cur_par = -1
+      cur_blk = -1
+      cur_ln = -1
+    elif lvl == 4
+      if cur_words.length > 0
+        _flush_line cur_lines cur_words cur_par cur_blk cur_ln
+        cur_words = []
+      cur_par = _parse_i64 cols[2] 0
+      cur_blk = _parse_i64 cols[3] 0
+      cur_ln = _parse_i64 cols[4] 0
+    elif lvl == 5
+      txt = cols[11]
+      if txt.is_empty
+        continue
+      if cur_page_num < 0
+        cur_page_num = pnum
+      par = _parse_i64 cols[2] 0
+      blk = _parse_i64 cols[3] 0
+      lno = _parse_i64 cols[4] 0
+      if cur_words.length > 0 and (par != cur_par or blk != cur_blk or lno != cur_ln)
+        _flush_line cur_lines cur_words cur_par cur_blk cur_ln
+        cur_words = []
+      cur_par = par
+      cur_blk = blk
+      cur_ln = lno
+      wl = _parse_f64 cols[6] 0.0
+      wt = _parse_f64 cols[7] 0.0
+      ww = math.max_f64 0.5 (_parse_f64 cols[8] 0.5)
+      wh = math.max_f64 1.0 (_parse_f64 cols[9] 1.0)
+      offs = _utf8_char_offsets txt
+      nc = math.max_i64 1 (offs.length - 1)
+      cur_words.push (PdfWord {
+        left: wl,
+        top: wt,
+        width: ww,
+        height: wh,
+        text: txt,
+        char_offsets: offs,
+        num_chars: nc
+      })
+
+  if cur_page_num >= 0
+    _flush_line cur_lines cur_words cur_par cur_blk cur_ln
+    pages.push (PdfPageText { page_num: cur_page_num, page_w: cur_pw, page_h: cur_ph, lines: cur_lines })
+  pages
+
+## Extract text layout for a single 0-based page using `pdftotext -tsv`.
+pub def extract_page tool:String pdf_path:String page0:i64 password:String -> PdfPageText
+  if tool.is_empty or pdf_path.is_empty
+    return empty_page
+  pg1 = if page0 >= 0 then page0 + 1 else 1
+  mut args: Array[String] = ["-f", "$pg1", "-l", "$pg1", "-tsv"]
+  if not password.is_empty
+    args.push "-upw"
+    args.push password
+  args.push pdf_path
+  args.push "-"
+  mut cmd = process.Command.new tool
+  _ = cmd.args args
+  match cmd.output
+    Ok(out) ->
+      if out.status.success and not out.stdout.is_empty
+        ps = parse_tsv_pages out.stdout
+        if ps.length > 0
+          return ps[0]
+    Err(_) -> ()
+  empty_page
+
+## Extract all pages of a PDF using a single `pdftotext -tsv` invocation (for search).
+pub def extract_all_pages tool:String pdf_path:String password:String -> Array[PdfPageText]
+  if tool.is_empty or pdf_path.is_empty
+    return []
+  mut args: Array[String] = ["-tsv"]
+  if not password.is_empty
+    args.push "-upw"
+    args.push password
+  args.push pdf_path
+  args.push "-"
+  mut cmd = process.Command.new tool
+  _ = cmd.args args
+  match cmd.output
+    Ok(out) ->
+      if out.status.success and not out.stdout.is_empty
+        return parse_tsv_pages out.stdout
+    Err(_) -> ()
+  []
+
+def _dist_to_interval v:f64 lo:f64 hi:f64 -> f64
+  if v < lo
+    return lo - v
+  if v > hi
+    return v - hi
+  0.0
+
+def _nearest_line_idx pg:PdfPageText px:f64 py:f64 -> i64
+  n = pg.lines.length
+  if n == 0
+    return -1
+  # Pass 1: lines vertically overlapping py (within 2pt slack) -> pick horizontally closest.
+  mut best_ov: i64 = -1
+  mut best_ov_dx: f64 = 1000000000000.0
+  mut best_ov_dy: f64 = 1000000000000.0
+  mut i: i64 = 0
+  while i < n
+    ln = pg.lines[i]
+    dy = _dist_to_interval py ln.top ln.bottom
+    if dy <= 2.0
+      dx = _dist_to_interval px ln.left ln.right
+      if dx < best_ov_dx - 0.5 or ((math.abs (dx - best_ov_dx)) <= 0.5 and dy < best_ov_dy)
+        best_ov = i
+        best_ov_dx = dx
+        best_ov_dy = dy
+    i += 1
+  if best_ov >= 0
+    return best_ov
+  # Pass 2: vertically outside all lines -> minimize weighted vertical + horizontal distance.
+  mut best: i64 = 0
+  mut best_score: f64 = 1000000000000.0
+  i = 0
+  while i < n
+    ln = pg.lines[i]
+    dy = _dist_to_interval py ln.top ln.bottom
+    dx = _dist_to_interval px ln.left ln.right
+    score = dy * 4.0 + dx * 0.5
+    if score < best_score
+      best_score = score
+      best = i
+    i += 1
+  best
+
+def _pos_on_line pg:PdfPageText li:i64 px:f64 -> PdfPos
+  ln = pg.lines[li]
+  wn = ln.words.length
+  if wn == 0
+    return PdfPos { line_idx: li, word_idx: 0, char_idx: 0 }
+  w0 = ln.words[0]
+  if px <= w0.left
+    return PdfPos { line_idx: li, word_idx: 0, char_idx: 0 }
+  wlast = ln.words[wn - 1]
+  if px >= wlast.left + wlast.width
+    return PdfPos { line_idx: li, word_idx: wn - 1, char_idx: wlast.num_chars }
+  mut wi: i64 = 0
+  while wi < wn
+    w = ln.words[wi]
+    wr = w.left + w.width
+    if px >= w.left and px <= wr
+      frac = (px - w.left) / (math.max_f64 0.5 w.width)
+      ci_raw = ((frac * (w.num_chars as f64)) + 0.5) as i64
+      ci = math.max_i64 0 (math.min_i64 w.num_chars ci_raw)
+      return PdfPos { line_idx: li, word_idx: wi, char_idx: ci }
+    if wi + 1 < wn
+      nw = ln.words[wi + 1]
+      if px > wr and px < nw.left
+        mid = (wr + nw.left) * 0.5
+        if px < mid
+          return PdfPos { line_idx: li, word_idx: wi, char_idx: w.num_chars }
+        return PdfPos { line_idx: li, word_idx: wi + 1, char_idx: 0 }
+    wi += 1
+  PdfPos { line_idx: li, word_idx: wn - 1, char_idx: wlast.num_chars }
+
+def _hit_pos pg:PdfPageText px:f64 py:f64 -> PdfPos
+  li = _nearest_line_idx pg px py
+  if li < 0
+    return PdfPos { line_idx: -1, word_idx: 0, char_idx: 0 }
+  _pos_on_line pg li px
+
+def _hit_word pg:PdfPageText px:f64 py:f64 max_dist:f64 -> (i64, i64)
+  n = pg.lines.length
+  mut best_li: i64 = -1
+  mut best_wi: i64 = -1
+  mut best_d2: f64 = max_dist * max_dist + 0.01
+  mut li: i64 = 0
+  while li < n
+    ln = pg.lines[li]
+    mut wi: i64 = 0
+    while wi < ln.words.length
+      w = ln.words[wi]
+      dx = _dist_to_interval px w.left (w.left + w.width)
+      dy = _dist_to_interval py w.top (w.top + w.height)
+      d2 = dx * dx + dy * dy
+      if d2 < best_d2
+        best_d2 = d2
+        best_li = li
+        best_wi = wi
+      wi += 1
+    li += 1
+  (best_li, best_wi)
+
+def _hit_line_tolerant pg:PdfPageText px:f64 py:f64 -> i64
+  li = _nearest_line_idx pg px py
+  if li < 0
+    return -1
+  ln = pg.lines[li]
+  dy = _dist_to_interval py ln.top ln.bottom
+  dx = _dist_to_interval px ln.left ln.right
+  if dy > 24.0 or dx > 80.0
+    return -1
+  li
+
+def _pos_cmp a:PdfPos b:PdfPos -> i64
+  if a.line_idx != b.line_idx
+    return if a.line_idx < b.line_idx then -1 else 1
+  if a.word_idx != b.word_idx
+    return if a.word_idx < b.word_idx then -1 else 1
+  if a.char_idx != b.char_idx
+    return if a.char_idx < b.char_idx then -1 else 1
+  0
+
+def _fmt_pt v:f64 -> String
+  scaled = if v >= 0.0 then ((v * 100.0) + 0.5) as i64 else ((v * 100.0) - 0.5) as i64
+  neg = scaled < 0
+  absv = if neg then -scaled else scaled
+  whole = absv / 100
+  frac = absv % 100
+  sign = if neg then "-" else ""
+  if frac == 0
+    return "$sign$whole"
+  if frac < 10
+    return "$sign$whole.0$frac"
+  if (frac % 10) == 0
+    return "$sign$whole.${frac / 10}"
+  "$sign$whole.$frac"
+
+def _quad_json x0:f64 y0:f64 x1:f64 y1:f64 -> String
+  sx0 = _fmt_pt x0
+  sy0 = _fmt_pt y0
+  sx1 = _fmt_pt x1
+  sy1 = _fmt_pt y1
+  "[$sx0,$sy0,$sx1,$sy0,$sx0,$sy1,$sx1,$sy1]"
+
+def _build_span_json pg:PdfPageText p_start:PdfPos p_end:PdfPos -> String
+  if p_start.line_idx < 0 or p_end.line_idx < 0 or pg.lines.length == 0
+    return "{\"quads\":[],\"text\":\"\"}"
+  mut s = p_start
+  mut e = p_end
+  cmp = _pos_cmp s e
+  if cmp == 0
+    return "{\"quads\":[],\"text\":\"\"}"
+  if cmp > 0
+    tmp = s
+    s = e
+    e = tmp
+
+  mut quads: Array[String] = []
+  mut text_lines: Array[String] = []
+  mut li = s.line_idx
+  while li <= e.line_idx and li < pg.lines.length
+    ln = pg.lines[li]
+    wn = ln.words.length
+    if wn > 0
+      w_lo = if li == s.line_idx then s.word_idx else 0
+      w_hi = if li == e.line_idx then math.min_i64 (wn - 1) e.word_idx else (wn - 1)
+      mut parts: Array[String] = []
+      mut has_box = false
+      mut qx0: f64 = 0.0
+      mut qy0: f64 = 0.0
+      mut qx1: f64 = 0.0
+      mut qy1: f64 = 0.0
+      mut wi = w_lo
+      while wi <= w_hi
+        w = ln.words[wi]
+        c0 = if li == s.line_idx and wi == s.word_idx then s.char_idx else 0
+        c1 = if li == e.line_idx and wi == e.word_idx then e.char_idx else w.num_chars
+        if c1 > c0 and w.num_chars > 0
+          sub = _word_slice w c0 c1
+          if not sub.is_empty
+            parts.push sub
+            nc_f = w.num_chars as f64
+            wx0 = w.left + w.width * ((c0 as f64) / nc_f)
+            wx1 = w.left + w.width * ((c1 as f64) / nc_f)
+            wy0 = w.top
+            wy1 = w.top + w.height
+            if not has_box
+              qx0 = wx0
+              qy0 = wy0
+              qx1 = wx1
+              qy1 = wy1
+              has_box = true
+            else
+              if wx0 < qx0
+                qx0 = wx0
+              if wy0 < qy0
+                qy0 = wy0
+              if wx1 > qx1
+                qx1 = wx1
+              if wy1 > qy1
+                qy1 = wy1
+        wi += 1
+      if has_box and parts.length > 0
+        quads.push (_quad_json qx0 qy0 qx1 qy1)
+        text_lines.push (parts.join " ")
+    li += 1
+
+  if quads.length == 0
+    return "{\"quads\":[],\"text\":\"\"}"
+  full_txt = text_lines.join "\n"
+  json.obj [
+    "${json.quote "quads"}:${json.arr quads}",
+    json.kv "text" full_txt
+  ]
+
+## Compute `pvSelect` result JSON `{ "quads": [...], "text": "..." }`.
+## Modes: 0 = char/stream drag, 1 = word (double-click), 2 = line (triple-click), 3 = select all.
+pub def select_json pg:PdfPageText ax:f64 ay:f64 bx:f64 by:f64 mode:i64 -> String
+  if pg.lines.length == 0
+    return "{\"quads\":[],\"text\":\"\"}"
+  if mode == 3
+    last_li = pg.lines.length - 1
+    last_ln = pg.lines[last_li]
+    if last_ln.words.length == 0
+      return "{\"quads\":[],\"text\":\"\"}"
+    last_wi = last_ln.words.length - 1
+    last_w = last_ln.words[last_wi]
+    return _build_span_json pg (PdfPos { line_idx: 0, word_idx: 0, char_idx: 0 }) (PdfPos { line_idx: last_li, word_idx: last_wi, char_idx: last_w.num_chars })
+
+  if mode == 1
+    a_hit = _hit_word pg ax ay 16.0
+    if a_hit.0 < 0
+      return "{\"quads\":[],\"text\":\"\"}"
+    mut b_li = a_hit.0
+    mut b_wi = a_hit.1
+    if (math.abs (bx - ax)) > 2.0 or (math.abs (by - ay)) > 2.0
+      b_hit = _hit_word pg bx by 1000000000.0
+      if b_hit.0 >= 0
+        b_li = b_hit.0
+        b_wi = b_hit.1
+    mut s_li = a_hit.0
+    mut s_wi = a_hit.1
+    mut e_li = b_li
+    mut e_wi = b_wi
+    if e_li < s_li or (e_li == s_li and e_wi < s_wi)
+      t_li = s_li
+      t_wi = s_wi
+      s_li = e_li
+      s_wi = e_wi
+      e_li = t_li
+      e_wi = t_wi
+    end_w = pg.lines[e_li].words[e_wi]
+    return _build_span_json pg (PdfPos { line_idx: s_li, word_idx: s_wi, char_idx: 0 }) (PdfPos { line_idx: e_li, word_idx: e_wi, char_idx: end_w.num_chars })
+
+  if mode == 2
+    a_li = _hit_line_tolerant pg ax ay
+    if a_li < 0
+      return "{\"quads\":[],\"text\":\"\"}"
+    mut b_li = a_li
+    if (math.abs (bx - ax)) > 2.0 or (math.abs (by - ay)) > 2.0
+      cand = _nearest_line_idx pg bx by
+      if cand >= 0
+        b_li = cand
+    s_li = math.min_i64 a_li b_li
+    e_li = math.max_i64 a_li b_li
+    end_ln = pg.lines[e_li]
+    end_wi = end_ln.words.length - 1
+    end_w = end_ln.words[end_wi]
+    return _build_span_json pg (PdfPos { line_idx: s_li, word_idx: 0, char_idx: 0 }) (PdfPos { line_idx: e_li, word_idx: end_wi, char_idx: end_w.num_chars })
+
+  # mode == 0: character/stream selection from (ax, ay) to (bx, by)
+  if (math.abs (bx - ax)) < 1.0 and (math.abs (by - ay)) < 1.0
+    return "{\"quads\":[],\"text\":\"\"}"
+  p1 = _hit_pos pg ax ay
+  p2 = _hit_pos pg bx by
+  _build_span_json pg p1 p2
+
+## Case-insensitive substring search across all extracted PDF pages (`pvSearch`).
+## Returns JSON array of `{ "page": 0based, "quads": [[...]], "line": "..." }`.
+pub def search_pages_json pages:Array[PdfPageText] query:String max_hits:i64 -> String
+  q = query.trim.to_ascii_lower
+  if q.is_empty or pages.length == 0
+    return "[]"
+  qlen = q.length
+  mut hits: Array[String] = []
+  mut pi: i64 = 0
+  while pi < pages.length and hits.length < max_hits
+    pg = pages[pi]
+    pg0 = if pg.page_num > 0 then pg.page_num - 1 else pi
+    mut li: i64 = 0
+    while li < pg.lines.length and hits.length < max_hits
+      ln = pg.lines[li]
+      if ln.words.length > 0
+        # Build joined line string + byte ranges of each word inside it
+        mut w_starts: Array[i64] = []
+        mut w_ends: Array[i64] = []
+        mut parts: Array[String] = []
+        mut cur_off: i64 = 0
+        mut wi: i64 = 0
+        while wi < ln.words.length
+          if wi > 0
+            cur_off += 1
+          w = ln.words[wi]
+          w_starts.push cur_off
+          cur_off += w.text.length
+          w_ends.push cur_off
+          parts.push w.text
+          wi += 1
+        line_txt = parts.join " "
+        low = line_txt.to_ascii_lower
+        mut scan: i64 = 0
+        while scan + qlen <= low.length and hits.length < max_hits
+          rel = str_index_of low[scan:] q
+          if rel < 0
+            break
+          m0 = scan + rel
+          m1 = m0 + qlen
+          mut has_box = false
+          mut qx0: f64 = 0.0
+          mut qy0: f64 = 0.0
+          mut qx1: f64 = 0.0
+          mut qy1: f64 = 0.0
+          wi = 0
+          while wi < ln.words.length
+            ws = w_starts[wi]
+            we = w_ends[wi]
+            if we > m0 and ws < m1
+              w = ln.words[wi]
+              ov0 = math.max_i64 ws m0
+              ov1 = math.min_i64 we m1
+              wlen = math.max_i64 1 w.text.length
+              f0 = ((ov0 - ws) as f64) / (wlen as f64)
+              f1 = ((ov1 - ws) as f64) / (wlen as f64)
+              wx0 = w.left + w.width * f0
+              wx1 = w.left + w.width * f1
+              wy0 = w.top
+              wy1 = w.top + w.height
+              if not has_box
+                qx0 = wx0
+                qy0 = wy0
+                qx1 = wx1
+                qy1 = wy1
+                has_box = true
+              else
+                if wx0 < qx0
+                  qx0 = wx0
+                if wy0 < qy0
+                  qy0 = wy0
+                if wx1 > qx1
+                  qx1 = wx1
+                if wy1 > qy1
+                  qy1 = wy1
+            wi += 1
+          if has_box
+            qjson = _quad_json qx0 qy0 qx1 qy1
+            hits.push (json.obj [
+              json.kv_int "page" pg0,
+              "${json.quote "quads"}:[$qjson]",
+              json.kv "line" line_txt
+            ])
+          scan = m0 + math.max_i64 1 qlen
+      li += 1
+    pi += 1
+  json.arr hits

@@ -17,6 +17,7 @@ import math
 import media_mpv
 import net
 import path
+import pdf_text
 import process
 import string
 import sys_bridge
@@ -35,14 +36,14 @@ import wayland
 static mut G_REGISTERED: bool = false
 static mut G_GROVE_OBJS: Array[i64] = []
 static mut G_SETTINGS_JSON: String = ""
-static mut G_FOLDER_VIEWS: Dict[String, String] = Dict.new ()
+static mut G_FOLDER_VIEWS: Dict[String, String] = Dict.new
 static mut G_FOLDER_VIEWS_LOADED: bool = false
 static mut G_CLIP_PATHS: Array[String] = []
 static mut G_CLIP_CUT: bool = false
 static mut G_JOB_SEQ: i64 = 1
-static mut G_UID_CACHE: Dict[i64, String] = Dict.new ()
-static mut G_TOOL_CACHE: Dict[String, String] = Dict.new ()
-static mut G_PDF_INFO_CACHE: Dict[String, String] = Dict.new ()
+static mut G_UID_CACHE: Dict[i64, String] = Dict.new
+static mut G_TOOL_CACHE: Dict[String, String] = Dict.new
+static mut G_PDF_INFO_CACHE: Dict[String, String] = Dict.new
 static mut G_HEADLESS_FLAG: i64 = -1
 
 struct GroveAsyncDone
@@ -79,18 +80,29 @@ struct FmDurDone
   path: String
   text: String
 
+struct PvTextDone
+  obj: i64
+  key: String
+  cache_key: String
+  page_text: PdfPageText
+  payload: String
+
 static mut G_ASYNC_DONE: Option[Channel[GroveAsyncDone]] = None
 static mut G_ASYNC_PENDING: i64 = 0
 static mut G_ASYNC_TIMER: i64 = -1
 static mut PV_PDF_DONE: Option[Channel[PvPdfDone]] = None
-static mut PV_PDF_CACHE: Dict[String, String] = Dict.new ()
-static mut PV_PDF_ERR: Dict[String, String] = Dict.new ()
-static mut PV_PDF_INFLIGHT: Dict[String, bool] = Dict.new ()
-static mut PV_CANVAS_REQ: Dict[i64, String] = Dict.new ()
-static mut PV_REQ_PARSE_CACHE: Dict[String, PvReqParsed] = Dict.new ()
+static mut PV_PDF_CACHE: Dict[String, String] = Dict.new
+static mut PV_PDF_ERR: Dict[String, String] = Dict.new
+static mut PV_PDF_INFLIGHT: Dict[String, bool] = Dict.new
+static mut PV_CANVAS_REQ: Dict[i64, String] = Dict.new
+static mut PV_REQ_PARSE_CACHE: Dict[String, PvReqParsed] = Dict.new
+static mut PV_TEXT_DONE: Option[Channel[PvTextDone]] = None
+static mut PV_TEXT_PENDING: i64 = 0
+static mut PV_TEXT_CACHE: Dict[String, PdfPageText] = Dict.new
+static mut PV_TEXT_KEYS: Array[String] = []
 static mut FM_DUR_DONE: Option[Channel[FmDurDone]] = None
-static mut FM_DUR_CACHE: Dict[String, String] = Dict.new ()
-static mut FM_DUR_INFLIGHT: Dict[String, bool] = Dict.new ()
+static mut FM_DUR_CACHE: Dict[String, String] = Dict.new
+static mut FM_DUR_INFLIGHT: Dict[String, bool] = Dict.new
 
 def _is_headless_mode -> bool
   if G_HEADLESS_FLAG < 0
@@ -117,7 +129,7 @@ def _find_tool name:String -> String
     return sys_cand
   # Fallback: look up Nix store binary directly when running outside Nix wrapper PATH
   mut hint = name
-  if name == "pdftoppm" or name == "pdfinfo"
+  if name == "pdftoppm" or name == "pdfinfo" or name == "pdftotext"
     hint = "poppler-utils-"
   elif name == "ffmpeg"
     hint = "ffmpeg"
@@ -384,16 +396,16 @@ def _on_grove_obj_destroyed obj:i64 -> ()
     if idx >= 0 and idx < FM_STATES.length
       FM_STATES[idx].all = []
       FM_STATES[idx].vis = []
-      FM_STATES[idx].selected = Dict.new ()
-      FM_STATES[idx].expanded = Dict.new ()
-      FM_STATES[idx].cut = Dict.new ()
-      FM_STATES[idx].git = Dict.new ()
-      FM_STATES[idx].cloud = Dict.new ()
-      FM_STATES[idx].usage_sizes = Dict.new ()
-      FM_STATES[idx].depths = Dict.new ()
-      FM_STATES[idx].parents = Dict.new ()
-      FM_STATES[idx].tags_map = Dict.new ()
-      FM_STATES[idx].ratings = Dict.new ()
+      FM_STATES[idx].selected = Dict.new
+      FM_STATES[idx].expanded = Dict.new
+      FM_STATES[idx].cut = Dict.new
+      FM_STATES[idx].git = Dict.new
+      FM_STATES[idx].cloud = Dict.new
+      FM_STATES[idx].usage_sizes = Dict.new
+      FM_STATES[idx].depths = Dict.new
+      FM_STATES[idx].parents = Dict.new
+      FM_STATES[idx].tags_map = Dict.new
+      FM_STATES[idx].ratings = Dict.new
       FM_STATES[idx].patterns = []
       FM_STATES[idx].obj = -1
     FM_OBJ_TO_IDX.delete obj
@@ -449,10 +461,10 @@ struct FmState
   anchor_row: i64
 
 static mut FM_STATES: Array[FmState] = []
-static mut FM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+static mut FM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
 
 # Per-TextDoc instance state
-static mut TD_LINES: Dict[i64, Array[String]] = Dict.new ()
+static mut TD_LINES: Dict[i64, Array[String]] = Dict.new
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -681,7 +693,7 @@ def _read_xattr_str path:String attr_name:String -> String
 
 pub def read_item_tags path:String -> Array[String]
   mut out: Array[String] = []
-  mut seen: Dict[String, bool] = Dict.new ()
+  mut seen: Dict[String, bool] = Dict.new
   xa = _read_xattr_str path "user.xdg.tags"
   if not xa.is_empty
     for part in xa.split ","
@@ -737,16 +749,16 @@ def _fm_ensure obj:i64 -> i64
     cancelled: false,
     all: [],
     vis: [],
-    selected: Dict.new (),
-    expanded: Dict.new (),
-    cut: Dict.new (),
-    git: Dict.new (),
-    cloud: Dict.new (),
-    usage_sizes: Dict.new (),
-    depths: Dict.new (),
-    parents: Dict.new (),
-    tags_map: Dict.new (),
-    ratings: Dict.new (),
+    selected: Dict.new,
+    expanded: Dict.new,
+    cut: Dict.new,
+    git: Dict.new,
+    cloud: Dict.new,
+    usage_sizes: Dict.new,
+    depths: Dict.new,
+    parents: Dict.new,
+    tags_map: Dict.new,
+    ratings: Dict.new,
     patterns: [],
     sort_key: "name",
     descending: false,
@@ -793,7 +805,7 @@ def _fm_row_val st:FmState row_i:i64 -> ui_js.Val
     tc = _tag_color tg
     if not tc.is_empty
       tcols_arr.push (ui_js.str tc)
-  o = ui_js.new_obj ()
+  o = ui_js.new_obj
   ui_js.obj_put o "name" (ui_js.str e.name)
   ui_js.obj_put o "path" (ui_js.str e.full_path)
   ui_js.obj_put o "isDir" (ui_js.bool e.is_dir)
@@ -978,7 +990,7 @@ def _fm_rebuild_vis idx:i64 -> ()
       vis.push e
   else
     mut roots: Array[GroveDirEntry] = []
-    mut by_parent: Dict[String, Array[GroveDirEntry]] = Dict.new ()
+    mut by_parent: Dict[String, Array[GroveDirEntry]] = Dict.new
     for raw_e in st.all
       e = _fm_entry_with_usage st raw_e
       if st.parents.contains e.full_path
@@ -1025,15 +1037,15 @@ def _fm_rebuild_vis idx:i64 -> ()
     ui_core.write_raw obj "status" (ui_js.str (_fm_status_text st))
 
 def _fm_load_dir idx:i64 dir_path:String -> ()
-  t0 = os_monotonic_ms ()
+  t0 = os_monotonic_ms
   mut st = FM_STATES[idx]
   st.gen += 1
   st.cancelled = false
   st.path = dir_path
-  st.selected = Dict.new ()
-  st.expanded = Dict.new ()
-  st.depths = Dict.new ()
-  st.parents = Dict.new ()
+  st.selected = Dict.new
+  st.expanded = Dict.new
+  st.depths = Dict.new
+  st.parents = Dict.new
   st.anchor_row = -1
   obj = st.obj
   if ui_core.alive obj
@@ -1062,7 +1074,7 @@ def _fm_load_dir idx:i64 dir_path:String -> ()
       dl = core_fs.grove_read_dir_opts dir_path true st.sort_key st.descending st.folders_first true
       entries = dl.entries
   st.all = entries
-  st.last_load_ms = (os_monotonic_ms ()) - t0
+  st.last_load_ms = os_monotonic_ms - t0
   FM_STATES[idx] = st
   _fm_rebuild_vis idx
   if ui_core.alive obj
@@ -1226,7 +1238,7 @@ def fm_select r:ui_js.HostReq -> ui_js.Val
   if row < 0 or row >= st.vis.length
     return ui_js.Val.Undef
   prev_sel = st.selected
-  mut next_sel: Dict[String, bool] = Dict.new ()
+  mut next_sel: Dict[String, bool] = Dict.new
   p = st.vis[row].full_path
   if mode == "set" or mode.is_empty
     next_sel[p] = true
@@ -1265,7 +1277,7 @@ def fm_select_all r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   mut st = FM_STATES[idx]
   prev_sel = st.selected
-  mut next_sel: Dict[String, bool] = Dict.new ()
+  mut next_sel: Dict[String, bool] = Dict.new
   for e in st.vis
     next_sel[e.full_path] = true
   st.selected = next_sel
@@ -1277,7 +1289,7 @@ def fm_clear_selection r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   mut st = FM_STATES[idx]
   prev_sel = st.selected
-  st.selected = Dict.new ()
+  st.selected = Dict.new
   FM_STATES[idx] = st
   _fm_sync_selection idx prev_sel
   ui_js.Val.Undef
@@ -1286,7 +1298,7 @@ def fm_invert_selection r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   mut st = FM_STATES[idx]
   prev_sel = st.selected
-  mut nxt: Dict[String, bool] = Dict.new ()
+  mut nxt: Dict[String, bool] = Dict.new
   for e in st.vis
     if not (prev_sel.contains e.full_path)
       nxt[e.full_path] = true
@@ -1300,7 +1312,7 @@ def fm_select_paths r:ui_js.HostReq -> ui_js.Val
   ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
   mut st = FM_STATES[idx]
   prev_sel = st.selected
-  mut next_sel: Dict[String, bool] = Dict.new ()
+  mut next_sel: Dict[String, bool] = Dict.new
   mut first_row: i64 = -1
   for p in ps
     next_sel[p] = true
@@ -1323,7 +1335,7 @@ def fm_select_rows r:ui_js.HostReq -> ui_js.Val
   additive = ui_js.truthy (ui_js.arg r.args 1)
   mut st = FM_STATES[idx]
   prev_sel = st.selected
-  mut next_sel: Dict[String, bool] = Dict.new ()
+  mut next_sel: Dict[String, bool] = Dict.new
   if additive
     for k in prev_sel.keys
       next_sel[k] = true
@@ -1408,7 +1420,7 @@ def fm_set_cut_paths r:ui_js.HostReq -> ui_js.Val
   ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
   mut st = FM_STATES[idx]
   prev_cut = st.cut
-  mut next_cut: Dict[String, bool] = Dict.new ()
+  mut next_cut: Dict[String, bool] = Dict.new
   for p in ps
     next_cut[p] = true
   st.cut = next_cut
@@ -1422,7 +1434,7 @@ def fm_set_git_status r:ui_js.HostReq -> ui_js.Val
   j = json.parse raw
   mut st = FM_STATES[idx]
   prev_git = st.git
-  mut next_git: Dict[String, String] = Dict.new ()
+  mut next_git: Dict[String, String] = Dict.new
   if j.is_object
     for k in j.keys
       next_git[k] = j.s k
@@ -1437,7 +1449,7 @@ def fm_set_cloud_status r:ui_js.HostReq -> ui_js.Val
   j = json.parse raw
   mut st = FM_STATES[idx]
   prev_cld = st.cloud
-  mut next_cld: Dict[String, String] = Dict.new ()
+  mut next_cld: Dict[String, String] = Dict.new
   if j.is_object
     for k in j.keys
       next_cld[k] = j.s k
@@ -1488,7 +1500,7 @@ def fm_set_usage_sizes r:ui_js.HostReq -> ui_js.Val
   if not j.is_object or j.keys.is_empty
     if st.usage_sizes.length == 0
       return ui_js.Val.Undef
-    st.usage_sizes = Dict.new ()
+    st.usage_sizes = Dict.new
   else
     for k in j.keys
       st.usage_sizes[k] = j.i k
@@ -1532,7 +1544,7 @@ def fm_toggle_expanded r:ui_js.HostReq -> ui_js.Val
   # Expand: read children and attach at depth + 1
   st.expanded[p] = true
   p_depth = if st.depths.contains p then st.depths[p] else 0
-  mut seen: Dict[String, bool] = Dict.new ()
+  mut seen: Dict[String, bool] = Dict.new
   for existing in st.all
     seen[existing.full_path] = true
   if e.is_dir
@@ -1581,9 +1593,9 @@ def fm_collapse_all r:ui_js.HostReq -> ui_js.Val
     if d == 0
       roots.push it
   st.all = roots
-  st.expanded = Dict.new ()
-  st.depths = Dict.new ()
-  st.parents = Dict.new ()
+  st.expanded = Dict.new
+  st.depths = Dict.new
+  st.parents = Dict.new
   FM_STATES[idx] = st
   _fm_rebuild_vis idx
   ui_js.Val.Undef
@@ -1591,7 +1603,7 @@ def fm_collapse_all r:ui_js.HostReq -> ui_js.Val
 def fm_refresh_tags r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
-  mut pset: Dict[String, bool] = Dict.new ()
+  mut pset: Dict[String, bool] = Dict.new
   for p in ps
     pset[p] = true
   mut st = FM_STATES[idx]
@@ -1636,7 +1648,7 @@ def _worker_fm_duration ch:Channel[FmDurDone] obj_h:i64 ckey:String fp:String ->
   sec = core_previews.grove_media_duration fp
   txt = _format_duration_secs sec
   _ = ch.send (FmDurDone { obj: obj_h, cache_key: ckey, path: fp, text: txt })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def fm_duration_at r:ui_js.HostReq -> ui_js.Val
@@ -1653,7 +1665,7 @@ def fm_duration_at r:ui_js.HostReq -> ui_js.Val
     return ui_js.str FM_DUR_CACHE[ckey]
   if not (FM_DUR_INFLIGHT.contains ckey)
     FM_DUR_INFLIGHT[ckey] = true
-    _ensure_async_pump ()
+    _ensure_async_pump
     obj_h = r.h
     fp = e.full_path
     if let Some(dch) = FM_DUR_DONE
@@ -1663,7 +1675,7 @@ def fm_duration_at r:ui_js.HostReq -> ui_js.Val
 def fm_refresh_ratings r:ui_js.HostReq -> ui_js.Val
   idx = _fm_ensure r.h
   ps = _parse_json_str_array (ui_js.to_str (ui_js.arg r.args 0))
-  mut pset: Dict[String, bool] = Dict.new ()
+  mut pset: Dict[String, bool] = Dict.new
   for p in ps
     pset[p] = true
   mut st = FM_STATES[idx]
@@ -1729,7 +1741,7 @@ def _td_load obj:i64 p:String -> ()
       blk_lines.push lines[j]
       j += 1
     blk = blk_lines.join "\n"
-    o = ui_js.new_obj ()
+    o = ui_js.new_obj
     ui_js.obj_put o "line" (ui_js.num ((i + 1) as f64))
     ui_js.obj_put o "text" (ui_js.str blk)
     ui_js.obj_put o "html" (ui_js.str blk)
@@ -1764,7 +1776,7 @@ def td_load r:ui_js.HostReq -> ui_js.Val
   ui_js.Val.Undef
 
 def td_request_languages r:ui_js.HostReq -> ui_js.Val
-  ui_core.write_raw r.h "languages" (ui_js.str (_td_languages_json ()))
+  ui_core.write_raw r.h "languages" (ui_js.str _td_languages_json)
   ui_js.Val.Undef
 
 def td_choose_syntax r:ui_js.HostReq -> ui_js.Val
@@ -1814,7 +1826,7 @@ def init_grove obj:i64 -> ()
   ui_core.write_raw obj "redoLabel" (ui_js.str "")
   ui_core.write_raw obj "placesRevision" (ui_js.num 1.0)
   ui_core.write_raw obj "settingsJson" (ui_js.str (_ensure_settings))
-  sp = canopy_socket_path ()
+  sp = canopy_socket_path
   ui_core.write_raw obj "canopyAvailable" (ui_js.bool (not sp.is_empty and (fs.path_exists sp)))
 
 def g_start r:ui_js.HostReq -> ui_js.Val
@@ -2257,17 +2269,17 @@ pub def canopy_folder_status_sock sock_path:String dir:String -> String
 def _worker_cloud_status ch:Channel[GroveAsyncDone] obj_h:i64 key:String sock_path:String dir:String -> i64
   payload = canopy_folder_status_sock sock_path dir
   _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def g_cloud_status r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   dir = ui_js.to_str (ui_js.arg r.args 1)
-  sp = canopy_socket_path ()
+  sp = canopy_socket_path
   if sp.is_empty or not (dir.starts_with "/") or not (fs.path_exists sp)
     _emit_async r.h key "{}"
     return ui_js.Val.Undef
-  _ensure_async_pump ()
+  _ensure_async_pump
   obj_h = r.h
   if let Some(ch) = G_ASYNC_DONE
     G_ASYNC_PENDING += 1
@@ -2282,11 +2294,11 @@ def g_known_tags r:ui_js.HostReq -> ui_js.Val
 
 def g_clipboard _r:ui_js.HostReq -> ui_js.Val
   mut ps: Array[String] = []
-  for p in jobs_bridge.get_clipboard_paths ()
+  for p in jobs_bridge.get_clipboard_paths
     ps.push (json.quote p)
   ui_js.str (json.obj [
     "${json.quote "paths"}:${json.arr ps}",
-    json.kv_bool "cut" (jobs_bridge.get_clipboard_cut ())
+    json.kv_bool "cut" jobs_bridge.get_clipboard_cut
   ])
 
 def g_copy_to_clipboard r:ui_js.HostReq -> ui_js.Val
@@ -2450,14 +2462,14 @@ def g_set_icon_theme r:ui_js.HostReq -> ui_js.Val
   dark = ui_js.truthy (ui_js.arg r.args 0)
   changed = ui_canvas.set_icon_theme_dark dark
   if changed
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.bool changed
 
 def g_grab_windows r:ui_js.HostReq -> ui_js.Val
   out_path = ui_js.to_str (ui_js.arg r.args 0)
   if out_path.is_empty
     return ui_js.Val.Undef
-  wins = ui_scene.visible_windows ()
+  wins = ui_scene.visible_windows
   mut w: i64 = -1
   if wins.length > 0
     w = wins[0]
@@ -2497,20 +2509,23 @@ def _ensure_async_channels -> ()
   if FM_DUR_DONE.is_none
     dch: Channel[FmDurDone] = channel 256
     FM_DUR_DONE = Some dch
+  if PV_TEXT_DONE.is_none
+    tch: Channel[PvTextDone] = channel 256
+    PV_TEXT_DONE = Some tch
 
 def _on_async_timer -> ui_js.Val
-  _drain_grove_async ()
+  _drain_grove_async
   ui_js.Val.Undef
 
 def _ensure_async_pump -> ()
-  _ensure_async_channels ()
+  _ensure_async_channels
   if G_ASYNC_TIMER < 0 or not (ui_core.alive G_ASYNC_TIMER)
-    tm = ui_core.create "Timer" (ui_core.root_ctx ()) -1
+    tm = ui_core.create "Timer" ui_core.root_ctx -1
     if tm >= 0
       ui_core.write_raw tm "interval" (ui_js.num 16.0)
       ui_core.write_raw tm "repeat" (ui_js.bool true)
       ui_core.write_raw tm "running" (ui_js.bool false)
-      ui_core.on tm "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_async_timer ())
+      ui_core.on tm "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val = _on_async_timer)
       G_ASYNC_TIMER = tm
   if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and not (ui_core.peek_bool G_ASYNC_TIMER "running")
     ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool true)
@@ -2548,22 +2563,30 @@ def _drain_grove_async -> ()
             break
           ri += 1
       any = true
-  if media_mpv.drain_mpv_updates ()
+  if let Some(tch) = PV_TEXT_DONE
+    while let Some(tres) = tch.try_recv
+      if PV_TEXT_PENDING > 0
+        PV_TEXT_PENDING -= 1
+      if not tres.cache_key.is_empty
+        _pv_text_cache_put tres.cache_key tres.page_text
+      _emit_async tres.obj tres.key tres.payload
+      any = true
+  if media_mpv.drain_mpv_updates
     any = true
-  if term_bridge.drain_term_chunks ()
+  if term_bridge.drain_term_chunks
     any = true
-  if du_bridge.drain_du_updates ()
+  if du_bridge.drain_du_updates
     any = true
-  if jobs_bridge.drain_job_updates ()
+  if jobs_bridge.drain_job_updates
     any = true
-  if sys_bridge.drain_sys_updates ()
+  if sys_bridge.drain_sys_updates
     any = true
-  if _is_headless_mode ()
-    if ui_canvas.image_drain_async ()
+  if _is_headless_mode
+    if ui_canvas.image_drain_async
       any = true
   if any
-    ui_core.mark_dirty ()
-  if G_ASYNC_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0
+    ui_core.mark_dirty
+  if G_ASYNC_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0 and PV_TEXT_PENDING <= 0
     if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and (ui_core.peek_bool G_ASYNC_TIMER "running")
       ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool false)
 
@@ -2657,7 +2680,7 @@ def _discover_cups_printers lpstat_bin:String lpoptions_bin:String -> String
     mut is_duplex = false
     mut default_media = ""
     mut media_arr: Array[String] = []
-    mut seen_media: Dict[String, bool] = Dict.new ()
+    mut seen_media: Dict[String, bool] = Dict.new
     if not lpoptions_bin.is_empty
       mut cmd_o = process.Command.new lpoptions_bin
       _ = cmd_o.args ["-p", p.name, "-l"]
@@ -2724,14 +2747,14 @@ def _discover_cups_printers lpstat_bin:String lpoptions_bin:String -> String
 def _worker_pv_printers ch:Channel[GroveAsyncDone] obj_h:i64 key:String lpstat_bin:String lpoptions_bin:String -> i64
   payload = _discover_cups_printers lpstat_bin lpoptions_bin
   _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def g_pv_printers r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   if key.is_empty
     return ui_js.Val.Undef
-  _ensure_async_pump ()
+  _ensure_async_pump
   lpstat_bin = _find_tool "lpstat"
   lpoptions_bin = _find_tool "lpoptions"
   obj_h = r.h
@@ -2762,7 +2785,7 @@ def _parse_lp_job_id stdout_s:String -> i64
   0
 
 def _run_cups_print lp_bin:String dry_run:bool job_json:String -> String
-  mut j = json.empty_obj ()
+  mut j = json.empty_obj
   match json.try_parse job_json
     Ok(v) -> j = v
     Err(_) -> return json.obj [json.kv "error" "Invalid print job JSON"]
@@ -2821,7 +2844,7 @@ def _run_cups_print lp_bin:String dry_run:bool job_json:String -> String
 def _worker_pv_print ch:Channel[GroveAsyncDone] obj_h:i64 key:String lp_bin:String dry_run:bool job_json:String -> i64
   payload = _run_cups_print lp_bin dry_run job_json
   _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def g_pv_print r:ui_js.HostReq -> ui_js.Val
@@ -2829,7 +2852,7 @@ def g_pv_print r:ui_js.HostReq -> ui_js.Val
   job_json = ui_js.to_str (ui_js.arg r.args 1)
   if key.is_empty
     return ui_js.Val.Undef
-  _ensure_async_pump ()
+  _ensure_async_pump
   lp_bin = _find_tool "lp"
   dry_run = ((env.get_env "GROVE_PRINT_DRY_RUN") ?? "") == "1"
   obj_h = r.h
@@ -2974,15 +2997,15 @@ def _worker_pv_pdf_info ch:Channel[GroveAsyncDone] obj_h:i64 key:String pdfinfo_
   ck = if res.0 then ckey else ""
   cv = if res.0 then res.1 else ""
   _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload: res.1, cache_key: ck, cache_val: cv })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def _enqueue_async_reply obj_h:i64 key:String payload:String -> ()
-  _ensure_async_pump ()
+  _ensure_async_pump
   if let Some(ch) = G_ASYNC_DONE
     G_ASYNC_PENDING += 1
     _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
-    ui.ui_wake_ui ()
+    ui.ui_wake_ui
 
 def g_pv_info r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
@@ -3001,7 +3024,7 @@ def g_pv_info r:ui_js.HostReq -> ui_js.Val
     if G_PDF_INFO_CACHE.contains ckey
       _enqueue_async_reply r.h key G_PDF_INFO_CACHE[ckey]
       return ui_js.Val.Undef
-    _ensure_async_pump ()
+    _ensure_async_pump
     pdfinfo_bin = _find_tool "pdfinfo"
     obj_h = r.h
     if let Some(ch) = G_ASYNC_DONE
@@ -3037,6 +3060,91 @@ def g_pv_info r:ui_js.HostReq -> ui_js.Val
     _enqueue_async_reply r.h key (json.obj [json.kv "error" "Could not read image dimensions"])
   ui_js.Val.Undef
 
+# ── PDF Text Selection (`pvSelect`) & Search (`pvSearch`) ────────────────────
+
+def _pv_text_cache_put ckey:String pg:PdfPageText -> ()
+  if not (PV_TEXT_CACHE.contains ckey)
+    if PV_TEXT_KEYS.length >= 64
+      oldest = PV_TEXT_KEYS[0]
+      PV_TEXT_CACHE.delete oldest
+      mut kept: Array[String] = []
+      mut i: i64 = 1
+      while i < PV_TEXT_KEYS.length
+        kept.push PV_TEXT_KEYS[i]
+        i += 1
+      PV_TEXT_KEYS = kept
+    PV_TEXT_KEYS.push ckey
+  PV_TEXT_CACHE[ckey] = pg
+
+def _worker_pv_select tch:Channel[PvTextDone] obj_h:i64 key:String ckey:String tool:String p:String page0:i64 password:String ax:f64 ay:f64 bx:f64 by:f64 mode:i64 -> i64
+  pg = pdf_text.extract_page tool p page0 password
+  payload = pdf_text.select_json pg ax ay bx by mode
+  _ = tch.send (PvTextDone { obj: obj_h, key, cache_key: ckey, page_text: pg, payload })
+  ui.ui_wake_ui
+  0
+
+def g_pv_select r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  password = ui_js.to_str (ui_js.arg r.args 2)
+  page0 = ui_js.to_i64 (ui_js.arg r.args 3)
+  ax = ui_js.to_num (ui_js.arg r.args 4)
+  ay = ui_js.to_num (ui_js.arg r.args 5)
+  bx = ui_js.to_num (ui_js.arg r.args 6)
+  by = ui_js.to_num (ui_js.arg r.args 7)
+  mode = ui_js.to_i64 (ui_js.arg r.args 8)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if p.is_empty or page0 < 0 or not (fs.path_exists p)
+    _emit_async r.h key "{\"quads\":[],\"text\":\"\"}"
+    return ui_js.Val.Undef
+  st = core_fs.grove_stat p
+  ckey = "$p|${st.mtime}|$page0|$password"
+  if PV_TEXT_CACHE.contains ckey
+    pg = PV_TEXT_CACHE[ckey]
+    payload = pdf_text.select_json pg ax ay bx by mode
+    _emit_async r.h key payload
+    ui_core.mark_dirty
+    return ui_js.Val.Undef
+  tool = _find_tool "pdftotext"
+  if tool.is_empty
+    _emit_async r.h key "{\"quads\":[],\"text\":\"\"}"
+    return ui_js.Val.Undef
+  _ensure_async_pump
+  obj_h = r.h
+  if let Some(tch) = PV_TEXT_DONE
+    PV_TEXT_PENDING += 1
+    _ = spawn (fn () -> i64 = _worker_pv_select tch obj_h key ckey tool p page0 password ax ay bx by mode)
+  ui_js.Val.Undef
+
+def _worker_pv_search ch:Channel[GroveAsyncDone] obj_h:i64 key:String tool:String p:String password:String query:String -> i64
+  pages = pdf_text.extract_all_pages tool p password
+  payload = pdf_text.search_pages_json pages query 500
+  _ = ch.send (GroveAsyncDone { obj: obj_h, key, payload, cache_key: "", cache_val: "" })
+  ui.ui_wake_ui
+  0
+
+def g_pv_search r:ui_js.HostReq -> ui_js.Val
+  key = ui_js.to_str (ui_js.arg r.args 0)
+  p = ui_js.to_str (ui_js.arg r.args 1)
+  password = ui_js.to_str (ui_js.arg r.args 2)
+  query = ui_js.to_str (ui_js.arg r.args 3)
+  if key.is_empty
+    return ui_js.Val.Undef
+  if p.is_empty or query.trim.is_empty or not (fs.path_exists p)
+    _emit_async r.h key "[]"
+    return ui_js.Val.Undef
+  tool = _find_tool "pdftotext"
+  if tool.is_empty
+    _emit_async r.h key "[]"
+    return ui_js.Val.Undef
+  _ensure_async_pump
+  obj_h = r.h
+  if let Some(ch) = G_ASYNC_DONE
+    G_ASYNC_PENDING += 1
+    _ = spawn (fn () -> i64 = _worker_pv_search ch obj_h key tool p password query)
+  ui_js.Val.Undef
+
 # ── PvCanvas: Real Image & PDF Page Renderer ─────────────────────────────────
 
 def _parse_pv_req req_str:String -> PvReqParsed
@@ -3058,7 +3166,7 @@ def _parse_pv_req req_str:String -> PvReqParsed
           }
       Err(_) -> ()
   if PV_REQ_PARSE_CACHE.length > 512
-    PV_REQ_PARSE_CACHE = Dict.new ()
+    PV_REQ_PARSE_CACHE = Dict.new
   PV_REQ_PARSE_CACHE[req_str] = parsed
   parsed
 
@@ -3069,17 +3177,17 @@ def _worker_pv_pdf_render pch:Channel[PvPdfDone] ckey:String pdftoppm_bin:String
   png_p = _render_pdf_page_png_with_tool pdftoppm_bin p pg1 mtime_s rw pw
   err_s = if png_p.is_empty then "Could not render PDF page" else ""
   _ = pch.send (PvPdfDone { cache_key: ckey, png_path: png_p, err: err_s })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def _pv_request_pdf_render ckey:String p:String pg1:i64 mtime_s:String rw:i64 pw:String -> ()
   if PV_PDF_CACHE.contains ckey or PV_PDF_INFLIGHT.contains ckey
     return ()
-  _ensure_async_pump ()
+  _ensure_async_pump
   pdftoppm_bin = _find_tool "pdftoppm"
   if pdftoppm_bin.is_empty
     PV_PDF_ERR[ckey] = "pdftoppm not found"
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
     return ()
   if let Some(pch) = PV_PDF_DONE
     PV_PDF_INFLIGHT[ckey] = true
@@ -3097,18 +3205,18 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
     ui_core.write_raw item "error" (ui_js.str "")
     ui_core.write_raw item "imageWidth" (ui_js.num 0.0)
     ui_core.write_raw item "imageHeight" (ui_js.num 0.0)
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
     return ui_js.Val.Undef
   pr = _parse_pv_req req_str
   if not pr.ok or pr.path.is_empty
     ui_core.write_raw item "ready" (ui_js.bool false)
     ui_core.write_raw item "error" (ui_js.str "Invalid preview request")
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
     return ui_js.Val.Undef
   if not (fs.path_exists pr.path)
     ui_core.write_raw item "ready" (ui_js.bool false)
     ui_core.write_raw item "error" (ui_js.str "File not found")
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
     return ui_js.Val.Undef
   ui_core.write_raw item "error" (ui_js.str "")
   if pr.kind == "image"
@@ -3119,9 +3227,9 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
       ui_core.write_raw item "ready" (ui_js.bool true)
     else
       ui_core.write_raw item "ready" (ui_js.bool false)
-      if not (_is_headless_mode ())
+      if not _is_headless_mode
         ui_canvas.image_request_async pr.path rw rw
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   elif pr.kind == "pdf"
     st = core_fs.grove_stat pr.path
     pg1 = if pr.page >= 0 then pr.page + 1 else 1
@@ -3133,12 +3241,12 @@ def _on_pv_canvas_request_changed item:i64 -> ui_js.Val
         ui_core.write_raw item "ready" (ui_js.bool true)
       else
         ui_core.write_raw item "ready" (ui_js.bool false)
-        if not (_is_headless_mode ())
+        if not _is_headless_mode
           ui_canvas.image_request_async png_p 0 0
     else
       ui_core.write_raw item "ready" (ui_js.bool false)
       _pv_request_pdf_render ckey pr.path pg1 "${st.mtime}" rw pr.password
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 def init_pv_canvas obj:i64 -> ()
@@ -3151,7 +3259,7 @@ def paint_pv_canvas item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   ih = (h + 0.5) as i64
   if iw <= 0 or ih <= 0
     return ()
-  _drain_grove_async ()
+  _drain_grove_async
   req_str = ui_core.peek_str item "request"
   if req_str.is_empty
     if ui_core.peek_bool item "ready"
@@ -3198,7 +3306,7 @@ def paint_pv_canvas item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
   is_svg = (low_dp.ends_with ".svg") or (low_dp.ends_with ".svgz")
   req_w_i = if is_svg then iw * sc_img else 0
   req_h_i = if is_svg then ih * sc_img else 0
-  headless = _is_headless_mode ()
+  headless = _is_headless_mode
   if not headless
     if not (ui_canvas.image_has_cached draw_path req_w_i req_h_i)
       ui_canvas.image_request_async draw_path req_w_i req_h_i
@@ -3270,13 +3378,13 @@ def _range_slider_update_drag item:i64 lx:f64 -> ()
     clamped = math.min_f64 v v2
     ui_core.set_value n1 "value" (ui_js.num clamped)
     ui_core.emit n1 "moved" []
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   elif ui_core.peek_bool n2 "pressed"
     v1 = ui_core.peek_num n1 "value"
     clamped = math.max_f64 v v1
     ui_core.set_value n2 "value" (ui_js.num clamped)
     ui_core.emit n2 "moved" []
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
 
 def range_slider_pointer item:i64 kind:i64 lx:f64 _ly:f64 btn:i64 -> bool
   if btn != 1
@@ -3307,7 +3415,7 @@ def range_slider_pointer item:i64 kind:i64 lx:f64 _ly:f64 btn:i64 -> bool
   elif kind == 2
     ui_core.set_value n1 "pressed" (ui_js.bool false)
     ui_core.set_value n2 "pressed" (ui_js.bool false)
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
     return true
   false
 
@@ -3353,7 +3461,7 @@ def _reg_aux_types -> ()
     ui_core.prop "lang" "string" (ui_js.str ""),
     ui_core.prop "syntax" "string" (ui_js.str ""),
     ui_core.prop "detected" "string" (ui_js.str ""),
-    ui_core.prop "languages" "string" (ui_js.str (_td_languages_json ())),
+    ui_core.prop "languages" "string" (ui_js.str _td_languages_json),
     ui_core.prop "lines" "int" (ui_js.num 0.0),
     ui_core.prop "maxCols" "int" (ui_js.num 0.0),
     ui_core.prop "family" "string" (ui_js.str "sans-serif"),
@@ -3582,7 +3690,7 @@ def _reg_aux_types -> ()
     ui_core.prop "audioInputs" "var" (ui_js.arr []),
     ui_core.prop "defaultAudioOutput" "var" (ui_js.Val.Null)
   ]
-  media_mpv.register_media_player_globals ()
+  media_mpv.register_media_player_globals
   ui_core.register_type "MediaPlayer" "QtObject" false [
     ui_core.prop "source" "string" (ui_js.str ""),
     ui_core.prop "playbackState" "int" (ui_js.num 0.0),
@@ -3634,7 +3742,7 @@ pub def register_grove -> ()
     return ()
   G_REGISTERED = true
   ui_core.add_destroy_hook _on_grove_obj_destroyed
-  ui_scene.add_wake_hook (fn () -> () = _drain_grove_async ())
+  ui_scene.add_wake_hook (fn () -> () = _drain_grove_async)
   ui_canvas.register_image_provider "image://pdfpage/" _grove_pdfpage_provider
   ui_canvas.register_image_provider "image://thumb/" _grove_thumb_provider
 
@@ -3757,6 +3865,8 @@ pub def register_grove -> ()
   ui_core.native_method "Grove" "quitApp" g_quit_app
   ui_core.native_method "Grove" "writeText" g_write_text
   ui_core.native_method "Grove" "pvInfo" g_pv_info
+  ui_core.native_method "Grove" "pvSelect" g_pv_select
+  ui_core.native_method "Grove" "pvSearch" g_pv_search
   ui_core.native_method "Grove" "pvPrinters" g_pv_printers
   ui_core.native_method "Grove" "pvPrint" g_pv_print
 
@@ -3769,7 +3879,7 @@ pub def register_grove -> ()
     "mediaTrim", "mountDevice", "mountImage", "officePdf", "playerProbe",
     "playerScreenRecording", "pvAnnots", "pvCopyRegion", "pvExportImage",
     "pvExportPage", "pvImagesPdf", "pvLinks",
-    "pvSavePdf", "pvSearch", "pvSelect", "pvSetSignatures", "pvSignatures",
+    "pvSavePdf", "pvSetSignatures", "pvSignatures",
     "pvWidgets", "quickAction", "rcloneDelete", "rcloneStep", "renameApply",
     "renamePreview", "repoChanges", "restoreSubvolume", "restoreTrash",
     "runCommand", "setComment", "setDefaultApp", "setFolderIcon", "setMode",
@@ -3851,4 +3961,4 @@ pub def register_grove -> ()
   ui_core.native_method "Grove" "testWheel" sys_bridge.g_test_wheel
   ui_core.native_method "Grove" "testWheelX" sys_bridge.g_test_wheel_x
 
-  _reg_aux_types ()
+  _reg_aux_types

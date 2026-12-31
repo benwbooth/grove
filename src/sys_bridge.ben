@@ -53,7 +53,7 @@ def _state_dir -> String
   xdg = (env.get_env "XDG_STATE_HOME") ?? ""
   if not xdg.is_empty
     return "$xdg/grove"
-  "${_home_dir ()}/.local/state/grove"
+  "${_home_dir}/.local/state/grove"
 
 def _bump_places_revision -> ()
   for o in SYS_GROVE_OBJS
@@ -111,14 +111,14 @@ def _save_favourites favs:Array[String] -> ()
   for o in SYS_GROVE_OBJS
     if ui_core.alive o
       ui_core.write_raw o "settingsJson" (ui_js.str new_json)
-  _bump_places_revision ()
+  _bump_places_revision
 
 pub def g_add_favourite r:ui_js.HostReq -> ui_js.Val
   p = (ui_js.to_str (ui_js.arg r.args 0)).trim
   idx = if r.args.length >= 2 then ui_js.to_i64 (ui_js.arg r.args 1) else -1
   if p.is_empty
     return ui_js.Val.Undef
-  cur = _load_favourites ()
+  cur = _load_favourites
   mut cleaned: Array[String] = []
   for f in cur
     if f != p
@@ -141,7 +141,7 @@ pub def g_remove_favourite r:ui_js.HostReq -> ui_js.Val
   p = (ui_js.to_str (ui_js.arg r.args 0)).trim
   if p.is_empty
     return ui_js.Val.Undef
-  cur = _load_favourites ()
+  cur = _load_favourites
   mut out: Array[String] = []
   for f in cur
     if f != p
@@ -152,7 +152,7 @@ pub def g_remove_favourite r:ui_js.HostReq -> ui_js.Val
 pub def g_move_favourite r:ui_js.HostReq -> ui_js.Val
   from_i = ui_js.to_i64 (ui_js.arg r.args 0)
   to_i = ui_js.to_i64 (ui_js.arg r.args 1)
-  cur = _load_favourites ()
+  cur = _load_favourites
   if from_i < 0 or from_i >= cur.length or from_i == to_i
     return ui_js.Val.Undef
   item = cur[from_i]
@@ -192,7 +192,7 @@ pub def g_save_smart_folder r:ui_js.HostReq -> ui_js.Val
   cm = if j.is_object then j.t "contents" else false
   sf = SmartFolder { name, root, query: q_raw, kind, content_mode: cm }
   _ = core_search.grove_save_smart_folder sf
-  _bump_places_revision ()
+  _bump_places_revision
   ui_js.Val.Undef
 
 pub def g_remove_smart_folder r:ui_js.HostReq -> ui_js.Val
@@ -208,16 +208,16 @@ pub def g_remove_smart_folder r:ui_js.HostReq -> ui_js.Val
       if not t.is_empty and not (t.starts_with "$name\t")
         lines.push t
     _ = fs.write_text p (if lines.is_empty then "" else "${lines.join "\n"}\n")
-  _bump_places_revision ()
+  _bump_places_revision
   ui_js.Val.Undef
 
 # ── Player Recents ───────────────────────────────────────────────────────────
 
 def _player_recents_file -> String
-  "${_state_dir ()}/player-recents.json"
+  "${_state_dir}/player-recents.json"
 
 def _read_player_recents -> Array[String]
-  p = _player_recents_file ()
+  p = _player_recents_file
   mut out: Array[String] = []
   if fs.path_exists p
     raw = (fs.read_text p) ?? ""
@@ -231,7 +231,7 @@ def _read_player_recents -> Array[String]
 
 pub def g_player_recents r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  recs = _read_player_recents ()
+  recs = _read_player_recents
   mut arr: Array[String] = []
   for rp in recs
     arr.push (json.quote rp)
@@ -243,7 +243,7 @@ pub def g_player_add_recent r:ui_js.HostReq -> ui_js.Val
   if p.is_empty
     return ui_js.Val.Undef
   mut cur: Array[String] = []
-  fp = _player_recents_file ()
+  fp = _player_recents_file
   if fs.path_exists fp
     j = json.parse ((fs.read_text fp) ?? "")
     if j.is_array
@@ -256,7 +256,7 @@ pub def g_player_add_recent r:ui_js.HostReq -> ui_js.Val
   while i < cur.length and out.length < 30
     out.push (json.quote cur[i])
     i += 1
-  _ = fs.mkdir_p (_state_dir ())
+  _ = fs.mkdir_p _state_dir
   _ = fs.write_text fp (json.arr out)
   ui_js.Val.Undef
 
@@ -294,7 +294,7 @@ pub def g_forget_server r:ui_js.HostReq -> ui_js.Val
       if not t.is_empty and not (t.starts_with "$name\t")
         kept.push t
     _ = fs.write_text p (if kept.is_empty then "" else "${kept.join "\n"}\n")
-  _bump_places_revision ()
+  _bump_places_revision
   _emit_now r.h key (json.obj [json.kv_bool "ok" true])
   ui_js.Val.Undef
 
@@ -326,12 +326,12 @@ def _discover_network_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
           json.kv "source" "mounted"
         ])
   _ = ch.send (SysAsyncReply { obj, key, payload: json.arr found })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_discover_network r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  _ensure_sys_ch ()
+  _ensure_sys_ch
   obj_h = r.h
   if let Some(ch) = SYS_ASYNC_CH
     _ = spawn (fn () -> i64 = _discover_network_worker obj_h key ch)
@@ -357,12 +357,12 @@ def _nearby_devices_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
               ])
     Err(_) -> ()
   _ = ch.send (SysAsyncReply { obj, key, payload: "{\"devices\":${json.arr devs}}" })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_nearby_devices r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  _ensure_sys_ch ()
+  _ensure_sys_ch
   obj_h = r.h
   if let Some(ch) = SYS_ASYNC_CH
     _ = spawn (fn () -> i64 = _nearby_devices_worker obj_h key ch)
@@ -394,15 +394,15 @@ def _parse_rclone_conf conf_path:String -> String
 
 def _rclone_drives_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
   xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
-  base = if not xdg.is_empty then xdg else "${_home_dir ()}/.config"
+  base = if not xdg.is_empty then xdg else "${_home_dir}/.config"
   payload = _parse_rclone_conf "$base/rclone/rclone.conf"
   _ = ch.send (SysAsyncReply { obj, key, payload })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_rclone_drives r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  _ensure_sys_ch ()
+  _ensure_sys_ch
   obj_h = r.h
   if let Some(ch) = SYS_ASYNC_CH
     _ = spawn (fn () -> i64 = _rclone_drives_worker obj_h key ch)
@@ -429,13 +429,13 @@ def _rclone_providers_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
     ]
     payload = "{\"providers\":$def_p}"
   _ = ch.send (SysAsyncReply { obj, key, payload })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_rclone_providers r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   SYS_RCLONE_CANCEL = false
-  _ensure_sys_ch ()
+  _ensure_sys_ch
   obj_h = r.h
   if let Some(ch) = SYS_ASYNC_CH
     _ = spawn (fn () -> i64 = _rclone_providers_worker obj_h key ch)
@@ -466,8 +466,8 @@ pub def list_templates_in dir:String -> String
 
 pub def g_templates r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  mut tdir = "${_home_dir ()}/Templates"
-  ud = "${_home_dir ()}/.config/user-dirs.dirs"
+  mut tdir = "${_home_dir}/Templates"
+  ud = "${_home_dir}/.config/user-dirs.dirs"
   if fs.path_exists ud
     for ln in ((fs.read_text ud) ?? "").lines
       t = ln.trim
@@ -475,8 +475,8 @@ pub def g_templates r:ui_js.HostReq -> ui_js.Val
         mut v = t[18:].trim
         if (v.starts_with "\"") and (v.ends_with "\"") and v.length >= 2
           v = v[1:(v.length - 1)]
-        v = v.replace "$HOME" (_home_dir ())
-        if not v.is_empty and v != (_home_dir ())
+        v = v.replace "$HOME" _home_dir
+        if not v.is_empty and v != _home_dir
           tdir = v
   _emit_now r.h key (list_templates_in tdir)
   ui_js.Val.Undef
@@ -490,9 +490,9 @@ def _parse_servicemenu_file fp:String inout out:Array[String] -> ()
   mut grp = ""
   mut mimes = ""
   mut submenu = ""
-  mut act_names: Dict[String, String] = Dict.new ()
-  mut act_icons: Dict[String, String] = Dict.new ()
-  mut act_execs: Dict[String, String] = Dict.new ()
+  mut act_names: Dict[String, String] = Dict.new
+  mut act_icons: Dict[String, String] = Dict.new
+  mut act_execs: Dict[String, String] = Dict.new
   mut order: Array[String] = []
   for ln in raw.lines
     t = ln.trim
@@ -550,7 +550,7 @@ pub def list_service_menus_in dirs:Array[String] -> String
 
 pub def g_service_menus r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
-  h = _home_dir ()
+  h = _home_dir
   dirs = [
     "$h/.local/share/kio/servicemenus",
     "$h/.local/share/kservices5/ServiceMenus",
@@ -627,13 +627,13 @@ def _snapshots_worker obj:i64 key:String p:String ch:Channel[SysAsyncReply] -> i
         list_j.push (json.obj [json.kv "name" (core_fs.grove_basename sv), json.kv "path" sv, json.kv "date" "", json.kv_int "mtime" 0])
   payload = "{\"current\":$cur_s,\"list\":${json.arr list_j}}"
   _ = ch.send (SysAsyncReply { obj, key, payload })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_snapshots r:ui_js.HostReq -> ui_js.Val
   key = ui_js.to_str (ui_js.arg r.args 0)
   p = ui_js.to_str (ui_js.arg r.args 1)
-  _ensure_sys_ch ()
+  _ensure_sys_ch
   obj_h = r.h
   if let Some(ch) = SYS_ASYNC_CH
     _ = spawn (fn () -> i64 = _snapshots_worker obj_h key p ch)
@@ -772,7 +772,7 @@ pub def g_accounts_sign_in r:ui_js.HostReq -> ui_js.Val
 # ── Synthetic Input Test Helpers (wired to real BenUI ui_scene dispatch) ─────
 
 def _active_window -> i64
-  wins = ui_scene.visible_windows ()
+  wins = ui_scene.visible_windows
   if wins.length > 0
     return wins[0]
   if ui_items.windows.length > 0
@@ -782,21 +782,21 @@ def _active_window -> i64
 pub def g_test_click r:ui_js.HostReq -> ui_js.Val
   x = ui_js.to_num (ui_js.arg r.args 0)
   y = ui_js.to_num (ui_js.arg r.args 1)
-  w = _active_window ()
+  w = _active_window
   if w >= 0 and ui_core.alive w
     ui_scene.dispatch_click w x y
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 pub def g_test_key r:ui_js.HostReq -> ui_js.Val
   k = ui_js.to_i64 (ui_js.arg r.args 0)
   mods = ui_js.to_i64 (ui_js.arg r.args 1)
   txt = ui_js.to_str (ui_js.arg r.args 2)
-  w = _active_window ()
+  w = _active_window
   if w >= 0 and ui_core.alive w
     ui_scene.dispatch_key w k mods txt
     ui_scene.dispatch_key_release w k mods txt
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 pub def g_test_wheel r:ui_js.HostReq -> ui_js.Val
@@ -804,20 +804,20 @@ pub def g_test_wheel r:ui_js.HostReq -> ui_js.Val
   y = ui_js.to_num (ui_js.arg r.args 1)
   ang = ui_js.to_i64 (ui_js.arg r.args 2)
   px = ui_js.to_num (ui_js.arg r.args 3)
-  w = _active_window ()
+  w = _active_window
   if w >= 0 and ui_core.alive w
     ui_scene.dispatch_wheel_ex w x y 0.0 px 0 ang 0 0
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 pub def g_test_wheel_x r:ui_js.HostReq -> ui_js.Val
   x = ui_js.to_num (ui_js.arg r.args 0)
   y = ui_js.to_num (ui_js.arg r.args 1)
   ang = ui_js.to_i64 (ui_js.arg r.args 2)
-  w = _active_window ()
+  w = _active_window
   if w >= 0 and ui_core.alive w
     ui_scene.dispatch_wheel_ex w x y 0.0 0.0 ang 0 0 0
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 pub def g_test_touchpad r:ui_js.HostReq -> ui_js.Val
@@ -830,14 +830,14 @@ pub def g_test_touchpad r:ui_js.HostReq -> ui_js.Val
   stop_mask = ui_js.to_i64 (ui_js.arg r.args 6)
   if steps <= 0
     steps = 1
-  w = _active_window ()
+  w = _active_window
   if w >= 0 and ui_core.alive w
     mut i: i64 = 0
     while i < steps
       sm = if i == steps - 1 then stop_mask else 0
       ui_scene.dispatch_wheel_ex w x y dx dy 0 0 1 sm
       i += 1
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 def _apply_pinch_walk item:i64 factor:f64 -> ()
@@ -857,8 +857,8 @@ pub def g_test_pinch r:ui_js.HostReq -> ui_js.Val
   _x = ui_js.to_num (ui_js.arg r.args 0)
   _y = ui_js.to_num (ui_js.arg r.args 1)
   factor = ui_js.to_num (ui_js.arg r.args 2)
-  w = _active_window ()
+  w = _active_window
   if w >= 0 and ui_core.alive w and factor > 0.0
     _apply_pinch_walk w factor
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef

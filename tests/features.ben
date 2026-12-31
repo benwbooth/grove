@@ -398,7 +398,7 @@ def check_no_crash_and_js st:SuiteState pr:ProbeResult check_new_js:bool=true ->
   ""
 
 def record_test inout st:SuiteState name:String ok:bool detail:String t0_ms:i64 -> ()
-  dt = fmt_secs ((os_monotonic_ms ()) - t0_ms)
+  dt = fmt_secs (os_monotonic_ms - t0_ms)
   if ok
     st.passed += 1
     print "  [PASS] $name ($dt) — $detail"
@@ -837,7 +837,7 @@ def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[Stri
   mut rss_samples: Array[i64] = []
   mut rc_val: i64 = -1
   mut err_extra = ""
-  t_start = os_monotonic_ms ()
+  t_start = os_monotonic_ms
   match cmd.spawn
     Ok(mut ch) ->
       mut done = false
@@ -852,7 +852,7 @@ def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[Stri
                 rc_val = (st.code ?? -1) as i64
                 done = true
               None ->
-                if ((os_monotonic_ms ()) - t_start) > timeout_sec * 1000
+                if (os_monotonic_ms - t_start) > timeout_sec * 1000
                   _ = ch.kill
                   _ = ch.wait
                   rc_val = 124
@@ -890,7 +890,7 @@ def main -> ()
   mut st = SuiteState { passed: 0, failed: 0, failures: [], baseline_js: [] }
 
   ## ── 1. CLI --version ─────────────────────────────────────────────────────
-  t1 = os_monotonic_ms ()
+  t1 = os_monotonic_ms
   v1 = run_cli bin ["--version"]
   r1 = v1.0
   c1 = v1.1
@@ -902,7 +902,7 @@ def main -> ()
     record_test st "cli_version" true r1.stdout.trim t1
 
   ## ── 2. CLI --help ────────────────────────────────────────────────────────
-  t2 = os_monotonic_ms ()
+  t2 = os_monotonic_ms
   v2 = run_cli bin ["--help"]
   r2 = v2.0
   c2 = v2.1
@@ -930,7 +930,7 @@ def main -> ()
       record_test st "cli_help" true "all ${req_help.length} usage lines verified" t2
 
   ## ── 3. CLI headless folder listing ───────────────────────────────────────
-  t3 = os_monotonic_ms ()
+  t3 = os_monotonic_ms
   v3 = run_cli bin ["--headless", repo]
   r3 = v3.0
   c3 = v3.1
@@ -943,7 +943,7 @@ def main -> ()
     record_test st "cli_headless_list" true out3 t3
 
   ## ── 4. CLI headless --disk-utility ───────────────────────────────────────
-  t4 = os_monotonic_ms ()
+  t4 = os_monotonic_ms
   v4 = run_cli bin ["--headless", "--disk-utility"]
   r4 = v4.0
   c4 = v4.1
@@ -956,7 +956,7 @@ def main -> ()
     record_test st "cli_headless_disk_utility" true out4 t4
 
   ## ── 5. CLI headless --preview ────────────────────────────────────────────
-  t5 = os_monotonic_ms ()
+  t5 = os_monotonic_ms
   v5 = run_cli bin ["--headless", "--preview", "$repo/Build.toml"]
   r5 = v5.0
   c5 = v5.1
@@ -969,7 +969,7 @@ def main -> ()
     record_test st "cli_headless_preview" true out5 t5
 
   ## ── 6. CLI --audit-ui ────────────────────────────────────────────────────
-  t6 = os_monotonic_ms ()
+  t6 = os_monotonic_ms
   v6 = run_cli bin ["--audit-ui"]
   r6 = v6.0
   c6 = v6.1
@@ -1000,7 +1000,7 @@ def main -> ()
       record_test st "cli_audit_ui" true "all ${req_audit.length} audit assertions passed" t6
 
   ## ── 7. CLI positional PATH, --new-window & --select ──────────────────────
-  t7 = os_monotonic_ms ()
+  t7 = os_monotonic_ms
   v7a = run_cli bin ["--headless", "/tmp"]
   v7b = run_cli bin ["--headless", "--new-window", "--select", "/tmp"]
   if v7a.0.rc != 0 or not v7a.1.is_empty or v7b.0.rc != 0 or not v7b.1.is_empty
@@ -1011,7 +1011,7 @@ def main -> ()
     record_test st "cli_open_path_and_select" true "opened /tmp and handled --new-window --select" t7
 
   ## ── 8. CLI Archiver subcommands round-trip ───────────────────────────────
-  t8 = os_monotonic_ms ()
+  t8 = os_monotonic_ms
   arc_td = match fs.mkdtemp "grove_arc_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1038,7 +1038,7 @@ def main -> ()
       record_test st "cli_archiver_subcommands" true "--compress, --archive, --test-archive, --extract-to round-trip verified" t8
 
   ## ── 9. CLI headless companion modes (--service/--portal/--print/--play) ──
-  t9 = os_monotonic_ms ()
+  t9 = os_monotonic_ms
   v9_svc = run_cli bin ["--headless", "--service"]
   v9_prt = run_cli bin ["--headless", "--portal"]
   v9_prn = run_cli bin ["--headless", "--print", "$repo/Build.toml"]
@@ -1060,7 +1060,7 @@ def main -> ()
   cleanup_probe pr_base
 
   ## ── 10. GUI --disk-utility mode ──────────────────────────────────────────
-  t10 = os_monotonic_ms ()
+  t10 = os_monotonic_ms
   pr10 = run_probe bin ["--disk-utility"] ["wait 450", "paint", "dump du", "quit"]
   err10 = check_no_crash_and_js st pr10 false
   if not err10.is_empty
@@ -1082,7 +1082,7 @@ def main -> ()
   cleanup_probe pr10
 
   ## ── 11. GUI --preview mode ───────────────────────────────────────────────
-  t11 = os_monotonic_ms ()
+  t11 = os_monotonic_ms
   pr11 = run_probe bin ["--preview", "$repo/Build.toml"] ["wait 450", "paint", "dump pv", "quit"]
   err11 = check_no_crash_and_js st pr11 false
   if not err11.is_empty
@@ -1104,7 +1104,7 @@ def main -> ()
   cleanup_probe pr11
 
   ## ── 12. View modes: Ctrl+1 Icons / Ctrl+2 List / Ctrl+3 Columns / Ctrl+4 Gallery
-  t12 = os_monotonic_ms ()
+  t12 = os_monotonic_ms
   pr12 = run_probe bin [repo] [
     "wait 350", "paint",
     "key 2 Ctrl", "wait 250", "paint", "dump list",
@@ -1138,7 +1138,7 @@ def main -> ()
   cleanup_probe pr12
 
   ## ── 13. F3 Split View toggle ─────────────────────────────────────────────
-  t13 = os_monotonic_ms ()
+  t13 = os_monotonic_ms
   pr13 = run_probe bin [repo] [
     "wait 350", "paint", "dump before",
     "key F3", "wait 250", "paint", "dump split_on",
@@ -1163,7 +1163,7 @@ def main -> ()
   cleanup_probe pr13
 
   ## ── 14. Search filter ────────────────────────────────────────────────────
-  t14 = os_monotonic_ms ()
+  t14 = os_monotonic_ms
   pr14 = run_probe bin [repo] [
     "wait 350", "paint",
     "key 2 Ctrl", "wait 200", "paint", "dump before",
@@ -1203,7 +1203,7 @@ def main -> ()
   cleanup_probe pr14
 
   ## ── 15. Settings (Ctrl+,) & Help (F1) ────────────────────────────────────
-  t15 = os_monotonic_ms ()
+  t15 = os_monotonic_ms
   pr15 = run_probe bin [repo] [
     "wait 350", "paint",
     "key , Ctrl", "wait 300", "paint", "dump settings",
@@ -1248,7 +1248,7 @@ def main -> ()
   cleanup_probe pr15
 
   ## ── 16. Scrolling (wheel + fractional trackpad events) ───────────────────
-  t16 = os_monotonic_ms ()
+  t16 = os_monotonic_ms
   qml_dir = "$repo/qml"
   pr16 = run_probe bin [qml_dir] [
     "wait 400", "paint",
@@ -1286,7 +1286,7 @@ def main -> ()
   cleanup_probe pr16
 
   ## ── 17. AppMenu (MacMenuButton open, verify items, Escape) ───────────────
-  t17 = os_monotonic_ms ()
+  t17 = os_monotonic_ms
   mb_opt = find_node base_dump "MacMenuButton" 0
   if mb_opt.is_none
     record_test st "app_menu_open_escape" false "MacMenuButton not found in initial scene tree" t17
@@ -1315,7 +1315,7 @@ def main -> ()
     cleanup_probe pr17
 
   ## ── 18. Titlebar drag (ChromeTitleArea / titlebar down + move + up) ──────
-  t18 = os_monotonic_ms ()
+  t18 = os_monotonic_ms
   mut tx: i64 = 540
   mut ty: i64 = 22
   mut drag_kind = "toolbar title drag area"
@@ -1343,7 +1343,7 @@ def main -> ()
   cleanup_probe pr18
 
   ## ── 19. Window close (WindowControls / ChromeButtons) ────────────────────
-  t19 = os_monotonic_ms ()
+  t19 = os_monotonic_ms
   mut wc_opt = find_node base_dump "WindowControls" 0
   if wc_opt.is_none
     wc_opt = find_node base_dump "ChromeButtons" 0
@@ -1381,7 +1381,7 @@ def main -> ()
     cleanup_probe pr19
 
   ## ── 20. Sidebar show/hide animation ──────────────────────────────────────
-  t20 = os_monotonic_ms ()
+  t20 = os_monotonic_ms
   pr20 = run_probe bin [repo] [
     "wait 350", "paint", "dump sb_open",
     "key F9", "wait 70", "paint", "dump sb_hide_mid",
@@ -1430,7 +1430,7 @@ def main -> ()
   cleanup_probe pr20
 
   ## ── 21. Fast file clicks + Text/TOML/Image preview & Modified/Created ────
-  t21 = os_monotonic_ms ()
+  t21 = os_monotonic_ms
   pv_td = match fs.mkdtemp "grove_pv_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1547,7 +1547,7 @@ def main -> ()
     _ = fs.remove_tree pv_td
 
   ## ── 22. Real-size 200-file folder: GridView multi-row + bounded RSS across 24+ clicks/scrolls
-  t22 = os_monotonic_ms ()
+  t22 = os_monotonic_ms
   big_td = match fs.mkdtemp "grove_big200_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1630,7 +1630,7 @@ def main -> ()
     _ = fs.remove_tree big_td
 
   ## ── 23. ALL inline preview surfaces (Bottom, Column, Gallery, QuickLook) + PDF/Image/ZIP/Code
-  t23 = os_monotonic_ms ()
+  t23 = os_monotonic_ms
   ip_td = match fs.mkdtemp "grove_inline_pv_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1723,7 +1723,7 @@ def main -> ()
     _ = fs.remove_tree ip_td
 
   ## ── 24. Sidebar Network "Connect to Server..." wraps without premature truncation
-  t24 = os_monotonic_ms ()
+  t24 = os_monotonic_ms
   pr24 = run_probe bin [repo] [
     "wait 350", "paint",
     "wheel 100 400 -240", "wait 150", "paint", "dump sb_net",
@@ -1747,7 +1747,7 @@ def main -> ()
   cleanup_probe pr24
 
   ## ── 25. GUI Preview image rendering & metadata (real PNG, main + thumb pixels)
-  t25 = os_monotonic_ms ()
+  t25 = os_monotonic_ms
   pv_img_td = match fs.mkdtemp "grove_pv_img_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1804,7 +1804,7 @@ def main -> ()
     _ = fs.remove_tree pv_img_td
 
   ## ── 26. GUI Preview multi-page PDF rendering ("Page 1 of 2", 2 thumbs + main)
-  t26 = os_monotonic_ms ()
+  t26 = os_monotonic_ms
   pv_pdf_td = match fs.mkdtemp "grove_pv_pdf_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1862,7 +1862,7 @@ def main -> ()
     _ = fs.remove_tree pv_pdf_td
 
   ## ── 27. GUI Preview Print sheet (async pvPrinters, Copies SpinBox, dry-run Print)
-  t27 = os_monotonic_ms ()
+  t27 = os_monotonic_ms
   pv_prn_td = match fs.mkdtemp "grove_pv_prn_test_"
     Ok(d) -> d
     Err(_) -> ""
@@ -1953,7 +1953,7 @@ def main -> ()
     _ = fs.remove_tree pv_prn_td
 
   ## ── 28. GUI Preview WindowControls close button (✕) ──────────────────────
-  t28 = os_monotonic_ms ()
+  t28 = os_monotonic_ms
   pv_cls_td = match fs.mkdtemp "grove_pv_cls_test_"
     Ok(d) -> d
     Err(_) -> ""

@@ -77,7 +77,7 @@ def test_treedoc -> ()
   _ = fs.write_text toml_p "[server]\nhost = \"127.0.0.1\"\nport = 9000\nenabled = true\n"
   _ = fs.write_text yaml_p "name: grove\nserver:\n  host: example.com\n  ports:\n    - 80\n    - 443\n"
 
-  o = ui_core.create "TreeDoc" (ui_core.root_ctx ()) -1
+  o = ui_core.create "TreeDoc" ui_core.root_ctx -1
   chk_eq_str "tree.formatFor.json" (ui_js.to_str (_call_m o "formatFor" [ui_js.str json_p])) "json"
   chk_eq_str "tree.formatFor.toml" (ui_js.to_str (_call_m o "formatFor" [ui_js.str toml_p])) "toml"
   chk_eq_str "tree.formatFor.yaml" (ui_js.to_str (_call_m o "formatFor" [ui_js.str yaml_p])) "yaml"
@@ -146,7 +146,7 @@ def test_diffdoc -> ()
   patch_txt = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@ fn f() {\n let a = 1;\n-let b = 2;\n+let b = 3;\n let c = 4;\n"
   _ = fs.write_text patch_p patch_txt
 
-  o = ui_core.create "DiffDoc" (ui_core.root_ctx ()) -1
+  o = ui_core.create "DiffDoc" ui_core.root_ctx -1
   chk_true "diff.patch" (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "foo.patch"]))
   chk_true "diff.diff" (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "bar.diff"]))
   chk_true "diff.debdiff" (ui_js.truthy (_call_m o "isPatchName" [ui_js.str "pkg.debdiff"]))
@@ -176,7 +176,7 @@ def test_tabledata -> ()
   csv_p = "$td/data.csv"
   _ = fs.write_text csv_p "name,n,note\nb,10,\"hello, world\"\na,9,\"quoted \"\"x\"\"\"\nc,,empty\nd,100,big\n"
 
-  o = ui_core.create "TableData" (ui_core.root_ctx ()) -1
+  o = ui_core.create "TableData" ui_core.root_ctx -1
   _ = _call_m o "load" [ui_js.str csv_p]
   chk_eq_str "tbl.err" (ui_core.peek_str o "error") ""
   chk_eq_i64 "tbl.total" ((ui_core.peek_num o "total") as i64) 4
@@ -215,7 +215,7 @@ def test_hexdoc_and_textdoc_search -> ()
   bin_p = "$td/sample.bin"
   _ = fs.write_text bin_p "Hello, Grove Hex!"
 
-  hx = ui_core.create "HexDoc" (ui_core.root_ctx ()) -1
+  hx = ui_core.create "HexDoc" ui_core.root_ctx -1
   _ = _call_m hx "open" [ui_js.str bin_p]
   chk_eq_i64 "hex.size" ((ui_core.peek_num hx "size") as i64) 17
   chk_eq_i64 "hex.rows" ((ui_core.peek_num hx "rows") as i64) 1
@@ -235,7 +235,7 @@ def test_hexdoc_and_textdoc_search -> ()
   # TextDoc.search
   txt_p = "$td/sample.txt"
   _ = fs.write_text txt_p "alpha beta\nGrove alpha\nALPHA gamma\n"
-  tx = ui_core.create "TextDoc" (ui_core.root_ctx ()) -1
+  tx = ui_core.create "TextDoc" ui_core.root_ctx -1
   _ = _call_m tx "load" [ui_js.str txt_p]
   cnt_m = ui_js.to_i64 (_call_m tx "search" [ui_js.str "alpha"])
   chk_eq_i64 "td.search.ret" cnt_m 3
@@ -258,7 +258,7 @@ def test_foldermodel -> ()
   _ = fs.write_text f_b "bigger image bytes"
   _ = fs.write_text f_sub "fn main() {}"
 
-  fm = ui_core.create "FolderModel" (ui_core.root_ctx ()) -1
+  fm = ui_core.create "FolderModel" ui_core.root_ctx -1
   _ = _call_m fm "loadPath" [ui_js.str td]
   chk_eq_i64 "fm.init.count" ((ui_core.peek_num fm "count") as i64) 3
 
@@ -335,7 +335,7 @@ def test_system_integrations -> ()
   _ = fs.remove_file sock_p
 
   # 3. setIconTheme wired to ui_canvas.set_icon_theme_dark
-  g = ui_core.create "Grove" (ui_core.root_ctx ()) -1
+  g = ui_core.create "Grove" ui_core.root_ctx -1
   _ = _call_m g "setIconTheme" [ui_js.bool true, ui_js.bool true]
   _ = _call_m g "setIconTheme" [ui_js.bool false, ui_js.bool true]
   ui_core.destroy g
@@ -349,7 +349,7 @@ def test_terminal_session -> ()
   chk_eq_str "term.key.alta" (term_bridge.term_encode_key 65 "a" 134217728) "${str_from_byte 27}a"
 
   # Live PTY start, resize, send command, drain async reader, stop
-  t = ui_core.create "TerminalSession" (ui_core.root_ctx ()) -1
+  t = ui_core.create "TerminalSession" ui_core.root_ctx -1
   _ = _call_m t "start" [ui_js.str "/tmp", ui_js.num 80.0, ui_js.num 24.0, ui_js.num 8.0, ui_js.num 16.0, ui_js.bool true]
   chk_true "term.alive" (ui_core.peek_bool t "alive")
   chk_true "term.running" (ui_core.peek_bool t "running")
@@ -359,7 +359,7 @@ def test_terminal_session -> ()
   mut saw = false
   mut tries: i64 = 0
   while tries < 40 and not saw
-    _ = term_bridge.drain_term_chunks ()
+    _ = term_bridge.drain_term_chunks
     scr = ui_js.to_str (_call_m t "screen" [])
     if scr.contains "GROVE_PTY_OK_123"
       saw = true
@@ -381,18 +381,18 @@ def test_media_mpv -> ()
   chk_eq_i64 "mp.LoadedMedia" (ui_js.to_i64 (ui_js.get mp_g "LoadedMedia")) 2
 
   # MpvPlayer command & setProp
-  mp = ui_core.create "MpvPlayer" (ui_core.root_ctx ()) -1
+  mp = ui_core.create "MpvPlayer" ui_core.root_ctx -1
   _ = _call_m mp "setProp" [ui_js.str "volume", ui_js.str "65"]
   chk_eq_i64 "mpv.volume" ((ui_core.peek_num mp "volume") as i64) 65
   _ = _call_m mp "setProp" [ui_js.str "mute", ui_js.str "yes"]
   chk_true "mpv.muted" (ui_core.peek_bool mp "muted")
   _ = _call_m mp "command" [ui_js.str "[\"stop\"]"]
   os_sleep_ms 100
-  _ = media_mpv.drain_mpv_updates ()
+  _ = media_mpv.drain_mpv_updates
   ui_core.destroy mp
 
   # MediaPlayer play / pause / stop
-  pl = ui_core.create "MediaPlayer" (ui_core.root_ctx ()) -1
+  pl = ui_core.create "MediaPlayer" ui_core.root_ctx -1
   ui_core.set_value pl "source" (ui_js.str "file:///tmp/nonexistent.mp3")
   _ = _call_m pl "play" []
   chk_eq_i64 "mpl.play" ((ui_core.peek_num pl "playbackState") as i64) 1
@@ -403,7 +403,7 @@ def test_media_mpv -> ()
   ui_core.destroy pl
 
   # MpvJob start/stop with missing file returns finished(false, ...) cleanly
-  jb = ui_core.create "MpvJob" (ui_core.root_ctx ()) -1
+  jb = ui_core.create "MpvJob" ui_core.root_ctx -1
   TST_FIN_SEEN = false
   TST_FIN_OK = true
   ui_core.on jb "finished" _on_job_fin
@@ -411,7 +411,7 @@ def test_media_mpv -> ()
   chk_true "job.started" started
   mut wt: i64 = 0
   while wt < 30 and not TST_FIN_SEEN
-    _ = media_mpv.drain_mpv_updates ()
+    _ = media_mpv.drain_mpv_updates
     os_sleep_ms 20
     wt += 1
   chk_true "job.finished" (TST_FIN_SEEN and not TST_FIN_OK)
@@ -419,14 +419,14 @@ def test_media_mpv -> ()
   print "PASS test_media_mpv"
 
 def main -> ()
-  ui_controls_basic.init ()
-  bridge.register_grove ()
-  test_treedoc ()
-  test_diffdoc ()
-  test_tabledata ()
-  test_hexdoc_and_textdoc_search ()
-  test_foldermodel ()
-  test_system_integrations ()
-  test_terminal_session ()
-  test_media_mpv ()
+  ui_controls_basic.init
+  bridge.register_grove
+  test_treedoc
+  test_diffdoc
+  test_tabledata
+  test_hexdoc_and_textdoc_search
+  test_foldermodel
+  test_system_integrations
+  test_terminal_session
+  test_media_mpv
   print "ALL 8 STUB-ELIMINATION TEST SUITES PASSED"

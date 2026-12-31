@@ -90,14 +90,14 @@ struct UndoRecord
   dests: Array[String]
 
 static mut JB_NEXT_ID: i64 = 1
-static mut JB_JOB_CANCELLED: Dict[i64, bool] = Dict.new ()
-static mut JB_JOB_PAUSED: Dict[i64, bool] = Dict.new ()
-static mut JB_JOB_CONFLICT: Dict[i64, String] = Dict.new ()
+static mut JB_JOB_CANCELLED: Dict[i64, bool] = Dict.new
+static mut JB_JOB_PAUSED: Dict[i64, bool] = Dict.new
+static mut JB_JOB_CONFLICT: Dict[i64, String] = Dict.new
 static mut JB_EVENTS: Option[Channel[JobEvent]] = None
 static mut JB_SIZE_EVENTS: Option[Channel[SizeEvent]] = None
 
 static mut ARC_NEXT_ID: i64 = 1
-static mut ARC_JOBS: Dict[i64, ArcJobSnap] = Dict.new ()
+static mut ARC_JOBS: Dict[i64, ArcJobSnap] = Dict.new
 static mut ARC_DONE: Option[Channel[ArcDoneEvent]] = None
 
 static mut UNDO_STACK: Array[UndoRecord] = []
@@ -161,7 +161,7 @@ def _rm_recursive p:String -> bool
   not r.is_err
 
 def _touched_arr_json dirs:Array[String] -> String
-  mut seen: Dict[String, bool] = Dict.new ()
+  mut seen: Dict[String, bool] = Dict.new
   mut out: Array[String] = []
   for d in dirs
     if not d.is_empty and not (seen.contains d)
@@ -206,7 +206,7 @@ pub def drain_job_updates -> bool
         sn.report_bytes = ae.report_bytes
         sn.report_errors = ae.report_errors
         sn.done_cnt = sn.total_cnt
-        sn.elapsed_s = (((os_monotonic_ms ()) - sn.started_ms) as f64) / 1000.0
+        sn.elapsed_s = ((os_monotonic_ms - sn.started_ms) as f64) / 1000.0
         ARC_JOBS[ae.id] = sn
       if ae.obj >= 0 and ui_core.alive ae.obj and not ae.touched_json.is_empty and ae.touched_json != "[]"
         ui_core.emit ae.obj "foldersTouched" [(ui_js.str ae.touched_json)]
@@ -230,7 +230,7 @@ def _file_job_worker obj:i64 jid:i64 kind:String srcs:Array[String] dest:String 
     ],
     touched_json: "", async_key: "", async_payload: ""
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
 
   mut msg = ""
   if kind == "copy"
@@ -260,13 +260,13 @@ def _file_job_worker obj:i64 jid:i64 kind:String srcs:Array[String] dest:String 
     touched_json: _touched_arr_json touched,
     async_key: "", async_payload: ""
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 def _start_file_job obj:i64 kind:String srcs:Array[String] dest:String record_undo:bool -> i64
   if srcs.is_empty
     return -1
-  _ensure_job_channels ()
+  _ensure_job_channels
   jid = JB_NEXT_ID
   JB_NEXT_ID += 1
   if record_undo and (kind == "copy" or kind == "move" or kind == "link")
@@ -278,7 +278,7 @@ def _start_file_job obj:i64 kind:String srcs:Array[String] dest:String record_un
     lbl = if kind == "move" then "Move" else if kind == "link" then "Make Alias" else "Copy"
     UNDO_STACK.push (UndoRecord { label: lbl, kind, srcs, dests })
     REDO_STACK = []
-    _sync_undo_labels ()
+    _sync_undo_labels
   if let Some(ch) = JB_EVENTS
     _ = spawn (fn () -> i64 = _file_job_worker obj jid kind srcs dest ch)
   jid
@@ -322,7 +322,7 @@ def _delete_worker obj:i64 jid:i64 key:String paths:Array[String] ch:Channel[Job
     async_key: key,
     async_payload: ap
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_delete_paths r:ui_js.HostReq -> ui_js.Val
@@ -333,7 +333,7 @@ pub def g_delete_paths r:ui_js.HostReq -> ui_js.Val
     paths = _parse_str_arr (ui_js.to_str (ui_js.arg r.args 1))
   else
     paths = _parse_str_arr (ui_js.to_str (ui_js.arg r.args 0))
-  _ensure_job_channels ()
+  _ensure_job_channels
   jid = JB_NEXT_ID
   JB_NEXT_ID += 1
   obj_h = r.h
@@ -370,9 +370,9 @@ pub def g_undo r:ui_js.HostReq -> ui_js.Val
   if UNDO_STACK.is_empty
     return ui_js.num -1.0
   rec = UNDO_STACK[UNDO_STACK.length - 1]
-  _ = UNDO_STACK.pop ()
+  _ = UNDO_STACK.pop
   REDO_STACK.push rec
-  _sync_undo_labels ()
+  _sync_undo_labels
   mut jid: i64 = -1
   if rec.kind == "move" and rec.srcs.length > 0
     orig_dir = core_fs.grove_parent_dir rec.srcs[0]
@@ -385,9 +385,9 @@ pub def g_redo r:ui_js.HostReq -> ui_js.Val
   if REDO_STACK.is_empty
     return ui_js.num -1.0
   rec = REDO_STACK[REDO_STACK.length - 1]
-  _ = REDO_STACK.pop ()
+  _ = REDO_STACK.pop
   UNDO_STACK.push rec
-  _sync_undo_labels ()
+  _sync_undo_labels
   mut jid: i64 = -1
   if rec.dests.length > 0
     dest_dir = core_fs.grove_parent_dir rec.dests[0]
@@ -459,7 +459,7 @@ def _count_tree_size p:String depth:i64 max_depth:i64 -> (i64, i64)
 def _folder_size_worker obj:i64 key:String p:String ch:Channel[SizeEvent] -> i64
   res = _count_tree_size p 0 20
   _ = ch.send (SizeEvent { obj, key, bytes: res.0, items: res.1, done: true })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_folder_size r:ui_js.HostReq -> ui_js.Val
@@ -467,7 +467,7 @@ pub def g_folder_size r:ui_js.HostReq -> ui_js.Val
   p = ui_js.to_str (ui_js.arg r.args 1)
   if key.is_empty or p.is_empty
     return ui_js.Val.Undef
-  _ensure_job_channels ()
+  _ensure_job_channels
   obj_h = r.h
   if let Some(sch) = JB_SIZE_EVENTS
     _ = spawn (fn () -> i64 = _folder_size_worker obj_h key p sch)
@@ -489,7 +489,7 @@ def _compress_worker obj:i64 jid:i64 srcs:Array[String] out_arc:String fmt:Strin
     touched_json: _touched_arr_json [par],
     async_key: "", async_payload: ""
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_compress r:ui_js.HostReq -> ui_js.Val
@@ -503,7 +503,7 @@ pub def g_compress r:ui_js.HostReq -> ui_js.Val
   base = if srcs.length == 1 then core_fs.grove_basename srcs[0] else "Archive"
   ext_s = if fmt == "tar.gz" or fmt == "tgz" then "tar.gz" else if fmt == "tar.zst" then "tar.zst" else if fmt == "tar.xz" then "tar.xz" else if fmt == "7z" then "7z" else "zip"
   out_arc = _unique_dest_path par "$base.$ext_s"
-  _ensure_job_channels ()
+  _ensure_job_channels
   jid = JB_NEXT_ID
   JB_NEXT_ID += 1
   obj_h = r.h
@@ -525,7 +525,7 @@ def _extract_worker obj:i64 jid:i64 arc_path:String dest_dir:String ch:Channel[J
     touched_json: _touched_arr_json [dest_dir, core_fs.grove_parent_dir arc_path],
     async_key: "", async_payload: ""
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_extract r:ui_js.HostReq -> ui_js.Val
@@ -535,7 +535,7 @@ pub def g_extract r:ui_js.HostReq -> ui_js.Val
     return ui_js.num -1.0
   if dest_dir.is_empty
     dest_dir = core_fs.grove_parent_dir arc_path
-  _ensure_job_channels ()
+  _ensure_job_channels
   jid = JB_NEXT_ID
   JB_NEXT_ID += 1
   obj_h = r.h
@@ -625,13 +625,13 @@ def _arc_job_worker obj:i64 jid:i64 kind:String args_str:String done_ch:Channel[
     report_errors: rep_errs,
     touched_json: _touched_arr_json touched
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_arc_start r:ui_js.HostReq -> ui_js.Val
   kind = ui_js.to_str (ui_js.arg r.args 0)
   args_str = ui_js.to_str (ui_js.arg r.args 1)
-  _ensure_job_channels ()
+  _ensure_job_channels
   jid = ARC_NEXT_ID
   ARC_NEXT_ID += 1
   j = json.parse args_str
@@ -640,7 +640,7 @@ pub def g_arc_start r:ui_js.HostReq -> ui_js.Val
   ARC_JOBS[jid] = ArcJobSnap {
     id: jid, kind, title, state: "running",
     done_cnt: 0, total_cnt: 1, bytes: 0,
-    started_ms: os_monotonic_ms (), elapsed_s: 0.0,
+    started_ms: os_monotonic_ms, elapsed_s: 0.0,
     current: nm, error: "", code: "",
     report_files: 0, report_bytes: 0, report_errors: [],
     dest_dir: j.s "dest", answer: "", cancelled: false, paused: false
@@ -651,12 +651,12 @@ pub def g_arc_start r:ui_js.HostReq -> ui_js.Val
   ui_js.num (jid as f64)
 
 pub def g_arc_progress r:ui_js.HostReq -> ui_js.Val
-  _ = drain_job_updates ()
+  _ = drain_job_updates
   jid = ui_js.to_i64 (ui_js.arg r.args 0)
   if not (ARC_JOBS.contains jid)
     return ui_js.str (json.obj [json.kv "state" "failed", json.kv "error" "No such archive job"])
   sn = ARC_JOBS[jid]
-  el = if sn.state == "running" or sn.state == "paused" then (((os_monotonic_ms ()) - sn.started_ms) as f64) / 1000.0 else sn.elapsed_s
+  el = if sn.state == "running" or sn.state == "paused" then ((os_monotonic_ms - sn.started_ms) as f64) / 1000.0 else sn.elapsed_s
   mut errs_q: Array[String] = []
   for er in sn.report_errors
     errs_q.push (json.quote er)
@@ -792,12 +792,12 @@ def _burn_worker obj:i64 jid:i64 req_str:String ch:Channel[JobEvent] -> i64
     touched_json: _touched_arr_json touched,
     async_key: "", async_payload: ""
   })
-  ui.ui_wake_ui ()
+  ui.ui_wake_ui
   0
 
 pub def g_burn r:ui_js.HostReq -> ui_js.Val
   req_str = ui_js.to_str (ui_js.arg r.args 0)
-  _ensure_job_channels ()
+  _ensure_job_channels
   jid = JB_NEXT_ID
   JB_NEXT_ID += 1
   obj_h = r.h
