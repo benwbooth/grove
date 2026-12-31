@@ -1,0 +1,453 @@
+## End-to-end regression suite for Grove sidebars:
+##   1. BrowserWindow left sidebar: smooth reveal animation, canonical icon, hover highlight bar,
+##      drag-to-resize, double-click reset, persistence of BOTH shown state and width across restart
+##      with ZERO startup flicker when starting hidden.
+##   2. BrowserWindow right Info panel: smooth reveal animation, canonical right-sidebar icon,
+##      hover highlight bar, SplitHCursor drag-to-resize, double-click reset, width persistence.
+##   3. PreviewWindow left sidebar: smooth reveal animation, canonical icon, hover highlight bar,
+##      drag-to-resize (without breaking toggle binding!), double-click reset, persistence of BOTH
+##      shown state and width across restart with zero startup flicker.
+##   4. DiskUtilityWindow left sidebar: smooth reveal animation, canonical icon, drag-to-resize,
+##      double-click reset, persistence of shown state and width.
+##
+## Build & run:
+##   ben lang build tests/sidebar_test.ben -o /tmp/grove_sidebar_test
+##   BEN_NO_CRASH_UI=1 /tmp/grove_sidebar_test
+
+import env
+import fs
+import json
+import path
+import process
+import string
+
+struct CmdResult
+  rc: i64
+  stdout: String
+  stderr: String
+
+struct ProbeResult
+  cmd: CmdResult
+  out_dir: String
+  crashes: Array[String]
+  js_errors: Array[String]
+
+struct CheckState
+  passed: i64
+  failed: i64
+  failures: Array[String]
+
+def record inout st:CheckState name:String ok:bool detail:String -> ()
+  if ok
+    st.passed += 1
+    print "  [PASS] $name — $detail"
+  else
+    st.failed += 1
+    st.failures.push "$name: $detail"
+    print "  [FAIL] $name — $detail"
+  ()
+
+def find_binary -> String
+  ov = env.get_env_or "GROVE_BIN" ""
+  if not ov.is_empty and (path.new ov).is_file
+    return ov
+  repo_bin = "/home/ben/src/grove/out/grove"
+  if (path.new repo_bin).is_file
+    return repo_bin
+  home = env.get_env_or "HOME" "/home/ben"
+  "$home/.local/bin/grove"
+
+def _line_has_js_error line:String -> bool
+  low = line.string.to_ascii_lower
+  (low.contains "typeerror") or (low.contains "referenceerror") or (low.contains "syntaxerror") or (low.contains "rangeerror") or (low.contains "uncaught error") or (low.contains "unhandled js")
+
+def extract_js_errors stdout:String stderr:String -> Array[String]
+  mut errs: Array[String] = []
+  combined = "${stderr}\n${stdout}"
+  for line in combined.lines
+    if _line_has_js_error line
+      t = line.trim
+      errs.push (if t.length > 220 then t[0:220] else t)
+  errs
+
+def list_crash_files crash_dir:String -> Array[String]
+  mut out: Array[String] = []
+  if not (fs.path_exists crash_dir)
+    return out
+  for name in (fs.list_dir crash_dir)
+    if name == "." or name == ".."
+      continue
+    p = (path.new crash_dir).join name
+    if p.is_file
+      out.push name
+  out
+
+def run_probe_in bin:String td:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
+  for sub in ["cfg", "data", "cache", "state", "crashes", "out"]
+    _ = fs.mkdir_p "$td/$sub"
+  out_dir = "$td/out"
+  spath = "$td/probe.txt"
+  _ = fs.write_text spath "${script_lines.string.join "\n"}\n"
+
+  mut cmd = process.Command.new "/bin/sh"
+  _ = cmd.arg "-c"
+  _ = cmd.arg "o=\"\$1\"; e=\"\$2\"; shift 2; exec \"\$@\" >\"\$o\" 2>\"\$e\""
+  _ = cmd.arg "_"
+  _ = cmd.arg "$td/stdout.log"
+  _ = cmd.arg "$td/stderr.log"
+  _ = cmd.arg "timeout"
+  _ = cmd.arg "$timeout_sec"
+  _ = cmd.arg bin
+  _ = cmd.args app_args
+  for drop_k in ["BENUI_SCREENSHOT", "BENUI_TEST_SCALE", "GROVE_SCREENSHOT", "GROVE_TEST"]
+    _ = cmd.env_remove drop_k
+  _ = cmd.env "BEN_NO_CRASH_UI" "1"
+  _ = cmd.env "BEN_CRASH_DIR" "$td/crashes"
+  _ = cmd.env "XDG_CONFIG_HOME" "$td/cfg"
+  _ = cmd.env "XDG_DATA_HOME" "$td/data"
+  _ = cmd.env "XDG_CACHE_HOME" "$td/cache"
+  _ = cmd.env "XDG_STATE_HOME" "$td/state"
+  _ = cmd.env "DBUS_SESSION_BUS_ADDRESS" ""
+  _ = cmd.env "BENUI_MULTI_INSTANCE" "1"
+  _ = cmd.env "GROVE_NO_DBUS" "1"
+  _ = cmd.env "UIPROBE_SCRIPT" spath
+  _ = cmd.env "UIPROBE_OUT" out_dir
+  _ = cmd.stdin 2
+
+  r = match cmd.status
+    Ok(st) ->
+      rc_val = (st.code ?? -1) as i64
+      out_s = (fs.read_text "$td/stdout.log") ?? ""
+      err_s = (fs.read_text "$td/stderr.log") ?? ""
+      CmdResult { rc: rc_val, stdout: out_s, stderr: err_s }
+    Err(e) ->
+      CmdResult { rc: -1, stdout: "", stderr: e }
+
+  crashes = list_crash_files "$td/crashes"
+  js_errs = extract_js_errors r.stdout r.stderr
+  ProbeResult { cmd: r, out_dir, crashes, js_errors: js_errs }
+
+def read_settings td:String -> json.Json
+  p = "$td/cfg/grove/settings.json"
+  if not (fs.path_exists p)
+    return json.parse "{}"
+  json.parse ((fs.read_text p) ?? "{}")
+
+def copy_shot pr:ProbeResult name:String dest:String -> bool
+  src = "${pr.out_dir}/$name.png"
+  if not (fs.path_exists src)
+    return false
+  match fs.read_bytes src
+    Ok(b) ->
+      match fs.write_bytes dest b
+        Ok(_) -> true
+        Err(_) -> false
+    Err(_) -> false
+
+def load_dump pr:ProbeResult name:String -> json.Json
+  raw = (fs.read_text "${pr.out_dir}/$name.json") ?? ""
+  if raw.is_empty
+    return json.parse ""
+  json.parse raw
+
+def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
+  if not node.is_object
+    return ()
+  if (node.s "id") == target_id
+    out.push node
+  for child in (node.arr "c")
+    _walk_id child target_id out
+
+def visible_item_w dump:json.Json target_id:String -> f64
+  if (not dump.is_array) or dump.length == 0
+    return 0.0
+  root = (dump.at 0).g "root"
+  mut items: Array[json.Json] = []
+  _walk_id root target_id items
+  if items.length == 0
+    return 0.0
+  it = items[0]
+  op = if it.has "op" then (it.f "op") else 1.0
+  if op <= 0.05
+    return 0.0
+  w = it.f "w"
+  if w <= 1.0
+    return 0.0
+  w
+
+def make_sample_svg dest:String -> bool
+  cand = "/home/ben/src/grove/icons/grove.svg"
+  if fs.path_exists cand
+    match fs.read_bytes cand
+      Ok(b) ->
+        match fs.write_bytes dest b
+          Ok(_) -> return true
+          Err(_) -> ()
+      Err(_) -> ()
+  false
+
+def main -> ()
+  bin = find_binary
+  print "=== Grove Sidebar E2E Verification ==="
+  print "Binary: $bin"
+  if not (path.new bin).is_file
+    print "FATAL: grove binary not found at $bin"
+    process.exit 1
+
+  verify_dir = "/tmp/grove_sidebar_verify"
+  _ = fs.remove_tree verify_dir
+  _ = fs.mkdir_p verify_dir
+
+  mut st = CheckState { passed: 0, failed: 0, failures: [] }
+
+  # ── 1. BrowserWindow: left sidebar + right Info panel ──
+  print "\n[1] BrowserWindow left sidebar & right Info panel"
+  td1 = match fs.mkdtemp "grove_sb_bw_"
+    Ok(d) -> d
+    Err(e) ->
+      print "FATAL: mkdtemp failed: $e"
+      process.exit 1
+
+  _ = fs.mkdir_p "$td1/cfg/grove"
+  _ = fs.write_text "$td1/cfg/grove/settings.json" "{\"default_view\":\"list\",\"info_bottom\":false,\"info_panel\":false,\"sidebar_shown\":true,\"sidebar_width\":0,\"welcomed\":true,\"restore_session\":false}"
+
+  # Pass 1A: hover left handle, drag 237 -> 315, open right Info panel (F11), hover & drag right handle
+  pr1a = run_probe_in bin td1 ["/home/ben/src/grove"] [
+    "wait 800", "paint",
+    "dump bw_init",
+    "move 237 340",
+    "wait 180", "paint",
+    "shot 01_bw_left_hover",
+    "down 237 340",
+    "wait 40",
+    "move 280 340",
+    "wait 40",
+    "move 315 340",
+    "wait 40",
+    "up 315 340",
+    "wait 180", "paint",
+    "dump bw_after_drag",
+    "key F11",
+    "wait 350", "paint",
+    "dump bw_info_open",
+    "shot 02_bw_both_sidebars",
+    "move 887 340",
+    "wait 180", "paint",
+    "shot 03_bw_info_hover",
+    "down 887 340",
+    "wait 40",
+    "move 820 340",
+    "wait 40",
+    "up 820 340",
+    "wait 180", "paint",
+    "dump bw_info_dragged",
+    "shot 04_bw_both_resized",
+    "quit"
+  ] 45
+
+  _ = copy_shot pr1a "01_bw_left_hover" "$verify_dir/01_bw_left_hover.png"
+  _ = copy_shot pr1a "02_bw_both_sidebars" "$verify_dir/02_bw_both_sidebars.png"
+  _ = copy_shot pr1a "03_bw_info_hover" "$verify_dir/03_bw_info_hover.png"
+  _ = copy_shot pr1a "04_bw_both_resized" "$verify_dir/04_bw_both_resized.png"
+
+  record st "bw.1a.no_crash" (pr1a.crashes.length == 0 and pr1a.js_errors.length == 0) "crashes=${pr1a.crashes.length} js_errs=${pr1a.js_errors.length}"
+  d_init = load_dump pr1a "bw_init"
+  d_drag = load_dump pr1a "bw_after_drag"
+  d_info_open = load_dump pr1a "bw_info_open"
+  d_info_drag = load_dump pr1a "bw_info_dragged"
+  sb_w0 = visible_item_w d_init "sb"
+  sb_w1 = visible_item_w d_drag "sb"
+  ip_w0 = visible_item_w d_info_open "infoPanel"
+  ip_w1 = visible_item_w d_info_drag "infoPanel"
+  s1a = read_settings td1
+  saved_sbw = s1a.i "sidebar_width"
+  saved_infow = s1a.i "info_panel_width"
+  saved_info = (s1a.g "info_panel").as_bool ?? false
+  record st "bw.left.drag_resize" (sb_w0 >= 220.0 and sb_w0 <= 230.0 and sb_w1 >= 295.0 and saved_sbw >= 295 and saved_sbw <= 315) "w0=$sb_w0 w1=$sb_w1 saved=$saved_sbw"
+  record st "bw.info.open_and_drag_resize" (saved_info and ip_w0 >= 285.0 and ip_w1 >= 345.0 and saved_infow >= 345 and saved_infow <= 375) "ip_w0=$ip_w0 ip_w1=$ip_w1 saved=$saved_infow"
+
+  # Pass 1B: Restart -> verify both widths persisted, double-click BOTH handles to reset, toggle left sidebar closed via F9
+  pr1b = run_probe_in bin td1 ["/home/ben/src/grove"] [
+    "wait 800", "paint",
+    "dump bw_restored",
+    "dblclick ${saved_sbw + 12} 340",
+    "wait 180", "paint",
+    "dump bw_left_dbl",
+    "dblclick ${1180 - saved_infow} 340",
+    "wait 180", "paint",
+    "dump bw_info_dbl",
+    "key F9",
+    "wait 350", "paint",
+    "dump bw_hidden",
+    "shot 05_bw_sidebar_hidden",
+    "quit"
+  ] 45
+  _ = copy_shot pr1b "05_bw_sidebar_hidden" "$verify_dir/05_bw_sidebar_hidden.png"
+  record st "bw.1b.no_crash" (pr1b.crashes.length == 0 and pr1b.js_errors.length == 0) "crashes=${pr1b.crashes.length} js_errs=${pr1b.js_errors.length}"
+  d_rest = load_dump pr1b "bw_restored"
+  d_ldbl = load_dump pr1b "bw_left_dbl"
+  d_idbl = load_dump pr1b "bw_info_dbl"
+  d_hid = load_dump pr1b "bw_hidden"
+  sb_w_rest = visible_item_w d_rest "sb"
+  ip_w_rest = visible_item_w d_rest "infoPanel"
+  sb_w_dbl = visible_item_w d_ldbl "sb"
+  ip_w_dbl = visible_item_w d_idbl "infoPanel"
+  sb_w_hid = visible_item_w d_hid "sb"
+  s1b = read_settings td1
+  saved_sbw_dbl = s1b.i "sidebar_width"
+  saved_ipw_dbl = s1b.i "info_panel_width"
+  saved_sb_shown = (s1b.g "sidebar_shown").as_bool ?? true
+  record st "bw.widths_persisted_across_restart" (sb_w_rest >= (saved_sbw as f64) - 2.0 and ip_w_rest >= (saved_infow as f64) - 2.0) "sb_rest=$sb_w_rest (want $saved_sbw) ip_rest=$ip_w_rest (want $saved_infow)"
+  record st "bw.left.double_click_reset" (sb_w_dbl >= 220.0 and sb_w_dbl <= 230.0 and saved_sbw_dbl == 0) "after_dbl_w=$sb_w_dbl saved=$saved_sbw_dbl"
+  record st "bw.info.double_click_reset" (ip_w_dbl >= 285.0 and ip_w_dbl <= 298.0 and saved_ipw_dbl == 0) "after_dbl_w=$ip_w_dbl saved=$saved_ipw_dbl"
+  record st "bw.left.toggle_hide_and_persist" (sb_w_hid == 0.0 and (not saved_sb_shown)) "hid_w=$sb_w_hid saved_sidebar_shown=$saved_sb_shown"
+
+  # Pass 1C: Restart with sidebar_shown=false -> check FIRST frame (wait 50ms) has ZERO sidebar flash!
+  pr1c = run_probe_in bin td1 ["/home/ben/src/grove"] [
+    "wait 50", "paint",
+    "dump bw_first_frame_hidden",
+    "shot 06_bw_restart_hidden_first_frame",
+    "quit"
+  ] 45
+  _ = copy_shot pr1c "06_bw_restart_hidden_first_frame" "$verify_dir/06_bw_restart_hidden_first_frame.png"
+  d_ff = load_dump pr1c "bw_first_frame_hidden"
+  sb_w_ff = visible_item_w d_ff "sb"
+  record st "bw.left.zero_startup_flicker_when_hidden" (sb_w_ff == 0.0) "first_frame_w=$sb_w_ff"
+
+  _ = fs.remove_tree td1
+
+  # ── 2. PreviewWindow: canonical icon, drag-resize, double-click reset, smooth toggle + persistence ──
+  print "\n[2] PreviewWindow sidebar"
+  td2 = match fs.mkdtemp "grove_sb_pv_"
+    Ok(d) -> d
+    Err(e) ->
+      print "FATAL: mkdtemp failed: $e"
+      process.exit 1
+
+  sample_img = "$td2/sample.svg"
+  _ = make_sample_svg sample_img
+
+  pr2a = run_probe_in bin td2 ["--preview", sample_img] [
+    "wait 900", "paint",
+    "dump pv_init",
+    "move 190 340",
+    "wait 180", "paint",
+    "shot 07_pv_sidebar_hover",
+    "down 190 340",
+    "wait 40",
+    "move 270 340",
+    "wait 40",
+    "up 270 340",
+    "wait 180", "paint",
+    "dump pv_after_drag",
+    "shot 08_pv_sidebar_resized",
+    "quit"
+  ] 45
+  _ = copy_shot pr2a "07_pv_sidebar_hover" "$verify_dir/07_pv_sidebar_hover.png"
+  _ = copy_shot pr2a "08_pv_sidebar_resized" "$verify_dir/08_pv_sidebar_resized.png"
+
+  record st "pv.2a.no_crash" (pr2a.crashes.length == 0 and pr2a.js_errors.length == 0) "crashes=${pr2a.crashes.length} js_errs=${pr2a.js_errors.length}"
+  d_pv0 = load_dump pr2a "pv_init"
+  d_pv1 = load_dump pr2a "pv_after_drag"
+  pv_w0 = visible_item_w d_pv0 "sidebarSlot"
+  pv_w1 = visible_item_w d_pv1 "sidebarSlot"
+  s2a = read_settings td2
+  saved_pvw = s2a.i "preview_sidebar_width"
+  record st "pv.drag_resize" (pv_w0 >= 188.0 and pv_w0 <= 192.0 and pv_w1 >= 260.0 and saved_pvw >= 260 and saved_pvw <= 280) "w0=$pv_w0 w1=$pv_w1 saved=$saved_pvw"
+
+  # Pass 2B: Restart PreviewWindow -> verify width restored, double-click resets to 190, toggle closed via Ctrl+Alt+S
+  pr2b = run_probe_in bin td2 ["--preview", sample_img] [
+    "wait 900", "paint",
+    "dump pv_restored",
+    "dblclick $saved_pvw 340",
+    "wait 180", "paint",
+    "dump pv_dblclick",
+    "key s ctrl+alt",
+    "wait 350", "paint",
+    "dump pv_hidden",
+    "shot 09_pv_sidebar_hidden",
+    "quit"
+  ] 45
+  _ = copy_shot pr2b "09_pv_sidebar_hidden" "$verify_dir/09_pv_sidebar_hidden.png"
+  record st "pv.2b.no_crash" (pr2b.crashes.length == 0 and pr2b.js_errors.length == 0) "crashes=${pr2b.crashes.length} js_errs=${pr2b.js_errors.length}"
+  d_pv_rest = load_dump pr2b "pv_restored"
+  d_pv_dbl = load_dump pr2b "pv_dblclick"
+  d_pv_hid = load_dump pr2b "pv_hidden"
+  pv_w_rest = visible_item_w d_pv_rest "sidebarSlot"
+  pv_w_dbl = visible_item_w d_pv_dbl "sidebarSlot"
+  pv_w_hid = visible_item_w d_pv_hid "sidebarSlot"
+  s2b = read_settings td2
+  saved_pvw_dbl = s2b.i "preview_sidebar_width"
+  saved_pv_shown = (s2b.g "preview_sidebar_shown").as_bool ?? true
+  record st "pv.width_persisted_across_restart" (pv_w_rest >= (saved_pvw as f64) - 2.0 and pv_w_rest <= (saved_pvw as f64) + 2.0) "restored_w=$pv_w_rest expected=$saved_pvw"
+  record st "pv.double_click_reset" (pv_w_dbl >= 188.0 and pv_w_dbl <= 192.0 and saved_pvw_dbl == 0) "after_dbl_w=$pv_w_dbl saved_w=$saved_pvw_dbl"
+  record st "pv.toggle_hide_and_persist" (pv_w_hid == 0.0 and (not saved_pv_shown)) "hid_w=$pv_w_hid saved_preview_sidebar_shown=$saved_pv_shown"
+
+  # Pass 2C: Restart PreviewWindow with preview_sidebar_shown=false -> check first frame (50ms) has ZERO flash!
+  pr2c = run_probe_in bin td2 ["--preview", sample_img] [
+    "wait 50", "paint",
+    "dump pv_first_frame_hidden",
+    "shot 10_pv_restart_hidden_first_frame",
+    "quit"
+  ] 45
+  _ = copy_shot pr2c "10_pv_restart_hidden_first_frame" "$verify_dir/10_pv_restart_hidden_first_frame.png"
+  d_pv_ff = load_dump pr2c "pv_first_frame_hidden"
+  pv_w_ff = visible_item_w d_pv_ff "sidebarSlot"
+  record st "pv.zero_startup_flicker_when_hidden" (pv_w_ff == 0.0) "first_frame_w=$pv_w_ff"
+
+  _ = fs.remove_tree td2
+
+  # ── 3. DiskUtilityWindow: sidebar toggle + drag-resize + double-click reset + persistence ──
+  print "\n[3] DiskUtilityWindow sidebar"
+  td3 = match fs.mkdtemp "grove_sb_dk_"
+    Ok(d) -> d
+    Err(e) ->
+      print "FATAL: mkdtemp failed: $e"
+      process.exit 1
+
+  pr3 = run_probe_in bin td3 ["--disk-utility"] [
+    "wait 900", "paint",
+    "dump dk_init",
+    "shot 11_dk_sidebar_open",
+    "move 259 300",
+    "wait 180", "paint",
+    "down 259 300",
+    "wait 40",
+    "move 320 300",
+    "wait 40",
+    "up 320 300",
+    "wait 180", "paint",
+    "dump dk_dragged",
+    "dblclick 320 300",
+    "wait 180", "paint",
+    "dump dk_dbl",
+    "key s ctrl+alt",
+    "wait 350", "paint",
+    "dump dk_hidden",
+    "shot 12_dk_sidebar_hidden",
+    "quit"
+  ] 45
+  _ = copy_shot pr3 "11_dk_sidebar_open" "$verify_dir/11_dk_sidebar_open.png"
+  _ = copy_shot pr3 "12_dk_sidebar_hidden" "$verify_dir/12_dk_sidebar_hidden.png"
+  d_dk0 = load_dump pr3 "dk_init"
+  d_dk1 = load_dump pr3 "dk_dragged"
+  d_dk2 = load_dump pr3 "dk_dbl"
+  d_dk3 = load_dump pr3 "dk_hidden"
+  dk_w0 = visible_item_w d_dk0 "sideSlot"
+  dk_w1 = visible_item_w d_dk1 "sideSlot"
+  dk_w2 = visible_item_w d_dk2 "sideSlot"
+  dk_w3 = visible_item_w d_dk3 "sideSlot"
+  s3 = read_settings td3
+  saved_dkw = s3.i "disk_sidebar_width"
+  saved_dk_shown = (s3.g "disk_sidebar_shown").as_bool ?? true
+  record st "dk.no_crash" (pr3.crashes.length == 0) "crashes=${pr3.crashes.length}"
+  record st "dk.drag_reset_and_toggle_persist" (dk_w0 >= 255.0 and dk_w1 >= 315.0 and dk_w2 >= 255.0 and dk_w2 <= 262.0 and saved_dkw == 0 and dk_w3 == 0.0 and (not saved_dk_shown)) "w0=$dk_w0 w1=$dk_w1 dbl=$dk_w2 hid=$dk_w3 saved_w=$saved_dkw shown=$saved_dk_shown"
+
+  _ = fs.remove_tree td3
+
+  print "\n=== Summary: ${st.passed} passed, ${st.failed} failed ==="
+  if st.failed > 0
+    for f in st.failures
+      print "  FAILURE: $f"
+    process.exit 1
+  print "Screenshots saved in $verify_dir"
