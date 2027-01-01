@@ -599,6 +599,7 @@ Window {
                     visible: active
                     onLoaded: if (ql.pendingView) Qt.callLater(ql.applyPending)
                     sourceComponent: DocView {
+                    browserHost: ql.app ? ql.app.grove : null
                         anchors.fill: parent
                         visible: true
                         active: ql.visible && ql.pv.kind === "office"
@@ -628,6 +629,7 @@ Window {
                 visible: active
                 onLoaded: if (ql.pendingView) Qt.callLater(ql.applyPending)
                 sourceComponent: DocView {
+                    browserHost: ql.app ? ql.app.grove : null
                     anchors.fill: parent
                     visible: true
                     active: ql.visible

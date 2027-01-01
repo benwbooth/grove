@@ -10,6 +10,7 @@ import Grove
 Item {
     id: dv
     property string path: ""
+    property var browserHost
     property string mode: ""        // code, markdown, html, office, plain
     property bool active: false
     // Small panes (the preview column, the list's preview strip): a light
@@ -17,14 +18,14 @@ Item {
     property bool slim: false
     // Viewing choices, remembered: soft wrap for text and code, and
     // Markdown as its coloured source instead of the rendered page.
-    Settings { id: prefs; category: "viewer"; property bool wrapText: false; property bool markdownSource: false; property bool htmlSource: false; property bool treeSource: false; property bool wrapTree: false; property bool wrapMarkdown: true; property real textZoom: 1; property string diffView: "unified"; property bool wrapDiff: true }
+    Settings { id: prefs; category: "viewer"; property bool wrapText: false; property bool markdownSource: false; property bool treeSource: false; property bool wrapTree: false; property bool wrapMarkdown: true; property real textZoom: 1; property string diffView: "unified"; property bool wrapDiff: true }
     // Markdown and web pages: rendered, or their coloured source (each remembered).
-    readonly property bool renderable: mode === "markdown" || mode === "html"
-    readonly property bool showSource: mode === "html" ? prefs.htmlSource : prefs.markdownSource
+    readonly property bool renderable: mode === "markdown"
+    readonly property bool showSource: mode === "html" || prefs.markdownSource
     readonly property bool rendered: renderable && !showSource
     readonly property bool markdown: shownMode === "markdown"
     readonly property real readingMargin: Math.max(slim ? 12 : 20, (list.width - 760 * prefs.textZoom) / 2)
-    readonly property string shownMode: renderable && showSource ? "code" : mode
+    readonly property string shownMode: showSource && (mode === "html" || mode === "markdown") ? "code" : mode
     // JSON, YAML, TOML, XML and INI files: a tree of their values, or the
     // coloured source (remembered). A file not known by its name is one
     // when the source's language comes out as one of them.
@@ -336,16 +337,23 @@ Item {
                 onPicked: (v) => prefs.treeSource = v === "source"
             }
             Rectangle { visible: dv.treeable; width: 1; height: dv.slim ? 14 : 18; color: Theme.separator; anchors.verticalCenter: parent.verticalCenter }
+            PushButton {
+                visible: dv.mode === "html"
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Open in Browser"
+                enabled: !!dv.browserHost && !!dv.path
+                onClicked: dv.browserHost.openUrl(dv.path)
+            }
             Segmented {
                 visible: dv.renderable
                 height: Math.round((dv.slim ? 22 : 28) * Theme.pt)
                 anchors.verticalCenter: parent.verticalCenter
                 items: [
-                    { icon: "view-preview|document-preview", tip: dv.mode === "html" ? "Rendered: the web page as a page" : "Rendered: the Markdown as a formatted page", value: "rendered" },
-                    { icon: "format-text-code|text-x-script", tip: dv.mode === "html" ? "Source: the page's HTML, coloured" : "Source: the Markdown text itself, coloured", value: "source" }
+                    { icon: "view-preview|document-preview", tip: "Rendered: the Markdown as a formatted page", value: "rendered" },
+                    { icon: "format-text-code|text-x-script", tip: "Source: the Markdown text itself, coloured", value: "source" }
                 ]
                 current: dv.showSource ? "source" : "rendered"
-                onPicked: (v) => { if (dv.mode === "html") prefs.htmlSource = v === "source"; else prefs.markdownSource = v === "source" }
+                onPicked: (v) => prefs.markdownSource = v === "source"
             }
             Rectangle { visible: dv.renderable; width: 1; height: dv.slim ? 14 : 18; color: Theme.separator; anchors.verticalCenter: parent.verticalCenter }
             GButton { iconName: "zoom-out"; iconSize: dv.slim ? 14 : 16; enabled: prefs.textZoom > 0.6; tip: "Smaller text"; anchors.verticalCenter: parent.verticalCenter
