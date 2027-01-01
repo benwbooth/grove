@@ -5,6 +5,7 @@ import fs
 import http_client
 import json
 import string
+import url
 
 struct TorrentConfig
   url: String
@@ -321,6 +322,7 @@ def _upload_one cfg:TorrentConfig item:String -> String
   "Uploaded $item to ${cfg.url}"
 
 def main_torrent args:Array[String] -> i64
+  mut cfg = _load_cfg
   mut configure = false
   mut pw_stdin = false
   mut items: Array[String] = []
@@ -328,37 +330,64 @@ def main_torrent args:Array[String] -> i64
   while i < args.length
     a = args[i]
     if a == "--help" or a == "-h"
-      print "grove-torrent [--configure] [--password-stdin] [FILE.torrent|magnet:... ...]\nUploads torrents to the configured qBittorrent Web UI.\nWithout files, opens settings. Passwords are saved in the desktop keyring."
+      print "grove-torrent [FILE.torrent|magnet:... ...]\ngrove-torrent --configure [--url URL] [--username USER]\ngrove-torrent --password-stdin\nDefaults to http://127.0.0.1:8080. The optional password is stored in grove/torrent.secret under the config directory with mode 0600."
       return 0
     elif a == "--version"
       print "grove-torrent 0.1.0"
       return 0
     elif a == "--configure"
       configure = true
+    elif a == "--url" or a == "--username"
+      i += 1
+      if i >= args.length
+        print "grove-torrent: missing value for $a"
+        return 2
+      if a == "--url"
+        mut endpoint = args[i].trim
+        while endpoint.ends_with "/"
+          endpoint = endpoint[0:(endpoint.length - 1)]
+        if not (endpoint.starts_with "https://" or endpoint.starts_with "http://")
+          print "grove-torrent: expected an HTTP or HTTPS Web UI URL"
+          return 2
+        cfg.url = endpoint
+      else
+        cfg.username = args[i]
+      configure = true
+    elif a.starts_with "file:///"
+      items.push (url.percent_decode a[7:])
     elif a == "--password-stdin"
       pw_stdin = true
     else
       items.push a
     i += 1
 
-  mut cfg = _load_cfg
+  if (configure or pw_stdin) and not items.is_empty
+    print "grove-torrent: configure separately before adding files"
+    return 2
+  if configure and not (_save_cfg cfg)
+    print "grove-torrent: failed to save configuration"
+    return 1
   if pw_stdin
     pw_raw = _read_stdin_max 65536
     if pw_raw.is_empty
       print "failed to read password"
       return 1
-    _ = _store_password pw_raw.trim
+    if not (_store_password pw_raw.trim)
+      print "grove-torrent: failed to save password"
+      return 1
     print "grove-torrent: password saved for ${cfg.url}"
     return 0
 
   if configure or items.is_empty
-    _ = _save_cfg cfg
     print "grove-torrent: configured webui=${cfg.url} user=${cfg.username}"
     return 0
 
+  mut code = 0
   for it in items
     msg = _upload_one cfg it
     print msg
-  0
+    if msg.starts_with "Upload failed:"
+      code = 1
+  code
 
 exit (main_torrent cli_args)
