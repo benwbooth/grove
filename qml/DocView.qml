@@ -268,7 +268,7 @@ Item {
             font.bold: heading
             font.italic: quote
             renderType: Text.NativeRendering
-            color: dv.paper ? "#1d1d1f" : Theme.fg
+            color: dv.paper ? "#1d1d1f" : heading ? (model.level === 1 ? (Theme.dark ? "#8fc5ff" : "#1757a0") : (Theme.dark ? "#c7adff" : "#663ea1")) : quote ? (Theme.dark ? "#94dfce" : "#146657") : code ? (Theme.dark ? "#ffd399" : "#864809") : Theme.fg
             selectionColor: Theme.accent
             selectedTextColor: Theme.accentText
             leftPadding: dv.paper ? dv.paperX + dv.paperPad : inset + (code || quote ? 16 : kind === "list" ? 10 : 0)
