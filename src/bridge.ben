@@ -14,6 +14,7 @@ import fs
 import git_bridge
 import jobs_bridge
 import json
+import markdown
 import math
 import media_mpv
 import net
@@ -425,6 +426,7 @@ def _on_grove_obj_destroyed obj:i64 -> ()
       FM_STATES[idx].patterns = []
       FM_STATES[idx].obj = -1
     FM_OBJ_TO_IDX.delete obj
+  _td_forget obj
   if TD_LINES.contains obj
     TD_LINES.delete obj
   if TD_STATE.contains obj
@@ -1991,6 +1993,223 @@ def _syntax_pref_set p:String lang:String -> ()
 def _td_languages_json -> String
   core_previews.grove_supported_languages_json
 
+# A page holds the source byte position and lexical state required to
+# reconstruct it. Keep only a small working set of rendered pages in @rows.
+struct TdPage
+  offset: i64
+  first_line: i64
+  first_row: i64
+  line_count: i64
+  row_count: i64
+  hl: HighlightState
+  fence: String
+
+struct TdJob
+  obj: i64
+  generation: i64
+  path: String
+  offset: i64
+  page: i64
+  count: i64
+  first_line: i64
+  first_row: i64
+  syntax: String
+  dark: bool
+  markup: bool
+  hl: HighlightState
+  fence: String
+
+struct TdRead
+  obj: i64
+  generation: i64
+  page: i64
+  blocks: Array[TdPage]
+  rows: Array[MarkdownRow]
+  cols: i64
+  lines: i64
+  hl: HighlightState
+  fence: String
+  next_offset: i64
+  eof: bool
+  error: String
+
+static mut TD_GENERATION: i64 = 0
+static mut TD_NEXT_HL: Dict[i64, HighlightState] = Dict.new
+static mut TD_NEXT_FENCE: Dict[i64, String] = Dict.new
+static mut TD_GEN: Dict[i64, i64] = Dict.new
+static mut TD_PAGES: Dict[i64, Array[TdPage]] = Dict.new
+static mut TD_HOT: Dict[i64, Array[i64]] = Dict.new
+static mut TD_REQUESTS: Dict[i64, Array[i64]] = Dict.new
+static mut TD_DONE: Option[Channel[TdRead]] = None
+static mut TD_PENDING: i64 = 0
+
+def _td_forget obj:i64 -> ()
+  if TD_GEN.contains obj
+    TD_GEN.delete obj
+    TD_NEXT_HL.delete obj
+    TD_NEXT_FENCE.delete obj
+    TD_PAGES.delete obj
+    TD_HOT.delete obj
+    TD_REQUESTS.delete obj
+
+# Worker results contain plain data only. JS objects belong to the UI thread.
+def _td_render job:TdJob chunk:TextChunk -> TdRead
+  mut rows: Array[MarkdownRow] = []
+  mut blocks: Array[TdPage] = []
+  mut hl = job.hl
+  mut fence = job.fence
+  mut cols: i64 = 0
+  mut i: i64 = 0
+  while i < chunk.lines.length
+    mut block: Array[String] = []
+    start = i
+    while i < chunk.lines.length and i - start < 200
+      ln = chunk.lines[i]
+      cols = math.max_i64 cols ln.length
+      block.push ln
+      i += 1
+    first = job.first_line + start
+    hl_before = hl
+    fence_before = fence
+    base = rows.length
+    if job.markup
+      md = markdown.render block job.dark first fence
+      for item in md.0
+        rows.push item
+      fence = md.1
+    else
+      text = if job.syntax.is_empty then block.join "\n" else core_previews.grove_highlight_block_html_stateful block job.syntax job.dark hl
+      kind = if job.syntax.is_empty then "plain" else "source"
+      rows.push (MarkdownRow { line: first, kind, level: 0, text })
+    off = if chunk.offsets.is_empty then 0 else chunk.offsets[start]
+    blocks.push (TdPage { offset: off, first_line: first, first_row: job.first_row + base, line_count: block.length, row_count: rows.length - base, hl: hl_before, fence: fence_before })
+  TdRead { obj: job.obj, generation: job.generation, page: job.page, blocks, rows, cols, lines: chunk.lines.length, hl, fence, next_offset: chunk.next_offset, eof: chunk.eof, error: chunk.error }
+
+def _td_worker ch:Channel[TdRead] job:TdJob -> i64
+  chunk = core_previews.grove_read_text_chunk job.path job.offset job.count 262144
+  _ = ch.send (_td_render job chunk)
+  0
+
+def _td_job obj:i64 offset:i64 page:i64 n:i64 -> TdJob
+  st = TD_STATE[obj]
+  lang = ui_core.peek_str obj "lang"
+  code = (st.mode == "code" or st.mode.is_empty) and lang != "Plain Text" and lang != "Office Document"
+  mut line = 1 + ((ui_core.peek_num obj "lines") as i64)
+  mut row = (ui_core.peek_num obj "count") as i64
+  mut hl = TD_NEXT_HL[obj]
+  mut fence = TD_NEXT_FENCE[obj]
+  if page >= 0
+    meta = TD_PAGES[obj][page]
+    line = meta.first_line
+    row = meta.first_row
+    hl = meta.hl
+    fence = meta.fence
+  TdJob { obj, generation: TD_GEN[obj], path: st.path, offset, page, count: n, first_line: line, first_row: row, syntax: if code then lang else "", dark: st.dark, markup: st.mode == "markdown", hl, fence }
+
+def _td_read obj:i64 offset:i64 page:i64 n:i64 -> ()
+  _ensure_async_pump
+  if let Some(ch) = TD_DONE
+    job = _td_job obj offset page n
+    TD_PENDING += 1
+    _ = spawn (fn () -> i64 = _td_worker ch job)
+
+def _td_remember obj:i64 page:i64 -> ()
+  TD_HOT[obj].push page
+  if TD_HOT[obj].length <= 12
+    return ()
+  old = TD_HOT[obj][0]
+  TD_HOT[obj] = TD_HOT[obj][1:]
+  evict = TD_PAGES[obj][old]
+  mut ri = evict.first_row
+  while ri < evict.first_row + evict.row_count
+    ui_items.set_model_row_prop obj ri "pending" (ui_js.bool true)
+    ui_items.set_model_row_prop obj ri "text" (ui_js.str "")
+    ui_items.set_model_row_prop obj ri "html" (ui_js.str "")
+    ri += 1
+
+def _td_apply result:TdRead -> ()
+  obj = result.obj
+  page = result.page
+  if page >= 0
+    mut rest: Array[i64] = []
+    for req in TD_REQUESTS[obj]
+      if req != page
+        rest.push req
+    TD_REQUESTS[obj] = rest
+    meta = TD_PAGES[obj][page]
+    if result.lines != meta.line_count or result.rows.length != meta.row_count or not result.error.is_empty
+      ui_core.write_raw obj "error" (ui_js.str "Document changed while reading. Reopen to refresh.")
+      return ()
+    mut ri = meta.first_row
+    for row in result.rows
+      ui_items.set_model_row_prop obj ri "text" (ui_js.str row.text)
+      ui_items.set_model_row_prop obj ri "html" (ui_js.str row.text)
+      ui_items.set_model_row_prop obj ri "pending" (ui_js.bool false)
+      ri += 1
+    _td_remember obj page
+    ui_core.write_raw obj "revision" (ui_js.num (1.0 + ui_core.peek_num obj "revision"))
+    return ()
+  mut rows: Array[ui_js.Val] = []
+  mut idx: i64 = 0
+  office = (ui_core.peek_str obj "detected") == "Office Document"
+  for block in result.blocks
+    pi = TD_PAGES[obj].length
+    TD_PAGES[obj].push block
+    # Keep the start and final batch of rendered Markdown measured. Replacing
+    # wrapped paragraphs with source-line estimates shifts the scroll limits.
+    edge = TD_STATE[obj].mode == "markdown" and (pi < 2 or result.eof)
+    show = pi < 12 or office or edge
+    if show and not office and not edge
+      _td_remember obj pi
+    limit = idx + block.row_count
+    while idx < limit
+      row = result.rows[idx]
+      next_line = if idx + 1 < limit then result.rows[idx + 1].line else block.first_line + block.line_count
+      o = ui_js.new_obj
+      ui_js.obj_put o "line" (ui_js.num (row.line as f64))
+      ui_js.obj_put o "lineCount" (ui_js.num ((next_line - row.line) as f64))
+      ui_js.obj_put o "page" (ui_js.num (pi as f64))
+      ui_js.obj_put o "pending" (ui_js.bool (not show))
+      ui_js.obj_put o "kind" (ui_js.str row.kind)
+      ui_js.obj_put o "level" (ui_js.num (row.level as f64))
+      ui_js.obj_put o "rich" (ui_js.bool (row.kind != "plain"))
+      txt = ui_js.str (if show then row.text else "")
+      ui_js.obj_put o "text" txt
+      ui_js.obj_put o "html" txt
+      rows.push (ui_js.Val.Obj o)
+      idx += 1
+  TD_NEXT_HL[obj] = result.hl
+  TD_NEXT_FENCE[obj] = result.fence
+  lines = ((ui_core.peek_num obj "lines") as i64) + result.lines
+  cols = math.max_i64 ((ui_core.peek_num obj "maxCols") as i64) result.cols
+  ui_core.write_raw obj "lines" (ui_js.num (lines as f64))
+  ui_core.write_raw obj "maxCols" (ui_js.num (cols as f64))
+  if not rows.is_empty
+    _ = ui_js.call_method (ui_js.ref obj) "append" [(ui_js.arr rows)]
+  if result.eof
+    ui_core.write_raw obj "error" (ui_js.str result.error)
+    ui_core.write_raw obj "loading" (ui_js.bool false)
+    ui_core.emit obj "loaded" []
+  else
+    _td_read obj result.next_offset -1 1600
+
+def td_request r:ui_js.HostReq -> ui_js.Val
+  idx = ui_js.to_i64 (ui_js.arg r.args 0)
+  if not TD_GEN.contains r.h or idx < 0 or idx >= ((ui_core.peek_num r.h "count") as i64)
+    return ui_js.Val.Undef
+  row = ui_js.items (ui_core.peek r.h "@rows")
+  if idx >= row.length
+    return ui_js.Val.Undef
+  if not (ui_js.truthy (ui_js.get row[idx] "pending"))
+    return ui_js.Val.Undef
+  page = ui_js.to_i64 (ui_js.get row[idx] "page")
+  if page < 0 or page >= TD_PAGES[r.h].length or TD_HOT[r.h].contains page or TD_REQUESTS[r.h].contains page
+    return ui_js.Val.Undef
+  meta = TD_PAGES[r.h][page]
+  TD_REQUESTS[r.h].push page
+  _td_read r.h meta.offset page meta.line_count
+  ui_js.Val.Undef
+
 def _td_load obj:i64 p:String mode:String dark:bool -> ()
   prev_st = if TD_STATE.contains obj then TD_STATE[obj] else TdState { path: "", mode: "code", dark: true, syntax_override: "" }
   mut ov = prev_st.syntax_override
@@ -1998,90 +2217,42 @@ def _td_load obj:i64 p:String mode:String dark:bool -> ()
     ov = if p.is_empty then "" else _syntax_pref_get p
     ui_core.write_raw obj "syntax" (ui_js.str ov)
   TD_STATE[obj] = TdState { path: p, mode: mode, dark: dark, syntax_override: ov }
-  if p.is_empty
-    TD_LINES[obj] = []
-    ui_core.write_raw obj "path" (ui_js.str "")
-    ui_core.write_raw obj "lang" (ui_js.str "")
-    ui_core.write_raw obj "detected" (ui_js.str "")
-    ui_core.write_raw obj "lines" (ui_js.num 0.0)
-    ui_core.write_raw obj "maxCols" (ui_js.num 0.0)
-    ui_core.write_raw obj "@rows" (ui_js.arr [])
-    ui_core.notify obj "@rows"
-    ui_core.write_raw obj "count" (ui_js.num 0.0)
-    ui_core.write_raw obj "loading" (ui_js.bool false)
-    return ()
-  mut lines: Array[String] = []
-  mut eof_flag = true
-  mut detected = ""
-  low_p = p.to_ascii_lower
-  is_office = mode == "office" or (low_p.ends_with ".docx")
-  if is_office
-    txt_d = _extract_docx_text p
-    for ln in txt_d.lines
-      lines.push ln
-    detected = "Office Document"
-  else
-    chunk = core_previews.grove_read_text_chunk p 0 20000
-    lines = chunk.lines
-    eof_flag = chunk.eof
-    guess_txt = _setting_bool "guess_txt_language" false
-    detected = core_previews.grove_guess_lang_ex p guess_txt
-  TD_LINES[obj] = lines
-  eff_lang = if not ov.is_empty then ov else detected
-  is_code_mode = mode == "code" or mode.is_empty
-  want_hl = (not is_office) and is_code_mode and (not eff_lang.is_empty) and eff_lang != "Plain Text"
-  mut max_cols: i64 = 0
-  for ln in lines
-    if ln.length > max_cols
-      max_cols = ln.length
-  # Group into 200-line blocks (matching Qt Grove TextDoc so ListView creates 1–100 delegates, not 20000+)
-  mut rows: Array[ui_js.Val] = []
-  mut hl_st = core_previews.grove_highlight_state_new
-  mut i: i64 = 0
-  while i < lines.length
-    mut end_i = i + 200
-    if end_i > lines.length
-      end_i = lines.length
-    mut blk_lines: Array[String] = []
-    mut j = i
-    while j < end_i
-      blk_lines.push lines[j]
-      j += 1
-    o = ui_js.new_obj
-    ui_js.obj_put o "line" (ui_js.num ((i + 1) as f64))
-    if want_hl and i < 20000
-      html_blk = core_previews.grove_highlight_block_html_stateful blk_lines eff_lang dark hl_st
-      ui_js.obj_put o "text" (ui_js.str html_blk)
-      ui_js.obj_put o "html" (ui_js.str html_blk)
-      ui_js.obj_put o "rich" (ui_js.bool true)
-    else
-      blk = blk_lines.join "\n"
-      ui_js.obj_put o "text" (ui_js.str blk)
-      ui_js.obj_put o "html" (ui_js.str blk)
-      ui_js.obj_put o "rich" (ui_js.bool false)
-    rows.push (ui_js.Val.Obj o)
-    i = end_i
+  TD_GENERATION += 1
+  TD_GEN[obj] = TD_GENERATION
+  TD_PAGES[obj] = []
+  TD_HOT[obj] = []
+  TD_REQUESTS[obj] = []
+  TD_NEXT_HL[obj] = core_previews.grove_highlight_state_new
+  TD_NEXT_FENCE[obj] = ""
+  TD_LINES[obj] = []
+  viewers.td_clear_state obj
   ui_core.write_raw obj "path" (ui_js.str p)
-  ui_core.write_raw obj "lang" (ui_js.str eff_lang)
-  ui_core.write_raw obj "detected" (ui_js.str detected)
-  ui_core.write_raw obj "lines" (ui_js.num (lines.length as f64))
-  ui_core.write_raw obj "maxCols" (ui_js.num (max_cols as f64))
-  ui_core.write_raw obj "truncated" (ui_js.bool (not eof_flag))
+  ui_core.write_raw obj "lines" (ui_js.num 0.0)
+  ui_core.write_raw obj "maxCols" (ui_js.num 0.0)
+  ui_core.write_raw obj "truncated" (ui_js.bool false)
+  ui_core.write_raw obj "error" (ui_js.str "")
   ui_core.write_raw obj "encoding" (ui_js.str "UTF-8")
-  prev_rows = ui_js.items (ui_core.peek obj "@rows")
-  if prev_rows.length == rows.length and rows.length > 0
-    mut ri: i64 = 0
-    while ri < rows.length
-      ui_items.set_model_row_prop obj ri "text" (ui_js.get rows[ri] "text")
-      ui_items.set_model_row_prop obj ri "html" (ui_js.get rows[ri] "html")
-      ui_items.set_model_row_prop obj ri "rich" (ui_js.get rows[ri] "rich")
-      ri += 1
+  ui_core.write_raw obj "@rows" (ui_js.arr [])
+  ui_core.notify obj "@rows"
+  ui_core.write_raw obj "count" (ui_js.num 0.0)
+  ui_core.write_raw obj "loading" (ui_js.bool (not p.is_empty))
+  office = mode == "office" or (p.to_ascii_lower.ends_with ".docx")
+  detected = if p.is_empty then "" else (if office then "Office Document" else core_previews.grove_guess_lang_ex p (_setting_bool "guess_txt_language" false))
+  ui_core.write_raw obj "lang" (ui_js.str (if ov.is_empty then detected else ov))
+  ui_core.write_raw obj "detected" (ui_js.str detected)
+  if p.is_empty
+    return ()
+  if office
+    mut lines: Array[String] = []
+    for ln in (_extract_docx_text p).lines
+      lines.push ln
+    TD_LINES[obj] = lines
+    _td_apply (_td_render (_td_job obj 0 -1 lines.length) (TextChunk { lines, offsets: [], next_offset: 0, eof: true, error: "" }))
+  elif G_ASYNC_FM_READY
+    _td_read obj 0 -1 200
   else
-    ui_core.write_raw obj "@rows" (ui_js.arr rows)
-    ui_core.notify obj "@rows"
-    ui_core.write_raw obj "count" (ui_js.num (rows.length as f64))
-  ui_core.write_raw obj "loading" (ui_js.bool false)
-  ui_core.emit obj "loaded" []
+    # Synchronous embedders expect a small document on return from load().
+    _td_apply (_td_render (_td_job obj 0 -1 200) (core_previews.grove_read_text_chunk p 0 200 262144))
 
 def td_load r:ui_js.HostReq -> ui_js.Val
   p = ui_js.to_str (ui_js.arg r.args 0)
@@ -2089,6 +2260,24 @@ def td_load r:ui_js.HostReq -> ui_js.Val
   dark = if r.args.length >= 3 then ui_js.truthy (ui_js.arg r.args 2) else true
   _td_load r.h p mode dark
   ui_js.Val.Undef
+
+# TextEdit's implicit height uses plain-text wrapping. Match the actual
+# renderer for runs whose bold or italic metrics change where a line breaks.
+def td_rich_height r:ui_js.HostReq -> ui_js.Val
+  text = ui_js.to_str (ui_js.arg r.args 0)
+  width = ui_js.to_num (ui_js.arg r.args 1)
+  font = ui_js.arg r.args 2
+  wrap = ui_js.to_i64 (ui_js.arg r.args 3)
+  if width <= 0.0 or text.is_empty
+    return ui_js.num 0.0
+  px = ui_items.font_px font
+  fam = ui_items.font_family font
+  weight = ui_items.font_weight font
+  italic = ui_items.font_italic font
+  count = ui_scene.rich_wrapped_line_count text width px fam weight italic 0 wrap
+  metrics = ui_canvas.font_metrics_ex fam px weight italic false
+  spacing = if metrics.line_spacing > 0 then metrics.line_spacing as f64 else (px as f64) * 1.25
+  ui_js.num (spacing * (count as f64))
 
 def td_request_languages r:ui_js.HostReq -> ui_js.Val
   ui_core.write_raw r.h "languages" (ui_js.str _td_languages_json)
@@ -2108,7 +2297,8 @@ def td_choose_syntax r:ui_js.HostReq -> ui_js.Val
 def td_search r:ui_js.HostReq -> ui_js.Val
   q = ui_js.to_str (ui_js.arg r.args 0)
   lines = if TD_LINES.contains r.h then TD_LINES[r.h] else []
-  cnt = viewers.td_search_lines r.h lines q
+  path = if TD_STATE.contains r.h and TD_STATE[r.h].mode != "office" then TD_STATE[r.h].path else ""
+  cnt = viewers.td_search_lines r.h lines q path
   ui_js.num (cnt as f64)
 
 def hex_open r:ui_js.HostReq -> ui_js.Val
@@ -2850,6 +3040,9 @@ def g_write_text r:ui_js.HostReq -> ui_js.Val
 # ── Non-blocking Async Job Pump & Grove Preview Backend ──────────────────────
 
 def _ensure_async_channels -> ()
+  if TD_DONE.is_none
+    td_ch: Channel[TdRead] = channel 128
+    TD_DONE = Some td_ch
   if G_ASYNC_DONE.is_none
     ch: Channel[GroveAsyncDone] = channel 256
     G_ASYNC_DONE = Some ch
@@ -2888,6 +3081,12 @@ pub def drain_grove_async -> ()
 
 def _drain_grove_async -> ()
   mut any = false
+  if let Some(td) = TD_DONE
+    if let Some(res) = td.try_recv
+      TD_PENDING -= 1
+      if TD_GEN.contains res.obj and TD_GEN[res.obj] == res.generation and ui_core.alive res.obj
+        _td_apply res
+        any = true
   if let Some(ch) = G_ASYNC_DONE
     while let Some(res) = ch.try_recv
       if G_ASYNC_PENDING > 0
@@ -2954,7 +3153,7 @@ def _drain_grove_async -> ()
       any = true
   if any
     ui_core.mark_dirty
-  if G_ASYNC_PENDING <= 0 and FM_LOAD_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0 and PV_TEXT_PENDING <= 0 and not git_bridge.has_pending
+  if TD_PENDING <= 0 and G_ASYNC_PENDING <= 0 and FM_LOAD_PENDING <= 0 and PV_PDF_INFLIGHT.length == 0 and FM_DUR_INFLIGHT.length == 0 and PV_TEXT_PENDING <= 0 and not git_bridge.has_pending
     if G_ASYNC_TIMER >= 0 and ui_core.alive G_ASYNC_TIMER and (ui_core.peek_bool G_ASYNC_TIMER "running")
       ui_core.write_raw G_ASYNC_TIMER "running" (ui_js.bool false)
 
@@ -3868,6 +4067,7 @@ def paint_range_slider item:i64 cid:i64 sx:f64 sy:f64 w:f64 h:f64 -> ()
 def _reg_aux_types -> ()
   # TextDoc (QAbstractListModel)
   ui_core.register_type "TextDoc" "ListModel" false [
+    ui_core.prop "revision" "int" (ui_js.num 0.0),
     ui_core.prop "path" "string" (ui_js.str ""),
     ui_core.prop "lang" "string" (ui_js.str ""),
     ui_core.prop "syntax" "string" (ui_js.str ""),
@@ -3888,6 +4088,8 @@ def _reg_aux_types -> ()
   ]
   ui_core.type_signal "TextDoc" "loaded" []
   ui_core.native_method "TextDoc" "load" td_load
+  ui_core.native_method "TextDoc" "request" td_request
+  ui_core.native_method "TextDoc" "richHeight" td_rich_height
   ui_core.native_method "TextDoc" "requestLanguages" td_request_languages
   ui_core.native_method "TextDoc" "chooseSyntax" td_choose_syntax
   ui_core.native_method "TextDoc" "setSyntax" td_choose_syntax

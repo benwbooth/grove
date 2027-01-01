@@ -22,6 +22,8 @@ Item {
     readonly property bool renderable: mode === "markdown" || mode === "html"
     readonly property bool showSource: mode === "html" ? prefs.htmlSource : prefs.markdownSource
     readonly property bool rendered: renderable && !showSource
+    readonly property bool markdown: shownMode === "markdown"
+    readonly property real readingMargin: Math.max(slim ? 12 : 20, (list.width - 760 * prefs.textZoom) / 2)
     readonly property string shownMode: renderable && showSource ? "code" : mode
     // JSON, YAML, TOML, XML and INI files: a tree of their values, or the
     // coloured source (remembered). A file not known by its name is one
@@ -204,8 +206,39 @@ Item {
             id: block
             required property var model
             required property int index
+            // A variable-height ListView can construct delegates far beyond
+            // the viewport. Only fetch pages near the reader's position.
+            readonly property bool wanted: y + height > list.contentY - 800 && y < list.contentY + list.height + 800
+            // Newly constructed delegates all start at y=0. Wait for the
+            // list to place them before deciding which pages to fetch.
+            function fetchVisible() { if (wanted && pending && hasRow) doc.request(index) }
+            onWantedChanged: if (wanted) Qt.callLater(fetchVisible)
+            onPendingChanged: if (pending && wanted) Qt.callLater(fetchVisible)
+            onIndexChanged: if (wanted) Qt.callLater(fetchVisible)
+            Component.onCompleted: if (wanted) Qt.callLater(fetchVisible)
+            readonly property bool hasRow: index >= 0 && index < doc.count
+            readonly property string pageText: doc.revision >= 0 && hasRow ? doc.get(index).text : model.text
+            readonly property bool pending: doc.revision >= 0 && hasRow ? !!doc.get(index).pending : !!model.pending
+            readonly property string kind: dv.markdown ? model.kind || "" : ""
+            readonly property bool heading: kind === "heading"
+            readonly property bool code: kind === "code" || kind === "table"
+            readonly property bool quote: kind === "quote"
+            readonly property real inset: dv.markdown ? dv.readingMargin : dv.shownMode === "code" ? 12 : 24
+            height: pending ? Math.max(1, model.lineCount) * fm.height : dv.markdown && dv.wrap && model.rich && text.indexOf("<") >= 0
+                ? doc.richHeight(text, width - leftPadding - rightPadding, font, wrapMode) + topPadding + bottomPadding : implicitHeight
             readonly property bool firstBlock: index === 0
             readonly property bool lastBlock: index === list.count - 1 && !doc.loading
+            Rectangle {
+                visible: block.code || block.quote || block.kind === "rule"
+                z: -1
+                x: block.inset
+                y: 5
+                width: Math.max(0, block.width - 2 * block.inset)
+                height: block.kind === "rule" ? 1 : Math.max(0, block.height - 10)
+                radius: block.code ? 6 : 0
+                color: block.kind === "rule" ? Theme.separator : block.code ? (Theme.dark ? "#202329" : "#eef1f5") : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.07)
+                Rectangle { visible: block.quote; width: 3; height: parent.height; color: Theme.accent }
+            }
             // The page behind the text (office documents).
             Rectangle {
                 visible: dv.paper
@@ -221,7 +254,7 @@ Item {
                 Rectangle { x: parent.width; width: 1; height: parent.height; color: Qt.rgba(0, 0, 0, 0.25) }
             }
             // Coloured code is <pre> HTML, which never wraps: pre-wrap does.
-            text: dv.wrap && block.model.rich && dv.shownMode === "code" ? block.model.text.replace('<pre style="margin:0">', '<pre style="margin:0; white-space:pre-wrap">') : block.model.text
+            text: dv.wrap && model.rich && dv.shownMode === "code" ? pageText.replace('<pre style="margin:0">', '<pre style="margin:0; white-space:pre-wrap">') : pageText
             width: dv.wrap ? list.width : list.contentWidth
             readOnly: true
             selectByMouse: true
@@ -230,16 +263,18 @@ Item {
             onImplicitWidthChanged: if (!dv.wrap && implicitWidth > dv.widest) dv.widest = implicitWidth
             // Pictures in Markdown next to the file.
             baseUrl: dv.renderable ? "file://" + dv.path.substring(0, dv.path.lastIndexOf("/") + 1) : dv.paper ? "file:///" : ""
-            font.family: dv.shownMode === "code" ? Theme.mono : Theme.family
-            font.pixelSize: (dv.shownMode === "code" ? Theme.body * 0.95 : Theme.body) * prefs.textZoom
+            font.family: dv.shownMode === "code" || code ? Theme.mono : Theme.family
+            font.pixelSize: Theme.body * prefs.textZoom * (heading ? (model.level === 1 ? 1.95 : model.level === 2 ? 1.55 : 1.25) : dv.shownMode === "code" || code ? 0.95 : dv.markdown ? 1.08 : 1)
+            font.bold: heading
+            font.italic: quote
             renderType: Text.NativeRendering
             color: dv.paper ? "#1d1d1f" : Theme.fg
             selectionColor: Theme.accent
             selectedTextColor: Theme.accentText
-            leftPadding: dv.paper ? dv.paperX + dv.paperPad : dv.shownMode === "code" ? 12 : 24
-            rightPadding: dv.paper ? list.width - dv.paperX - dv.paperW + dv.paperPad : dv.shownMode === "code" ? 12 : 24
-            topPadding: dv.paper && firstBlock ? 16 + dv.paperPad : 0
-            bottomPadding: dv.paper && lastBlock ? 24 + dv.paperPad : 0
+            leftPadding: dv.paper ? dv.paperX + dv.paperPad : inset + (code || quote ? 16 : kind === "list" ? 10 : 0)
+            rightPadding: dv.paper ? list.width - dv.paperX - dv.paperW + dv.paperPad : inset + (code || quote ? 16 : 0)
+            topPadding: dv.paper && firstBlock ? 16 + dv.paperPad : !dv.markdown ? 0 : heading ? (firstBlock ? 6 : 16) : code || quote ? 16 : kind === "list" ? 3 : 6
+            bottomPadding: dv.paper && lastBlock ? 24 + dv.paperPad : !dv.markdown ? 0 : code || quote ? 16 : kind === "list" ? 3 : 8
             onLinkActivated: (link) => Qt.openUrlExternally(link)
             HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
         }

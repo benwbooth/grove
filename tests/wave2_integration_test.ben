@@ -1,7 +1,9 @@
 import bridge
+import core_previews
 import env
 import fs
 import json
+import markdown
 import process
 import ui_canvas
 import ui_controls_basic
@@ -27,6 +29,43 @@ def _on_async a:Array[ui_js.Val] -> ui_js.Val
 
 def _call obj:i64 m:String args:Array[ui_js.Val] -> ui_js.Val
   ui_js.call_method (ui_js.ref obj) m args
+
+def test_text_stream td:String doc:i64 -> ()
+  # Split CRLF across a read boundary and finish without a trailing newline.
+  p = "$td/stream.txt"
+  first = "a".repeat 65535
+  _ = fs.write_text p (first + "\r\n" + ("αβ\txyz\n".repeat 20000) + "tail-终")
+  c = core_previews.grove_read_text_chunk p 0 1
+  chk "stream.boundary" (c.lines.length == 1 and c.lines[0] == first and c.next_offset == 65537 and not c.eof)
+  _ = _call doc "load" [ui_js.str p, ui_js.str "code", ui_js.bool true]
+  chk "stream.first" (ui_core.peek_bool doc "loading" and (ui_core.peek_num doc "lines") == 200.0)
+  mut tries: i64 = 0
+  while (ui_core.peek_bool doc "loading") and tries < 500
+    bridge.drain_grove_async
+    os_sleep_ms 10
+    tries += 1
+  chk "stream.complete" ((ui_core.peek_num doc "lines") == 20002.0 and not (ui_core.peek_bool doc "loading") and not (ui_core.peek_bool doc "truncated"))
+  rows = ui_js.items (ui_core.peek doc "@rows")
+  chk "stream.row_count" (rows.length == 101)
+  chk "stream.first_text" ((ui_js.to_str (ui_js.get rows[0] "text")).starts_with (first + "\nαβ    xyz"))
+  chk "stream.cold" (ui_js.truthy (ui_js.get rows[100] "pending"))
+  _ = _call doc "request" [ui_js.num 100.0]
+  tries = 0
+  while (ui_js.truthy (ui_js.get rows[100] "pending")) and tries < 200
+    bridge.drain_grove_async
+    os_sleep_ms 10
+    tries += 1
+  chk "stream.final" ((ui_js.to_str (ui_js.get rows[100] "text")) == "αβ    xyz\ntail-终")
+  chk "stream.search" (ui_js.to_i64 (_call doc "search" [ui_js.str "tail-终"]) == 1)
+  _ = _call doc "load" [ui_js.str p, ui_js.str "code", ui_js.bool true]
+  _ = _call doc "load" [ui_js.str "", ui_js.str "code", ui_js.bool true]
+  mut wait: i64 = 0
+  while wait < 20
+    bridge.drain_grove_async
+    os_sleep_ms 10
+    wait += 1
+  chk "stream.cancel" ((ui_core.peek_num doc "lines") == 0.0 and (ui_core.peek_num doc "count") == 0.0)
+  _ = fs.remove_file p
 
 def main -> ()
   td = "/tmp/grove-wave2-test"
@@ -119,7 +158,22 @@ def main -> ()
   rows_clr = ui_js.items (ui_core.peek doc2 "@rows")
   chk "td.clear.plain" (not (ui_js.truthy (ui_js.get rows_clr[0] "rich")))
 
+  # Markdown retains the opening fence across reads and keeps source literal
+  # in code while formatting nearby headings, emphasis, links and lists.
+  first_page = markdown.render ["# Title", "A **bold** [link](https://example.org)", "- one", "> quote", "```c", "  a < b"] true 1 ""
+  chk "md.blocks" (first_page.0.length == 5)
+  chk "md.heading" (first_page.0[0].kind == "heading" and first_page.0[0].level == 1 and first_page.0[0].text == "Title")
+  chk "md.inline" (first_page.0[1].text.contains "<b>bold</b>" and first_page.0[1].text.contains "href=\"https://example.org\"")
+  chk "md.list" (first_page.0[2].text == "•  one")
+  chk "md.quote" (first_page.0[3].kind == "quote")
+  chk "md.literal" (first_page.0[4].text == "  a &lt; b" and first_page.1 == "```")
+  next_page = markdown.render ["#include <a>", "```", "## Next", "| x | y |", "| --- | --- |", "| 1 | 2 |"] false 7 first_page.1
+  chk "md.continuation" (next_page.0[0].kind == "code" and next_page.0[0].text == "#include &lt;a&gt;" and next_page.1.is_empty)
+  chk "md.line" (next_page.0[1].line == 9 and next_page.0[1].level == 2)
+  chk "md.table" (next_page.0[2].text == "<b>x   │   y</b>\n1   │   2")
+
   # 3. FolderModel cloneFrom & expandedPaths
+  test_text_stream td doc2
   _ = fs.write_text "$td/dir/sub/nested.txt" "hi"
   fm1 = ui_core.create "FolderModel" ui_core.root_ctx -1
   _ = _call fm1 "loadPath" [ui_js.str "$td/dir"]

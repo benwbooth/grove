@@ -879,6 +879,43 @@ def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[Stri
     tmp_dir: td
   }, rss_samples)
 
+def visible_preview_text dump:json.Json needle:String -> bool
+  for node in (collect_texts dump 1)
+    if node.y >= 50.0 and node.y < 600.0 and (node.text.contains needle)
+      return true
+  false
+
+def check_streamed_preview bin:String inout st:SuiteState -> ()
+  started = os_monotonic_ms
+  dir = match fs.mkdtemp "grove_stream_test_"
+    Ok(d) -> d
+    Err(e) ->
+      record_test st "gui_stream_markdown" false e started
+      return ()
+  file = "$dir/large.md"
+  # Wrapped paragraphs have very different heights from the original lines.
+  # The tail must be on screen, not merely present in a cached delegate.
+  match fs.write_text file ("# Opening marker\n" + ("A wrapped line of prose.\n".repeat 20000) + "# Final marker")
+    Err(e) -> record_test st "gui_stream_markdown" false e started
+    Ok(_) ->
+      probe = run_probe bin ["--select", file] [
+        "wait 350", "paint", "key Space", "wait 350", "paint", "win 1",
+        "wait 6500", "paint", "dump start",
+        "wheel 441 238 -1200000", "wait 1200", "paint", "dump end",
+        "wheel 441 238 1200000", "wait 1200", "paint", "dump back", "quit"
+      ]
+      mut err = check_no_crash_and_js st probe
+      if err.is_empty and not (visible_preview_text (load_dump probe.out_dir "start") "Opening marker")
+        err = "First page missing after streaming"
+      if err.is_empty and not (visible_preview_text (load_dump probe.out_dir "end") "Final marker")
+        err = "Final unterminated line beyond 20,000 missing after scroll"
+      if err.is_empty and not (visible_preview_text (load_dump probe.out_dir "back") "Opening marker")
+        err = "First page missing after return scroll"
+      record_test st "gui_stream_markdown" err.is_empty (if err.is_empty then "Reached line 20002 and returned to line 1" else err) started
+      cleanup_probe probe
+  _ = fs.remove_tree dir
+  ()
+
 def check_binary_preview bin:String inout st:SuiteState -> ()
   started = os_monotonic_ms
   dir = match fs.mkdtemp "grove_hex_test_"
@@ -1093,6 +1130,7 @@ def main -> ()
       st.baseline_js.push e
   cleanup_probe pr_base
   check_binary_preview bin st
+  check_streamed_preview bin st
 
   ## ── 10. GUI --disk-utility mode ──────────────────────────────────────────
   t10 = os_monotonic_ms

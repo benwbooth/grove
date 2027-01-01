@@ -133,24 +133,36 @@ pub def td_clear_state obj:i64 -> ()
   if TD_SEARCH_MATCHES.contains obj
     TD_SEARCH_MATCHES.delete obj
 
-pub def td_search_lines obj:i64 lines:Array[String] query:String -> i64
+pub def td_search_lines obj:i64 lines:Array[String] query:String path:String="" -> i64
   q = query.trim
   TD_SEARCH_QUERY[obj] = q
   mut matches: Array[TextMatch] = []
   if not q.is_empty
     qlow = q.to_ascii_lower
     qlen = qlow.length
+    # Search the source in bounded batches, including pages outside the render cache.
+    mut offset: i64 = 0
     mut li: i64 = 0
-    while li < lines.length and matches.length < 50000
-      llow = lines[li].to_ascii_lower
-      mut pos: i64 = 0
-      while pos < llow.length and matches.length < 50000
-        found = _find_substr_from llow qlow pos
-        if found < 0
-          break
-        matches.push (TextMatch { line: li, col: found, len: qlen })
-        pos = found + (if qlen > 0 then qlen else 1)
-      li += 1
+    while matches.length < 50000
+      mut batch = lines
+      mut eof = true
+      if not path.is_empty
+        chunk = core_previews.grove_read_text_chunk path offset 1600 262144
+        batch = chunk.lines
+        eof = chunk.eof or chunk.next_offset <= offset
+        offset = chunk.next_offset
+      for ln in batch
+        llow = ln.to_ascii_lower
+        mut pos: i64 = 0
+        while pos < llow.length and matches.length < 50000
+          found = _find_substr_from llow qlow pos
+          if found < 0
+            break
+          matches.push (TextMatch { line: li, col: found, len: qlen })
+          pos = found + qlen
+        li += 1
+      if eof
+        break
   TD_SEARCH_MATCHES[obj] = matches
   cnt = matches.length
   if ui_core.alive obj

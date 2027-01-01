@@ -1,0 +1,200 @@
+## Markdown for Grove's paged document view. Parse inline content separately
+## so a source page beginning with a literal # cannot stall the block parser.
+import pulldown_cmark
+import string
+
+struct MarkdownRow
+  line: i64
+  kind: String
+  level: i64
+  text: String
+
+def inline_html text:String dark:bool -> String
+  mut events: Array[pulldown_cmark.Event] = []
+  pulldown_cmark._emit_inline events text
+  link = if dark then "#80baff" else "#155cb4"
+  bg = if dark then "#363c46" else "#e8edf4"
+  mut html = ""
+  for ev in events
+    match ev
+      pulldown_cmark.Event.Start(tag) ->
+        match tag
+          pulldown_cmark.Tag.Link(url, _) -> html += "<a href=\"${pulldown_cmark._escape_html url}\"><font color=\"$link\">"
+          pulldown_cmark.Tag.Strong -> html += "<b>"
+          pulldown_cmark.Tag.Emphasis -> html += "<i>"
+          pulldown_cmark.Tag.Strikethrough -> html += "<s>"
+          _ -> ()
+      pulldown_cmark.Event.End(tag) ->
+        match tag
+          pulldown_cmark.TagEnd.Link -> html += "</font></a>"
+          pulldown_cmark.TagEnd.Strong -> html += "</b>"
+          pulldown_cmark.TagEnd.Emphasis -> html += "</i>"
+          pulldown_cmark.TagEnd.Strikethrough -> html += "</s>"
+          _ -> ()
+      pulldown_cmark.Event.Text(s) -> html += pulldown_cmark._escape_html s
+      pulldown_cmark.Event.Code(s) -> html += "<code style=\"background-color:$bg\">${pulldown_cmark._escape_html s}</code>"
+      _ -> ()
+  html
+
+def prefix s:String -> String
+  if s.starts_with "~~~" or s.starts_with "```"
+    mut n: i64 = 3
+    while n < s.length and (str_byte_at s n) == (str_byte_at s 0)
+      n += 1
+    return s[0:n]
+  if s == "---" or s == "***" or s == "___"
+    return s
+  if s.starts_with "> "
+    return "> "
+  if s.starts_with "- " or s.starts_with "* " or s.starts_with "+ "
+    return s[0:2]
+  mut i: i64 = 0
+  while i < s.length and i < 6 and (str_byte_at s i) == 35
+    i += 1
+  if i > 0 and i < s.length and (str_byte_at s i) == 32
+    return s[0:(i + 1)]
+  i = 0
+  while i < s.length and i < 9 and (str_byte_at s i) >= 48 and (str_byte_at s i) <= 57
+    i += 1
+  if i > 0 and i + 2 <= s.length and (s[i:(i + 2)] == ". " or s[i:(i + 2)] == ") ")
+    return s[0:(i + 2)]
+  ""
+
+def cells s:String -> Array[String]
+  start = if s.starts_with "|" then 1 else 0
+  end = if s.ends_with "|" then s.length - 1 else s.length
+  if end <= start or s.contains "\\|"
+    return []
+  mut result: Array[String] = []
+  for cell in s[start:end].split "|"
+    result.push cell.trim
+  result
+
+def table_header title:String separator:String -> bool
+  if not (title.contains "|") or not (separator.contains "|") or not (separator.contains "-")
+    return false
+  rules = cells separator
+  if rules.length < 2 or rules.length != (cells title).length
+    return false
+  for cell in rules
+    dashes = cell.replace ":" ""
+    if dashes.is_empty or not (dashes.replace "-" "").is_empty
+      return false
+  true
+
+def columns s:String -> i64
+  mut width: i64 = 0
+  mut i: i64 = 0
+  while i < s.length
+    if ((str_byte_at s i) & 192) != 128
+      width += 1
+    i += 1
+  width
+
+def table_html table:Array[Array[String]] -> String
+  mut widths: Array[i64] = []
+  for row in table
+    mut col: i64 = 0
+    for cell in row
+      if col == widths.length
+        widths.push 0
+      width = columns cell
+      if width > widths[col]
+        widths[col] = width
+      col += 1
+  mut formatted: Array[String] = []
+  for row in table
+    mut fields: Array[String] = []
+    mut col: i64 = 0
+    for cell in row
+      padding = if col == row.length - 1 then "" else string.repeat " " (widths[col] - columns cell)
+      fields.push ((pulldown_cmark._escape_html cell) + padding)
+      col += 1
+    line = fields.join "   │   "
+    formatted.push (if formatted.is_empty then "<b>$line</b>" else line)
+  formatted.join "\n"
+
+pub def render lines:Array[String] dark:bool first_line:i64 fence:String -> (Array[MarkdownRow], String)
+  mut rows: Array[MarkdownRow] = []
+  mut open = fence
+  mut i: i64 = 0
+  while i < lines.length
+    start = i
+    s = lines[i].trim
+    marker = prefix s
+    mut kind = "paragraph"
+    mut level: i64 = 0
+    mut body = s[marker.length:]
+    if open.is_empty and lines[i].starts_with "    " and marker.is_empty
+      kind = "code"
+      mut indented: Array[String] = []
+      while i < lines.length and lines[i].starts_with "    "
+        indented.push lines[i][4:]
+        i += 1
+      body = indented.join "\n"
+    elif not open.is_empty or marker.starts_with "```" or marker.starts_with "~~~"
+      if open.is_empty
+        open = marker
+        i += 1
+      kind = "code"
+      mut code: Array[String] = []
+      while i < lines.length
+        ln = lines[i]
+        i += 1
+        mark = prefix ln.trim
+        if mark.starts_with open and mark == ln.trim
+          open = ""
+          break
+        code.push ln
+      if code.is_empty
+        continue
+      body = code.join "\n"
+    else
+      i += 1
+      if s.is_empty
+        continue
+      if i < lines.length and (table_header s lines[i].trim)
+        kind = "table"
+        mut data: Array[Array[String]] = [cells s]
+        i += 1
+        while i < lines.length and lines[i].contains "|"
+          values = cells lines[i].trim
+          if values.is_empty
+            break
+          data.push values
+          i += 1
+        body = table_html data
+      elif s.starts_with "|" and s.ends_with "|"
+        # Keep literal rows on separate lines for unsupported table syntax.
+        kind = "code"
+        mut table: Array[String] = [s]
+        while i < lines.length and lines[i].trim.starts_with "|" and lines[i].trim.ends_with "|"
+          table.push lines[i].trim
+          i += 1
+        body = table.join "\n"
+      elif marker == "---" or marker == "***" or marker == "___"
+        kind = "rule"
+      elif marker.starts_with "#"
+        kind = "heading"
+        level = marker.length - 1
+      elif marker == "> "
+        kind = "quote"
+      elif not marker.is_empty
+        kind = "list"
+        mut bullet = if marker.length == 2 then "•  " else marker
+        if body.starts_with "[ ] " or body.starts_with "[x] " or body.starts_with "[X] "
+          bullet = if body.starts_with "[ ] " then "☐  " else "☑  "
+          body = body[4:]
+        body = bullet + body
+      else
+        mut para: Array[String] = [s]
+        while i < lines.length
+          next = lines[i].trim
+          if next.is_empty or not (prefix next).is_empty or lines[i - 1].ends_with "  " or next.starts_with "|" or lines[i].starts_with "    " or (i + 1 < lines.length and (table_header next lines[i + 1].trim))
+            break
+          para.push next
+          i += 1
+        body = para.join " "
+    html = if kind == "code" then pulldown_cmark._escape_html body else if kind == "table" then body else inline_html body dark
+    rows.push (MarkdownRow { line: first_line + start, kind, level, text: html })
+  (rows, open)

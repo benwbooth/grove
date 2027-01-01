@@ -30,8 +30,10 @@ struct HighlightState
 
 struct TextChunk
   lines: Array[String]
+  offsets: Array[i64]
   next_offset: i64
   eof: bool
+  error: String
 
 struct HexChunk
   lines: Array[String]
@@ -1080,14 +1082,18 @@ def _sanitize_display_line ln:String -> String
     i += 1
   if clean
     return s
-  mut out = ""
+  mut pieces: Array[String] = []
+  mut start: i64 = 0
   i = 0
   while i < s.length
     b = str_byte_at s i
-    if (b >= 32 and b != 127) or b == 9
-      out = out + s[i:(i + 1)]
+    if b < 32 or b == 127
+      if i > start
+        pieces.push s[start:i]
+      start = i + 1
     i += 1
-  out
+  pieces.push s[start:]
+  pieces.join ""
 
 def grove_read_text_lines path:String max_lines:i64 -> Array[String]
   mut out: Array[String] = []
@@ -1114,77 +1120,82 @@ def _strip_bom_line s:String -> String
     return s[3:]
   s
 
-## Read up to `max_lines` complete lines beginning at byte `offset` (streamed preview).
-def grove_read_text_chunk path:String offset:i64 max_lines:i64 -> TextChunk
+## Read complete lines, recording source byte offsets before expanding tabs or
+## removing controls. A byte budget ends a batch at a line boundary, never mid-UTF8.
+pub def grove_read_text_chunk path:String offset:i64 max_lines:i64 budget:i64=0 -> TextChunk
   mut out: Array[String] = []
-  if max_lines <= 0 or (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
-    return TextChunk { lines: out, next_offset: offset, eof: true }
+  mut offsets: Array[i64] = []
+  mut pos = if offset < 0 then 0 else offset
   st = core_fs.grove_stat path
-  size = st.size
-  mut off = offset
-  if off < 0
-    off = 0
-  if off >= size
-    return TextChunk { lines: out, next_offset: size, eof: true }
-  mut next_off = off
-  mut eof = false
-  mut cur = ""
+  if max_lines <= 0 or not st.ok or (st.mode & 61440) != 32768 or pos >= st.size
+    err = if not st.ok or (st.mode & 61440) != 32768 then "Cannot open document" else ""
+    return TextChunk { lines: out, offsets, next_offset: pos, eof: true, error: err }
+  mut err = ""
+  mut parts: Array[String] = []
+  mut start = pos
   unsafe
     libc = ffi.dlopen ""
     fn_open = ffi.dlsym libc "open"
     fn_read = ffi.dlsym libc "read"
-    fn_lseek = ffi.dlsym libc "lseek"
+    fn_seek = ffi.dlsym libc "lseek"
     fn_close = ffi.dlsym libc "close"
-    if fn_open != 0 and fn_read != 0 and fn_lseek != 0 and fn_close != 0
-      fd = _sext32 (ffi.call3 fn_open (ffi.cstr path) 0 0)
-      if fd < 0
-        return TextChunk { lines: out, next_offset: off, eof: true }
-      _ = ffi.call3 fn_lseek fd off 0
-      buf = ffi.alloc 32768
-      if buf == 0
-        _ = ffi.call1 fn_close fd
-        return TextChunk { lines: out, next_offset: off, eof: true }
-      mut base = off
-      mut stop = false
-      while not stop and not eof and out.length < max_lines
-        n = ffi.call3 fn_read fd buf 32768
-        if n <= 0
-          eof = true
-          break
-        mut i: i64 = 0
-        while i < n
-          b = ffi.read_u8 buf i
-          base += 1
-          if b == 10
-            mut ln = _sanitize_display_line cur
-            if off == 0 and out.is_empty
-              ln = _strip_bom_line ln
-            out.push ln
-            cur = ""
-            if out.length >= max_lines
-              next_off = base
-              stop = true
-              break
-          else
-            cur = cur + str_from_byte b
-          i += 1
-      if not stop
-        next_off = base
-        if (not eof) and (not cur.is_empty)
-          mut ln2 = _sanitize_display_line cur
-          if off == 0 and out.is_empty
-            ln2 = _strip_bom_line ln2
-          out.push ln2
-          cur = ""
-        if next_off >= size
-          eof = true
-      if next_off >= size
-        eof = true
-      ffi.free buf
-      _ = ffi.call1 fn_close fd
+    name = ffi.cstr path
+    fd = _sext32 (ffi.call3 fn_open name 0 0)
+    ffi.free name
+    buf = ffi.alloc 65536
+    if fd < 0 or buf == 0 or (ffi.call3 fn_seek fd pos 0) != pos
+      err = "Cannot open document"
     else
-      eof = true
-  TextChunk { lines: out, next_offset: next_off, eof: eof }
+      while pos < st.size and out.length < max_lines
+        n = _sext32 (ffi.call3 fn_read fd buf 65536)
+        if n <= 0
+          err = "Document changed or could not be read"
+          break
+        raw = ffi.read_bytes buf n
+        mut i: i64 = 0
+        mut piece_start: i64 = 0
+        while i < n
+          b = str_byte_at raw i
+          if b != 10 and b != 13
+            i += 1
+            continue
+          mut ln = raw[piece_start:i]
+          if not parts.is_empty
+            parts.push ln
+            ln = parts.join ""
+            parts = []
+          if start == 0
+            ln = _strip_bom_line ln
+          offsets.push start
+          out.push (_sanitize_display_line ln)
+          i += 1
+          if b == 13
+            if i < n and (str_byte_at raw i) == 10
+              i += 1
+            elif i == n and pos + i < st.size
+              if (ffi.call3 fn_read fd buf 1) == 1 and (ffi.read_u8 buf 0) == 10
+                i += 1
+              else
+                _ = ffi.call3 fn_seek fd (pos + i) 0
+          piece_start = i
+          start = pos + i
+          if out.length >= max_lines or (budget > 0 and start - offset >= budget)
+            break
+        if out.length >= max_lines or (budget > 0 and start - offset >= budget)
+          pos = start
+          break
+        if piece_start < n
+          parts.push raw[piece_start:n]
+        pos += if piece_start > n then piece_start else n
+      if pos >= st.size and not parts.is_empty
+        last = parts.join ""
+        offsets.push start
+        out.push (_sanitize_display_line (if start == 0 then _strip_bom_line last else last))
+    if buf != 0
+      ffi.free buf
+    if fd >= 0
+      _ = ffi.call1 fn_close fd
+  TextChunk { lines: out, offsets, next_offset: pos, eof: pos >= st.size or not err.is_empty, error: err }
 
 def grove_count_lines path:String -> i64
   if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
