@@ -1,0 +1,59 @@
+## Exercise the same asynchronous progress result used by Archiver and the chooser.
+import bridge
+import core_archives
+import fs
+import json
+import ui_controls_basic
+import ui_core
+import ui_js
+
+def main -> ()
+  base = "/tmp/grove-reveal-${os_monotonic_ms}"
+  dest = "$base/Downloads"
+  _ = fs.mkdir_p dest
+  name = "z[final].torrent"
+  src = "$base/$name"
+  target = "$dest/$name"
+  _ = fs.write_text src "dummy"
+  mut i = 0
+  while i < 150
+    _ = fs.write_text "$dest/a$i.txt" ""
+    i += 1
+  zip = "$base/test.zip"
+  assert (core_archives.grove_archive_compress [src] zip).ok
+
+  ui_controls_basic.init
+  bridge.register_grove
+  g = ui_js.ref (ui_core.create "Grove" ui_core.root_ctx -1)
+  args = json.obj [json.kv "archive" zip, json.kv "dest" "$dest/"]
+  job = ui_js.call_method g "arcStart" [ui_js.str "extract", ui_js.str args]
+  mut reply = ""
+  i = 0
+  while i < 200
+    reply = ui_js.to_str (ui_js.call_method g "arcProgress" [job])
+    snap = json.parse reply
+    state = snap.s "state"
+    if state != "running"
+      break
+    os_sleep_ms 20
+    i += 1
+  print reply
+  snap_done = json.parse reply
+  print (snap_done.s "state")
+  assert ((snap_done.s "state") == "done")
+  assert ((snap_done.s "dest") == dest)
+  assert ((snap_done.s "shown") == dest)
+  assert (((fs.read_text target) ?? "") == "dummy")
+  selected = json.stringify (snap_done.get "created")
+  assert (selected == (json.arr [json.quote target]))
+
+  fm = ui_js.ref (ui_core.create "FolderModel" ui_core.root_ctx -1)
+  _ = ui_js.call_method fm "loadPath" [ui_js.str dest]
+  _ = ui_js.call_method fm "selectPaths" [ui_js.str selected]
+  assert ((ui_js.to_i64 (ui_js.get fm "currentRow")) == 150)
+  _ = ui_js.call_method fm "applyPatterns" [ui_js.str "[{\"mime\":false,\"pattern\":\"*.torrent\"}]"]
+  assert ((ui_js.to_i64 (ui_js.call_method fm "rowOf" [ui_js.str target])) == 0)
+  assert ((ui_js.to_i64 (ui_js.call_method fm "rowOf" [ui_js.str "$dest/a1.txt"])) == -1)
+  _ = ui_js.call_method g "arcForget" [job]
+  _ = fs.remove_tree base
+  print "Archive reveal and chooser filter passed"

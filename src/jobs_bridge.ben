@@ -67,6 +67,7 @@ struct ArcJobSnap
   report_files: i64
   report_bytes: i64
   report_errors: Array[String]
+  created_json: String
   dest_dir: String
   answer: String
   cancelled: bool
@@ -81,6 +82,8 @@ struct ArcDoneEvent
   report_files: i64
   report_bytes: i64
   report_errors: Array[String]
+  created_json: String
+  dest_dir: String
   touched_json: String
 
 struct UndoRecord
@@ -205,6 +208,8 @@ pub def drain_job_updates -> bool
         sn.report_files = ae.report_files
         sn.report_bytes = ae.report_bytes
         sn.report_errors = ae.report_errors
+        sn.dest_dir = ae.dest_dir
+        sn.created_json = ae.created_json
         sn.done_cnt = sn.total_cnt
         sn.elapsed_s = ((os_monotonic_ms - sn.started_ms) as f64) / 1000.0
         ARC_JOBS[ae.id] = sn
@@ -512,6 +517,15 @@ pub def g_compress r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _compress_worker obj_h jid srcs out_arc fmt_s ch)
   ui_js.num (jid as f64)
 
+# The pane lists the destination, so a nested entry selects its top-level folder.
+def _created_paths dest:String res:ArchiveResult -> String
+  mut paths: Array[String] = []
+  for e in res.entries
+    top = (e.name.split "/")[0]
+    if not top.is_empty and top != "." and top != ".."
+      paths.push (if dest == "/" then "/$top" else "$dest/$top")
+  _touched_arr_json paths
+
 def _extract_worker obj:i64 jid:i64 arc_path:String dest_dir:String ch:Channel[JobEvent] -> i64
   res = core_archives.grove_archive_extract arc_path dest_dir
   st_s = if res.ok then "done" else "failed"
@@ -520,6 +534,7 @@ def _extract_worker obj:i64 jid:i64 arc_path:String dest_dir:String ch:Channel[J
     payload: json.obj [
       json.kv_int "id" jid, json.kv "kind" "extract", json.kv "state" st_s,
       json.kv "dest" dest_dir, json.kv "message" res.message,
+      "\"results\":${_created_paths dest_dir res}",
       json.kv "error" (if res.ok then "" else res.message)
     ],
     touched_json: _touched_arr_json [dest_dir, core_fs.grove_parent_dir arc_path],
@@ -562,11 +577,17 @@ def _arc_job_worker obj:i64 jid:i64 kind:String args_str:String done_ch:Channel[
   mut rep_errs: Array[String] = []
   mut touched: Array[String] = []
 
+  mut created = "[]"
   if kind == "extract"
     if dest.is_empty
       dest = core_fs.grove_parent_dir arc_p
+    while dest.length > 1 and dest.ends_with "/"
+      dest = dest[0:(dest.length - 1)]
     touched.push dest
     res = core_archives.grove_archive_extract arc_p dest
+    created = _created_paths dest res
+    for entry in res.entries
+      rep_bytes += entry.size
     ok = res.ok
     if not ok
       err_msg = res.message
@@ -623,6 +644,7 @@ def _arc_job_worker obj:i64 jid:i64 kind:String args_str:String done_ch:Channel[
     report_files: rep_files,
     report_bytes: rep_bytes,
     report_errors: rep_errs,
+    dest_dir: dest, created_json: created,
     touched_json: _touched_arr_json touched
   })
   ui.ui_wake_ui
@@ -643,7 +665,7 @@ pub def g_arc_start r:ui_js.HostReq -> ui_js.Val
     started_ms: os_monotonic_ms, elapsed_s: 0.0,
     current: nm, error: "", code: "",
     report_files: 0, report_bytes: 0, report_errors: [],
-    dest_dir: j.s "dest", answer: "", cancelled: false, paused: false
+    created_json: "[]", dest_dir: j.s "dest", answer: "", cancelled: false, paused: false
   }
   obj_h = r.h
   if let Some(ach) = ARC_DONE
@@ -668,6 +690,9 @@ pub def g_arc_progress r:ui_js.HostReq -> ui_js.Val
   ui_js.str (json.obj [
     json.kv "state" sn.state,
     json.kv "title" sn.title,
+    json.kv "dest" sn.dest_dir,
+    json.kv "shown" (if sn.state == "done" and sn.created_json != "[]" then sn.dest_dir else ""),
+    "\"created\":${sn.created_json}",
     json.kv_int "done" sn.done_cnt,
     json.kv_int "total" sn.total_cnt,
     json.kv_int "bytes" sn.bytes,

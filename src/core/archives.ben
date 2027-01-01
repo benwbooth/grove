@@ -123,6 +123,7 @@ def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
   if not (fs.path_exists archive_path)
     return ArchiveResult { ok: false, message: "Archive not found: $archive_path", entries: [] }
   _ = fs.mkdir_p dest_dir
+  mut extracted: Array[ArchiveEntry] = []
   mut ok = false
   unsafe
     la = _open_libarchive
@@ -167,6 +168,8 @@ def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
           ffi.write_i64 ent_slot 0 0
           rc = _sext32 (ffi.call2 fn_rnext a ent_slot)
           if rc != 0
+            if rc != 1  # ARCHIVE_EOF
+              ok = false
             break
           ent = ffi.read_i64 ent_slot 0
           if ent == 0
@@ -178,8 +181,8 @@ def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
           full_out = "$dest_dir/$rel"
           _ = ffi.call2 fn_setname ent (ffi.cstr full_out)
           rc_h = _sext32 (ffi.call2 fn_whdr ext ent)
+          mut esz: i64 = 0
           if rc_h >= 0
-            mut esz: i64 = 0
             if fn_size != 0
               esz = ffi.call1 fn_size ent
             if esz > 0 and fn_rblk != 0 and fn_wblk != 0
@@ -189,13 +192,22 @@ def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
                 ffi.write_i64 off_slot 0 0
                 r_b = _sext32 (ffi.call4 fn_rblk a buff_slot sz_slot off_slot)
                 if r_b != 0
+                  if r_b != 1
+                    ok = false
                   break
                 bp = ffi.read_i64 buff_slot 0
                 bsz = ffi.read_i64 sz_slot 0
                 boff = ffi.read_i64 off_slot 0
-                _ = ffi.call4 fn_wblk ext bp bsz boff
-          if fn_wfin != 0
-            _ = ffi.call1 fn_wfin ext
+                if (_sext32 (ffi.call4 fn_wblk ext bp bsz boff)) < 0
+                  ok = false
+                  break
+          else
+            ok = false
+          if fn_wfin != 0 and (_sext32 (ffi.call1 fn_wfin ext)) < 0
+            ok = false
+          if ok
+            is_dir = rel.ends_with "/"
+            extracted.push (ArchiveEntry { name: rel, size: esz, is_dir, kind: core_fs.grove_kind_label rel is_dir })
         ffi.free ent_slot
         ffi.free buff_slot
         ffi.free sz_slot
@@ -209,7 +221,7 @@ def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
     if ext != 0 and fn_wfree != 0
       _ = ffi.call1 fn_wfree ext
   if ok
-    return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: [] }
+    return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: extracted }
   ArchiveResult { ok: false, message: "Failed to extract $archive_path", entries: [] }
 
 def _write_archive_entry la:i64 a:i64 src_path:String rel_name:String depth:i64 -> bool
