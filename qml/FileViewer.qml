@@ -18,10 +18,10 @@ Item {
     property var pv: ({})
     property string path: ""          // local path being shown
     property bool converting: false
-    // Binary files: a card; their bytes or text only on request.
+    // Unknown binaries open in hex. Reset the viewer choice on each preview.
     property bool hexAsked: false
     property bool textAsked: false
-    onPvChanged: { hexAsked = false; textAsked = false; if (pendingView) Qt.callLater(applyPending) }
+    onPvChanged: { hexAsked = !!pv.hexFirst; textAsked = false; if (pendingView) Qt.callLater(applyPending) }
     // Whether there's more to show than a thumbnail.
     readonly property bool rich: ["code", "markdown", "html", "office", "table", "pdf", "media", "image", "archive"].indexOf(pv.kind) >= 0 || hexAsked || textAsked || !!pv.convert
     readonly property var pdfPages: pdfLoader.item
@@ -235,6 +235,7 @@ Item {
     Loader {
         id: docLoader
         anchors.fill: parent
+        anchors.bottomMargin: binarySwitch.visible ? binarySwitch.height + 4 : 0
         readonly property bool wantDoc: fv.pv.kind === "code" || fv.pv.kind === "markdown" || fv.pv.kind === "html" || (fv.pv.kind === "office" && !!fv.pv.hasText) || (fv.pv.kind === "other" && fv.textAsked)
         active: wantDoc && fv.active
         visible: active
@@ -257,8 +258,17 @@ Item {
         PushButton { text: "View as Text"; tip: "Read it as text (logs and data files grove didn't recognise)"; onClicked: fv.textAsked = true }
         PushButton { text: "View as Hex"; tip: "Show the file's bytes in hex"; onClicked: fv.hexAsked = true }
     }
+    PushButton {
+        id: binarySwitch
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        visible: fv.pv.kind === "other" && !!fv.pv.hexFirst
+        text: fv.hexAsked ? "View as Text" : "View as Hex"
+        onClicked: { fv.textAsked = fv.hexAsked; fv.hexAsked = !fv.textAsked }
+    }
     Loader {
         anchors.fill: parent
+        anchors.bottomMargin: binarySwitch.visible ? binarySwitch.height + 4 : 0
         active: fv.pv.kind === "other" && fv.hexAsked && fv.active
         visible: active
         sourceComponent: HexView {

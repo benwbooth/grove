@@ -879,6 +879,40 @@ def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[Stri
     tmp_dir: td
   }, rss_samples)
 
+def check_binary_preview bin:String inout st:SuiteState -> ()
+  started = os_monotonic_ms
+  dir = match fs.mkdtemp "grove_hex_test_"
+    Ok(d) -> d
+    Err(e) ->
+      record_test st "gui_binary_hex" false e started
+      return ()
+  file = "$dir/unknown.bin"
+  mut bytes: Array[u8] = []
+  for i in 0..50000
+    bytes.push ((i & 255) as u8)
+  match fs.write_bytes file bytes
+    Err(e) -> record_test st "gui_binary_hex" false e started
+    Ok(_) ->
+      probe = run_probe bin ["--select", file] [
+        "wait 350", "paint", "dump pane",
+        "key Space", "wait 350", "paint", "dump look",
+        "win 1", "click 760 72", "type 0x1f40", "key Return",
+        "wait 250", "paint", "dump jumped", "quit"
+      ]
+      mut err = check_no_crash_and_js st probe
+      pane = collect_texts (load_dump probe.out_dir "pane") 0
+      look = collect_texts (load_dump probe.out_dir "look") 1
+      for view in [pane, look]
+        if err.is_empty and not (_has_text_containing view "00000000" and _has_text_containing view "00000400" and _has_text_containing view "bytes (0xc350)")
+          err = "Missing size or hex rows across the 1024-byte boundary"
+      jumped = collect_texts (load_dump probe.out_dir "jumped") 1
+      if err.is_empty and not (_has_text_containing jumped "00001f40")
+        err = "Jump did not fetch the requested hex row in Quick Look"
+      record_test st "gui_binary_hex" err.is_empty (if err.is_empty then "Preview and Quick Look opened in hex" else err) started
+      cleanup_probe probe
+  _ = fs.remove_tree dir
+  ()
+
 def main -> ()
   repo = env.get_env_or "GROVE_REPO" "/home/ben/src/grove"
   bin = find_binary repo
@@ -1058,6 +1092,7 @@ def main -> ()
     if not (str_array_has st.baseline_js e)
       st.baseline_js.push e
   cleanup_probe pr_base
+  check_binary_preview bin st
 
   ## ── 10. GUI --disk-utility mode ──────────────────────────────────────────
   t10 = os_monotonic_ms

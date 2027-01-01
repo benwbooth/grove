@@ -1087,10 +1087,16 @@ ApplicationWindow {
             DocView {
                 id: textView
                 anchors.fill: parent
-                visible: !!pw.cur && pw.cur.kind === "text" && !!pw.cur.info
+                visible: !!pw.cur && pw.cur.kind === "text" && !!pw.cur.info && pw.cur.info.mode !== "hex"
                 active: visible
                 path: visible ? pw.cur.path : ""
                 mode: visible ? pw.cur.info.mode : ""
+            }
+            HexView {
+                anchors.fill: parent
+                visible: !!pw.cur && pw.cur.kind === "text" && !!pw.cur.info && pw.cur.info.mode === "hex"
+                active: visible
+                path: visible ? pw.cur.path : ""
             }
             BusyDots { anchors.centerIn: parent; running: !!pw.cur && pw.cur.loading }
             Column {

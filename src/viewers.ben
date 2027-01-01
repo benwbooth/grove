@@ -190,8 +190,13 @@ def _hex_nib n:i64 -> String
 def _hex_b b:i64 -> String
   (_hex_nib ((b >> 4) & 15)) <> (_hex_nib (b & 15))
 
-def _hex_off8 v:i64 -> String
-  (_hex_b ((v >> 24) & 255)) <> (_hex_b ((v >> 16) & 255)) <> (_hex_b ((v >> 8) & 255)) <> (_hex_b (v & 255))
+def _hex_offset v:i64 -> String
+  mut digits = ""
+  mut n = v
+  while digits.length < 8 or n > 0
+    digits = (_hex_nib (n & 15)) <> digits
+    n = n >> 4
+  digits
 
 def _read_file_bytes path:String offset:i64 count:i64 -> Array[i64]
   mut out: Array[i64] = []
@@ -211,7 +216,9 @@ def _read_file_bytes path:String offset:i64 count:i64 -> Array[i64]
       fd_u = fd_raw & 4294967295
       fd = if fd_u >= 2147483648 then fd_u - 4294967296 else fd_u
       if fd >= 0
-        _ = ffi.call3 fn_lseek fd offset 0
+        if (ffi.call3 fn_lseek fd offset 0) != offset
+          _ = ffi.call1 fn_close fd
+          return out
         buf = ffi.alloc want
         if buf != 0
           mut got: i64 = 0
@@ -238,7 +245,7 @@ pub def hex_format_row_html offset:i64 bytes:Array[i64] dark:bool -> String
   mut lines: Array[String] = []
   mut i: i64 = 0
   while i < bytes.length
-    mut ln = "<span style=\"color:$off_c\">${_hex_off8 (offset + i)}</span>  "
+    mut ln = "<span style=\"color:$off_c\">${_hex_offset (offset + i)}</span>  "
     mut asc = ""
     mut j: i64 = 0
     while j < 16
@@ -272,7 +279,7 @@ pub def hex_format_slice_plain offset:i64 bytes:Array[i64] -> String
   mut lines: Array[String] = []
   mut i: i64 = 0
   while i < bytes.length
-    mut ln = "${_hex_off8 (offset + i)}  "
+    mut ln = "${_hex_offset (offset + i)}  "
     mut asc = ""
     mut j: i64 = 0
     while j < 16

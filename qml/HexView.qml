@@ -9,6 +9,7 @@ Item {
     id: hv
     property string path: ""
     property bool active: true
+    readonly property bool editingOffset: goField.activeFocus
 
     HexDoc { id: hex; dark: Theme.dark }
     onPathChanged: Qt.callLater(reopen)
@@ -53,9 +54,9 @@ Item {
             onAccepted: {
                 const t = text.trim()
                 const n = t.toLowerCase().startsWith("0x") ? parseInt(t.slice(2), 16) : parseInt(t, 10)
-                if (!isNaN(n)) {
+                if (n >= 0 && n < hex.size) {
                     const row = Math.floor(n / 1024), line = Math.floor((n % 1024) / 16)
-                    list.positionViewAtIndex(Math.min(row, hex.rows - 1), ListView.Beginning)
+                    list.positionViewAtIndex(row, ListView.Beginning)
                     list.contentY += line * hv.lineH
                 }
             }
@@ -96,6 +97,8 @@ Item {
             selectedTextColor: Theme.accentText
             text: ""
             Component.onCompleted: hex.request(index)
+            // Scrolling reuses delegates for a different kilobyte.
+            onIndexChanged: hex.request(index)
             Connections {
                 target: hex
                 function onRowReady(row, html) {

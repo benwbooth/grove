@@ -2428,6 +2428,9 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
       "${json.quote "sample"}:${json.arr samp}"
     ])
     return ui_js.Val.Undef
+  if not st.ok or ((st.mode >> 12) & 15) != 8
+    _emit_async r.h key (json.obj [json.kv "kind" "error", json.kv "name" nm, json.kv "error" "Preview requires a regular file"])
+    return ui_js.Val.Undef
   pk = core_previews.grove_preview_kind p
   ext = (core_fs.grove_ext nm).to_ascii_lower
   m = _mime_for_entry nm false
@@ -2514,8 +2517,12 @@ def g_preview r:ui_js.HostReq -> ui_js.Val
     dur_s = core_previews.grove_media_duration p
     if is_vid
       poster_p = _grove_video_poster p st.mtime
+  # Preserve the file card for known types without a dedicated viewer.
+  binary = qkind == "other" and pk == "binary" and m == "application/octet-stream"
+  hex_first = binary and ((core_filetype_table.grove_filetype_label nm).is_empty or ext == "bin" or ext == "dat" or ext == "data")
   _emit_async r.h key (json.obj [
     json.kv "kind" qkind,
+    json.kv_bool "hexFirst" hex_first,
     json.kv "src" p,
     json.kv "name" nm,
     json.kv "mime" m,
@@ -3376,6 +3383,9 @@ def g_pv_info r:ui_js.HostReq -> ui_js.Val
   nm = core_fs.grove_basename p
   ext = (core_fs.grove_ext nm).to_ascii_lower
   st = core_fs.grove_stat p
+  if not st.ok or (st.mode & 61440) != 32768
+    _enqueue_async_reply r.h key (json.obj [json.kv "error" "Expected a regular file"])
+    return ui_js.Val.Undef
   if ext == "pdf" or ext == "ai"
     ckey = "pv|$p|${st.mtime}|$password"
     if G_PDF_INFO_CACHE.contains ckey
@@ -3414,7 +3424,15 @@ def g_pv_info r:ui_js.HostReq -> ui_js.Val
       json.kv_bool "alpha" has_alpha
     ])
   else
-    _enqueue_async_reply r.h key (json.obj [json.kv "error" "Could not read image dimensions"])
+    # Keep the read-only document shell and let HexView page the file.
+    if pk != "image" and not (" svgz tif tiff ico avif heic heif jxl jp2 tga pbm pgm pnm xbm xpm ".contains " $ext ")
+      _enqueue_async_reply r.h key (json.obj [
+        json.kv "kind" "text",
+        json.kv "mode" "hex",
+        json.kv_int "bytes" st.size
+      ])
+    else
+      _enqueue_async_reply r.h key (json.obj [json.kv "error" "Could not read image dimensions"])
   ui_js.Val.Undef
 
 # ── PDF Text Selection (`pvSelect`) & Search (`pvSearch`) ────────────────────

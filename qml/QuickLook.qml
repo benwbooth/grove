@@ -15,10 +15,10 @@ Window {
     property var pane
     property var item: null
     property var pv: ({})
-    // A binary file was asked to show as hex or as text (reset per file).
+    // Unknown binaries open in hex. Reset the viewer choice on each preview.
     property bool hexAsked: false
     property bool textAsked: false
-    onPvChanged: { hexAsked = false; textAsked = false; if (pendingView) Qt.callLater(applyPending) }
+    onPvChanged: { hexAsked = !!pv.hexFirst; textAsked = false; if (pendingView) Qt.callLater(applyPending) }
     // Editing: "" (viewing), "markup" (pictures), "trim" (video and audio).
     property string editing: ""
     // An office document's pages are being made (LibreOffice).
@@ -150,6 +150,7 @@ Window {
         focus: true
         transform: Translate { x: 0.001; y: 0.001 }
         Keys.onPressed: (e) => {
+            if (hexLoader.item && hexLoader.item.editingOffset && e.key !== Qt.Key_Escape) return
             if (ql.editing !== "") {
                 if (e.key === Qt.Key_Escape) { ql.stopEditing(); e.accepted = true }
                 else if (e.key === Qt.Key_Z && (e.modifiers & Qt.ControlModifier)) { markup.undo(); e.accepted = true }
@@ -621,6 +622,7 @@ Window {
             Loader {
                 id: codeDocLoader
                 anchors.fill: parent
+                anchors.bottomMargin: binarySwitch.visible ? binarySwitch.height + 4 : 0
                 readonly property bool wantDoc: ql.pv.kind === "code" || ql.pv.kind === "markdown" || ql.pv.kind === "html" || (ql.pv.kind === "other" && ql.textAsked)
                 active: wantDoc && ql.visible
                 visible: active
@@ -669,8 +671,18 @@ Window {
             }
 
             // Binary files: the whole file in hex.
+            PushButton {
+                id: binarySwitch
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                visible: ql.pv.kind === "other" && !!ql.pv.hexFirst
+                text: ql.hexAsked ? "View as Text" : "View as Hex"
+                onClicked: { ql.textAsked = ql.hexAsked; ql.hexAsked = !ql.textAsked }
+            }
             Loader {
+                id: hexLoader
                 anchors.fill: parent
+                anchors.bottomMargin: binarySwitch.visible ? binarySwitch.height + 4 : 0
                 active: ql.pv.kind === "other" && !!ql.item && !ql.item.isDir && ql.hexAsked && ql.visible
                 visible: active
                 sourceComponent: HexView {
