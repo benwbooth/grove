@@ -4,50 +4,50 @@ import ffi
 import fs
 import string
 
-struct StatMeta
-  ok: bool
-  mode: i64
-  uid: i64
-  size: i64
-  blocks: i64
-  mtime: i64
-  btime: i64
-  ctime: i64
+pub struct StatMeta
+  pub ok: bool
+  pub mode: i64
+  pub uid: i64
+  pub size: i64
+  pub blocks: i64
+  pub mtime: i64
+  pub btime: i64
+  pub ctime: i64
 
-struct GroveDirEntry
-  name: String
-  full_path: String
-  is_dir: bool
-  is_hidden: bool
-  size: i64
-  mtime: i64
-  kind: String
-  ext: String
-  tag: String
-  is_subvol: bool
-  git_badge: String
+pub struct GroveDirEntry
+  pub name: String
+  pub full_path: String
+  pub is_dir: bool
+  pub is_hidden: bool
+  pub size: i64
+  pub mtime: i64
+  pub kind: String
+  pub ext: String
+  pub tag: String
+  pub is_subvol: bool
+  pub git_badge: String
 
-struct DirListing
-  path: String
-  title: String
-  entries: Array[GroveDirEntry]
-  folder_count: i64
-  file_count: i64
-  free_bytes: i64
-  total_bytes: i64
-  free_text: String
+pub struct DirListing
+  pub path: String
+  pub title: String
+  pub entries: Array[GroveDirEntry]
+  pub folder_count: i64
+  pub file_count: i64
+  pub free_bytes: i64
+  pub total_bytes: i64
+  pub free_text: String
 
-struct MountPlace
-  name: String
-  path: String
-  device: String
-  fs_type: String
-  total_bytes: i64
-  free_bytes: i64
-  ejectable: bool
-  mounted: bool
+pub struct MountPlace
+  pub name: String
+  pub path: String
+  pub device: String
+  pub fs_type: String
+  pub total_bytes: i64
+  pub free_bytes: i64
+  pub ejectable: bool
+  pub mounted: bool
 
-def grove_basename p:String -> String
+pub def grove_basename p:String -> String
   if p == "/"
     return "/"
   if p == "recent:///"
@@ -69,7 +69,7 @@ def grove_basename p:String -> String
     return parts[n - 2]
   last
 
-def grove_parent_dir p:String -> String
+pub def grove_parent_dir p:String -> String
   if p.is_empty or p == "/" or (p.contains ":///") or (p.starts_with "search:") or (p.starts_with "tag:")
     return ""
   mut trimmed = p
@@ -88,7 +88,7 @@ def grove_parent_dir p:String -> String
     return "/"
   res
 
-def grove_path_from_uri raw:String -> String
+pub def grove_path_from_uri raw:String -> String
   t = raw.trim
   if not (t.starts_with "file://")
     return t
@@ -98,7 +98,7 @@ def grove_path_from_uri raw:String -> String
     return "/"
   p
 
-def grove_to_upper s:String -> String
+pub def grove_to_upper s:String -> String
   mut out = ""
   mut i: i64 = 0
   n = s.length
@@ -161,10 +161,10 @@ def grove_to_upper s:String -> String
     i += 1
   out
 
-def grove_is_dir p:String -> bool
+pub def grove_is_dir p:String -> bool
   fs_is_dir p
 
-def grove_ext name:String -> String
+pub def grove_ext name:String -> String
   n = name.length
   if n == 0
     return ""
@@ -178,7 +178,7 @@ def grove_ext name:String -> String
     return ""
   name[(i + 1):].to_ascii_lower
 
-def _kind_label_ext name:String ext:String is_dir:bool -> String
+pub def _kind_label_ext name:String ext:String is_dir:bool -> String
   if is_dir
     return "Folder"
   if ext == "png" or ext == "jpg" or ext == "jpeg" or ext == "webp" or ext == "gif" or ext == "svg" or ext == "heic" or ext == "avif" or ext == "bmp" or ext == "tiff"
@@ -212,12 +212,12 @@ def _kind_label_ext name:String ext:String is_dir:bool -> String
     return "Document"
   "${grove_to_upper ext} file"
 
-def grove_kind_label name:String is_dir:bool -> String
+pub def grove_kind_label name:String is_dir:bool -> String
   if is_dir
     return "Folder"
   _kind_label_ext name (grove_ext name) false
 
-def grove_format_size bytes:i64 -> String
+pub def grove_format_size bytes:i64 -> String
   if bytes < 0
     return "--"
   if bytes < 1000
@@ -240,7 +240,7 @@ def grove_format_size bytes:i64 -> String
   f = tb_t % 10
   "${w}.${f} TB"
 
-def grove_free_space path:String -> Array[i64]
+pub def grove_free_space path:String -> Array[i64]
   if path.is_empty or (not (path.starts_with "/")) or (not (fs.path_exists path))
     return [0, 0]
   avail_b = fs.statvfs_free path
@@ -249,14 +249,14 @@ def grove_free_space path:String -> Array[i64]
     return [0, 0]
   [avail_b, total_b]
 
-static mut G_STAT_INITED: bool = false
-static mut G_FN_STATX: i64 = 0
-static mut G_FN_STAT: i64 = 0
-static mut G_FN_LSTAT: i64 = 0
-static mut G_FN_LOCALTIME_R: i64 = 0
-static mut G_FN_GETPWUID: i64 = 0
+pub static mut G_STAT_INITED: bool = false
+pub static mut G_FN_STATX: i64 = 0
+pub static mut G_FN_STAT: i64 = 0
+pub static mut G_FN_LSTAT: i64 = 0
+pub static mut G_FN_LOCALTIME_R: i64 = 0
+pub static mut G_FN_GETPWUID: i64 = 0
 
-def _ensure_stat_syms -> ()
+pub def _ensure_stat_syms -> ()
   if G_STAT_INITED
     return ()
   unsafe
@@ -268,10 +268,10 @@ def _ensure_stat_syms -> ()
     G_FN_GETPWUID = ffi.dlsym h "getpwuid"
   G_STAT_INITED = true
 
-def grove_fs_init_once -> ()
+pub def grove_fs_init_once -> ()
   _ensure_stat_syms
 
-def _stat_into path:String follow_links:bool statx_mask:i64 buf:i64 -> StatMeta
+pub def _stat_into path:String follow_links:bool statx_mask:i64 buf:i64 -> StatMeta
   if path.is_empty or buf == 0
     return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
   mut ok = false
@@ -320,7 +320,7 @@ def _stat_into path:String follow_links:bool statx_mask:i64 buf:i64 -> StatMeta
           bt = if ct > 0 then ct else mt
   StatMeta { ok: ok, mode: mode, uid: uid, size: sz, blocks: blks, mtime: mt, btime: bt, ctime: ct }
 
-def _stat_call path:String follow_links:bool -> StatMeta
+pub def _stat_call path:String follow_links:bool -> StatMeta
   if path.is_empty
     return StatMeta { ok: false, mode: 0, uid: 0, size: 0, blocks: 0, mtime: 0, btime: 0, ctime: 0 }
   _ensure_stat_syms
@@ -332,18 +332,18 @@ def _stat_call path:String follow_links:bool -> StatMeta
       ffi.free buf
   res
 
-def grove_stat path:String -> StatMeta
+pub def grove_stat path:String -> StatMeta
   _stat_call path true
 
-def grove_lstat path:String -> StatMeta
+pub def grove_lstat path:String -> StatMeta
   _stat_call path false
 
-def _bit_ch mode:i64 mask:i64 ch:String -> String
+pub def _bit_ch mode:i64 mask:i64 ch:String -> String
   if (mode & mask) != 0
     return ch
   "-"
 
-def grove_mode_str mode:i64 -> String
+pub def grove_mode_str mode:i64 -> String
   ft = (mode >> 12) & 15
   mut fc = "-"
   if ft == 4
@@ -370,7 +370,7 @@ def grove_mode_str mode:i64 -> String
   s += _bit_ch mode 1 "x"
   s
 
-def grove_uid_name uid:i64 -> String
+pub def grove_uid_name uid:i64 -> String
   _ensure_stat_syms
   mut name = "$uid"
   unsafe
@@ -384,12 +384,12 @@ def grove_uid_name uid:i64 -> String
             name = tmp
   name
 
-def _pad2 n:i64 -> String
+pub def _pad2 n:i64 -> String
   if n < 10
     return "0$n"
   "$n"
 
-def grove_format_mtime sec:i64 -> String
+pub def grove_format_mtime sec:i64 -> String
   if sec <= 0
     return ""
   _ensure_stat_syms
@@ -435,7 +435,7 @@ def grove_format_mtime sec:i64 -> String
         ffi.free buf
   out
 
-def _cmp_entries a:GroveDirEntry b:GroveDirEntry sort_key:String descending:bool folders_first:bool -> i64
+pub def _cmp_entries a:GroveDirEntry b:GroveDirEntry sort_key:String descending:bool folders_first:bool -> i64
   if folders_first and a.is_dir != b.is_dir
     if a.is_dir
       return -1
@@ -473,7 +473,7 @@ def _cmp_entries a:GroveDirEntry b:GroveDirEntry sort_key:String descending:bool
     return 0 - cmp
   cmp
 
-def _merge_sort_rec inout arr:Array[GroveDirEntry] inout tmp:Array[GroveDirEntry] lo:i64 hi:i64 sort_key:String descending:bool folders_first:bool -> ()
+pub def _merge_sort_rec inout arr:Array[GroveDirEntry] inout tmp:Array[GroveDirEntry] lo:i64 hi:i64 sort_key:String descending:bool folders_first:bool -> ()
   if hi - lo <= 16
     mut i = lo + 1
     while i < hi
@@ -513,7 +513,7 @@ def _merge_sort_rec inout arr:Array[GroveDirEntry] inout tmp:Array[GroveDirEntry
     p += 1
   ()
 
-def grove_sort_entries entries:Array[GroveDirEntry] sort_key:String descending:bool folders_first:bool -> Array[GroveDirEntry]
+pub def grove_sort_entries entries:Array[GroveDirEntry] sort_key:String descending:bool folders_first:bool -> Array[GroveDirEntry]
   mut out: Array[GroveDirEntry] = []
   mut tmp: Array[GroveDirEntry] = []
   for e in entries
@@ -524,14 +524,14 @@ def grove_sort_entries entries:Array[GroveDirEntry] sort_key:String descending:b
   out
 
 
-def grove_trash_dir -> String
+pub def grove_trash_dir -> String
   xdg = (env.get_env "XDG_DATA_HOME") ?? ""
   if not xdg.is_empty
     return "$xdg/Trash"
   home = (env.get_env "HOME") ?? "/home/ben"
   "$home/.local/share/Trash"
 
-def grove_trash_count -> i64
+pub def grove_trash_count -> i64
   files_dir = "${grove_trash_dir}/files"
   if not (fs.path_exists files_dir)
     return 0
@@ -541,7 +541,7 @@ def grove_trash_count -> i64
       cnt += 1
   cnt
 
-def grove_read_trash -> DirListing
+pub def grove_read_trash -> DirListing
   files_dir = "${grove_trash_dir}/files"
   mut entries: Array[GroveDirEntry] = []
   mut dirs: i64 = 0
@@ -581,7 +581,7 @@ def grove_read_trash -> DirListing
     free_text: ""
   }
 
-def grove_read_recents -> DirListing
+pub def grove_read_recents -> DirListing
   home = (env.get_env "HOME") ?? "/home/ben"
   xdg = (env.get_env "XDG_DATA_HOME") ?? "$home/.local/share"
   xbel = "$xdg/recently-used.xbel"
@@ -656,7 +656,7 @@ def grove_read_recents -> DirListing
     free_text: ""
   }
 
-def _read_dir_impl path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool with_sort:bool with_free_space:bool -> DirListing
+pub def _read_dir_impl path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool with_sort:bool with_free_space:bool -> DirListing
   if path == "trash:///"
     return grove_read_trash
   if path == "recent:///"
@@ -747,16 +747,16 @@ def _read_dir_impl path:String show_hidden:bool sort_key:String descending:bool 
     free_text: ftxt
   }
 
-def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool -> DirListing
+pub def grove_read_dir_opts path:String show_hidden:bool sort_key:String descending:bool folders_first:bool with_stats:bool -> DirListing
   _read_dir_impl path show_hidden sort_key descending folders_first with_stats true true
 
-def grove_read_dir_fast path:String show_hidden:bool with_sort:bool with_free_space:bool -> DirListing
+pub def grove_read_dir_fast path:String show_hidden:bool with_sort:bool with_free_space:bool -> DirListing
   _read_dir_impl path show_hidden "name" false true true with_sort with_free_space
 
-def grove_read_dir path:String -> DirListing
+pub def grove_read_dir path:String -> DirListing
   grove_read_dir_opts path false "name" false true false
 
-def grove_detect_mounts -> Array[String]
+pub def grove_detect_mounts -> Array[String]
   mut empty: Array[String] = []
   raw = (fs_list_dir "/mnt") ?? empty
   mut out: Array[String] = []
@@ -765,7 +765,7 @@ def grove_detect_mounts -> Array[String]
       out.push m
   out
 
-def grove_detect_mount_places -> Array[MountPlace]
+pub def grove_detect_mount_places -> Array[MountPlace]
   mut out: Array[MountPlace] = []
   mut seen_paths: Array[String] = []
   mounts_raw = (fs.read_text "/proc/mounts") ?? ""

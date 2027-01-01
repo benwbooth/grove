@@ -2,35 +2,35 @@
 ## and the Hearth/KDE global menu bar (com.dbusmenu / MenuBar).
 import controller
 
-struct GroveMenuItem
-  id: String
-  parent: String
-  text: String
-  shortcut: String
-  icon: String
-  enabled: bool
-  checkable: bool
-  checked: bool
-  separator: bool
+pub struct GroveMenuItem
+  pub id: String
+  pub parent: String
+  pub text: String
+  pub shortcut: String
+  pub icon: String
+  pub enabled: bool
+  pub checkable: bool
+  pub checked: bool
+  pub separator: bool
 
-def _mi id:String parent:String text:String shortcut:String icon:String enabled:bool checkable:bool checked:bool -> GroveMenuItem
+pub def _mi id:String parent:String text:String shortcut:String icon:String enabled:bool checkable:bool checked:bool -> GroveMenuItem
   GroveMenuItem { id, parent, text, shortcut, icon, enabled, checkable, checked, separator: false }
 
-def _sep parent:String -> GroveMenuItem
+pub def _sep parent:String -> GroveMenuItem
   GroveMenuItem { id: "", parent, text: "", shortcut: "", icon: "", enabled: false, checkable: false, checked: false, separator: true }
 
-def _b v:bool -> String
+pub def _b v:bool -> String
   if v
     return "1"
     "0"
 
-def menu_item_is_menu items:Array[GroveMenuItem] id:String -> bool
+pub def menu_item_is_menu items:Array[GroveMenuItem] id:String -> bool
   for it in items
     if it.parent == id and (not it.separator)
       return true
   false
 
-def menu_item_path items:Array[GroveMenuItem] id:String -> String
+pub def menu_item_path items:Array[GroveMenuItem] id:String -> String
   mut cur = id
   mut parts: Array[String] = []
   mut guard: i64 = 0
@@ -58,7 +58,7 @@ def menu_item_path items:Array[GroveMenuItem] id:String -> String
     i -= 1
   out
 
-def menu_item_parent_path items:Array[GroveMenuItem] id:String -> String
+pub def menu_item_parent_path items:Array[GroveMenuItem] id:String -> String
   mut parent = ""
   mut found = false
   for it in items
@@ -70,7 +70,7 @@ def menu_item_parent_path items:Array[GroveMenuItem] id:String -> String
     return ""
   menu_item_path items parent
 
-def menu_item_offset items:Array[GroveMenuItem] parent:String target:String -> i64
+pub def menu_item_offset items:Array[GroveMenuItem] parent:String target:String -> i64
   mut off: i64 = 6
   mut count: i64 = 0
   for it in items
@@ -87,7 +87,7 @@ def menu_item_offset items:Array[GroveMenuItem] parent:String target:String -> i
     count += 1
   -1
 
-def menu_card_height items:Array[GroveMenuItem] parent:String -> i64
+pub def menu_card_height items:Array[GroveMenuItem] parent:String -> i64
   mut total: i64 = 12
   mut count: i64 = 0
   for it in items
@@ -102,7 +102,7 @@ def menu_card_height items:Array[GroveMenuItem] parent:String -> i64
     count += 1
   total
 
-def grove_app_menu ctl:GroveController -> Array[GroveMenuItem]
+pub def grove_app_menu ctl:GroveController -> Array[GroveMenuItem]
   mut out: Array[GroveMenuItem] = []
   has_sel = not ctl.selected_path.is_empty
   trash = ctl.current_path == "trash:///"
@@ -245,7 +245,7 @@ def grove_app_menu ctl:GroveController -> Array[GroveMenuItem]
   out.push (_mi "help" "m_help" "Grove Help and Keyboard Shortcuts" "F1" "help-about-symbolic" true false false)
   out
 
-def grove_sort_menu ctl:GroveController -> Array[GroveMenuItem]
+pub def grove_sort_menu ctl:GroveController -> Array[GroveMenuItem]
   mut out: Array[GroveMenuItem] = []
   k = ctl.sort_key
   out.push (_mi "sort.name" "sortroot" "Name" "" "view-sort-ascending-symbolic" true true (k == "name"))
@@ -265,7 +265,7 @@ def grove_sort_menu ctl:GroveController -> Array[GroveMenuItem]
   out.push (_mi "group.tags" "sortgroup" "Tags" "" "tag-symbolic" true true (ctl.group_by == "tags"))
   out
 
-def grove_context_menu ctl:GroveController -> Array[GroveMenuItem]
+pub def grove_context_menu ctl:GroveController -> Array[GroveMenuItem]
   mut out: Array[GroveMenuItem] = []
   has_sel = not ctl.selected_path.is_empty
   trash = ctl.current_path == "trash:///"
@@ -295,7 +295,7 @@ def grove_context_menu ctl:GroveController -> Array[GroveMenuItem]
   out.push (_mi "viewoptions" "ctxroot" "View Options…" "Ctrl+J" "configure-symbolic" true false false)
   out
 
-def _emit_menu_children items:Array[GroveMenuItem] parent:String inout lines:Array[String] -> ()
+pub def _emit_menu_children items:Array[GroveMenuItem] parent:String inout lines:Array[String] -> ()
   for it in items
     if it.parent != parent
       continue
@@ -309,7 +309,7 @@ def _emit_menu_children items:Array[GroveMenuItem] parent:String inout lines:Arr
       lines.push "I\tmitem:${it.id}\t${it.text}\t${_b it.enabled}\t${_b it.checkable}\t${_b it.checked}\t${it.icon}"
   ()
 
-def grove_menu_dbus_spec items:Array[GroveMenuItem] -> String
+pub def grove_menu_dbus_spec items:Array[GroveMenuItem] -> String
   mut lines: Array[String] = []
   for root in items
     if root.parent != ""
@@ -318,14 +318,14 @@ def grove_menu_dbus_spec items:Array[GroveMenuItem] -> String
     _emit_menu_children items root.id lines
   lines.join "\n"
 
-def grove_menu_path_for ctl:GroveController open_menu:String id:String -> String
+pub def grove_menu_path_for ctl:GroveController open_menu:String id:String -> String
   if open_menu == "sort"
     return menu_item_path (grove_sort_menu ctl) id
   if open_menu == "context"
     return menu_item_path (grove_context_menu ctl) id
   menu_item_path (grove_app_menu ctl) id
 
-def grove_menu_parent_path_for ctl:GroveController open_menu:String id:String -> String
+pub def grove_menu_parent_path_for ctl:GroveController open_menu:String id:String -> String
   if open_menu == "sort"
     return menu_item_parent_path (grove_sort_menu ctl) id
   if open_menu == "context"

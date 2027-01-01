@@ -12,47 +12,47 @@ import ui
 import ui_core
 import ui_js
 
-struct TermChunk
-  obj: i64
-  gen: i64
-  data: String
-  exited: bool
-  exit_code: i64
+pub struct TermChunk
+  pub obj: i64
+  pub gen: i64
+  pub data: String
+  pub exited: bool
+  pub exit_code: i64
 
-struct TermState
-  obj: i64
-  gen: i64
-  master_fd: i64
-  child_pid: i64
-  cwd: String
-  title: String
-  cols: i64
-  rows: i64
-  dark: bool
-  alive: bool
-  lines: Array[String]
-  cur_row: i64
-  cur_col: i64
-  scroll_off: i64
-  stop_ch: Option[Channel[i64]]
+pub struct TermState
+  pub obj: i64
+  pub gen: i64
+  pub master_fd: i64
+  pub child_pid: i64
+  pub cwd: String
+  pub title: String
+  pub cols: i64
+  pub rows: i64
+  pub dark: bool
+  pub alive: bool
+  pub lines: Array[String]
+  pub cur_row: i64
+  pub cur_col: i64
+  pub scroll_off: i64
+  pub stop_ch: Option[Channel[i64]]
 
-static mut TERM_STATES: Array[TermState] = []
-static mut TERM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
-static mut TERM_WORKERS: Dict[i64, Task[i64]] = Dict.new
-static mut TERM_CHUNKS: Option[Channel[TermChunk]] = None
+pub static mut TERM_STATES: Array[TermState] = []
+pub static mut TERM_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
+pub static mut TERM_WORKERS: Dict[i64, Task[i64]] = Dict.new
+pub static mut TERM_CHUNKS: Option[Channel[TermChunk]] = None
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def _ensure_term_channel -> ()
+pub def _ensure_term_channel -> ()
   if TERM_CHUNKS.is_none
     ch: Channel[TermChunk] = channel 512
     TERM_CHUNKS = Some ch
 
-def _term_ensure obj:i64 -> i64
+pub def _term_ensure obj:i64 -> i64
   if TERM_OBJ_TO_IDX.contains obj
     return TERM_OBJ_TO_IDX[obj]
   idx = TERM_STATES.length
@@ -76,7 +76,7 @@ def _term_ensure obj:i64 -> i64
   TERM_OBJ_TO_IDX[obj] = idx
   idx
 
-def _html_esc s:String -> String
+pub def _html_esc s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -94,7 +94,7 @@ def _html_esc s:String -> String
     i += 1
   out
 
-def _term_read_raw_fd fd:i64 wait_ms:i64 -> (String, bool)
+pub def _term_read_raw_fd fd:i64 wait_ms:i64 -> (String, bool)
   if fd < 0
     return ("", true)
   mut out = ""
@@ -136,7 +136,7 @@ def _term_read_raw_fd fd:i64 wait_ms:i64 -> (String, bool)
         ffi.free buf
   (out, hup)
 
-def _term_check_child pid:i64 -> (bool, i64)
+pub def _term_check_child pid:i64 -> (bool, i64)
   if pid <= 0
     return (true, 0)
   mut exited = false
@@ -160,7 +160,7 @@ def _term_check_child pid:i64 -> (bool, i64)
         ffi.free st_ptr
   (exited, code)
 
-def _term_reader_worker obj:i64 gen:i64 mfd:i64 cpid:i64 stop_ch:Channel[i64] out_ch:Channel[TermChunk] -> i64
+pub def _term_reader_worker obj:i64 gen:i64 mfd:i64 cpid:i64 stop_ch:Channel[i64] out_ch:Channel[TermChunk] -> i64
   mut running = true
   while running
     if let Some(_) = stop_ch.try_recv
@@ -178,7 +178,7 @@ def _term_reader_worker obj:i64 gen:i64 mfd:i64 cpid:i64 stop_ch:Channel[i64] ou
       running = false
   0
 
-def _term_feed_output inout st:TermState raw:String -> ()
+pub def _term_feed_output inout st:TermState raw:String -> ()
   # Process VT/ANSI stream into st.lines + cur_row/cur_col + title
   n = raw.length
   mut i: i64 = 0
@@ -286,7 +286,7 @@ def _term_feed_output inout st:TermState raw:String -> ()
       st.cur_col += 1
     i += 1
 
-def _term_sync_props st:TermState -> ()
+pub def _term_sync_props st:TermState -> ()
   obj = st.obj
   if not (ui_core.alive obj)
     return ()
@@ -314,7 +314,7 @@ def _term_sync_props st:TermState -> ()
   ui_core.write_raw obj "running" (ui_js.bool st.alive)
   ui_core.write_raw obj "alive" (ui_js.bool st.alive)
 
-def _term_stop_idx idx:i64 -> ()
+pub def _term_stop_idx idx:i64 -> ()
   mut st = TERM_STATES[idx]
   obj = st.obj
   if let Some(sc) = st.stop_ch

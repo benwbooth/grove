@@ -20,32 +20,32 @@ import pdf_text
 import process
 import string
 
-struct CmdResult
-  rc: i64
-  stdout: String
-  stderr: String
+pub struct CmdResult
+  pub rc: i64
+  pub stdout: String
+  pub stderr: String
 
-struct ProbeResult
-  cmd: CmdResult
-  out_dir: String
-  crashes: Array[String]
-  js_errors: Array[String]
-  tmp_dir: String
+pub struct ProbeResult
+  pub cmd: CmdResult
+  pub out_dir: String
+  pub crashes: Array[String]
+  pub js_errors: Array[String]
+  pub tmp_dir: String
 
-struct CheckState
-  passed: i64
-  failed: i64
-  failures: Array[String]
+pub struct CheckState
+  pub passed: i64
+  pub failed: i64
+  pub failures: Array[String]
 
-def round_i64 v:f64 -> i64
+pub def round_i64 v:f64 -> i64
   if v >= 0.0
     return trunc_i64 (v + 0.5)
   trunc_i64 (v - 0.5)
 
-def abs_f64 v:f64 -> f64
+pub def abs_f64 v:f64 -> f64
   if v < 0.0 then -v else v
 
-def fmt1 v:f64 -> String
+pub def fmt1 v:f64 -> String
   s10 = round_i64 (v * 10.0)
   neg = s10 < 0
   a = if neg then -s10 else s10
@@ -54,7 +54,7 @@ def fmt1 v:f64 -> String
   sgn = if neg then "-" else ""
   "$sgn$w.$f"
 
-def record inout st:CheckState name:String ok:bool detail:String -> ()
+pub def record inout st:CheckState name:String ok:bool detail:String -> ()
   if ok
     st.passed += 1
     print "  [PASS] $name — $detail"
@@ -64,7 +64,7 @@ def record inout st:CheckState name:String ok:bool detail:String -> ()
     print "  [FAIL] $name — $detail"
   ()
 
-def find_binary -> String
+pub def find_binary -> String
   ov = env.get_env_or "GROVE_BIN" ""
   if not ov.is_empty and (path.new ov).is_file
     return ov
@@ -74,7 +74,7 @@ def find_binary -> String
   home = env.get_env_or "HOME" "/home/ben"
   "$home/.local/bin/grove"
 
-def _line_has_js_error line:String -> bool
+pub def _line_has_js_error line:String -> bool
   low = line.string.to_ascii_lower
   if (low.contains "typeerror") or (low.contains "referenceerror") or (low.contains "syntaxerror") or (low.contains "rangeerror")
     return true
@@ -82,7 +82,7 @@ def _line_has_js_error line:String -> bool
     return true
   false
 
-def extract_js_errors stdout:String stderr:String -> Array[String]
+pub def extract_js_errors stdout:String stderr:String -> Array[String]
   mut errs: Array[String] = []
   combined = "${stderr}\n${stdout}"
   for line in combined.lines
@@ -91,7 +91,7 @@ def extract_js_errors stdout:String stderr:String -> Array[String]
       errs.push (if t.length > 220 then t[0:220] else t)
   errs
 
-def list_crash_files crash_dir:String -> Array[String]
+pub def list_crash_files crash_dir:String -> Array[String]
   mut out: Array[String] = []
   if not (fs.path_exists crash_dir)
     return out
@@ -103,7 +103,7 @@ def list_crash_files crash_dir:String -> Array[String]
       out.push name
   out
 
-def run_probe bin:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
+pub def run_probe bin:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
   td = match fs.mkdtemp "grove_qa_probe_"
     Ok(d) -> d
     Err(e) ->
@@ -158,12 +158,12 @@ def run_probe bin:String app_args:Array[String] script_lines:Array[String] timeo
   js_errs = extract_js_errors r.stdout r.stderr
   ProbeResult { cmd: r, out_dir, crashes, js_errors: js_errs, tmp_dir: td }
 
-def cleanup_probe pr:ProbeResult -> ()
+pub def cleanup_probe pr:ProbeResult -> ()
   if not pr.tmp_dir.is_empty
     _ = fs.remove_tree pr.tmp_dir
   ()
 
-def copy_shot pr:ProbeResult name:String dest:String -> bool
+pub def copy_shot pr:ProbeResult name:String dest:String -> bool
   src = "${pr.out_dir}/$name.png"
   if not (fs.path_exists src)
     return false
@@ -174,28 +174,28 @@ def copy_shot pr:ProbeResult name:String dest:String -> bool
         Err(_) -> false
     Err(_) -> false
 
-def read_clip pr:ProbeResult name:String -> String
+pub def read_clip pr:ProbeResult name:String -> String
   (fs.read_text "${pr.out_dir}/$name.txt") ?? ""
 
-def load_dump pr:ProbeResult name:String -> json.Json
+pub def load_dump pr:ProbeResult name:String -> json.Json
   raw = (fs.read_text "${pr.out_dir}/$name.json") ?? ""
   if raw.is_empty
     return json.parse ""
   json.parse raw
 
-def node_op node:json.Json -> f64
+pub def node_op node:json.Json -> f64
   if node.has "op"
     return node.f "op"
   1.0
 
-def node_enabled node:json.Json -> bool
+pub def node_enabled node:json.Json -> bool
   en_v = node.g "en"
   if en_v.found
     if (en_v.as_bool ?? true) == false
       return false
   (node_op node) > 0.05
 
-def _walk_type node:json.Json type_name:String inout out:Array[json.Json] -> ()
+pub def _walk_type node:json.Json type_name:String inout out:Array[json.Json] -> ()
   if not node.is_object
     return ()
   if (node.s "t") == type_name
@@ -203,7 +203,7 @@ def _walk_type node:json.Json type_name:String inout out:Array[json.Json] -> ()
   for child in (node.arr "c")
     _walk_type child type_name out
 
-def collect_type dump:json.Json type_name:String win_idx:i64=0 -> Array[json.Json]
+pub def collect_type dump:json.Json type_name:String win_idx:i64=0 -> Array[json.Json]
   mut out: Array[json.Json] = []
   if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
     return out
@@ -212,7 +212,7 @@ def collect_type dump:json.Json type_name:String win_idx:i64=0 -> Array[json.Jso
     _walk_type root type_name out
   out
 
-def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
+pub def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
   if not node.is_object
     return ()
   if (node.s "id") == target_id
@@ -220,7 +220,7 @@ def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
   for child in (node.arr "c")
     _walk_id child target_id out
 
-def collect_id dump:json.Json target_id:String win_idx:i64=0 -> Array[json.Json]
+pub def collect_id dump:json.Json target_id:String win_idx:i64=0 -> Array[json.Json]
   mut out: Array[json.Json] = []
   if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
     return out
@@ -229,7 +229,7 @@ def collect_id dump:json.Json target_id:String win_idx:i64=0 -> Array[json.Json]
     _walk_id root target_id out
   out
 
-def _walk_texts node:json.Json inout out:Array[json.Json] -> ()
+pub def _walk_texts node:json.Json inout out:Array[json.Json] -> ()
   if not node.is_object
     return ()
   t = (node.s "text").trim
@@ -238,7 +238,7 @@ def _walk_texts node:json.Json inout out:Array[json.Json] -> ()
   for child in (node.arr "c")
     _walk_texts child out
 
-def collect_text_nodes dump:json.Json win_idx:i64=0 -> Array[json.Json]
+pub def collect_text_nodes dump:json.Json win_idx:i64=0 -> Array[json.Json]
   mut out: Array[json.Json] = []
   if (not dump.is_array) or win_idx < 0 or win_idx >= dump.length
     return out
@@ -247,19 +247,19 @@ def collect_text_nodes dump:json.Json win_idx:i64=0 -> Array[json.Json]
     _walk_texts root out
   out
 
-def find_text_exact dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
+pub def find_text_exact dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
   for n in (collect_text_nodes dump win_idx)
     if (n.s "text").trim == needle
       return Some n
   None
 
-def find_text_substr dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
+pub def find_text_substr dump:json.Json needle:String win_idx:i64=0 -> Option[json.Json]
   for n in (collect_text_nodes dump win_idx)
     if ((n.s "text").trim).contains needle
       return Some n
   None
 
-def find_percent_label dump:json.Json win_idx:i64=0 -> i64
+pub def find_percent_label dump:json.Json win_idx:i64=0 -> i64
   for n in (collect_text_nodes dump win_idx)
     t = (n.s "text").trim
     if t.ends_with "%" and t.length >= 2 and t.length <= 5
@@ -269,7 +269,7 @@ def find_percent_label dump:json.Json win_idx:i64=0 -> i64
         return v
   -1
 
-def find_main_pv_canvas dump:json.Json win_idx:i64=0 -> Option[json.Json]
+pub def find_main_pv_canvas dump:json.Json win_idx:i64=0 -> Option[json.Json]
   mut best: Option[json.Json] = None
   mut best_area: f64 = 0.0
   for cv in (collect_type dump "PvCanvas" win_idx)
@@ -283,7 +283,7 @@ def find_main_pv_canvas dump:json.Json win_idx:i64=0 -> Option[json.Json]
         best = Some cv
   best
 
-def find_pdfpage_image dump:json.Json win_idx:i64=0 -> Option[json.Json]
+pub def find_pdfpage_image dump:json.Json win_idx:i64=0 -> Option[json.Json]
   mut best: Option[json.Json] = None
   mut best_area: f64 = 0.0
   for img in (collect_type dump "Image" win_idx)
@@ -294,13 +294,13 @@ def find_pdfpage_image dump:json.Json win_idx:i64=0 -> Option[json.Json]
         best = Some img
   best
 
-def find_list_content_y dump:json.Json win_idx:i64=0 -> (bool, f64)
+pub def find_list_content_y dump:json.Json win_idx:i64=0 -> (bool, f64)
   for lv in (collect_id dump "list" win_idx)
     if lv.has "contentY" and (lv.f "w") >= 150.0
       return (true, lv.f "contentY")
   (false, 0.0)
 
-def count_visible_scrollbars dump:json.Json win_idx:i64=0 -> (i64, i64)
+pub def count_visible_scrollbars dump:json.Json win_idx:i64=0 -> (i64, i64)
   mut vis_v: i64 = 0
   mut vis_h: i64 = 0
   for sb in (collect_type dump "GScrollBar" win_idx)
@@ -314,7 +314,7 @@ def count_visible_scrollbars dump:json.Json win_idx:i64=0 -> (i64, i64)
         vis_h += 1
   (vis_v, vis_h)
 
-def count_highlight_quads_in_paper dump:json.Json paper_x:f64 paper_y:f64 paper_w:f64 paper_h:f64 win_idx:i64=0 -> i64
+pub def count_highlight_quads_in_paper dump:json.Json paper_x:f64 paper_y:f64 paper_w:f64 paper_h:f64 win_idx:i64=0 -> i64
   # Selection highlights are translucent accent Rectangles inside paper (alpha ~ 0.30 -> "#4d...")
   mut cnt: i64 = 0
   for r in (collect_type dump "Rectangle" win_idx)
@@ -328,7 +328,7 @@ def count_highlight_quads_in_paper dump:json.Json paper_x:f64 paper_y:f64 paper_
         cnt += 1
   cnt
 
-def images_diff_count png_a:String png_b:String x0:i64 y0:i64 w:i64 h:i64 -> i64
+pub def images_diff_count png_a:String png_b:String x0:i64 y0:i64 w:i64 h:i64 -> i64
   ba = match fs.read_bytes png_a
     Ok(b) -> b
     Err(_) -> return -1
@@ -367,7 +367,7 @@ def images_diff_count png_a:String png_b:String x0:i64 y0:i64 w:i64 h:i64 -> i64
     y += 2
   diff
 
-def count_nonwhite_pixels png_path:String x0:i64 y0:i64 w:i64 h:i64 -> i64
+pub def count_nonwhite_pixels png_path:String x0:i64 y0:i64 w:i64 h:i64 -> i64
   b = match fs.read_bytes png_path
     Ok(bs) -> bs
     Err(_) -> return -1
@@ -399,7 +399,7 @@ def count_nonwhite_pixels png_path:String x0:i64 y0:i64 w:i64 h:i64 -> i64
 
 ## ── Fixture Generators (Multi-page UTF-8 PDF + High-Res Test PNG) ────────────
 
-def _pad10 n:i64 -> String
+pub def _pad10 n:i64 -> String
   s = "$n"
   mut out = ""
   mut k = 10 - s.length
@@ -408,7 +408,7 @@ def _pad10 n:i64 -> String
     k -= 1
   out + s
 
-def write_multipage_utf8_pdf path_s:String -> bool
+pub def write_multipage_utf8_pdf path_s:String -> bool
   mut p = "%PDF-1.4\n"
   mut offs: Array[i64] = []
   offs.push p.length
@@ -448,13 +448,13 @@ def write_multipage_utf8_pdf path_s:String -> bool
     Ok(_) -> true
     Err(_) -> false
 
-def _push_u32_be inout buf:Array[u8] v:i64 -> ()
+pub def _push_u32_be inout buf:Array[u8] v:i64 -> ()
   buf.push (((v >> 24) & 255) as u8)
   buf.push (((v >> 16) & 255) as u8)
   buf.push (((v >> 8) & 255) as u8)
   buf.push ((v & 255) as u8)
 
-def _crc32_bytes data:Array[u8] start:i64 len:i64 -> i64
+pub def _crc32_bytes data:Array[u8] start:i64 len:i64 -> i64
   mut c: i64 = 4294967295
   mut i: i64 = 0
   while i < len
@@ -470,7 +470,7 @@ def _crc32_bytes data:Array[u8] start:i64 len:i64 -> i64
     i += 1
   (c ^ 4294967295) & 4294967295
 
-def _adler32_bytes data:Array[u8] -> i64
+pub def _adler32_bytes data:Array[u8] -> i64
   mut a: i64 = 1
   mut b: i64 = 0
   mut i: i64 = 0
@@ -480,7 +480,7 @@ def _adler32_bytes data:Array[u8] -> i64
     i += 1
   ((b << 16) | a) & 4294967295
 
-def _append_png_chunk inout out:Array[u8] tag:String payload:Array[u8] -> ()
+pub def _append_png_chunk inout out:Array[u8] tag:String payload:Array[u8] -> ()
   _push_u32_be out payload.length
   start = out.length
   mut i: i64 = 0
@@ -492,7 +492,7 @@ def _append_png_chunk inout out:Array[u8] tag:String payload:Array[u8] -> ()
   crc = _crc32_bytes out start (4 + payload.length)
   _push_u32_be out crc
 
-def write_colorful_grid_png path_s:String w:i64 h:i64 -> bool
+pub def write_colorful_grid_png path_s:String w:i64 h:i64 -> bool
   mut raw: Array[u8] = []
   mut y: i64 = 0
   while y < h
@@ -576,14 +576,14 @@ def write_colorful_grid_png path_s:String w:i64 h:i64 -> bool
     Ok(_) -> true
     Err(_) -> false
 
-def find_word_box pg:pdf_text.PdfPageText target:String -> (bool, f64, f64, f64, f64)
+pub def find_word_box pg:pdf_text.PdfPageText target:String -> (bool, f64, f64, f64, f64)
   for ln in pg.lines
     for w in ln.words
       if w.text == target
         return (true, w.left, w.top, w.width, w.height)
   (false, 0.0, 0.0, 0.0, 0.0)
 
-def pt_to_screen rect:json.Json pw:f64 ph:f64 px:f64 py:f64 -> (i64, i64)
+pub def pt_to_screen rect:json.Json pw:f64 ph:f64 px:f64 py:f64 -> (i64, i64)
   rx = rect.f "x"
   ry = rect.f "y"
   rw = rect.f "w"
@@ -592,7 +592,7 @@ def pt_to_screen rect:json.Json pw:f64 ph:f64 px:f64 py:f64 -> (i64, i64)
   sy = ry + (py / ph) * rh
   (round_i64 sx, round_i64 sy)
 
-def _subtree_first_text node:json.Json -> String
+pub def _subtree_first_text node:json.Json -> String
   if not node.is_object
     return ""
   t = (node.s "text").trim
@@ -604,13 +604,13 @@ def _subtree_first_text node:json.Json -> String
       return sub
   ""
 
-def find_gmenu_item_center dump:json.Json label:String win_idx:i64=0 -> (bool, i64, i64)
+pub def find_gmenu_item_center dump:json.Json label:String win_idx:i64=0 -> (bool, i64, i64)
   for mi in (collect_type dump "GMenuItem" win_idx)
     if (mi.f "w") >= 30.0 and (_subtree_first_text mi) == label
       return (true, round_i64 ((mi.f "x") + (mi.f "w") * 0.5), round_i64 ((mi.f "y") + (mi.f "h") * 0.5))
   (false, 0, 0)
 
-def check_probe_ok pr:ProbeResult -> String
+pub def check_probe_ok pr:ProbeResult -> String
   if pr.cmd.rc != 0
     return "exit rc=${pr.cmd.rc} stderr=${pr.cmd.stderr}"
   if not pr.crashes.is_empty
@@ -619,7 +619,7 @@ def check_probe_ok pr:ProbeResult -> String
     return "js errors (${pr.js_errors.length}): ${pr.js_errors[0]}"
   ""
 
-def find_pdftotext -> String
+pub def find_pdftotext -> String
   path_env = env.get_env_or "PATH" ""
   for d in path_env.split ":"
     if not d.is_empty and (fs.path_exists "$d/pdftotext")

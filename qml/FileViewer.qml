@@ -241,7 +241,6 @@ Item {
         visible: active
         onLoaded: if (fv.pendingView) Qt.callLater(fv.applyPending)
         sourceComponent: DocView {
-            browserHost: fv.app ? fv.app.grove : null
             anchors.fill: parent
             visible: true
             active: fv.active

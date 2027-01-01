@@ -4,42 +4,42 @@ import fs
 import string
 import core_fs
 
-struct DiskPart
-  name: String
-  dev: String
-  fs_type: String
-  label: String
-  mount: String
-  size_bytes: i64
-  size_str: String
-  pct: i64
+pub struct DiskPart
+  pub name: String
+  pub dev: String
+  pub fs_type: String
+  pub label: String
+  pub mount: String
+  pub size_bytes: i64
+  pub size_str: String
+  pub pct: i64
 
-struct DiskInfo
-  dev: String
-  model: String
-  size_bytes: i64
-  size_str: String
-  table_type: String
-  transport: String
-  smart_health: String
-  temp_c: i64
-  removable: bool
-  parts: Array[DiskPart]
+pub struct DiskInfo
+  pub dev: String
+  pub model: String
+  pub size_bytes: i64
+  pub size_str: String
+  pub table_type: String
+  pub transport: String
+  pub smart_health: String
+  pub temp_c: i64
+  pub removable: bool
+  pub parts: Array[DiskPart]
 
-struct DuItem
-  name: String
-  path: String
-  bytes: i64
-  size_str: String
-  pct: i64
-  is_dir: bool
+pub struct DuItem
+  pub name: String
+  pub path: String
+  pub bytes: i64
+  pub size_str: String
+  pub pct: i64
+  pub is_dir: bool
 
-struct MountEntry
-  dev: String
-  mp: String
-  fstype: String
+pub struct MountEntry
+  pub dev: String
+  pub mp: String
+  pub fstype: String
 
-def _readlink path:String -> String
+pub def _readlink path:String -> String
   mut out = ""
   unsafe
     libc = ffi.dlopen ""
@@ -56,7 +56,7 @@ def _readlink path:String -> String
         ffi.free buf
   out
 
-def _load_mounts -> Array[MountEntry]
+pub def _load_mounts -> Array[MountEntry]
   mut out: Array[MountEntry] = []
   raw = (fs.read_text "/proc/mounts") ?? ""
   for ln in raw.lines
@@ -69,13 +69,13 @@ def _load_mounts -> Array[MountEntry]
       })
   out
 
-def _find_mount mounts:Array[MountEntry] dev_path:String -> MountEntry
+pub def _find_mount mounts:Array[MountEntry] dev_path:String -> MountEntry
   for m in mounts
     if m.dev == dev_path
       return m
   MountEntry { dev: "", mp: "", fstype: "" }
 
-def _load_labels -> Array[String]
+pub def _load_labels -> Array[String]
   ## Returns "kname\tlabel" pairs from /dev/disk/by-label
   mut out: Array[String] = []
   lbl_dir = "/dev/disk/by-label"
@@ -90,20 +90,20 @@ def _load_labels -> Array[String]
       out.push "${kn}\t${string.replace_all nm ["\\x20", " "]}"
   out
 
-def _find_label labels:Array[String] kname:String -> String
+pub def _find_label labels:Array[String] kname:String -> String
   pfx = "${kname}\t"
   for ln in labels
     if ln.starts_with pfx
       return ln[pfx.length:]
   ""
 
-def _read_sys_i64 path:String -> i64
+pub def _read_sys_i64 path:String -> i64
   if not (fs.path_exists path)
     return 0
   raw = ((fs.read_text path) ?? "").trim
   string.parse_i64 raw 0
 
-def _read_disk_temp dev_nm:String -> i64
+pub def _read_disk_temp dev_nm:String -> i64
   ## Check /sys/block/<dev>/device/hwmon*/temp1_input or /sys/class/nvme/<ctrl>/hwmon*/temp1_input
   hw1 = "/sys/block/$dev_nm/device/hwmon"
   if fs.path_exists hw1
@@ -126,7 +126,7 @@ def _read_disk_temp dev_nm:String -> i64
               return t / 1000
   0
 
-def _detect_transport dev_nm:String base:String -> String
+pub def _detect_transport dev_nm:String base:String -> String
   if dev_nm.starts_with "nvme"
     return "NVMe"
   if dev_nm.starts_with "vd"
@@ -141,7 +141,7 @@ def _detect_transport dev_nm:String base:String -> String
     return "SSD"
   "HDD"
 
-def _read_smart_health dev_nm:String base:String temp_c:i64 -> String
+pub def _read_smart_health dev_nm:String base:String temp_c:i64 -> String
   ## Check /sys/block/<dev>/device/state and temperature threshold
   st = ((fs.read_text "$base/device/state") ?? "").trim
   if st == "offline" or st == "blocked"
@@ -152,7 +152,7 @@ def _read_smart_health dev_nm:String base:String temp_c:i64 -> String
     return "Healthy"
   "OK"
 
-def grove_list_disks -> Array[DiskInfo]
+pub def grove_list_disks -> Array[DiskInfo]
   mut disks: Array[DiskInfo] = []
   if not (fs.path_exists "/sys/block")
     return disks
@@ -216,7 +216,7 @@ def grove_list_disks -> Array[DiskInfo]
     })
   disks
 
-def _walk_size path:String depth:i64 max_depth:i64 -> i64
+pub def _walk_size path:String depth:i64 max_depth:i64 -> i64
   st = core_fs.grove_lstat path
   if not st.ok
     return 0
@@ -241,7 +241,7 @@ def _walk_size path:String depth:i64 max_depth:i64 -> i64
     return st.blocks * 512
   st.size
 
-def grove_disk_usage path:String -> Array[DuItem]
+pub def grove_disk_usage path:String -> Array[DuItem]
   mut out: Array[DuItem] = []
   if (not (fs.path_exists path)) or (not (core_fs.grove_is_dir path))
     return out
@@ -296,7 +296,7 @@ def grove_disk_usage path:String -> Array[DuItem]
     k += 1
   out
 
-def _udisks2_fs_method kname:String method_name:String -> bool
+pub def _udisks2_fs_method kname:String method_name:String -> bool
   if kname.is_empty
     return false
   mut ok = false
@@ -356,22 +356,22 @@ def _udisks2_fs_method kname:String method_name:String -> bool
         ffi.free err
   ok
 
-def _udisks2_unmount_dev kname:String -> bool
+pub def _udisks2_unmount_dev kname:String -> bool
   _udisks2_fs_method kname "Unmount"
 
-def grove_mount_dev dev_path:String -> String
+pub def grove_mount_dev dev_path:String -> String
   kn = core_fs.grove_basename dev_path
   if _udisks2_fs_method kn "Mount"
     return "Mounted $dev_path via UDisks2"
   "Could not mount $dev_path (requires UDisks2 permission)"
 
-def grove_unmount_dev dev_path:String -> String
+pub def grove_unmount_dev dev_path:String -> String
   kn = core_fs.grove_basename dev_path
   if _udisks2_fs_method kn "Unmount"
     return "Unmounted $dev_path via UDisks2"
   "Could not unmount $dev_path (busy or permission denied)"
 
-def grove_eject_path mp:String -> String
+pub def grove_eject_path mp:String -> String
   if mp.is_empty
     return "No mount path specified"
   mounts = _load_mounts

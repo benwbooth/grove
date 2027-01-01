@@ -5,20 +5,20 @@ import string
 import core_fs
 import core_settings
 
-struct SmartFolder
-  name: String
-  root: String
-  query: String
-  kind: String
-  content_mode: bool
+pub struct SmartFolder
+  pub name: String
+  pub root: String
+  pub query: String
+  pub kind: String
+  pub content_mode: bool
 
-struct TagDef
-  name: String
-  r: i64
-  g: i64
-  b: i64
+pub struct TagDef
+  pub name: String
+  pub r: i64
+  pub g: i64
+  pub b: i64
 
-def grove_default_tags -> Array[TagDef]
+pub def grove_default_tags -> Array[TagDef]
   [
     TagDef { name: "Red", r: 255, g: 69, b: 58 },
     TagDef { name: "Orange", r: 255, g: 159, b: 10 },
@@ -29,7 +29,7 @@ def grove_default_tags -> Array[TagDef]
     TagDef { name: "Gray", r: 142, g: 142, b: 147 }
   ]
 
-def _glob_match_at pat:String pi:i64 txt:String ti:i64 -> bool
+pub def _glob_match_at pat:String pi:i64 txt:String ti:i64 -> bool
   pn = pat.length
   tn = txt.length
   if pi == pn and ti == tn
@@ -84,15 +84,15 @@ def _glob_match_at pat:String pi:i64 txt:String ti:i64 -> bool
     return _glob_match_at pat (pi + 1) txt (ti + 1)
   false
 
-def grove_glob_match pattern:String name:String -> bool
+pub def grove_glob_match pattern:String name:String -> bool
   p = pattern.to_ascii_lower
   t = name.to_ascii_lower
   _glob_match_at p 0 t 0
 
-def grove_has_glob query:String -> bool
+pub def grove_has_glob query:String -> bool
   (query.contains "*") or (query.contains "?") or (query.contains "[")
 
-def grove_name_matches query:String name:String -> bool
+pub def grove_name_matches query:String name:String -> bool
   q = query.trim
   if q.is_empty
     return true
@@ -105,7 +105,7 @@ def grove_name_matches query:String name:String -> bool
       return false
   true
 
-def grove_kind_matches kind:String e:GroveDirEntry -> bool
+pub def grove_kind_matches kind:String e:GroveDirEntry -> bool
   if kind.is_empty or kind == "all"
     return true
   if kind == "folder"
@@ -129,7 +129,7 @@ def grove_kind_matches kind:String e:GroveDirEntry -> bool
     return ext == "ben" or ext == "rs" or ext == "py" or ext == "js" or ext == "ts" or ext == "c" or ext == "cpp" or ext == "h" or ext == "qml" or ext == "sh" or ext == "json" or ext == "toml"
   true
 
-def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[GroveDirEntry] -> ()
+pub def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[GroveDirEntry] -> ()
   if out.length >= max_res or depth > max_depth
     return ()
   mut empty: Array[String] = []
@@ -162,7 +162,7 @@ def _walk_search dir:String query:String kind_filter:String depth:i64 max_depth:
       _walk_search fp query kind_filter (depth + 1) max_depth max_res out
   ()
 
-def _file_contains_text path:String needle_low:String -> bool
+pub def _file_contains_text path:String needle_low:String -> bool
   st = core_fs.grove_lstat path
   if (not st.ok) or st.size <= 0 or st.size > 4194304
     return false
@@ -180,7 +180,7 @@ def _file_contains_text path:String needle_low:String -> bool
     i += 1
   raw.to_ascii_lower.contains needle_low
 
-def _walk_content_search dir:String needle_low:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[GroveDirEntry] -> ()
+pub def _walk_content_search dir:String needle_low:String kind_filter:String depth:i64 max_depth:i64 max_res:i64 inout out:Array[GroveDirEntry] -> ()
   if out.length >= max_res or depth > max_depth
     return ()
   mut empty: Array[String] = []
@@ -215,7 +215,7 @@ def _walk_content_search dir:String needle_low:String kind_filter:String depth:i
         out.push e
   ()
 
-def grove_search_run root:String query:String kind_filter:String content_mode:bool max_res:i64 -> DirListing
+pub def grove_search_run root:String query:String kind_filter:String content_mode:bool max_res:i64 -> DirListing
   mut out: Array[GroveDirEntry] = []
   if content_mode and not query.trim.is_empty
     needle_low = query.trim.to_ascii_lower
@@ -241,10 +241,10 @@ def grove_search_run root:String query:String kind_filter:String content_mode:bo
     free_text: ""
   }
 
-def _tags_file -> String
+pub def _tags_file -> String
   "${core_settings.grove_config_dir}/tags.tsv"
 
-def grove_set_item_tag path:String tag:String -> bool
+pub def grove_set_item_tag path:String tag:String -> bool
   dir = core_settings.grove_config_dir
   _ = fs.mkdir_p dir
   p = _tags_file
@@ -263,7 +263,7 @@ def grove_set_item_tag path:String tag:String -> bool
   r = fs.write_text p ((lines.join "\n") <> "\n")
   not r.is_err
 
-def grove_items_with_tag tag:String -> DirListing
+pub def grove_items_with_tag tag:String -> DirListing
   p = _tags_file
   mut out: Array[GroveDirEntry] = []
   if fs.path_exists p
@@ -306,7 +306,7 @@ def grove_items_with_tag tag:String -> DirListing
     free_text: ""
   }
 
-def grove_load_smart_folders -> Array[SmartFolder]
+pub def grove_load_smart_folders -> Array[SmartFolder]
   mut out: Array[SmartFolder] = []
   p = "${core_settings.grove_config_dir}/smart_folders.tsv"
   if not (fs.path_exists p)
@@ -319,7 +319,7 @@ def grove_load_smart_folders -> Array[SmartFolder]
       out.push (SmartFolder { name: cols[0], root: cols[1], query: cols[2], kind: cols[3], content_mode: cm })
   out
 
-def grove_save_smart_folder sf:SmartFolder -> bool
+pub def grove_save_smart_folder sf:SmartFolder -> bool
   dir = core_settings.grove_config_dir
   _ = fs.mkdir_p dir
   p = "$dir/smart_folders.tsv"

@@ -5,19 +5,19 @@ import ffi
 import fs
 import string
 
-struct PtySession
-  master_fd: i64
-  child_pid: i64
-  cwd: String
-  alive: bool
+pub struct PtySession
+  pub master_fd: i64
+  pub child_pid: i64
+  pub cwd: String
+  pub alive: bool
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def _read_cstr ptr:i64 max_len:i64 -> String
+pub def _read_cstr ptr:i64 max_len:i64 -> String
   if ptr == 0
     return ""
   mut out = ""
@@ -31,7 +31,7 @@ def _read_cstr ptr:i64 max_len:i64 -> String
       i += 1
   out
 
-def grove_strip_ansi raw:String -> String
+pub def grove_strip_ansi raw:String -> String
   mut out = ""
   n = raw.length
   mut i: i64 = 0
@@ -73,7 +73,7 @@ def grove_strip_ansi raw:String -> String
         i += 1
   out
 
-def grove_pty_start dir:String -> PtySession
+pub def grove_pty_start dir:String -> PtySession
   mut mfd: i64 = -1
   mut cpid: i64 = 0
   mut ok = false
@@ -153,7 +153,7 @@ def grove_pty_start dir:String -> PtySession
           _ = ffi.call1 fn_close fd
   PtySession { master_fd: mfd, child_pid: cpid, cwd: start_dir, alive: ok }
 
-def grove_pty_write mfd:i64 data:String -> bool
+pub def grove_pty_write mfd:i64 data:String -> bool
   if mfd < 0 or data.is_empty
     return false
   mut ok = false
@@ -165,7 +165,7 @@ def grove_pty_write mfd:i64 data:String -> bool
       ok = n > 0
   ok
 
-def grove_pty_read_chunk mfd:i64 wait_ms:i64 -> String
+pub def grove_pty_read_chunk mfd:i64 wait_ms:i64 -> String
   if mfd < 0
     return ""
   mut out = ""
@@ -197,13 +197,13 @@ def grove_pty_read_chunk mfd:i64 wait_ms:i64 -> String
         ffi.free buf
   grove_strip_ansi out
 
-def grove_pty_follow_dir mfd:i64 dir:String -> bool
+pub def grove_pty_follow_dir mfd:i64 dir:String -> bool
   if mfd < 0 or dir.is_empty or not (fs.path_exists dir)
     return false
   escaped = string.replace_all dir ["'", "'\\''"]
   grove_pty_write mfd "cd '${escaped}'\n"
 
-def grove_pty_stop mfd:i64 cpid:i64 -> ()
+pub def grove_pty_stop mfd:i64 cpid:i64 -> ()
   unsafe
     libc = ffi.dlopen ""
     fn_close = ffi.dlsym libc "close"

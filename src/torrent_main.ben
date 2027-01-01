@@ -7,12 +7,12 @@ import json
 import string
 import url
 
-struct TorrentConfig
-  url: String
-  username: String
-  category: String
+pub struct TorrentConfig
+  pub url: String
+  pub username: String
+  pub category: String
 
-def _cfg_path -> String
+pub def _cfg_path -> String
   xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
   mut base = xdg
   if base.is_empty
@@ -20,7 +20,7 @@ def _cfg_path -> String
     base = "$home/.config"
   "$base/grove/torrent.json"
 
-def _pass_path -> String
+pub def _pass_path -> String
   xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
   mut base = xdg
   if base.is_empty
@@ -28,7 +28,7 @@ def _pass_path -> String
     base = "$home/.config"
   "$base/grove/torrent.secret"
 
-def _load_cfg -> TorrentConfig
+pub def _load_cfg -> TorrentConfig
   p = _cfg_path
   if not (fs.path_exists p)
     return TorrentConfig { url: "http://127.0.0.1:8080", username: "admin", category: "" }
@@ -38,7 +38,7 @@ def _load_cfg -> TorrentConfig
   cat = (json.field raw "category") ?? ""
   TorrentConfig { url: u, username: un, category: cat }
 
-def _save_cfg cfg:TorrentConfig -> bool
+pub def _save_cfg cfg:TorrentConfig -> bool
   p = _cfg_path
   par = fs.parent_dir p
   if not par.is_empty
@@ -51,7 +51,7 @@ def _save_cfg cfg:TorrentConfig -> bool
   r = fs.write_text p body
   not r.is_err
 
-def _store_password pw:String -> bool
+pub def _store_password pw:String -> bool
   pp = _pass_path
   par = fs.parent_dir pp
   if not par.is_empty
@@ -59,11 +59,11 @@ def _store_password pw:String -> bool
   r = fs.write_file_mode pp pw 384
   not r.is_err
 
-def _hex_nib n:i64 -> String
+pub def _hex_nib n:i64 -> String
   digits = "0123456789ABCDEF"
   str_from_byte (str_byte_at digits (n & 15))
 
-def _url_encode s:String -> String
+pub def _url_encode s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -76,7 +76,7 @@ def _url_encode s:String -> String
     i += 1
   out
 
-def _read_stdin_max max_bytes:i64 -> String
+pub def _read_stdin_max max_bytes:i64 -> String
   mut out = ""
   unsafe
     h = ffi.dlopen ""
@@ -97,13 +97,13 @@ def _read_stdin_max max_bytes:i64 -> String
         ffi.free buf
   out
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def _alloc_cstr s:String -> i64
+pub def _alloc_cstr s:String -> i64
   mut ptr: i64 = 0
   unsafe
     ptr = ffi.alloc (s.length + 1)
@@ -115,11 +115,11 @@ def _alloc_cstr s:String -> i64
       ffi.write_u8 ptr s.length 0
   ptr
 
-struct RawBuf
-  ptr: i64
-  len: i64
+pub struct RawBuf
+  pub ptr: i64
+  pub len: i64
 
-def _build_multipart_torrent item:String fname:String bnd:String -> RawBuf
+pub def _build_multipart_torrent item:String fname:String bnd:String -> RawBuf
   prefix = "--$bnd\r\nContent-Disposition: form-data; name=\"torrents\"; filename=\"$fname\"\r\nContent-Type: application/x-bittorrent\r\n\r\n"
   suffix = "\r\n--$bnd--\r\n"
   mut out = RawBuf { ptr: 0, len: -1 }
@@ -177,7 +177,7 @@ def _build_multipart_torrent item:String fname:String bnd:String -> RawBuf
     out = RawBuf { ptr: buf, len: actual_len }
   out
 
-def _curl_post_raw_on_handle lc:i64 eh:i64 url:String body_ptr:i64 body_len:i64 content_type:String timeout_ms:i64 -> i64
+pub def _curl_post_raw_on_handle lc:i64 eh:i64 url:String body_ptr:i64 body_len:i64 content_type:String timeout_ms:i64 -> i64
   mut status: i64 = -1
   unsafe
     libc = ffi.dlopen ""
@@ -240,7 +240,7 @@ def _curl_post_raw_on_handle lc:i64 eh:i64 url:String body_ptr:i64 body_len:i64 
     ffi.free len_slot
   status
 
-def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:String timeout_ms:i64 -> i64
+pub def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:String timeout_ms:i64 -> i64
   mut status: i64 = -1
   unsafe
     body_buf = _alloc_cstr body
@@ -249,7 +249,7 @@ def _curl_post_on_handle lc:i64 eh:i64 url:String body:String content_type:Strin
       ffi.free body_buf
   status
 
-def _upload_one cfg:TorrentConfig item:String -> String
+pub def _upload_one cfg:TorrentConfig item:String -> String
   mut pass = ""
   pp = _pass_path
   if fs.path_exists pp
@@ -321,7 +321,7 @@ def _upload_one cfg:TorrentConfig item:String -> String
     return "Added magnet to ${cfg.url}"
   "Uploaded $item to ${cfg.url}"
 
-def main_torrent args:Array[String] -> i64
+pub def main_torrent args:Array[String] -> i64
   mut cfg = _load_cfg
   mut configure = false
   mut pw_stdin = false

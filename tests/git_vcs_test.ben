@@ -12,39 +12,39 @@ import ui_core
 import ui_js
 import viewers
 
-static mut GIT_REPLIES: Dict[String, String] = Dict.new
-static mut GIT_KEY_SEQ: i64 = 1
+pub static mut GIT_REPLIES: Dict[String, String] = Dict.new
+pub static mut GIT_KEY_SEQ: i64 = 1
 
-def chk_true label:String ok:bool -> ()
+pub def chk_true label:String ok:bool -> ()
   if not ok
     print "FAIL [$label]: expected true"
     process.exit 1
 
-def chk_eq_str label:String got:String want:String -> ()
+pub def chk_eq_str label:String got:String want:String -> ()
   if got != want
     print "FAIL [$label]: got='$got' want='$want'"
     process.exit 1
 
-def chk_eq_i64 label:String got:i64 want:i64 -> ()
+pub def chk_eq_i64 label:String got:i64 want:i64 -> ()
   if got != want
     print "FAIL [$label]: got=$got want=$want"
     process.exit 1
 
-def _on_async a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_async a:Array[ui_js.Val] -> ui_js.Val
   k = ui_js.to_str (ui_js.arg a 0)
   p = ui_js.to_str (ui_js.arg a 1)
   GIT_REPLIES[k] = p
   ui_js.Val.Undef
 
-def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
+pub def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
   ui_js.call_method (ui_js.ref obj) method args
 
-def _next_key prefix:String -> String
+pub def _next_key prefix:String -> String
   s = "${prefix}_${GIT_KEY_SEQ}"
   GIT_KEY_SEQ += 1
   s
 
-def _wait_reply k:String -> String
+pub def _wait_reply k:String -> String
   mut i: i64 = 0
   while i < 200
     bridge.drain_grove_async
@@ -56,7 +56,7 @@ def _wait_reply k:String -> String
   process.exit 1
   ""
 
-def _run_git_ok dir:String args:Array[String] -> ()
+pub def _run_git_ok dir:String args:Array[String] -> ()
   mut cmd = process.Command.new "git"
   _ = cmd.current_dir dir
   _ = cmd.env "GIT_CONFIG_GLOBAL" "/dev/null"
@@ -71,13 +71,13 @@ def _run_git_ok dir:String args:Array[String] -> ()
       print "FAIL [git spawn]: $e"
       process.exit 1
 
-def _init_repo dir:String -> ()
+pub def _init_repo dir:String -> ()
   _ = fs.mkdir_p dir
   _run_git_ok dir ["init", "-q", "-b", "main"]
   _run_git_ok dir ["config", "user.name", "Test User"]
   _run_git_ok dir ["config", "user.email", "test@example.com"]
 
-def _write_binary_file p:String -> ()
+pub def _write_binary_file p:String -> ()
   # Write bytes including NUL via python-free raw file write (using FFI open/write/close)
   _ = fs.write_text p "PNG_HEADER_FAKE"
   mut cmd = process.Command.new "sh"
@@ -86,7 +86,7 @@ def _write_binary_file p:String -> ()
     Ok(_) -> ()
     Err(_) -> ()
 
-def _has_path arr:Json want:String -> bool
+pub def _has_path arr:Json want:String -> bool
   if not arr.is_array
     return false
   for it in arr.items
@@ -94,7 +94,7 @@ def _has_path arr:Json want:String -> bool
       return true
   false
 
-def _find_entry arr:Json want:String -> Json
+pub def _find_entry arr:Json want:String -> Json
   if arr.is_array
     for it in arr.items
       if (it.s "path") == want

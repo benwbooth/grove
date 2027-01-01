@@ -14,7 +14,7 @@ import wayland
 
 # ── Shared Helpers ────────────────────────────────────────────────────────────
 
-def _html_escape s:String -> String
+pub def _html_escape s:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < s.length
@@ -32,7 +32,7 @@ def _html_escape s:String -> String
     i += 1
   out
 
-def _parse_int_str s:String dflt:i64 -> i64
+pub def _parse_int_str s:String dflt:i64 -> i64
   t = s.trim
   if t.is_empty
     return dflt
@@ -57,7 +57,7 @@ def _parse_int_str s:String dflt:i64 -> i64
     return dflt
   if neg then -v else v
 
-def _try_parse_f64 s:String -> (bool, f64)
+pub def _try_parse_f64 s:String -> (bool, f64)
   t = s.trim
   if t.is_empty
     return (false, 0.0)
@@ -97,7 +97,7 @@ def _try_parse_f64 s:String -> (bool, f64)
   res = whole + (frac / fdiv)
   (true, if neg then -res else res)
 
-def _str_cmp_ci a:String b:String -> i64
+pub def _str_cmp_ci a:String b:String -> i64
   al = a.to_ascii_lower
   bl = b.to_ascii_lower
   if al < bl
@@ -106,7 +106,7 @@ def _str_cmp_ci a:String b:String -> i64
     return 1
   0
 
-def _find_substr_from hay:String needle:String start:i64 -> i64
+pub def _find_substr_from hay:String needle:String start:i64 -> i64
   if needle.is_empty or start < 0 or start > hay.length
     return -1
   if start == 0
@@ -119,13 +119,13 @@ def _find_substr_from hay:String needle:String start:i64 -> i64
 
 # ── TextDoc Search State & Implementation ─────────────────────────────────────
 
-struct TextMatch
-  line: i64
-  col: i64
-  len: i64
+pub struct TextMatch
+  pub line: i64
+  pub col: i64
+  pub len: i64
 
-static mut TD_SEARCH_QUERY: Dict[i64, String] = Dict.new
-static mut TD_SEARCH_MATCHES: Dict[i64, Array[TextMatch]] = Dict.new
+pub static mut TD_SEARCH_QUERY: Dict[i64, String] = Dict.new
+pub static mut TD_SEARCH_MATCHES: Dict[i64, Array[TextMatch]] = Dict.new
 
 pub def td_clear_state obj:i64 -> ()
   if TD_SEARCH_QUERY.contains obj
@@ -180,7 +180,7 @@ pub def td_match_line obj:i64 idx:i64 -> i64
 
 # ── HexDoc: Real File Byte Slice & Formatted HTML Row ────────────────────────
 
-def _hex_nib n:i64 -> String
+pub def _hex_nib n:i64 -> String
   match n & 15
     0 -> "0"
     1 -> "1"
@@ -199,10 +199,10 @@ def _hex_nib n:i64 -> String
     14 -> "e"
     _ -> "f"
 
-def _hex_b b:i64 -> String
+pub def _hex_b b:i64 -> String
   (_hex_nib ((b >> 4) & 15)) <> (_hex_nib (b & 15))
 
-def _hex_offset v:i64 -> String
+pub def _hex_offset v:i64 -> String
   mut digits = ""
   mut n = v
   while digits.length < 8 or n > 0
@@ -210,7 +210,7 @@ def _hex_offset v:i64 -> String
     n = n >> 4
   digits
 
-def _read_file_bytes path:String offset:i64 count:i64 -> Array[i64]
+pub def _read_file_bytes path:String offset:i64 count:i64 -> Array[i64]
   mut out: Array[i64] = []
   if path.is_empty or count <= 0 or offset < 0 or (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
     return out
@@ -336,38 +336,38 @@ pub def hex_slice r:ui_js.HostReq -> ui_js.Val
 
 # ── TreeDoc: Arena Tree for JSON, YAML, TOML, XML, INI ───────────────────────
 
-struct TreeNode
-  parent: i64
-  children: Array[i64]
-  key: String
-  key_kind: String
-  kind: String
-  vkind: String
-  value: String
-  display: String
-  summary: String
-  expandable: bool
+pub struct TreeNode
+  pub parent: i64
+  pub children: Array[i64]
+  pub key: String
+  pub key_kind: String
+  pub kind: String
+  pub vkind: String
+  pub value: String
+  pub display: String
+  pub summary: String
+  pub expandable: bool
 
-struct TreeVisRow
-  node: i64
-  depth: i64
+pub struct TreeVisRow
+  pub node: i64
+  pub depth: i64
 
-struct TreeState
-  obj: i64
-  path: String
-  format: String
-  nodes: Array[TreeNode]
-  root: i64
-  open: Dict[i64, bool]
-  hits: Dict[i64, bool]
-  vis: Array[TreeVisRow]
-  hit_rows: Array[i64]
-  values_count: i64
+pub struct TreeState
+  pub obj: i64
+  pub path: String
+  pub format: String
+  pub nodes: Array[TreeNode]
+  pub root: i64
+  pub open: Dict[i64, bool]
+  pub hits: Dict[i64, bool]
+  pub vis: Array[TreeVisRow]
+  pub hit_rows: Array[i64]
+  pub values_count: i64
 
-static mut TREE_STATES: Array[TreeState] = []
-static mut TREE_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
+pub static mut TREE_STATES: Array[TreeState] = []
+pub static mut TREE_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
 
-def _tree_ensure obj:i64 -> i64
+pub def _tree_ensure obj:i64 -> i64
   if TREE_OBJ_TO_IDX.contains obj
     return TREE_OBJ_TO_IDX[obj]
   idx = TREE_STATES.length
@@ -398,7 +398,7 @@ pub def tree_destroy obj:i64 -> ()
       TREE_STATES[idx].obj = -1
     TREE_OBJ_TO_IDX.delete obj
 
-def _tree_add_node inout nodes:Array[TreeNode] parent:i64 key:String key_kind:String kind:String vkind:String value:String display:String summary:String expandable:bool -> i64
+pub def _tree_add_node inout nodes:Array[TreeNode] parent:i64 key:String key_kind:String kind:String vkind:String value:String display:String summary:String expandable:bool -> i64
   nid = nodes.length
   nodes.push (TreeNode {
     parent,
@@ -416,18 +416,18 @@ def _tree_add_node inout nodes:Array[TreeNode] parent:i64 key:String key_kind:St
     nodes[parent].children.push nid
   nid
 
-def _tree_trunc s:String lim:i64 -> String
+pub def _tree_trunc s:String lim:i64 -> String
   if s.length <= lim
     return s
   s[0:lim] + "…"
 
-def _tree_clean_oneline s:String -> String
+pub def _tree_clean_oneline s:String -> String
   mut out = s.replace "\r\n" " "
   out = out.replace "\n" " "
   out = out.replace "\t" " "
   out
 
-def _tree_build_json inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 key:String key_kind:String v:json.Json -> i64
+pub def _tree_build_json inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 key:String key_kind:String v:json.Json -> i64
   if v.is_object
     ks = v.keys
     sum = "{ ${ks.length} ${if ks.length == 1 then "key" else "keys"} }"
@@ -457,7 +457,7 @@ def _tree_build_json inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 ke
   disp = "\"${_tree_trunc (_tree_clean_oneline sv) 160}\""
   _tree_add_node nodes parent key key_kind "string" "string" sv disp "" false
 
-def _tree_classify_scalar raw_v:String -> (String, String, String, String)
+pub def _tree_classify_scalar raw_v:String -> (String, String, String, String)
   v = raw_v.trim
   if v.is_empty or v == "null" or v == "~"
     return ("null", "null", "null", "null")
@@ -474,7 +474,7 @@ def _tree_classify_scalar raw_v:String -> (String, String, String, String)
     return ("number", "number", v, v)
   ("string", "string", v, "\"${_tree_trunc (_tree_clean_oneline v) 160}\"")
 
-def _tree_strip_inline_comment s:String -> String
+pub def _tree_strip_inline_comment s:String -> String
   mut in_dq = false
   mut in_sq = false
   mut i: i64 = 0
@@ -490,7 +490,7 @@ def _tree_strip_inline_comment s:String -> String
     i += 1
   s.trim
 
-def _toml_strip_comment s:String is_toml:bool -> String
+pub def _toml_strip_comment s:String is_toml:bool -> String
   mut in_dq = false
   mut in_sq = false
   mut in_tq: i64 = 0
@@ -539,7 +539,7 @@ def _toml_strip_comment s:String is_toml:bool -> String
     i += 1
   s.trim
 
-def _toml_bracket_balance s:String -> (i64, i64, i64)
+pub def _toml_bracket_balance s:String -> (i64, i64, i64)
   mut sq: i64 = 0
   mut br: i64 = 0
   mut in_dq = false
@@ -595,7 +595,7 @@ def _toml_bracket_balance s:String -> (i64, i64, i64)
     i += 1
   (sq, br, in_tq)
 
-def _toml_find_eq s:String -> i64
+pub def _toml_find_eq s:String -> i64
   mut in_dq = false
   mut in_sq = false
   mut i: i64 = 0
@@ -624,7 +624,7 @@ def _toml_find_eq s:String -> i64
     i += 1
   -1
 
-def _toml_unquote_key k:String -> String
+pub def _toml_unquote_key k:String -> String
   t = k.trim
   if t.length >= 2
     if (t.starts_with "\"") and (t.ends_with "\"")
@@ -633,7 +633,7 @@ def _toml_unquote_key k:String -> String
       return t[1:(t.length - 1)]
   t
 
-def _toml_split_top_level s:String sep:i64 -> Array[String]
+pub def _toml_split_top_level s:String sep:i64 -> Array[String]
   mut parts: Array[String] = []
   mut sq: i64 = 0
   mut br: i64 = 0
@@ -698,7 +698,7 @@ def _toml_split_top_level s:String sep:i64 -> Array[String]
     parts.push s[start:n]
   parts
 
-def _tree_parse_toml_value raw_v:String inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 key:String key_kind:String depth:i64 -> i64
+pub def _tree_parse_toml_value raw_v:String inout nodes:Array[TreeNode] inout val_cnt:i64 parent:i64 key:String key_kind:String depth:i64 -> i64
   v = raw_v.trim
   if depth <= 32 and v.starts_with "[" and v.ends_with "]" and v.length >= 2
     inner = v[1:(v.length - 1)].trim
@@ -743,7 +743,7 @@ def _tree_parse_toml_value raw_v:String inout nodes:Array[TreeNode] inout val_cn
   val_cnt += 1
   _tree_add_node nodes parent key key_kind cls.0 cls.1 cls.2 cls.3 "" false
 
-def _tree_parse_toml_ini raw:String is_toml:bool inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+pub def _tree_parse_toml_ini raw:String is_toml:bool inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
   root = _tree_add_node nodes -1 "" "special" "table" "container" "" "" "" true
   mut cur_sec = root
   mut sec_map: Dict[String, i64] = Dict.new
@@ -795,7 +795,7 @@ def _tree_parse_toml_ini raw:String is_toml:bool inout nodes:Array[TreeNode] ino
   nodes[root].summary = "{ ${nodes[root].children.length} keys }"
   root
 
-def _count_leading_spaces s:String -> i64
+pub def _count_leading_spaces s:String -> i64
   mut n: i64 = 0
   while n < s.length
     b = str_byte_at s n
@@ -807,7 +807,7 @@ def _count_leading_spaces s:String -> i64
       break
   n
 
-def _tree_parse_yaml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+pub def _tree_parse_yaml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
   root = _tree_add_node nodes -1 "" "special" "object" "container" "" "" "" true
   # Stack of (indent, node_id)
   mut stk_ind: Array[i64] = [-1]
@@ -890,7 +890,7 @@ def _tree_parse_yaml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 ->
     ni += 1
   root
 
-def _tree_parse_xml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
+pub def _tree_parse_xml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> i64
   root = _tree_add_node nodes -1 "" "special" "element" "container" "" "" "" true
   mut stk: Array[i64] = [root]
   mut i: i64 = 0
@@ -967,7 +967,7 @@ def _tree_parse_xml raw:String inout nodes:Array[TreeNode] inout val_cnt:i64 -> 
     ni += 1
   root
 
-def _tree_collect_vis st:TreeState node:i64 depth:i64 inout out:Array[TreeVisRow] cap:i64 -> ()
+pub def _tree_collect_vis st:TreeState node:i64 depth:i64 inout out:Array[TreeVisRow] cap:i64 -> ()
   if out.length >= cap or node < 0 or node >= st.nodes.length
     return ()
   nd = st.nodes[node]
@@ -980,7 +980,7 @@ def _tree_collect_vis st:TreeState node:i64 depth:i64 inout out:Array[TreeVisRow
     for ch in nd.children
       _tree_collect_vis st ch (depth + 1) out cap
 
-def _tree_rebuild_rows idx:i64 -> ()
+pub def _tree_rebuild_rows idx:i64 -> ()
   mut st = TREE_STATES[idx]
   mut vis: Array[TreeVisRow] = []
   if st.root >= 0 and st.root < st.nodes.length
@@ -1019,7 +1019,7 @@ def _tree_rebuild_rows idx:i64 -> ()
     ui_core.write_raw obj "count" (ui_js.num (rows.length as f64))
     ui_core.emit obj "modelReset" []
 
-def _tree_open_subtree inout st:TreeState nid:i64 open_flag:bool deep:bool inout budget:i64 -> ()
+pub def _tree_open_subtree inout st:TreeState nid:i64 open_flag:bool deep:bool inout budget:i64 -> ()
   if nid < 0 or nid >= st.nodes.length or budget <= 0
     return ()
   nd = st.nodes[nid]
@@ -1037,7 +1037,7 @@ def _tree_open_subtree inout st:TreeState nid:i64 open_flag:bool deep:bool inout
         break
       _tree_open_subtree st ch open_flag true budget
 
-def _tree_serialize_node st:TreeState nid:i64 -> String
+pub def _tree_serialize_node st:TreeState nid:i64 -> String
   if nid < 0 or nid >= st.nodes.length
     return ""
   nd = st.nodes[nid]
@@ -1056,7 +1056,7 @@ def _tree_serialize_node st:TreeState nid:i64 -> String
     pairs.push "${json.quote ck}:${_tree_serialize_node st ch}"
   json.obj pairs
 
-def _tree_node_path st:TreeState nid:i64 -> String
+pub def _tree_node_path st:TreeState nid:i64 -> String
   if nid < 0 or nid >= st.nodes.length or nid == st.root
     return ""
   mut parts: Array[String] = []
@@ -1466,34 +1466,34 @@ pub def tree_data r:ui_js.HostReq -> ui_js.Val
 
 # ── DiffDoc: Unified & Side-by-Side Diff Viewer ──────────────────────────────
 
-struct DiffRow
-  kind: String       # "text", "file", "hunk", "line"
-  old_no: i64
-  new_no: i64
-  left: String
-  right: String
-  left_type: i64     # 0=none, 1=context, 2=removed, 3=added
-  right_type: i64
-  sub: String
-  left_plain: String
-  right_plain: String
+pub struct DiffRow
+  pub kind: String       # "text", "file", "hunk", "line"
+  pub old_no: i64
+  pub new_no: i64
+  pub left: String
+  pub right: String
+  pub left_type: i64     # 0=none, 1=context, 2=removed, 3=added
+  pub right_type: i64
+  pub sub: String
+  pub left_plain: String
+  pub right_plain: String
 
-struct DiffState
-  obj: i64
-  path: String
-  dark: bool
-  unified: Array[DiffRow]
-  side: Array[DiffRow]
-  files: i64
-  added: i64
-  removed: i64
-  max_number: i64
-  hunk_count: i64
+pub struct DiffState
+  pub obj: i64
+  pub path: String
+  pub dark: bool
+  pub unified: Array[DiffRow]
+  pub side: Array[DiffRow]
+  pub files: i64
+  pub added: i64
+  pub removed: i64
+  pub max_number: i64
+  pub hunk_count: i64
 
-static mut DIFF_STATES: Array[DiffState] = []
-static mut DIFF_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
+pub static mut DIFF_STATES: Array[DiffState] = []
+pub static mut DIFF_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
 
-def _diff_ensure obj:i64 -> i64
+pub def _diff_ensure obj:i64 -> i64
   if DIFF_OBJ_TO_IDX.contains obj
     return DIFF_OBJ_TO_IDX[obj]
   idx = DIFF_STATES.length
@@ -1521,12 +1521,12 @@ pub def diff_destroy obj:i64 -> ()
       DIFF_STATES[idx].obj = -1
     DIFF_OBJ_TO_IDX.delete obj
 
-def _diff_emph_color dark:bool added:bool -> String
+pub def _diff_emph_color dark:bool added:bool -> String
   if dark
     return if added then "#006000" else "#901011"
   if added then "#9ae99a" else "#ffb3b3"
 
-def _diff_esc_tabs s:String inout col:i64 -> String
+pub def _diff_esc_tabs s:String inout col:i64 -> String
   mut out = ""
   mut seg: i64 = 0
   mut i: i64 = 0
@@ -1562,7 +1562,7 @@ def _diff_esc_tabs s:String inout col:i64 -> String
   out
 
 ## Render a diff code line with syntax coloring + optional word-diff background span (matching Rust src/diffdoc.rs:268-305)
-def _diff_render_line text:String lang:String dark:bool mark_s:i64 mark_e:i64 mark_bg:String colour:bool -> String
+pub def _diff_render_line text:String lang:String dark:bool mark_s:i64 mark_e:i64 mark_bg:String colour:bool -> String
   if text.is_empty
     return ""
   mut toks: Array[CodeToken] = []
@@ -1602,7 +1602,7 @@ def _diff_render_line text:String lang:String dark:bool mark_s:i64 mark_e:i64 ma
     at = end_at
   out
 
-def _diff_word_highlight old_s:String new_s:String lang:String dark:bool colour:bool -> (String, String)
+pub def _diff_word_highlight old_s:String new_s:String lang:String dark:bool colour:bool -> (String, String)
   ol = old_s.length
   nl = new_s.length
   if ol > 4000 or nl > 4000 or old_s == new_s
@@ -1625,7 +1625,7 @@ def _diff_word_highlight old_s:String new_s:String lang:String dark:bool colour:
   n_html = _diff_render_line new_s lang dark pref n_mid_end add_hi colour
   (o_html, n_html)
 
-def _diff_parse_hunk_nums hdr:String -> (i64, i64, String)
+pub def _diff_parse_hunk_nums hdr:String -> (i64, i64, String)
   # "@@ -old_start,old_cnt +new_start,new_cnt @@ context"
   mut old_n: i64 = 1
   mut new_n: i64 = 1
@@ -1646,7 +1646,7 @@ def _diff_parse_hunk_nums hdr:String -> (i64, i64, String)
         new_n = _parse_int_str (if cm >= 0 then body[0:cm] else body) 1
   (old_n, new_n, ctx)
 
-def _diff_clean_file_path s:String -> String
+pub def _diff_clean_file_path s:String -> String
   mut p = s.trim
   tab = str_index_of p "\t"
   if tab >= 0
@@ -1655,7 +1655,7 @@ def _diff_clean_file_path s:String -> String
     p = p[2:]
   p
 
-def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] rems:Array[(i64, String)] adds:Array[(i64, String)] lang:String dark:bool colour:bool -> ()
+pub def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] rems:Array[(i64, String)] adds:Array[(i64, String)] lang:String dark:bool colour:bool -> ()
   # Precompute paired word-diff + syntax-highlighted HTML once for both unified and side-by-side
   pair_cnt = math.min_i64 rems.length adds.length
   mut rem_htmls: Array[String] = []
@@ -1717,7 +1717,7 @@ def _diff_flush_change_run inout uni:Array[DiffRow] inout side:Array[DiffRow] re
       })
     k += 1
 
-def _diff_sync_model idx:i64 -> ()
+pub def _diff_sync_model idx:i64 -> ()
   st = DIFF_STATES[idx]
   obj = st.obj
   if not (ui_core.alive obj)
@@ -1741,7 +1741,7 @@ def _diff_sync_model idx:i64 -> ()
   ui_core.notify obj "@rows"
   ui_core.write_raw obj "count" (ui_js.num (rows.length as f64))
 
-def _on_diff_split_changed idx:i64 -> ui_js.Val
+pub def _on_diff_split_changed idx:i64 -> ui_js.Val
   _diff_sync_model idx
   ui_js.Val.Undef
 
@@ -2031,31 +2031,31 @@ pub def diff_data r:ui_js.HostReq -> ui_js.Val
 
 # ── TableData: CSV / TSV Parsing, Sorting, Filtering & TSV Export ────────────
 
-struct TableFilter
-  col: i64
-  op: String
-  value: String
-  is_num: bool
-  num_val: f64
+pub struct TableFilter
+  pub col: i64
+  pub op: String
+  pub value: String
+  pub is_num: bool
+  pub num_val: f64
 
-struct TableState
-  obj: i64
-  path: String
-  headers: Array[String]
-  col_numeric: Array[bool]
-  col_widths: Array[i64]
-  all_rows: Array[Array[String]]
-  vis_indices: Array[i64]
-  sort_col: i64
-  sort_desc: bool
-  search: String
-  filters: Array[TableFilter]
-  row_base: i64
+pub struct TableState
+  pub obj: i64
+  pub path: String
+  pub headers: Array[String]
+  pub col_numeric: Array[bool]
+  pub col_widths: Array[i64]
+  pub all_rows: Array[Array[String]]
+  pub vis_indices: Array[i64]
+  pub sort_col: i64
+  pub sort_desc: bool
+  pub search: String
+  pub filters: Array[TableFilter]
+  pub row_base: i64
 
-static mut TBL_STATES: Array[TableState] = []
-static mut TBL_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
+pub static mut TBL_STATES: Array[TableState] = []
+pub static mut TBL_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
 
-def _tbl_ensure obj:i64 -> i64
+pub def _tbl_ensure obj:i64 -> i64
   if TBL_OBJ_TO_IDX.contains obj
     return TBL_OBJ_TO_IDX[obj]
   idx = TBL_STATES.length
@@ -2087,7 +2087,7 @@ pub def tbl_destroy obj:i64 -> ()
       TBL_STATES[idx].obj = -1
     TBL_OBJ_TO_IDX.delete obj
 
-def _tbl_detect_delim path:String text:String -> i64
+pub def _tbl_detect_delim path:String text:String -> i64
   ext = (core_fs.grove_ext (core_fs.grove_basename path)).to_ascii_lower
   if ext == "tsv" or ext == "tab"
     return 9
@@ -2117,7 +2117,7 @@ def _tbl_detect_delim path:String text:String -> i64
     return 59
   44
 
-def _tbl_parse_delimited text:String delim:i64 max_rows:i64 -> Array[Array[String]]
+pub def _tbl_parse_delimited text:String delim:i64 max_rows:i64 -> Array[Array[String]]
   mut rows: Array[Array[String]] = []
   mut row: Array[String] = []
   mut cell = ""
@@ -2167,26 +2167,26 @@ def _tbl_parse_delimited text:String delim:i64 max_rows:i64 -> Array[Array[Strin
     rows.push row
   rows
 
-def _tbl_cell_at r:Array[String] col:i64 -> String
+pub def _tbl_cell_at r:Array[String] col:i64 -> String
   if col < 0 or col >= r.length
     return ""
   r[col]
 
-def _cmp_i64 a:i64 b:i64 -> i64
+pub def _cmp_i64 a:i64 b:i64 -> i64
   if a < b
     return -1
   if a > b
     return 1
   0
 
-def _cmp_f64 a:f64 b:f64 -> i64
+pub def _cmp_f64 a:f64 b:f64 -> i64
   if a < b
     return -1
   if a > b
     return 1
   0
 
-def _tbl_cmp_rows st:TableState ia:i64 ib:i64 -> i64
+pub def _tbl_cmp_rows st:TableState ia:i64 ib:i64 -> i64
   col = st.sort_col
   if col < 0
     return _cmp_i64 ia ib
@@ -2216,7 +2216,7 @@ def _tbl_cmp_rows st:TableState ia:i64 ib:i64 -> i64
     return _cmp_i64 ia ib
   cmp
 
-def _tbl_merge_sort st:TableState inout arr:Array[i64] inout tmp:Array[i64] lo:i64 hi:i64 -> ()
+pub def _tbl_merge_sort st:TableState inout arr:Array[i64] inout tmp:Array[i64] lo:i64 hi:i64 -> ()
   if hi - lo <= 1
     return ()
   mid = lo + (hi - lo) / 2
@@ -2246,7 +2246,7 @@ def _tbl_merge_sort st:TableState inout arr:Array[i64] inout tmp:Array[i64] lo:i
     arr[m] = tmp[m]
     m += 1
 
-def _tbl_filter_matches row:Array[String] f:TableFilter -> bool
+pub def _tbl_filter_matches row:Array[String] f:TableFilter -> bool
   val = _tbl_cell_at row f.col
   tval = val.trim
   if f.op == "empty"
@@ -2288,7 +2288,7 @@ def _tbl_filter_matches row:Array[String] f:TableFilter -> bool
     return cmp <= 0
   true
 
-def _tbl_recompute idx:i64 -> ()
+pub def _tbl_recompute idx:i64 -> ()
   mut st = TBL_STATES[idx]
   mut vis: Array[i64] = []
   qlow = st.search.trim.to_ascii_lower
@@ -2498,7 +2498,7 @@ pub def tbl_set_filters r:ui_js.HostReq -> ui_js.Val
   _tbl_recompute idx
   ui_js.Val.Undef
 
-def _tbl_parse_col_indices cols_json:String ncols:i64 -> Array[i64]
+pub def _tbl_parse_col_indices cols_json:String ncols:i64 -> Array[i64]
   mut cols: Array[i64] = []
   j = json.parse cols_json
   if j.is_array
@@ -2513,7 +2513,7 @@ def _tbl_parse_col_indices cols_json:String ncols:i64 -> Array[i64]
       i += 1
   cols
 
-def _tbl_build_tsv st:TableState r0:i64 r1:i64 cols_json:String with_header:bool -> (String, i64)
+pub def _tbl_build_tsv st:TableState r0:i64 r1:i64 cols_json:String with_header:bool -> (String, i64)
   cols = _tbl_parse_col_indices cols_json st.headers.length
   mut lines: Array[String] = []
   if with_header

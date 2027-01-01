@@ -3,13 +3,13 @@
 import pulldown_cmark
 import string
 
-struct MarkdownRow
-  line: i64
-  kind: String
-  level: i64
-  text: String
+pub struct MarkdownRow
+  pub line: i64
+  pub kind: String
+  pub level: i64
+  pub text: String
 
-def inline_html text:String dark:bool -> String
+pub def inline_html text:String dark:bool -> String
   mut events: Array[pulldown_cmark.Event] = []
   pulldown_cmark._emit_inline events text
   link = if dark then "#80baff" else "#155cb4"
@@ -37,7 +37,7 @@ def inline_html text:String dark:bool -> String
       _ -> ()
   html
 
-def prefix s:String -> String
+pub def prefix s:String -> String
   if s.starts_with "~~~" or s.starts_with "```"
     mut n: i64 = 3
     while n < s.length and (str_byte_at s n) == (str_byte_at s 0)
@@ -61,7 +61,7 @@ def prefix s:String -> String
     return s[0:(i + 2)]
   ""
 
-def cells s:String -> Array[String]
+pub def cells s:String -> Array[String]
   start = if s.starts_with "|" then 1 else 0
   end = if s.ends_with "|" then s.length - 1 else s.length
   if end <= start or s.contains "\\|"
@@ -71,7 +71,7 @@ def cells s:String -> Array[String]
     result.push cell.trim
   result
 
-def table_header title:String separator:String -> bool
+pub def table_header title:String separator:String -> bool
   if not (title.contains "|") or not (separator.contains "|") or not (separator.contains "-")
     return false
   rules = cells separator
@@ -83,7 +83,7 @@ def table_header title:String separator:String -> bool
       return false
   true
 
-def columns s:String -> i64
+pub def columns s:String -> i64
   mut width: i64 = 0
   mut i: i64 = 0
   while i < s.length
@@ -92,7 +92,7 @@ def columns s:String -> i64
     i += 1
   width
 
-def table_html table:Array[Array[String]] -> String
+pub def table_html table:Array[Array[String]] -> String
   mut widths: Array[i64] = []
   for row in table
     mut col: i64 = 0
@@ -199,3 +199,21 @@ pub def render lines:Array[String] dark:bool first_line:i64 fence:String -> (Arr
     html = if kind == "code" then pulldown_cmark._escape_html body else if kind == "table" then body else inline_html body dark
     rows.push (MarkdownRow { line: first_line + start, kind, level, text: html })
   (rows, open)
+
+# Preserve the streaming parser's block boundaries and escaped inline markup.
+pub def browser_html rows:Array[MarkdownRow] -> String
+  mut parts: Array[String] = []
+  for row in rows
+    tag = match row.kind
+      "heading" -> "h" + (row.level as String)
+      "code" -> "pre"
+      "table" -> "pre"
+      "quote" -> "blockquote"
+      "list" -> "p"
+      "rule" -> "hr"
+      _ -> "p"
+    if tag == "hr"
+      parts.push "<hr>"
+    else
+      parts.push ("<" + tag + ">" + row.text + "</" + tag + ">")
+  parts.join "\n"

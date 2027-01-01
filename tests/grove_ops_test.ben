@@ -20,52 +20,52 @@ import ui_controls_basic
 import ui_core
 import ui_js
 
-static mut ASYNC_REPLIES: Dict[String, String] = Dict.new
-static mut SIZE_BYTES: i64 = -1
-static mut SIZE_ITEMS: i64 = -1
-static mut USAGE_GOT_FOLDER: String = ""
-static mut USAGE_GOT_JSON: String = ""
+pub static mut ASYNC_REPLIES: Dict[String, String] = Dict.new
+pub static mut SIZE_BYTES: i64 = -1
+pub static mut SIZE_ITEMS: i64 = -1
+pub static mut USAGE_GOT_FOLDER: String = ""
+pub static mut USAGE_GOT_JSON: String = ""
 
-def chk_true label:String ok:bool -> ()
+pub def chk_true label:String ok:bool -> ()
   if not ok
     print "FAIL [$label]: expected true"
     process.exit 1
 
-def chk_eq_str label:String got:String want:String -> ()
+pub def chk_eq_str label:String got:String want:String -> ()
   if got != want
     print "FAIL [$label]: got='$got' want='$want'"
     process.exit 1
 
-def chk_eq_i64 label:String got:i64 want:i64 -> ()
+pub def chk_eq_i64 label:String got:i64 want:i64 -> ()
   if got != want
     print "FAIL [$label]: got=$got want=$want"
     process.exit 1
 
-def _on_async a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_async a:Array[ui_js.Val] -> ui_js.Val
   k = ui_js.to_str (ui_js.arg a 0)
   p = ui_js.to_str (ui_js.arg a 1)
   ASYNC_REPLIES[k] = p
   ui_js.Val.Undef
 
-def _on_size_ready a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_size_ready a:Array[ui_js.Val] -> ui_js.Val
   SIZE_BYTES = ui_js.to_i64 (ui_js.arg a 1)
   SIZE_ITEMS = ui_js.to_i64 (ui_js.arg a 2)
   ui_js.Val.Undef
 
-def _on_usage_ready a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_usage_ready a:Array[ui_js.Val] -> ui_js.Val
   USAGE_GOT_FOLDER = ui_js.to_str (ui_js.arg a 0)
   USAGE_GOT_JSON = ui_js.to_str (ui_js.arg a 1)
   ui_js.Val.Undef
 
-def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
+pub def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
   ui_js.call_method (ui_js.ref obj) method args
 
-def _drain_all -> ()
+pub def _drain_all -> ()
   _ = du_bridge.drain_du_updates
   _ = jobs_bridge.drain_job_updates
   _ = sys_bridge.drain_sys_updates
 
-def _wait_key k:String max_loops:i64 -> String
+pub def _wait_key k:String max_loops:i64 -> String
   mut i: i64 = 0
   while i < max_loops
     _drain_all
@@ -75,7 +75,7 @@ def _wait_key k:String max_loops:i64 -> String
     i += 1
   ""
 
-def test_file_jobs_paste_delete_undo_redo g:i64 -> ()
+pub def test_file_jobs_paste_delete_undo_redo g:i64 -> ()
   base = "/tmp/grove-ops-test-files"
   src_d = "$base/src"
   dst_d = "$base/dst"
@@ -144,7 +144,7 @@ def test_file_jobs_paste_delete_undo_redo g:i64 -> ()
   _ = _call_m g "answerConflict" [ui_js.num 999.0, ui_js.str "skip", ui_js.bool true]
   print "PASS test_file_jobs_paste_delete_undo_redo"
 
-def test_archive_and_burn g:i64 -> ()
+pub def test_archive_and_burn g:i64 -> ()
   base = "/tmp/grove-ops-test-arc"
   src_d = "$base/src"
   ext_d = "$base/ext"
@@ -203,7 +203,7 @@ def test_archive_and_burn g:i64 -> ()
   chk_true "burn.jid>0" (bj > 0)
   print "PASS test_archive_and_burn"
 
-def test_disk_usage_and_usage_scan g:i64 -> ()
+pub def test_disk_usage_and_usage_scan g:i64 -> ()
   base = "/tmp/grove-ops-test-du"
   sub = "$base/nested"
   _ = fs.mkdir_p sub
@@ -268,7 +268,7 @@ def test_disk_usage_and_usage_scan g:i64 -> ()
   _ = _call_m g "usageStop" []
   print "PASS test_disk_usage_and_usage_scan"
 
-def test_favourites_recents_and_system g:i64 -> ()
+pub def test_favourites_recents_and_system g:i64 -> ()
   # Isolate config & state dirs in /tmp so we never pollute user's real ~/.config/grove
   iso_cfg = "/tmp/grove-ops-test-cfg"
   iso_st = "/tmp/grove-ops-test-state"

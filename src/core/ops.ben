@@ -5,39 +5,39 @@ import fs
 import string
 import core_fs
 
-struct UndoEntry
-  kind: String
-  src: String
-  dst: String
-  trash_name: String
+pub struct UndoEntry
+  pub kind: String
+  pub src: String
+  pub dst: String
+  pub trash_name: String
 
-struct DesktopApp
-  name: String
-  exec_cmd: String
-  icon: String
-  desktop_file: String
-  comment: String
-  mime_types: String
+pub struct DesktopApp
+  pub name: String
+  pub exec_cmd: String
+  pub icon: String
+  pub desktop_file: String
+  pub comment: String
+  pub mime_types: String
 
-struct GitStatusInfo
-  is_repo: bool
-  branch: String
-  changed_count: i64
-  lines: Array[String]
+pub struct GitStatusInfo
+  pub is_repo: bool
+  pub branch: String
+  pub changed_count: i64
+  pub lines: Array[String]
 
-struct GitDirStatus
-  is_repo: bool
-  root: String
-  branch: String
-  changed_count: i64
-  lines: Array[String]
+pub struct GitDirStatus
+  pub is_repo: bool
+  pub root: String
+  pub branch: String
+  pub changed_count: i64
+  pub lines: Array[String]
 
-struct BatchRenamePreview
-  old_name: String
-  new_name: String
-  full_path: String
+pub struct BatchRenamePreview
+  pub old_name: String
+  pub new_name: String
+  pub full_path: String
 
-def grove_mkdir dir:String name:String -> String
+pub def grove_mkdir dir:String name:String -> String
   if name.trim.is_empty
     return "Empty folder name"
   target = "$dir/${name.trim}"
@@ -48,7 +48,7 @@ def grove_mkdir dir:String name:String -> String
     return "Failed to create folder: ${r.error.message}"
   ""
 
-def grove_new_file dir:String name:String -> String
+pub def grove_new_file dir:String name:String -> String
   if name.trim.is_empty
     return "Empty file name"
   target = "$dir/${name.trim}"
@@ -59,7 +59,7 @@ def grove_new_file dir:String name:String -> String
     return "Failed to create file: ${r.error.message}"
   ""
 
-def grove_rename_item path:String new_name:String -> String
+pub def grove_rename_item path:String new_name:String -> String
   if new_name.trim.is_empty
     return "Empty name"
   parent = core_fs.grove_parent_dir path
@@ -73,7 +73,7 @@ def grove_rename_item path:String new_name:String -> String
     return "Rename failed: ${r.error.message}"
   ""
 
-def grove_duplicate_item path:String -> String
+pub def grove_duplicate_item path:String -> String
   parent = core_fs.grove_parent_dir path
   nm = core_fs.grove_basename path
   mut dst = "$parent/$nm copy"
@@ -93,7 +93,7 @@ def grove_duplicate_item path:String -> String
       return "Duplicate failed: ${r.error.message}"
   ""
 
-def grove_copy_items srcs:Array[String] dest_dir:String -> String
+pub def grove_copy_items srcs:Array[String] dest_dir:String -> String
   for s in srcs
     nm = core_fs.grove_basename s
     dst = "$dest_dir/$nm"
@@ -107,7 +107,7 @@ def grove_copy_items srcs:Array[String] dest_dir:String -> String
         return "Copy failed for $nm: ${r.error.message}"
   ""
 
-def grove_move_items srcs:Array[String] dest_dir:String -> String
+pub def grove_move_items srcs:Array[String] dest_dir:String -> String
   for s in srcs
     nm = core_fs.grove_basename s
     dst = "$dest_dir/$nm"
@@ -116,7 +116,7 @@ def grove_move_items srcs:Array[String] dest_dir:String -> String
       return "Move failed for $nm: ${r.error.message}"
   ""
 
-def grove_link_items srcs:Array[String] dest_dir:String -> String
+pub def grove_link_items srcs:Array[String] dest_dir:String -> String
   for s in srcs
     nm = core_fs.grove_basename s
     dst = "$dest_dir/$nm"
@@ -125,7 +125,7 @@ def grove_link_items srcs:Array[String] dest_dir:String -> String
       return "Alias failed for $nm: ${r.error.message}"
   ""
 
-def grove_trash_item path:String -> String
+pub def grove_trash_item path:String -> String
   tdir = core_fs.grove_trash_dir
   files_dir = "$tdir/files"
   info_dir = "$tdir/info"
@@ -144,7 +144,7 @@ def grove_trash_item path:String -> String
     return "Trash failed: ${r.error.message}"
   ""
 
-def grove_restore_trash_item name:String -> String
+pub def grove_restore_trash_item name:String -> String
   tdir = core_fs.grove_trash_dir
   src = "$tdir/files/$name"
   info_p = "$tdir/info/${name}.trashinfo"
@@ -167,7 +167,7 @@ def grove_restore_trash_item name:String -> String
   _ = fs.remove_file info_p
   ""
 
-def grove_empty_trash -> String
+pub def grove_empty_trash -> String
   tdir = core_fs.grove_trash_dir
   files_dir = "$tdir/files"
   info_dir = "$tdir/info"
@@ -186,7 +186,7 @@ def grove_empty_trash -> String
         _ = fs.remove_file "$info_dir/$nm"
   ""
 
-def grove_batch_rename_preview paths:Array[String] find_txt:String rep_txt:String prefix:String suffix:String case_mode:String -> Array[BatchRenamePreview]
+pub def grove_batch_rename_preview paths:Array[String] find_txt:String rep_txt:String prefix:String suffix:String case_mode:String -> Array[BatchRenamePreview]
   mut out: Array[BatchRenamePreview] = []
   mut idx: i64 = 1
   for p in paths
@@ -208,7 +208,7 @@ def grove_batch_rename_preview paths:Array[String] find_txt:String rep_txt:Strin
     idx += 1
   out
 
-def grove_batch_rename_apply previews:Array[BatchRenamePreview] -> String
+pub def grove_batch_rename_apply previews:Array[BatchRenamePreview] -> String
   for pr in previews
     if pr.new_name != pr.old_name and not pr.new_name.is_empty
       err = grove_rename_item pr.full_path pr.new_name
@@ -216,28 +216,28 @@ def grove_batch_rename_apply previews:Array[BatchRenamePreview] -> String
         return err
   ""
 
-def _hex_byte b:i64 -> String
+pub def _hex_byte b:i64 -> String
   digits = "0123456789abcdef"
   hi = (b >> 4) & 15
   lo = b & 15
   "${str_from_byte (str_byte_at digits hi)}${str_from_byte (str_byte_at digits lo)}"
 
-static mut G_CRYPTO_INITED: bool = false
-static mut G_FN_LIBC_OPEN: i64 = 0
-static mut G_FN_LIBC_READ: i64 = 0
-static mut G_FN_LIBC_CLOSE: i64 = 0
-static mut G_FN_LIBC_IOCTL: i64 = 0
-static mut G_FN_EVP_CTX_NEW: i64 = 0
-static mut G_FN_EVP_CTX_FREE: i64 = 0
-static mut G_FN_EVP_INIT: i64 = 0
-static mut G_FN_EVP_UPD: i64 = 0
-static mut G_FN_EVP_FIN: i64 = 0
-static mut G_FN_EVP_MD5: i64 = 0
-static mut G_FN_EVP_SHA1: i64 = 0
-static mut G_FN_EVP_SHA256: i64 = 0
-static mut G_FN_EVP_SHA512: i64 = 0
+pub static mut G_CRYPTO_INITED: bool = false
+pub static mut G_FN_LIBC_OPEN: i64 = 0
+pub static mut G_FN_LIBC_READ: i64 = 0
+pub static mut G_FN_LIBC_CLOSE: i64 = 0
+pub static mut G_FN_LIBC_IOCTL: i64 = 0
+pub static mut G_FN_EVP_CTX_NEW: i64 = 0
+pub static mut G_FN_EVP_CTX_FREE: i64 = 0
+pub static mut G_FN_EVP_INIT: i64 = 0
+pub static mut G_FN_EVP_UPD: i64 = 0
+pub static mut G_FN_EVP_FIN: i64 = 0
+pub static mut G_FN_EVP_MD5: i64 = 0
+pub static mut G_FN_EVP_SHA1: i64 = 0
+pub static mut G_FN_EVP_SHA256: i64 = 0
+pub static mut G_FN_EVP_SHA512: i64 = 0
 
-def _ensure_crypto_syms -> ()
+pub def _ensure_crypto_syms -> ()
   if G_CRYPTO_INITED
     return ()
   unsafe
@@ -261,7 +261,7 @@ def _ensure_crypto_syms -> ()
       G_FN_EVP_SHA512 = ffi.dlsym lc "EVP_sha512"
   G_CRYPTO_INITED = true
 
-def grove_checksum path:String algo:String -> String
+pub def grove_checksum path:String algo:String -> String
   if (not (fs.path_exists path)) or (core_fs.grove_is_dir path)
     return ""
   _ensure_crypto_syms
@@ -316,10 +316,10 @@ def grove_checksum path:String algo:String -> String
     _ = ffi.call1 G_FN_LIBC_CLOSE fd
   out
 
-def _desktop_app_empty -> DesktopApp
+pub def _desktop_app_empty -> DesktopApp
   DesktopApp { name: "", exec_cmd: "", icon: "", desktop_file: "", comment: "", mime_types: "" }
 
-def _desktop_parse fp:String -> DesktopApp
+pub def _desktop_parse fp:String -> DesktopApp
   raw = (fs.read_text fp) ?? ""
   if raw.is_empty
     return _desktop_app_empty
@@ -362,7 +362,7 @@ def _desktop_parse fp:String -> DesktopApp
     ic = "application-x-executable"
   DesktopApp { name: nm, exec_cmd: ex, icon: ic, desktop_file: fp, comment: cm, mime_types: mts }
 
-def _app_less a:DesktopApp b:DesktopApp -> bool
+pub def _app_less a:DesktopApp b:DesktopApp -> bool
   al = a.name.to_ascii_lower
   bl = b.name.to_ascii_lower
   mut n = al.length
@@ -377,7 +377,7 @@ def _app_less a:DesktopApp b:DesktopApp -> bool
     i += 1
   al.length < bl.length
 
-def grove_all_apps -> Array[DesktopApp]
+pub def grove_all_apps -> Array[DesktopApp]
   home = (env.get_env "HOME") ?? "/home/ben"
   dirs = ["$home/.local/share/applications", "/run/current-system/sw/share/applications", "/usr/share/applications"]
   mut seen: Array[String] = []
@@ -406,7 +406,7 @@ def grove_all_apps -> Array[DesktopApp]
     i += 1
   out
 
-def _mime_for_file path:String -> String
+pub def _mime_for_file path:String -> String
   nm = core_fs.grove_basename path
   ext = (core_fs.grove_ext nm).to_ascii_lower
   if ext == "pdf"
@@ -439,7 +439,7 @@ def _mime_for_file path:String -> String
     return "application/json"
   "text/plain"
 
-def grove_apps_for_file path:String -> Array[DesktopApp]
+pub def grove_apps_for_file path:String -> Array[DesktopApp]
   apps = grove_all_apps
   mime = _mime_for_file path
   mut out: Array[DesktopApp] = []
@@ -453,7 +453,7 @@ def grove_apps_for_file path:String -> Array[DesktopApp]
     out.push a
   out
 
-def grove_diff_files path_a:String path_b:String -> String
+pub def grove_diff_files path_a:String path_b:String -> String
   if (not (fs.path_exists path_a)) or (not (fs.path_exists path_b))
     return "Select two files to compare."
   raw_a = (fs.read_text path_a) ?? ""
@@ -524,48 +524,48 @@ def grove_diff_files path_a:String path_b:String -> String
       emitted += 1
   out.trim
 
-static mut G_GIT_INITED: bool = false
-static mut G_LG_HANDLE: i64 = 0
-static mut G_FN_GIT_ERR_LAST: i64 = 0
-static mut G_FN_GIT_OID_TOSTR: i64 = 0
-static mut G_FN_GIT_REPO_OPEN_EXT: i64 = 0
-static mut G_FN_GIT_REPO_DISCOVER: i64 = 0
-static mut G_FN_GIT_REPO_WORKDIR: i64 = 0
-static mut G_FN_GIT_REPO_FREE: i64 = 0
-static mut G_FN_GIT_REPO_HEAD: i64 = 0
-static mut G_FN_GIT_REF_SHORTHAND: i64 = 0
-static mut G_FN_GIT_REF_NAME: i64 = 0
-static mut G_FN_GIT_REF_LOOKUP: i64 = 0
-static mut G_FN_GIT_REF_SYM_TARGET: i64 = 0
-static mut G_FN_GIT_REF_TARGET: i64 = 0
-static mut G_FN_GIT_REF_SET_TARGET: i64 = 0
-static mut G_FN_GIT_REF_CREATE: i64 = 0
-static mut G_FN_GIT_REF_FREE: i64 = 0
-static mut G_FN_GIT_STATUS_OPTS_INIT: i64 = 0
-static mut G_FN_GIT_STATUS_LIST_NEW: i64 = 0
-static mut G_FN_GIT_STATUS_LIST_CNT: i64 = 0
-static mut G_FN_GIT_STATUS_BYINDEX: i64 = 0
-static mut G_FN_GIT_STATUS_LIST_FREE: i64 = 0
-static mut G_FN_GIT_BUF_DISPOSE: i64 = 0
-static mut G_FN_GIT_REPO_INDEX: i64 = 0
-static mut G_FN_GIT_INDEX_ADD_ALL: i64 = 0
-static mut G_FN_GIT_INDEX_UPD_ALL: i64 = 0
-static mut G_FN_GIT_INDEX_WRITE: i64 = 0
-static mut G_FN_GIT_INDEX_WRITE_TREE: i64 = 0
-static mut G_FN_GIT_INDEX_FREE: i64 = 0
-static mut G_FN_GIT_REPO_ODB: i64 = 0
-static mut G_FN_GIT_ODB_WRITE: i64 = 0
-static mut G_FN_GIT_ODB_FREE: i64 = 0
-static mut G_FN_GIT_SIG_DEFAULT: i64 = 0
-static mut G_FN_GIT_SIG_FREE: i64 = 0
-static mut G_FN_GIT_REMOTE_LOOKUP: i64 = 0
-static mut G_FN_GIT_REMOTE_FETCH: i64 = 0
-static mut G_FN_GIT_REMOTE_PUSH: i64 = 0
-static mut G_FN_GIT_REMOTE_FREE: i64 = 0
-static mut G_FN_LIBC_TIME: i64 = 0
+pub static mut G_GIT_INITED: bool = false
+pub static mut G_LG_HANDLE: i64 = 0
+pub static mut G_FN_GIT_ERR_LAST: i64 = 0
+pub static mut G_FN_GIT_OID_TOSTR: i64 = 0
+pub static mut G_FN_GIT_REPO_OPEN_EXT: i64 = 0
+pub static mut G_FN_GIT_REPO_DISCOVER: i64 = 0
+pub static mut G_FN_GIT_REPO_WORKDIR: i64 = 0
+pub static mut G_FN_GIT_REPO_FREE: i64 = 0
+pub static mut G_FN_GIT_REPO_HEAD: i64 = 0
+pub static mut G_FN_GIT_REF_SHORTHAND: i64 = 0
+pub static mut G_FN_GIT_REF_NAME: i64 = 0
+pub static mut G_FN_GIT_REF_LOOKUP: i64 = 0
+pub static mut G_FN_GIT_REF_SYM_TARGET: i64 = 0
+pub static mut G_FN_GIT_REF_TARGET: i64 = 0
+pub static mut G_FN_GIT_REF_SET_TARGET: i64 = 0
+pub static mut G_FN_GIT_REF_CREATE: i64 = 0
+pub static mut G_FN_GIT_REF_FREE: i64 = 0
+pub static mut G_FN_GIT_STATUS_OPTS_INIT: i64 = 0
+pub static mut G_FN_GIT_STATUS_LIST_NEW: i64 = 0
+pub static mut G_FN_GIT_STATUS_LIST_CNT: i64 = 0
+pub static mut G_FN_GIT_STATUS_BYINDEX: i64 = 0
+pub static mut G_FN_GIT_STATUS_LIST_FREE: i64 = 0
+pub static mut G_FN_GIT_BUF_DISPOSE: i64 = 0
+pub static mut G_FN_GIT_REPO_INDEX: i64 = 0
+pub static mut G_FN_GIT_INDEX_ADD_ALL: i64 = 0
+pub static mut G_FN_GIT_INDEX_UPD_ALL: i64 = 0
+pub static mut G_FN_GIT_INDEX_WRITE: i64 = 0
+pub static mut G_FN_GIT_INDEX_WRITE_TREE: i64 = 0
+pub static mut G_FN_GIT_INDEX_FREE: i64 = 0
+pub static mut G_FN_GIT_REPO_ODB: i64 = 0
+pub static mut G_FN_GIT_ODB_WRITE: i64 = 0
+pub static mut G_FN_GIT_ODB_FREE: i64 = 0
+pub static mut G_FN_GIT_SIG_DEFAULT: i64 = 0
+pub static mut G_FN_GIT_SIG_FREE: i64 = 0
+pub static mut G_FN_GIT_REMOTE_LOOKUP: i64 = 0
+pub static mut G_FN_GIT_REMOTE_FETCH: i64 = 0
+pub static mut G_FN_GIT_REMOTE_PUSH: i64 = 0
+pub static mut G_FN_GIT_REMOTE_FREE: i64 = 0
+pub static mut G_FN_LIBC_TIME: i64 = 0
 
 ## Call once on startup (before worker threads spawn) or lazily on first git call.
-def grove_git_init_once -> ()
+pub def grove_git_init_once -> ()
   if G_GIT_INITED
     return ()
   unsafe
@@ -636,17 +636,17 @@ def grove_git_init_once -> ()
     G_LG_HANDLE = h
   G_GIT_INITED = true
 
-def _open_libgit2 -> i64
+pub def _open_libgit2 -> i64
   grove_git_init_once
   G_LG_HANDLE
 
-def _git_sext32 v:i64 -> i64
+pub def _git_sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def _git_read_cstr ptr:i64 max_len:i64 -> String
+pub def _git_read_cstr ptr:i64 max_len:i64 -> String
   if ptr == 0
     return ""
   mut out = ""
@@ -656,7 +656,7 @@ def _git_read_cstr ptr:i64 max_len:i64 -> String
     return out[0:max_len]
   out
 
-def _git_last_err lg:i64 -> String
+pub def _git_last_err lg:i64 -> String
   mut msg = "libgit2 error"
   if lg == 0 or G_FN_GIT_ERR_LAST == 0
     return msg
@@ -669,7 +669,7 @@ def _git_last_err lg:i64 -> String
         msg = s
   msg
 
-def _git_oid_hex lg:i64 oid_ptr:i64 -> String
+pub def _git_oid_hex lg:i64 oid_ptr:i64 -> String
   mut hex = ""
   if lg == 0 or G_FN_GIT_OID_TOSTR == 0
     return hex
@@ -682,7 +682,7 @@ def _git_oid_hex lg:i64 oid_ptr:i64 -> String
       ffi.free buf
   hex
 
-def _git_read_branch repo:i64 -> String
+pub def _git_read_branch repo:i64 -> String
   mut branch = "HEAD"
   if repo == 0
     return branch
@@ -721,7 +721,7 @@ def _git_read_branch repo:i64 -> String
 
 ## Discovers the containing .git directory for `dir` (empty string if outside a git repo).
 ## Never crosses filesystem boundaries and disposes its git_buf cleanly.
-def grove_git_discover dir:String -> String
+pub def grove_git_discover dir:String -> String
   if dir.is_empty or (not (fs.path_exists dir))
     return ""
   grove_git_init_once
@@ -747,7 +747,7 @@ def grove_git_discover dir:String -> String
 
 ## Fast check for a directory that is itself a git repository root (NO_SEARCH, no status scan).
 ## Returns the branch name if `dir` is a repo root, or "" otherwise.
-def grove_git_branch_only dir:String -> String
+pub def grove_git_branch_only dir:String -> String
   if dir.is_empty or (not (fs.path_exists dir))
     return ""
   grove_git_init_once
@@ -773,7 +773,7 @@ def grove_git_branch_only dir:String -> String
 ## Full git repository status for `dir`. When `scope_to_dir` is true and `dir` is a subdirectory
 ## of the repository workdir, scopes `git_status_list_new` via pathspec to avoid scanning sibling subtrees.
 ## Always omits GIT_STATUS_OPT_INCLUDE_IGNORED and sets GIT_STATUS_OPT_EXCLUDE_SUBMODULES for speed.
-def grove_git_dir_status dir:String scope_to_dir:bool -> GitDirStatus
+pub def grove_git_dir_status dir:String scope_to_dir:bool -> GitDirStatus
   if dir.is_empty or (not (fs.path_exists dir))
     return GitDirStatus { is_repo: false, root: "", branch: "", changed_count: 0, lines: [] }
   grove_git_init_once
@@ -902,11 +902,11 @@ def grove_git_dir_status dir:String scope_to_dir:bool -> GitDirStatus
       ffi.free repo_slot
   GitDirStatus { is_repo: is_repo, root: root, branch: branch, changed_count: lines.length, lines: lines }
 
-def grove_git_info dir:String -> GitStatusInfo
+pub def grove_git_info dir:String -> GitStatusInfo
   st = grove_git_dir_status dir false
   GitStatusInfo { is_repo: st.is_repo, branch: st.branch, changed_count: st.changed_count, lines: st.lines }
 
-def grove_git_action dir:String op:String msg:String -> String
+pub def grove_git_action dir:String op:String msg:String -> String
   if dir.is_empty or (not (fs.path_exists dir))
     return "Repository path not found"
   mut res_msg = ""
@@ -1142,7 +1142,7 @@ def grove_git_action dir:String op:String msg:String -> String
     _ = ffi.call1 G_FN_GIT_REPO_FREE repo
   res_msg
 
-def _mountinfo_for_dir dir:String -> String
+pub def _mountinfo_for_dir dir:String -> String
   raw = (fs.read_text "/proc/self/mountinfo") ?? ""
   if raw.is_empty
     return ""
@@ -1173,7 +1173,7 @@ def _mountinfo_for_dir dir:String -> String
       best_line = "$src $fstype $mp $opts"
   best_line
 
-def grove_btrfs_subvols dir:String -> Array[String]
+pub def grove_btrfs_subvols dir:String -> Array[String]
   mut out: Array[String] = []
   if (not dir.is_empty) and (fs.path_exists dir)
     _ensure_crypto_syms
@@ -1232,7 +1232,7 @@ def grove_btrfs_subvols dir:String -> Array[String]
       out.push mi
   out
 
-def grove_root_helper_run args:Array[String] -> i64
+pub def grove_root_helper_run args:Array[String] -> i64
   if args.length < 2
     print "grove --root-helper <chmod|mkdir|rm> ..."
     return 1

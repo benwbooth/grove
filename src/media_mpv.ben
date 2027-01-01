@@ -12,16 +12,16 @@ import ui_js
 
 # ── Shared libmpv FFI Helpers ─────────────────────────────────────────────────
 
-static mut MPV_LIB_CACHE: i64 = 0
-static mut MPV_LIB_PROBED: bool = false
+pub static mut MPV_LIB_CACHE: i64 = 0
+pub static mut MPV_LIB_PROBED: bool = false
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def _alloc_cstr s:String -> i64
+pub def _alloc_cstr s:String -> i64
   mut ptr: i64 = 0
   unsafe
     ptr = ffi.alloc (s.length + 1)
@@ -33,7 +33,7 @@ def _alloc_cstr s:String -> i64
       ffi.write_u8 ptr s.length 0
   ptr
 
-def _read_cstr ptr:i64 max_len:i64 -> String
+pub def _read_cstr ptr:i64 max_len:i64 -> String
   if ptr == 0
     return ""
   mut out = ""
@@ -99,7 +99,7 @@ pub def mpv_open_lib -> i64
   MPV_LIB_PROBED = true
   0
 
-def _ensure_c_locale -> ()
+pub def _ensure_c_locale -> ()
   unsafe
     libc = ffi.dlopen ""
     fn_setloc = ffi.dlsym libc "setlocale"
@@ -107,7 +107,7 @@ def _ensure_c_locale -> ()
       # LC_NUMERIC = 1 on Linux glibc (required by libmpv)
       _ = ffi.call2 fn_setloc 1 (ffi.cstr "C")
 
-def _mpv_set_opt lib_h:i64 ctx:i64 name:String val:String -> ()
+pub def _mpv_set_opt lib_h:i64 ctx:i64 name:String val:String -> ()
   if lib_h == 0 or ctx == 0
     return ()
   unsafe
@@ -122,7 +122,7 @@ def _mpv_set_opt lib_h:i64 ctx:i64 name:String val:String -> ()
       if pv != 0
         ffi.free pv
 
-def _mpv_set_prop lib_h:i64 ctx:i64 name:String val:String -> i64
+pub def _mpv_set_prop lib_h:i64 ctx:i64 name:String val:String -> i64
   if lib_h == 0 or ctx == 0
     return -1
   mut rc: i64 = -1
@@ -139,7 +139,7 @@ def _mpv_set_prop lib_h:i64 ctx:i64 name:String val:String -> i64
         ffi.free pv
   rc
 
-def _mpv_get_prop lib_h:i64 ctx:i64 name:String -> String
+pub def _mpv_get_prop lib_h:i64 ctx:i64 name:String -> String
   if lib_h == 0 or ctx == 0
     return ""
   mut out = ""
@@ -157,7 +157,7 @@ def _mpv_get_prop lib_h:i64 ctx:i64 name:String -> String
             _ = ffi.call1 fn_fr res_ptr
   out
 
-def _mpv_exec_cmd lib_h:i64 ctx:i64 args:Array[String] -> i64
+pub def _mpv_exec_cmd lib_h:i64 ctx:i64 args:Array[String] -> i64
   if lib_h == 0 or ctx == 0 or args.is_empty
     return -1
   mut rc: i64 = -1
@@ -182,7 +182,7 @@ def _mpv_exec_cmd lib_h:i64 ctx:i64 args:Array[String] -> i64
         ffi.free argv
   rc
 
-def _mpv_destroy lib_h:i64 ctx:i64 -> ()
+pub def _mpv_destroy lib_h:i64 ctx:i64 -> ()
   if lib_h == 0 or ctx == 0
     return ()
   unsafe
@@ -190,7 +190,7 @@ def _mpv_destroy lib_h:i64 ctx:i64 -> ()
     if fn_td != 0
       _ = ffi.call1 fn_td ctx
 
-def _parse_f64_or s:String dflt:f64 -> f64
+pub def _parse_f64_or s:String dflt:f64 -> f64
   t = s.trim
   if t.is_empty
     return dflt
@@ -224,75 +224,75 @@ def _parse_f64_or s:String dflt:f64 -> f64
   v = whole + (frac / fdiv)
   if neg then -v else v
 
-def _parse_i64_or s:String dflt:i64 -> i64
+pub def _parse_i64_or s:String dflt:i64 -> i64
   (_parse_f64_or s (dflt as f64)) as i64
 
-def _is_dummy_mode -> bool
+pub def _is_dummy_mode -> bool
   not ((env.get_env "GROVE_MPV_DUMMY") ?? "").is_empty or not ((env.get_env "UIPROBE_SCRIPT") ?? "").is_empty or not ((env.get_env "BENUI_SCREENSHOT") ?? "").is_empty or not ((env.get_env "GROVE_SCREENSHOT") ?? "").is_empty
 
 # ── Async Command / Update Channels ──────────────────────────────────────────
 
-struct MpvCmd
-  kind: i64          # 0=command, 1=set_prop, 2=stop_and_destroy, 3=job_stop(keep=val=="1")
-  name: String
-  val: String
-  args: Array[String]
+pub struct MpvCmd
+  pub kind: i64          # 0=command, 1=set_prop, 2=stop_and_destroy, 3=job_stop(keep=val=="1")
+  pub name: String
+  pub val: String
+  pub args: Array[String]
 
-struct MpvPlayerUpdate
-  obj: i64
-  kind: i64          # 0=props, 1=event, 2=log, 3=handle
-  handle: i64
-  paused: bool
-  position: f64
-  duration: f64
-  volume: f64
-  muted: bool
-  speed: f64
-  eof: bool
-  idle: bool
-  seekable: bool
-  buffering: bool
-  title: String
-  path: String
-  video_w: i64
-  video_h: i64
-  aid: i64
-  sid: i64
-  rotate: i64
-  ev_name: String
-  ev_data: String
+pub struct MpvPlayerUpdate
+  pub obj: i64
+  pub kind: i64          # 0=props, 1=event, 2=log, 3=handle
+  pub handle: i64
+  pub paused: bool
+  pub position: f64
+  pub duration: f64
+  pub volume: f64
+  pub muted: bool
+  pub speed: f64
+  pub eof: bool
+  pub idle: bool
+  pub seekable: bool
+  pub buffering: bool
+  pub title: String
+  pub path: String
+  pub video_w: i64
+  pub video_h: i64
+  pub aid: i64
+  pub sid: i64
+  pub rotate: i64
+  pub ev_name: String
+  pub ev_data: String
 
-struct MpvJobUpdate
-  obj: i64
-  running: bool
-  progress: f64
-  position: f64
-  done: bool
-  ok: bool
-  error: String
-  output: String
+pub struct MpvJobUpdate
+  pub obj: i64
+  pub running: bool
+  pub progress: f64
+  pub position: f64
+  pub done: bool
+  pub ok: bool
+  pub error: String
+  pub output: String
 
-struct MediaPlayerUpdate
-  obj: i64
-  playback_state: i64   # 0=Stopped, 1=Playing, 2=Paused
-  media_status: i64     # 0=NoMedia, 1=Loading, 2=Loaded, 5=Buffered, 6=EndOfMedia
-  position_ms: f64
-  duration_ms: f64
+pub struct MediaPlayerUpdate
+  pub obj: i64
+  pub playback_state: i64   # 0=Stopped, 1=Playing, 2=Paused
+  pub media_status: i64     # 0=NoMedia, 1=Loading, 2=Loaded, 5=Buffered, 6=EndOfMedia
+  pub position_ms: f64
+  pub duration_ms: f64
 
-static mut MPV_P_UPDATES: Option[Channel[MpvPlayerUpdate]] = None
-static mut MPV_J_UPDATES: Option[Channel[MpvJobUpdate]] = None
-static mut MP_UPDATES: Option[Channel[MediaPlayerUpdate]] = None
+pub static mut MPV_P_UPDATES: Option[Channel[MpvPlayerUpdate]] = None
+pub static mut MPV_J_UPDATES: Option[Channel[MpvJobUpdate]] = None
+pub static mut MP_UPDATES: Option[Channel[MediaPlayerUpdate]] = None
 
-static mut MPV_P_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
-static mut MPV_J_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
-static mut MP_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
-static mut MPV_P_TASKS: Dict[i64, Task[i64]] = Dict.new
-static mut MPV_J_TASKS: Dict[i64, Task[i64]] = Dict.new
-static mut MP_TASKS: Dict[i64, Task[i64]] = Dict.new
-static mut MP_STATE_PLAYING: Dict[i64, i64] = Dict.new
-static mut MP_LAST_SOURCE: Dict[i64, String] = Dict.new
+pub static mut MPV_P_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
+pub static mut MPV_J_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
+pub static mut MP_CHANS: Dict[i64, Channel[MpvCmd]] = Dict.new
+pub static mut MPV_P_TASKS: Dict[i64, Task[i64]] = Dict.new
+pub static mut MPV_J_TASKS: Dict[i64, Task[i64]] = Dict.new
+pub static mut MP_TASKS: Dict[i64, Task[i64]] = Dict.new
+pub static mut MP_STATE_PLAYING: Dict[i64, i64] = Dict.new
+pub static mut MP_LAST_SOURCE: Dict[i64, String] = Dict.new
 
-def _ensure_mpv_channels -> ()
+pub def _ensure_mpv_channels -> ()
   if MPV_P_UPDATES.is_none
     c: Channel[MpvPlayerUpdate] = channel 256
     MPV_P_UPDATES = Some c
@@ -305,7 +305,7 @@ def _ensure_mpv_channels -> ()
 
 # ── MpvPlayer Background Worker ──────────────────────────────────────────────
 
-def _mpv_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvPlayerUpdate] dummy:bool -> i64
+pub def _mpv_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvPlayerUpdate] dummy:bool -> i64
   lib_h = mpv_open_lib
   mut ctx: i64 = 0
   if lib_h != 0
@@ -432,7 +432,7 @@ def _mpv_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvPlayerUp
     _mpv_destroy lib_h ctx
   0
 
-def _ensure_mpv_player_worker obj:i64 -> Channel[MpvCmd]
+pub def _ensure_mpv_player_worker obj:i64 -> Channel[MpvCmd]
   _ensure_mpv_channels
   if MPV_P_CHANS.contains obj
     return MPV_P_CHANS[obj]
@@ -497,7 +497,7 @@ pub def mpv_player_set_prop r:ui_js.HostReq -> ui_js.Val
 
 # ── MpvJob: Background libmpv Encoding / Recording Worker ────────────────────
 
-def _mpv_job_worker obj:i64 spec_str:String cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvJobUpdate] -> i64
+pub def _mpv_job_worker obj:i64 spec_str:String cmd_ch:Channel[MpvCmd] upd_ch:Channel[MpvJobUpdate] -> i64
   j = json.parse spec_str
   input = j.s "input"
   output = j.s "output"
@@ -621,12 +621,12 @@ pub def mpv_job_stop r:ui_js.HostReq -> ui_js.Val
 
 # ── MediaPlayer: QuickLook / FileViewer Audio+Video Backend via libmpv ───────
 
-def _strip_file_scheme s:String -> String
+pub def _strip_file_scheme s:String -> String
   if s.starts_with "file://"
     return ui_js.uri_decode s[7:]
   s
 
-def _media_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MediaPlayerUpdate] dummy:bool -> i64
+pub def _media_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MediaPlayerUpdate] dummy:bool -> i64
   lib_h = mpv_open_lib
   mut ctx: i64 = 0
   if lib_h != 0
@@ -706,7 +706,7 @@ def _media_player_worker obj:i64 cmd_ch:Channel[MpvCmd] upd_ch:Channel[MediaPlay
     _mpv_destroy lib_h ctx
   0
 
-def _ensure_media_player_worker obj:i64 -> Channel[MpvCmd]
+pub def _ensure_media_player_worker obj:i64 -> Channel[MpvCmd]
   _ensure_mpv_channels
   if MP_CHANS.contains obj
     return MP_CHANS[obj]
@@ -717,7 +717,7 @@ def _ensure_media_player_worker obj:i64 -> Channel[MpvCmd]
     MP_TASKS[obj] = spawn (fn () -> i64 = _media_player_worker obj cmd_ch upd_ch dummy)
   cmd_ch
 
-def _on_media_source_changed obj:i64 -> ui_js.Val
+pub def _on_media_source_changed obj:i64 -> ui_js.Val
   src = ui_core.peek_str obj "source"
   if src.is_empty
     MP_LAST_SOURCE[obj] = ""

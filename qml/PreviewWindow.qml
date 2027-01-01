@@ -1085,7 +1085,6 @@ ApplicationWindow {
             PvDocView { id: docView; anchors.fill: parent; win: pw; pageAtATime: pw.app.settings.preview_page_at_a_time !== false; doc: pw.isPdf ? pw.cur : null; visible: pw.isPdf && !pw.cur.locked }
             PvImageView { id: imageView; anchors.fill: parent; win: pw; doc: pw.cur && pw.cur.kind === "image" && pw.cur.img ? pw.cur : null; visible: !!doc }
             DocView {
-                browserHost: pw.app ? pw.app.grove : null
                 id: textView
                 anchors.fill: parent
                 visible: !!pw.cur && pw.cur.kind === "text" && !!pw.cur.info && pw.cur.info.mode !== "hex"

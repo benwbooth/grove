@@ -21,23 +21,23 @@ import path
 import process
 import string
 
-struct CmdResult
-  rc: i64
-  stdout: String
-  stderr: String
+pub struct CmdResult
+  pub rc: i64
+  pub stdout: String
+  pub stderr: String
 
-struct ProbeResult
-  cmd: CmdResult
-  out_dir: String
-  crashes: Array[String]
-  js_errors: Array[String]
+pub struct ProbeResult
+  pub cmd: CmdResult
+  pub out_dir: String
+  pub crashes: Array[String]
+  pub js_errors: Array[String]
 
-struct CheckState
-  passed: i64
-  failed: i64
-  failures: Array[String]
+pub struct CheckState
+  pub passed: i64
+  pub failed: i64
+  pub failures: Array[String]
 
-def record inout st:CheckState name:String ok:bool detail:String -> ()
+pub def record inout st:CheckState name:String ok:bool detail:String -> ()
   if ok
     st.passed += 1
     print "  [PASS] $name — $detail"
@@ -47,7 +47,7 @@ def record inout st:CheckState name:String ok:bool detail:String -> ()
     print "  [FAIL] $name — $detail"
   ()
 
-def find_binary -> String
+pub def find_binary -> String
   ov = env.get_env_or "GROVE_BIN" ""
   if not ov.is_empty and (path.new ov).is_file
     return ov
@@ -57,11 +57,11 @@ def find_binary -> String
   home = env.get_env_or "HOME" "/home/ben"
   "$home/.local/bin/grove"
 
-def _line_has_js_error line:String -> bool
+pub def _line_has_js_error line:String -> bool
   low = line.string.to_ascii_lower
   (low.contains "typeerror") or (low.contains "referenceerror") or (low.contains "syntaxerror") or (low.contains "rangeerror") or (low.contains "uncaught error") or (low.contains "unhandled js")
 
-def extract_js_errors stdout:String stderr:String -> Array[String]
+pub def extract_js_errors stdout:String stderr:String -> Array[String]
   mut errs: Array[String] = []
   combined = "${stderr}\n${stdout}"
   for line in combined.lines
@@ -70,7 +70,7 @@ def extract_js_errors stdout:String stderr:String -> Array[String]
       errs.push (if t.length > 220 then t[0:220] else t)
   errs
 
-def list_crash_files crash_dir:String -> Array[String]
+pub def list_crash_files crash_dir:String -> Array[String]
   mut out: Array[String] = []
   if not (fs.path_exists crash_dir)
     return out
@@ -82,7 +82,7 @@ def list_crash_files crash_dir:String -> Array[String]
       out.push name
   out
 
-def run_probe_in bin:String td:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
+pub def run_probe_in bin:String td:String app_args:Array[String] script_lines:Array[String] timeout_sec:i64=45 -> ProbeResult
   for sub in ["cfg", "data", "cache", "state", "crashes", "out"]
     _ = fs.mkdir_p "$td/$sub"
   out_dir = "$td/out"
@@ -127,13 +127,13 @@ def run_probe_in bin:String td:String app_args:Array[String] script_lines:Array[
   js_errs = extract_js_errors r.stdout r.stderr
   ProbeResult { cmd: r, out_dir, crashes, js_errors: js_errs }
 
-def read_settings td:String -> json.Json
+pub def read_settings td:String -> json.Json
   p = "$td/cfg/grove/settings.json"
   if not (fs.path_exists p)
     return json.parse "{}"
   json.parse ((fs.read_text p) ?? "{}")
 
-def copy_shot pr:ProbeResult name:String dest:String -> bool
+pub def copy_shot pr:ProbeResult name:String dest:String -> bool
   src = "${pr.out_dir}/$name.png"
   if not (fs.path_exists src)
     return false
@@ -144,13 +144,13 @@ def copy_shot pr:ProbeResult name:String dest:String -> bool
         Err(_) -> false
     Err(_) -> false
 
-def load_dump pr:ProbeResult name:String -> json.Json
+pub def load_dump pr:ProbeResult name:String -> json.Json
   raw = (fs.read_text "${pr.out_dir}/$name.json") ?? ""
   if raw.is_empty
     return json.parse ""
   json.parse raw
 
-def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
+pub def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
   if not node.is_object
     return ()
   if (node.s "id") == target_id
@@ -158,7 +158,7 @@ def _walk_id node:json.Json target_id:String inout out:Array[json.Json] -> ()
   for child in (node.arr "c")
     _walk_id child target_id out
 
-def visible_item_w dump:json.Json target_id:String -> f64
+pub def visible_item_w dump:json.Json target_id:String -> f64
   if (not dump.is_array) or dump.length == 0
     return 0.0
   root = (dump.at 0).g "root"
@@ -175,7 +175,7 @@ def visible_item_w dump:json.Json target_id:String -> f64
     return 0.0
   w
 
-def make_sample_svg dest:String -> bool
+pub def make_sample_svg dest:String -> bool
   cand = "/home/ben/src/grove/icons/grove.svg"
   if fs.path_exists cand
     match fs.read_bytes cand

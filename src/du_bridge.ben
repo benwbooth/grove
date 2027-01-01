@@ -11,7 +11,7 @@ import ui_js
 
 # ── Categories (matching main:src/du.rs CATS) ────────────────────────────────
 
-def _cat_name idx:i64 -> String
+pub def _cat_name idx:i64 -> String
   match idx
     0 -> "Pictures"
     1 -> "Videos"
@@ -22,7 +22,7 @@ def _cat_name idx:i64 -> String
     6 -> "Apps & libraries"
     _ -> "Other files"
 
-def _cat_color idx:i64 -> String
+pub def _cat_color idx:i64 -> String
   match idx
     0 -> "#4f9cf0"
     1 -> "#e04f5f"
@@ -33,7 +33,7 @@ def _cat_color idx:i64 -> String
     6 -> "#f06cc0"
     _ -> "#9aa4b0"
 
-def _du_category name:String -> i64
+pub def _du_category name:String -> i64
   e = (core_fs.grove_ext name).to_ascii_lower
   if e.is_empty
     return 7
@@ -56,67 +56,67 @@ def _du_category name:String -> i64
 
 # ── Arena Tree & Scan Session State ──────────────────────────────────────────
 
-struct DuNode
-  parent: i64        # -1 for root
-  children: Array[i64]
-  name: String
-  full_path: String
-  is_dir: bool
-  disk: i64
-  apparent: i64
-  items: i64
-  mtime: i64
-  error: bool
-  removed: bool
+pub struct DuNode
+  pub parent: i64        # -1 for root
+  pub children: Array[i64]
+  pub name: String
+  pub full_path: String
+  pub is_dir: bool
+  pub disk: i64
+  pub apparent: i64
+  pub items: i64
+  pub mtime: i64
+  pub error: bool
+  pub removed: bool
 
-struct DuRectItem
-  x0: f64
-  y0: f64
-  x1: f64
-  y1: f64
-  node: i64
+pub struct DuRectItem
+  pub x0: f64
+  pub y0: f64
+  pub x1: f64
+  pub y1: f64
+  pub node: i64
 
-struct DuScanDone
-  id: i64
-  nodes: Array[DuNode]
-  files: i64
-  dirs: i64
-  errors: i64
-  bytes: i64
-  error: String
-  secs: f64
-  cancelled: bool
+pub struct DuScanDone
+  pub id: i64
+  pub nodes: Array[DuNode]
+  pub files: i64
+  pub dirs: i64
+  pub errors: i64
+  pub bytes: i64
+  pub error: String
+  pub secs: f64
+  pub cancelled: bool
 
-struct DuScan
-  id: i64
-  root: String
-  ready: bool
-  cancelled: bool
-  error: String
-  files: i64
-  dirs: i64
-  errors: i64
-  bytes: i64
-  started_ms: i64
-  secs: f64
-  nodes: Array[DuNode]
-  layout: Array[DuRectItem]
-  layout_root: i64
-  cancel_ch: Option[Channel[i64]]
+pub struct DuScan
+  pub id: i64
+  pub root: String
+  pub ready: bool
+  pub cancelled: bool
+  pub error: String
+  pub files: i64
+  pub dirs: i64
+  pub errors: i64
+  pub bytes: i64
+  pub started_ms: i64
+  pub secs: f64
+  pub nodes: Array[DuNode]
+  pub layout: Array[DuRectItem]
+  pub layout_root: i64
+  pub cancel_ch: Option[Channel[i64]]
 
-struct UsageDone
-  obj: i64
-  folder: String
-  payload: String
+pub struct UsageDone
+  pub obj: i64
+  pub folder: String
+  pub payload: String
 
-static mut DU_NEXT_ID: i64 = 1
-static mut DU_SCANS: Dict[i64, DuScan] = Dict.new
-static mut DU_DONE_CH: Option[Channel[DuScanDone]] = None
-static mut USAGE_DONE_CH: Option[Channel[UsageDone]] = None
-static mut USAGE_CACHE: Dict[String, String] = Dict.new
-static mut USAGE_GEN: i64 = 0
+pub static mut DU_NEXT_ID: i64 = 1
+pub static mut DU_SCANS: Dict[i64, DuScan] = Dict.new
+pub static mut DU_DONE_CH: Option[Channel[DuScanDone]] = None
+pub static mut USAGE_DONE_CH: Option[Channel[UsageDone]] = None
+pub static mut USAGE_CACHE: Dict[String, String] = Dict.new
+pub static mut USAGE_GEN: i64 = 0
 
-def _ensure_du_channels -> ()
+pub def _ensure_du_channels -> ()
   if DU_DONE_CH.is_none
     c: Channel[DuScanDone] = channel 64
     DU_DONE_CH = Some c
@@ -126,7 +126,7 @@ def _ensure_du_channels -> ()
 
 # ── Recursive Filesystem Scanner (Background Worker Only) ────────────────────
 
-def _du_scan_walk dir:String parent_idx:i64 depth:i64 max_depth:i64 inout nodes:Array[DuNode] inout files:i64 inout dirs:i64 inout errs:i64 cancel_ch:Channel[i64] inout cancelled:bool -> ()
+pub def _du_scan_walk dir:String parent_idx:i64 depth:i64 max_depth:i64 inout nodes:Array[DuNode] inout files:i64 inout dirs:i64 inout errs:i64 cancel_ch:Channel[i64] inout cancelled:bool -> ()
   if cancelled or depth > max_depth or nodes.length >= 250000
     return ()
   if let Some(_) = cancel_ch.try_recv
@@ -175,7 +175,7 @@ def _du_scan_walk dir:String parent_idx:i64 depth:i64 max_depth:i64 inout nodes:
     else
       files += 1
 
-def _du_roll_up inout nodes:Array[DuNode] -> ()
+pub def _du_roll_up inout nodes:Array[DuNode] -> ()
   # Bottom-up aggregation (nodes were added top-down, so reverse order is post-order!)
   mut i = nodes.length - 1
   while i > 0
@@ -188,7 +188,7 @@ def _du_roll_up inout nodes:Array[DuNode] -> ()
         nodes[p].mtime = nodes[i].mtime
     i -= 1
 
-def _du_worker id:i64 root:String started_ms:i64 cancel_ch:Channel[i64] done_ch:Channel[DuScanDone] -> i64
+pub def _du_worker id:i64 root:String started_ms:i64 cancel_ch:Channel[i64] done_ch:Channel[DuScanDone] -> i64
   if root.is_empty or not (fs.path_exists root)
     _ = done_ch.send (DuScanDone { id, nodes: [], files: 0, dirs: 0, errors: 1, bytes: 0, error: "Folder not found: $root", secs: 0.0, cancelled: false })
     ui.ui_wake_ui
@@ -225,10 +225,10 @@ def _du_worker id:i64 root:String started_ms:i64 cancel_ch:Channel[i64] done_ch:
 
 # ── Squarified-Strip Treemap Layout ──────────────────────────────────────────
 
-def _node_sz n:DuNode apparent:bool -> i64
+pub def _node_sz n:DuNode apparent:bool -> i64
   if apparent then n.apparent else n.disk
 
-def _du_layout_rec nodes:Array[DuNode] nid:i64 x0:f64 y0:f64 x1:f64 y1:f64 apparent:bool depth:i64 inout out:Array[DuRectItem] -> ()
+pub def _du_layout_rec nodes:Array[DuNode] nid:i64 x0:f64 y0:f64 x1:f64 y1:f64 apparent:bool depth:i64 inout out:Array[DuRectItem] -> ()
   if nid < 0 or nid >= nodes.length or depth > 12 or out.length >= 4000
     return ()
   w = x1 - x0
@@ -288,7 +288,7 @@ def _du_layout_rec nodes:Array[DuNode] nid:i64 x0:f64 y0:f64 x1:f64 y1:f64 appar
     rem_sz -= ksz
     ki += 1
 
-def _du_ensure_layout scan_id:i64 root_node:i64 apparent:bool -> ()
+pub def _du_ensure_layout scan_id:i64 root_node:i64 apparent:bool -> ()
   if not (DU_SCANS.contains scan_id)
     return ()
   mut sc = DU_SCANS[scan_id]
@@ -414,7 +414,7 @@ pub def g_du_removed r:ui_js.HostReq -> ui_js.Val
   DU_SCANS[id] = sc
   ui_js.Val.Undef
 
-def _du_sort_kids nodes:Array[DuNode] kids:Array[i64] apparent:bool sort_key:String -> Array[i64]
+pub def _du_sort_kids nodes:Array[DuNode] kids:Array[i64] apparent:bool sort_key:String -> Array[i64]
   mut arr: Array[i64] = []
   for k in kids
     if k >= 0 and k < nodes.length and not nodes[k].removed
@@ -443,7 +443,7 @@ def _du_sort_kids nodes:Array[DuNode] kids:Array[i64] apparent:bool sort_key:Str
     i += 1
   arr
 
-def _du_row_json nodes:Array[DuNode] nid:i64 depth:i64 parent_sz:i64 apparent:bool is_open:bool -> String
+pub def _du_row_json nodes:Array[DuNode] nid:i64 depth:i64 parent_sz:i64 apparent:bool is_open:bool -> String
   n = nodes[nid]
   s = _node_sz n apparent
   mut has_kids = false
@@ -470,7 +470,7 @@ def _du_row_json nodes:Array[DuNode] nid:i64 depth:i64 parent_sz:i64 apparent:bo
     json.kv_int "cat" cat
   ]
 
-def _du_walk_rows nodes:Array[DuNode] nid:i64 depth:i64 apparent:bool sort_key:String open_set:Dict[i64, bool] inout out:Array[String] -> ()
+pub def _du_walk_rows nodes:Array[DuNode] nid:i64 depth:i64 apparent:bool sort_key:String open_set:Dict[i64, bool] inout out:Array[String] -> ()
   ps = _node_sz nodes[nid] apparent
   kids = _du_sort_kids nodes nodes[nid].children apparent sort_key
   shown = math.min_i64 400 kids.length
@@ -674,7 +674,7 @@ pub def g_du_hit r:ui_js.HostReq -> ui_js.Val
 
 # ── FolderPane Disk Usage Mode: usageScan / usageStop / usageForget ──────────
 
-def _usage_dir_size dir:String depth:i64 max_depth:i64 -> (i64, i64)
+pub def _usage_dir_size dir:String depth:i64 max_depth:i64 -> (i64, i64)
   if depth > max_depth or not (fs.path_exists dir)
     return (0, 0)
   mut bytes: i64 = 0
@@ -696,7 +696,7 @@ def _usage_dir_size dir:String depth:i64 max_depth:i64 -> (i64, i64)
       bytes += if st.blocks > 0 then st.blocks * 512 else st.size
   (bytes, items)
 
-def _usage_worker obj:i64 folder:String gen_expected:i64 out_ch:Channel[UsageDone] -> i64
+pub def _usage_worker obj:i64 folder:String gen_expected:i64 out_ch:Channel[UsageDone] -> i64
   if gen_expected != USAGE_GEN
     return 0
   sp = core_fs.grove_free_space folder

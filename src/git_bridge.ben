@@ -16,29 +16,29 @@ import ui_js
 
 # ── Async Channel & Worker State ─────────────────────────────────────────────
 
-struct GitAsyncReply
-  obj: i64
-  key: String
-  payload: String
+pub struct GitAsyncReply
+  pub obj: i64
+  pub key: String
+  pub payload: String
 
-struct GitCmdRes
-  ok: bool
-  code: i64
-  stdout: String
-  stderr: String
+pub struct GitCmdRes
+  pub ok: bool
+  pub code: i64
+  pub stdout: String
+  pub stderr: String
 
-struct GitRepoLoc
-  is_repo: bool
-  is_bare: bool
-  root: String
-  git_dir: String
-  prefix: String
+pub struct GitRepoLoc
+  pub is_repo: bool
+  pub is_bare: bool
+  pub root: String
+  pub git_dir: String
+  pub prefix: String
 
-static mut GIT_ASYNC_CH: Option[Channel[GitAsyncReply]] = None
-static mut GIT_PENDING: i64 = 0
-static mut GIT_DIFF_SEQ: i64 = 1
+pub static mut GIT_ASYNC_CH: Option[Channel[GitAsyncReply]] = None
+pub static mut GIT_PENDING: i64 = 0
+pub static mut GIT_DIFF_SEQ: i64 = 1
 
-def _ensure_git_ch -> ()
+pub def _ensure_git_ch -> ()
   if GIT_ASYNC_CH.is_none
     ch: Channel[GitAsyncReply] = channel 256
     GIT_ASYNC_CH = Some ch
@@ -57,13 +57,13 @@ pub def drain_git_updates -> bool
         ui_core.emit res.obj "asyncReply" [(ui_js.str res.key), (ui_js.str res.payload)]
   any
 
-def _emit_immediate obj:i64 key:String payload:String -> ()
+pub def _emit_immediate obj:i64 key:String payload:String -> ()
   if not key.is_empty and obj >= 0 and ui_core.alive obj
     ui_core.emit obj "asyncReply" [(ui_js.str key), (ui_js.str payload)]
 
 # ── Low-level Helpers ────────────────────────────────────────────────────────
 
-def _git_bin -> String
+pub def _git_bin -> String
   if fs.path_exists "/run/current-system/sw/bin/git"
     return "/run/current-system/sw/bin/git"
   w = process.which "git"
@@ -71,19 +71,19 @@ def _git_bin -> String
     return w
   "git"
 
-def _clean_path p:String -> String
+pub def _clean_path p:String -> String
   mut s = p.trim
   while s.length > 1 and s.ends_with "/"
     s = s[0:(s.length - 1)]
   s
 
-def _strip_trailing_slash s:String -> String
+pub def _strip_trailing_slash s:String -> String
   mut out = s
   while out.length > 0 and out.ends_with "/"
     out = out[0:(out.length - 1)]
   out
 
-def _parse_i64 s:String dflt:i64 -> i64
+pub def _parse_i64 s:String dflt:i64 -> i64
   t = s.trim
   if t.is_empty
     return dflt
@@ -109,7 +109,7 @@ def _parse_i64 s:String dflt:i64 -> i64
     return dflt
   if neg then -v else v
 
-def _run_git dir:String args:Array[String] -> GitCmdRes
+pub def _run_git dir:String args:Array[String] -> GitCmdRes
   if dir.is_empty or not (fs.path_exists dir)
     return GitCmdRes { ok: false, code: -1, stdout: "", stderr: "Directory not found." }
   mut cmd = process.Command.new (_git_bin)
@@ -128,7 +128,7 @@ def _run_git dir:String args:Array[String] -> GitCmdRes
     Err(e) ->
       GitCmdRes { ok: false, code: -1, stdout: "", stderr: e }
 
-def _err_msg res:GitCmdRes fallback:String -> String
+pub def _err_msg res:GitCmdRes fallback:String -> String
   e = res.stderr.trim
   if not e.is_empty
     return e
@@ -137,7 +137,7 @@ def _err_msg res:GitCmdRes fallback:String -> String
     return o
   fallback
 
-def _discover_repo dir:String -> GitRepoLoc
+pub def _discover_repo dir:String -> GitRepoLoc
   cd = _clean_path dir
   if cd.is_empty or not (fs.path_exists cd)
     return GitRepoLoc { is_repo: false, is_bare: false, root: "", git_dir: "", prefix: "" }
@@ -157,7 +157,7 @@ def _discover_repo dir:String -> GitRepoLoc
       return GitRepoLoc { is_repo: true, is_bare: true, root: gdir, git_dir: gdir, prefix: "" }
   GitRepoLoc { is_repo: false, is_bare: false, root: "", git_dir: "", prefix: "" }
 
-def _detect_repo_state git_dir:String -> String
+pub def _detect_repo_state git_dir:String -> String
   if git_dir.is_empty
     return ""
   if (fs.path_exists "$git_dir/rebase-merge") or (fs.path_exists "$git_dir/rebase-apply/rebasing")
@@ -174,11 +174,11 @@ def _detect_repo_state git_dir:String -> String
     return "A bisect is in progress."
   ""
 
-def _has_head root:String -> bool
+pub def _has_head root:String -> bool
   r = _run_git root ["rev-parse", "--verify", "-q", "HEAD"]
   r.ok
 
-def _parse_str_array raw:String -> Array[String]
+pub def _parse_str_array raw:String -> Array[String]
   mut out: Array[String] = []
   if raw.trim.is_empty
     return out
@@ -190,20 +190,20 @@ def _parse_str_array raw:String -> Array[String]
         out.push s
   out
 
-def _count_label rels:Array[String] -> String
+pub def _count_label rels:Array[String] -> String
   if rels.length == 0
     return "everything"
   if rels.length == 1
     return rels[0]
   "${rels.length} files"
 
-def _first_line s:String -> String
+pub def _first_line s:String -> String
   nl = str_index_of s "\n"
   if nl >= 0
     return s[0:nl].trim
   s.trim
 
-def _hash_hex16 s:String -> String
+pub def _hash_hex16 s:String -> String
   mut h: i64 = 1469598103934665603
   mut i: i64 = 0
   while i < s.length
@@ -218,13 +218,13 @@ def _hash_hex16 s:String -> String
     hx = hx[0:16]
   hx
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def _file_is_binary path:String -> bool
+pub def _file_is_binary path:String -> bool
   if path.is_empty or not (fs.path_exists path) or (core_fs.grove_is_dir path)
     return false
   mut is_bin = false
@@ -251,7 +251,7 @@ def _file_is_binary path:String -> bool
         _ = ffi.call1 fn_close fd
   is_bin
 
-def _skip_n_spaces s:String count:i64 -> i64
+pub def _skip_n_spaces s:String count:i64 -> i64
   mut seen: i64 = 0
   mut i: i64 = 0
   while i < s.length
@@ -262,7 +262,7 @@ def _skip_n_spaces s:String count:i64 -> i64
     i += 1
   -1
 
-def _index_of_byte s:String b_want:i64 start:i64 -> i64
+pub def _index_of_byte s:String b_want:i64 start:i64 -> i64
   mut i = start
   while i < s.length
     if (str_byte_at s i) == b_want
@@ -270,7 +270,7 @@ def _index_of_byte s:String b_want:i64 start:i64 -> i64
     i += 1
   -1
 
-def _make_rel_paths loc:GitRepoLoc dir:String paths:Array[String] -> Array[String]
+pub def _make_rel_paths loc:GitRepoLoc dir:String paths:Array[String] -> Array[String]
   cd = _clean_path dir
   root = loc.root
   mut out: Array[String] = []
@@ -474,7 +474,7 @@ pub def git_overview_json dir:String show_ignored:bool -> String
 
 # ── 2. gitFileDiff ───────────────────────────────────────────────────────────
 
-def _synth_untracked_file_diff root:String rel:String -> String
+pub def _synth_untracked_file_diff root:String rel:String -> String
   full = "$root/$rel"
   if not (fs.path_exists full) or (core_fs.grove_is_dir full)
     return ""
@@ -505,7 +505,7 @@ def _synth_untracked_file_diff root:String rel:String -> String
     out.push "\\ No newline at end of file"
   "${out.join "\n"}\n"
 
-def _collect_untracked_files root:String rel_dir:String inout out:Array[String] -> ()
+pub def _collect_untracked_files root:String rel_dir:String inout out:Array[String] -> ()
   if out.length >= 64
     return ()
   full = "$root/$rel_dir"
@@ -609,13 +609,13 @@ pub def git_file_diff_json dir:String rel:String which:String -> String
 
 # ── Shared Pull / Push / Commit / Stage Helpers ──────────────────────────────
 
-def _git_current_branch root:String -> (bool, String)
+pub def _git_current_branch root:String -> (bool, String)
   r = _run_git root ["symbolic-ref", "--short", "-q", "HEAD"]
   if not r.ok or r.stdout.trim.is_empty
     return (false, "Not on a branch (detached HEAD).")
   (true, r.stdout.trim)
 
-def _git_do_pull root:String -> (bool, String)
+pub def _git_do_pull root:String -> (bool, String)
   br = _git_current_branch root
   if not br.0
     return (false, br.1)
@@ -627,7 +627,7 @@ def _git_do_pull root:String -> (bool, String)
     return (true, "Already up to date.")
   (true, out)
 
-def _git_do_push root:String -> (bool, String)
+pub def _git_do_push root:String -> (bool, String)
   br = _git_current_branch root
   if not br.0
     return (false, br.1)
@@ -655,7 +655,7 @@ def _git_do_push root:String -> (bool, String)
     return (false, _err_msg r "Push failed.")
   (true, "Pushed $branch to $remote_nm.")
 
-def _git_do_stage root:String rels:Array[String] -> (bool, String)
+pub def _git_do_stage root:String rels:Array[String] -> (bool, String)
   mut args: Array[String] = ["add", "-A", "--"]
   if rels.is_empty
     args.push "."
@@ -667,7 +667,7 @@ def _git_do_stage root:String rels:Array[String] -> (bool, String)
     return (false, _err_msg res "Failed to stage files.")
   (true, "Staged ${_count_label rels}.")
 
-def _git_do_unstage root:String rels:Array[String] -> (bool, String)
+pub def _git_do_unstage root:String rels:Array[String] -> (bool, String)
   if _has_head root
     mut args: Array[String] = ["reset", "-q", "HEAD", "--"]
     if rels.is_empty
@@ -690,7 +690,7 @@ def _git_do_unstage root:String rels:Array[String] -> (bool, String)
       return (false, _err_msg res "Failed to unstage files.")
   (true, "Unstaged ${_count_label rels}.")
 
-def _git_do_discard root:String rels:Array[String] -> (bool, String)
+pub def _git_do_discard root:String rels:Array[String] -> (bool, String)
   mut tracked: Array[String] = []
   mut trashed: i64 = 0
   for r in rels
@@ -736,7 +736,7 @@ def _git_do_discard root:String rels:Array[String] -> (bool, String)
   usuf = if trashed == 1 then "" else "s"
   (true, "Put back ${tracked.length} file$tsuf and moved $trashed untracked item$usuf to the Trash.")
 
-def _git_do_switch root:String name_in:String -> (bool, String)
+pub def _git_do_switch root:String name_in:String -> (bool, String)
   name = name_in.trim
   if name.is_empty
     return (false, "No branch specified.")
@@ -762,7 +762,7 @@ def _git_do_switch root:String name_in:String -> (bool, String)
     return (true, "Switched to $short_nm.")
   (false, "There's no branch “$name”.")
 
-def _git_do_newbranch root:String name_in:String -> (bool, String)
+pub def _git_do_newbranch root:String name_in:String -> (bool, String)
   name = name_in.trim
   if name.is_empty
     return (false, "“$name” can't be a branch name (no spaces, ~ ^ : ? * [ or ..).")
@@ -779,7 +779,7 @@ def _git_do_newbranch root:String name_in:String -> (bool, String)
     return (false, _err_msg res "Could not create branch $name.")
   (true, "Switched to $name.")
 
-def _git_do_commit_staged root:String msg:String amend:bool -> (bool, String)
+pub def _git_do_commit_staged root:String msg:String amend:bool -> (bool, String)
   if msg.trim.is_empty
     return (false, "A commit needs a message describing the change.")
   unm = _run_git root ["ls-files", "-u"]
@@ -808,7 +808,7 @@ def _git_do_commit_staged root:String msg:String amend:bool -> (bool, String)
   sha = if sha_r.ok then sha_r.stdout.trim else "HEAD"
   (true, "[$sha] ${_first_line msg}")
 
-def _git_do_fetch root:String -> (bool, String)
+pub def _git_do_fetch root:String -> (bool, String)
   rem_r = _run_git root ["remote"]
   mut names: Array[String] = []
   if rem_r.ok
@@ -962,7 +962,7 @@ pub def git_action_json dir:String action:String paths_json:String arg:String da
 
 # ── 5. repoChanges, gitSummary, & gitStatus Helpers ──────────────────────────
 
-def _repo_kind dir:String -> String
+pub def _repo_kind dir:String -> String
   if fs.path_exists "$dir/.jj"
     return "jj"
   if fs.path_exists "$dir/.git"
@@ -1087,7 +1087,7 @@ pub def git_summary_json dir:String -> String
     json.kv_int "changed" changes
   ]
 
-def _git_code_rank code:String -> i64
+pub def _git_code_rank code:String -> i64
   if code == "U"
     return 8
   if code == "M"
@@ -1175,7 +1175,7 @@ pub def git_status_json dir:String -> String
 
 # ── Async Worker Entry Points & QObject Native Methods ───────────────────────
 
-def _w_git_overview ch:Channel[GitAsyncReply] obj:i64 key:String dir:String ignored:bool -> i64
+pub def _w_git_overview ch:Channel[GitAsyncReply] obj:i64 key:String dir:String ignored:bool -> i64
   payload = git_overview_json dir ignored
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui
@@ -1197,7 +1197,7 @@ pub def g_git_overview r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _w_git_overview ch obj_h key dir ignored)
   ui_js.Val.Undef
 
-def _w_git_file_diff ch:Channel[GitAsyncReply] obj:i64 key:String dir:String rel:String which:String -> i64
+pub def _w_git_file_diff ch:Channel[GitAsyncReply] obj:i64 key:String dir:String rel:String which:String -> i64
   payload = git_file_diff_json dir rel which
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui
@@ -1220,7 +1220,7 @@ pub def g_git_file_diff r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _w_git_file_diff ch obj_h key dir rel which)
   ui_js.Val.Undef
 
-def _w_git_change ch:Channel[GitAsyncReply] obj:i64 key:String dir:String action:String rels_json:String arg:String -> i64
+pub def _w_git_change ch:Channel[GitAsyncReply] obj:i64 key:String dir:String action:String rels_json:String arg:String -> i64
   payload = git_change_json dir action rels_json arg
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui
@@ -1244,7 +1244,7 @@ pub def g_git_change r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _w_git_change ch obj_h key dir action rels_json arg)
   ui_js.Val.Undef
 
-def _w_git_action ch:Channel[GitAsyncReply] obj:i64 key:String dir:String action:String paths_json:String arg:String dark:bool -> i64
+pub def _w_git_action ch:Channel[GitAsyncReply] obj:i64 key:String dir:String action:String paths_json:String arg:String dark:bool -> i64
   payload = git_action_json dir action paths_json arg dark
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui
@@ -1269,7 +1269,7 @@ pub def g_git_action r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _w_git_action ch obj_h key dir action paths_json arg dark)
   ui_js.Val.Undef
 
-def _w_repo_changes ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
+pub def _w_repo_changes ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
   payload = repo_changes_json dir
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui
@@ -1290,7 +1290,7 @@ pub def g_repo_changes r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _w_repo_changes ch obj_h key dir)
   ui_js.Val.Undef
 
-def _w_git_summary ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
+pub def _w_git_summary ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
   payload = git_summary_json dir
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui
@@ -1311,7 +1311,7 @@ pub def g_git_summary r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _w_git_summary ch obj_h key dir)
   ui_js.Val.Undef
 
-def _w_git_status ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
+pub def _w_git_status ch:Channel[GitAsyncReply] obj:i64 key:String dir:String -> i64
   payload = git_status_json dir
   _ = ch.send (GitAsyncReply { obj, key, payload })
   ui.ui_wake_ui

@@ -16,40 +16,40 @@ import ui_core
 import ui_js
 import viewers
 
-static mut TST_COPIED_WHAT: String = ""
-static mut TST_GOT_HTML: String = ""
-static mut TST_FIN_SEEN: bool = false
-static mut TST_FIN_OK: bool = true
+pub static mut TST_COPIED_WHAT: String = ""
+pub static mut TST_GOT_HTML: String = ""
+pub static mut TST_FIN_SEEN: bool = false
+pub static mut TST_FIN_OK: bool = true
 
-def chk_true label:String ok:bool -> ()
+pub def chk_true label:String ok:bool -> ()
   if not ok
     print "FAIL [$label]: expected true"
     process.exit 1
 
-def chk_eq_str label:String got:String want:String -> ()
+pub def chk_eq_str label:String got:String want:String -> ()
   if got != want
     print "FAIL [$label]: got='$got' want='$want'"
     process.exit 1
 
-def chk_eq_i64 label:String got:i64 want:i64 -> ()
+pub def chk_eq_i64 label:String got:i64 want:i64 -> ()
   if got != want
     print "FAIL [$label]: got=$got want=$want"
     process.exit 1
 
-def _on_tree_copied a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_tree_copied a:Array[ui_js.Val] -> ui_js.Val
   TST_COPIED_WHAT = ui_js.to_str (ui_js.arg a 0)
   ui_js.Val.Undef
 
-def _on_hex_ready a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_hex_ready a:Array[ui_js.Val] -> ui_js.Val
   TST_GOT_HTML = ui_js.to_str (ui_js.arg a 1)
   ui_js.Val.Undef
 
-def _on_job_fin a:Array[ui_js.Val] -> ui_js.Val
+pub def _on_job_fin a:Array[ui_js.Val] -> ui_js.Val
   TST_FIN_SEEN = true
   TST_FIN_OK = ui_js.truthy (ui_js.arg a 0)
   ui_js.Val.Undef
 
-def _mock_canopy_worker lfd:i64 -> i64
+pub def _mock_canopy_worker lfd:i64 -> i64
   cfd = net.unix_accept lfd
   if cfd >= 0
     _ = net.unix_read cfd 1024
@@ -59,15 +59,15 @@ def _mock_canopy_worker lfd:i64 -> i64
   net.unix_close lfd
   0
 
-def _mk_tmp name:String -> String
+pub def _mk_tmp name:String -> String
   d = "/tmp/grove-stubs-test-$name"
   _ = fs.mkdir_p d
   d
 
-def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
+pub def _call_m obj:i64 method:String args:Array[ui_js.Val] -> ui_js.Val
   ui_js.call_method (ui_js.ref obj) method args
 
-def test_treedoc -> ()
+pub def test_treedoc -> ()
   td = _mk_tmp "tree"
   json_p = "$td/sample.json"
   toml_p = "$td/sample.toml"
@@ -193,7 +193,7 @@ def test_treedoc -> ()
   ui_core.destroy o
   print "PASS test_treedoc"
 
-def test_diffdoc -> ()
+pub def test_diffdoc -> ()
   td = _mk_tmp "diff"
   patch_p = "$td/change.patch"
   patch_txt = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,3 @@ fn f() {\n let a = 1;\n-let b = 2;\n+let b = 3;\n let c = 4;\n"
@@ -224,7 +224,7 @@ def test_diffdoc -> ()
   ui_core.destroy o
   print "PASS test_diffdoc"
 
-def test_tabledata -> ()
+pub def test_tabledata -> ()
   td = _mk_tmp "table"
   csv_p = "$td/data.csv"
   _ = fs.write_text csv_p "name,n,note\nb,10,\"hello, world\"\na,9,\"quoted \"\"x\"\"\"\nc,,empty\nd,100,big\n"
@@ -263,7 +263,7 @@ def test_tabledata -> ()
   ui_core.destroy o
   print "PASS test_tabledata"
 
-def test_hexdoc_and_textdoc_search -> ()
+pub def test_hexdoc_and_textdoc_search -> ()
   td = _mk_tmp "hextext"
   bin_p = "$td/sample.bin"
   _ = fs.write_text bin_p "Hello, Grove Hex!"
@@ -302,7 +302,7 @@ def test_hexdoc_and_textdoc_search -> ()
   ui_core.destroy tx
   print "PASS test_hexdoc_and_textdoc_search"
 
-def test_foldermodel -> ()
+pub def test_foldermodel -> ()
   td = _mk_tmp "fm"
   sub_d = "$td/subdir"
   _ = fs.mkdir_p sub_d
@@ -353,7 +353,7 @@ def test_foldermodel -> ()
   ui_core.destroy fm
   print "PASS test_foldermodel"
 
-def test_system_integrations -> ()
+pub def test_system_integrations -> ()
   # 1. opticalDrives sysfs probing
   sys_tmp = _mk_tmp "sysblock"
   _ = fs.mkdir_p "$sys_tmp/sda/device"
@@ -397,7 +397,7 @@ def test_system_integrations -> ()
   ui_core.destroy g
   print "PASS test_system_integrations"
 
-def test_terminal_session -> ()
+pub def test_terminal_session -> ()
   # Key encoding checks (matching terminal.rs tests)
   chk_eq_str "term.key.enter" (term_bridge.term_encode_key 16777220 "\r" 0) "\r"
   chk_eq_str "term.key.up" (term_bridge.term_encode_key 16777235 "" 0) "${str_from_byte 27}[A"
@@ -429,7 +429,7 @@ def test_terminal_session -> ()
   ui_core.destroy t
   print "PASS test_terminal_session"
 
-def test_media_mpv -> ()
+pub def test_media_mpv -> ()
   env.set_env "GROVE_MPV_DUMMY" "1"
   mp_g = ui_js.global "MediaPlayer"
   chk_eq_i64 "mp.PlayingState" (ui_js.to_i64 (ui_js.get mp_g "PlayingState")) 1

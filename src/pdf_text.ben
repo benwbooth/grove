@@ -4,40 +4,40 @@ import math
 import process
 import string
 
-struct PdfWord
-  left: f64
-  top: f64
-  width: f64
-  height: f64
-  text: String
-  char_offsets: Array[i64]
-  num_chars: i64
+pub struct PdfWord
+  pub left: f64
+  pub top: f64
+  pub width: f64
+  pub height: f64
+  pub text: String
+  pub char_offsets: Array[i64]
+  pub num_chars: i64
 
-struct PdfLine
-  left: f64
-  top: f64
-  right: f64
-  bottom: f64
-  par_num: i64
-  block_num: i64
-  line_num: i64
-  words: Array[PdfWord]
+pub struct PdfLine
+  pub left: f64
+  pub top: f64
+  pub right: f64
+  pub bottom: f64
+  pub par_num: i64
+  pub block_num: i64
+  pub line_num: i64
+  pub words: Array[PdfWord]
 
-struct PdfPageText
-  page_num: i64
-  page_w: f64
-  page_h: f64
-  lines: Array[PdfLine]
+pub struct PdfPageText
+  pub page_num: i64
+  pub page_w: f64
+  pub page_h: f64
+  pub lines: Array[PdfLine]
 
-struct PdfPos
-  line_idx: i64
-  word_idx: i64
-  char_idx: i64
+pub struct PdfPos
+  pub line_idx: i64
+  pub word_idx: i64
+  pub char_idx: i64
 
 pub def empty_page -> PdfPageText
   PdfPageText { page_num: 1, page_w: 612.0, page_h: 792.0, lines: [] }
 
-def _parse_i64 s:String dflt:i64 -> i64
+pub def _parse_i64 s:String dflt:i64 -> i64
   t = s.trim
   if t.is_empty
     return dflt
@@ -63,7 +63,7 @@ def _parse_i64 s:String dflt:i64 -> i64
     return dflt
   if neg then -v else v
 
-def _parse_f64 s:String dflt:f64 -> f64
+pub def _parse_f64 s:String dflt:f64 -> f64
   t = s.trim
   if t.is_empty
     return dflt
@@ -100,7 +100,7 @@ def _parse_f64 s:String dflt:f64 -> f64
   val = (whole as f64) + ((frac as f64) / fdiv)
   if neg then -val else val
 
-def _utf8_char_offsets s:String -> Array[i64]
+pub def _utf8_char_offsets s:String -> Array[i64]
   mut offs: Array[i64] = []
   n = s.length
   mut i: i64 = 0
@@ -112,7 +112,7 @@ def _utf8_char_offsets s:String -> Array[i64]
   offs.push n
   offs
 
-def _word_slice w:PdfWord c0:i64 c1:i64 -> String
+pub def _word_slice w:PdfWord c0:i64 c1:i64 -> String
   if w.num_chars <= 0
     return ""
   a = math.max_i64 0 (math.min_i64 w.num_chars c0)
@@ -123,13 +123,13 @@ def _word_slice w:PdfWord c0:i64 c1:i64 -> String
   b1 = w.char_offsets[b]
   w.text[b0:b1]
 
-def _strip_cr s:String -> String
+pub def _strip_cr s:String -> String
   n = s.length
   if n > 0 and (str_byte_at s (n - 1)) == 13
     return s[0:(n - 1)]
   s
 
-def _split_tsv_12 ln:String -> Array[String]
+pub def _split_tsv_12 ln:String -> Array[String]
   mut cols: Array[String] = []
   n = ln.length
   mut start: i64 = 0
@@ -143,7 +143,7 @@ def _split_tsv_12 ln:String -> Array[String]
     cols.push (_strip_cr ln[start:n])
   cols
 
-def _flush_line inout lines:Array[PdfLine] words:Array[PdfWord] par_num:i64 block_num:i64 line_num:i64 -> ()
+pub def _flush_line inout lines:Array[PdfLine] words:Array[PdfWord] par_num:i64 block_num:i64 line_num:i64 -> ()
   if words.length == 0
     return ()
   mut min_x = words[0].left
@@ -294,14 +294,14 @@ pub def extract_all_pages tool:String pdf_path:String password:String -> Array[P
     Err(_) -> ()
   []
 
-def _dist_to_interval v:f64 lo:f64 hi:f64 -> f64
+pub def _dist_to_interval v:f64 lo:f64 hi:f64 -> f64
   if v < lo
     return lo - v
   if v > hi
     return v - hi
   0.0
 
-def _nearest_line_idx pg:PdfPageText px:f64 py:f64 -> i64
+pub def _nearest_line_idx pg:PdfPageText px:f64 py:f64 -> i64
   n = pg.lines.length
   if n == 0
     return -1
@@ -337,7 +337,7 @@ def _nearest_line_idx pg:PdfPageText px:f64 py:f64 -> i64
     i += 1
   best
 
-def _pos_on_line pg:PdfPageText li:i64 px:f64 -> PdfPos
+pub def _pos_on_line pg:PdfPageText li:i64 px:f64 -> PdfPos
   ln = pg.lines[li]
   wn = ln.words.length
   if wn == 0
@@ -367,13 +367,13 @@ def _pos_on_line pg:PdfPageText li:i64 px:f64 -> PdfPos
     wi += 1
   PdfPos { line_idx: li, word_idx: wn - 1, char_idx: wlast.num_chars }
 
-def _hit_pos pg:PdfPageText px:f64 py:f64 -> PdfPos
+pub def _hit_pos pg:PdfPageText px:f64 py:f64 -> PdfPos
   li = _nearest_line_idx pg px py
   if li < 0
     return PdfPos { line_idx: -1, word_idx: 0, char_idx: 0 }
   _pos_on_line pg li px
 
-def _hit_word pg:PdfPageText px:f64 py:f64 max_dist:f64 -> (i64, i64)
+pub def _hit_word pg:PdfPageText px:f64 py:f64 max_dist:f64 -> (i64, i64)
   n = pg.lines.length
   mut best_li: i64 = -1
   mut best_wi: i64 = -1
@@ -395,7 +395,7 @@ def _hit_word pg:PdfPageText px:f64 py:f64 max_dist:f64 -> (i64, i64)
     li += 1
   (best_li, best_wi)
 
-def _hit_line_tolerant pg:PdfPageText px:f64 py:f64 -> i64
+pub def _hit_line_tolerant pg:PdfPageText px:f64 py:f64 -> i64
   li = _nearest_line_idx pg px py
   if li < 0
     return -1
@@ -406,7 +406,7 @@ def _hit_line_tolerant pg:PdfPageText px:f64 py:f64 -> i64
     return -1
   li
 
-def _pos_cmp a:PdfPos b:PdfPos -> i64
+pub def _pos_cmp a:PdfPos b:PdfPos -> i64
   if a.line_idx != b.line_idx
     return if a.line_idx < b.line_idx then -1 else 1
   if a.word_idx != b.word_idx
@@ -415,7 +415,7 @@ def _pos_cmp a:PdfPos b:PdfPos -> i64
     return if a.char_idx < b.char_idx then -1 else 1
   0
 
-def _fmt_pt v:f64 -> String
+pub def _fmt_pt v:f64 -> String
   scaled = if v >= 0.0 then ((v * 100.0) + 0.5) as i64 else ((v * 100.0) - 0.5) as i64
   neg = scaled < 0
   absv = if neg then -scaled else scaled
@@ -430,14 +430,14 @@ def _fmt_pt v:f64 -> String
     return "$sign$whole.${frac / 10}"
   "$sign$whole.$frac"
 
-def _quad_json x0:f64 y0:f64 x1:f64 y1:f64 -> String
+pub def _quad_json x0:f64 y0:f64 x1:f64 y1:f64 -> String
   sx0 = _fmt_pt x0
   sy0 = _fmt_pt y0
   sx1 = _fmt_pt x1
   sy1 = _fmt_pt y1
   "[$sx0,$sy0,$sx1,$sy0,$sx0,$sy1,$sx1,$sy1]"
 
-def _build_span_json pg:PdfPageText p_start:PdfPos p_end:PdfPos -> String
+pub def _build_span_json pg:PdfPageText p_start:PdfPos p_end:PdfPos -> String
   if p_start.line_idx < 0 or p_end.line_idx < 0 or pg.lines.length == 0
     return "{\"quads\":[],\"text\":\"\"}"
   mut s = p_start

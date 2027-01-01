@@ -16,9 +16,9 @@ import wayland
 
 # ── Shared Clipboard & Grove Object Registry ─────────────────────────────────
 
-static mut JB_GROVE_OBJS: Array[i64] = []
-static mut JB_CLIP_PATHS: Array[String] = []
-static mut JB_CLIP_CUT: bool = false
+pub static mut JB_GROVE_OBJS: Array[i64] = []
+pub static mut JB_CLIP_PATHS: Array[String] = []
+pub static mut JB_CLIP_CUT: bool = false
 
 pub def register_grove_obj obj:i64 -> ()
   if not (JB_GROVE_OBJS.contains obj)
@@ -36,77 +36,77 @@ pub def get_clipboard_cut -> bool
 
 # ── Async Event Channels ─────────────────────────────────────────────────────
 
-struct JobEvent
-  obj: i64
-  id: i64
-  payload: String
-  touched_json: String
-  async_key: String
-  async_payload: String
+pub struct JobEvent
+  pub obj: i64
+  pub id: i64
+  pub payload: String
+  pub touched_json: String
+  pub async_key: String
+  pub async_payload: String
 
-struct SizeEvent
-  obj: i64
-  key: String
-  bytes: i64
-  items: i64
-  done: bool
+pub struct SizeEvent
+  pub obj: i64
+  pub key: String
+  pub bytes: i64
+  pub items: i64
+  pub done: bool
 
-struct ArcJobSnap
-  id: i64
-  kind: String
-  title: String
-  state: String      # "running", "paused", "asking", "done", "failed", "cancelled"
-  done_cnt: i64
-  total_cnt: i64
-  bytes: i64
-  started_ms: i64
-  elapsed_s: f64
-  current: String
-  error: String
-  code: String
-  report_files: i64
-  report_bytes: i64
-  report_errors: Array[String]
-  created_json: String
-  dest_dir: String
-  answer: String
-  cancelled: bool
-  paused: bool
+pub struct ArcJobSnap
+  pub id: i64
+  pub kind: String
+  pub title: String
+  pub state: String      # "running", "paused", "asking", "done", "failed", "cancelled"
+  pub done_cnt: i64
+  pub total_cnt: i64
+  pub bytes: i64
+  pub started_ms: i64
+  pub elapsed_s: f64
+  pub current: String
+  pub error: String
+  pub code: String
+  pub report_files: i64
+  pub report_bytes: i64
+  pub report_errors: Array[String]
+  pub created_json: String
+  pub dest_dir: String
+  pub answer: String
+  pub cancelled: bool
+  pub paused: bool
 
-struct ArcDoneEvent
-  obj: i64
-  id: i64
-  state: String
-  error: String
-  code: String
-  report_files: i64
-  report_bytes: i64
-  report_errors: Array[String]
-  created_json: String
-  dest_dir: String
-  touched_json: String
+pub struct ArcDoneEvent
+  pub obj: i64
+  pub id: i64
+  pub state: String
+  pub error: String
+  pub code: String
+  pub report_files: i64
+  pub report_bytes: i64
+  pub report_errors: Array[String]
+  pub created_json: String
+  pub dest_dir: String
+  pub touched_json: String
 
-struct UndoRecord
-  label: String
-  kind: String       # "copy", "move", "duplicate", "link"
-  srcs: Array[String]
-  dests: Array[String]
+pub struct UndoRecord
+  pub label: String
+  pub kind: String       # "copy", "move", "duplicate", "link"
+  pub srcs: Array[String]
+  pub dests: Array[String]
 
-static mut JB_NEXT_ID: i64 = 1
-static mut JB_JOB_CANCELLED: Dict[i64, bool] = Dict.new
-static mut JB_JOB_PAUSED: Dict[i64, bool] = Dict.new
-static mut JB_JOB_CONFLICT: Dict[i64, String] = Dict.new
-static mut JB_EVENTS: Option[Channel[JobEvent]] = None
-static mut JB_SIZE_EVENTS: Option[Channel[SizeEvent]] = None
+pub static mut JB_NEXT_ID: i64 = 1
+pub static mut JB_JOB_CANCELLED: Dict[i64, bool] = Dict.new
+pub static mut JB_JOB_PAUSED: Dict[i64, bool] = Dict.new
+pub static mut JB_JOB_CONFLICT: Dict[i64, String] = Dict.new
+pub static mut JB_EVENTS: Option[Channel[JobEvent]] = None
+pub static mut JB_SIZE_EVENTS: Option[Channel[SizeEvent]] = None
 
-static mut ARC_NEXT_ID: i64 = 1
-static mut ARC_JOBS: Dict[i64, ArcJobSnap] = Dict.new
-static mut ARC_DONE: Option[Channel[ArcDoneEvent]] = None
+pub static mut ARC_NEXT_ID: i64 = 1
+pub static mut ARC_JOBS: Dict[i64, ArcJobSnap] = Dict.new
+pub static mut ARC_DONE: Option[Channel[ArcDoneEvent]] = None
 
-static mut UNDO_STACK: Array[UndoRecord] = []
-static mut REDO_STACK: Array[UndoRecord] = []
+pub static mut UNDO_STACK: Array[UndoRecord] = []
+pub static mut REDO_STACK: Array[UndoRecord] = []
 
-def _ensure_job_channels -> ()
+pub def _ensure_job_channels -> ()
   if JB_EVENTS.is_none
     ch: Channel[JobEvent] = channel 256
     JB_EVENTS = Some ch
@@ -117,7 +117,7 @@ def _ensure_job_channels -> ()
     ach: Channel[ArcDoneEvent] = channel 128
     ARC_DONE = Some ach
 
-def _parse_str_arr raw:String -> Array[String]
+pub def _parse_str_arr raw:String -> Array[String]
   mut out: Array[String] = []
   j = json.parse raw
   if j.is_array
@@ -127,7 +127,7 @@ def _parse_str_arr raw:String -> Array[String]
         out.push s
   out
 
-def _sync_undo_labels -> ()
+pub def _sync_undo_labels -> ()
   ul = if UNDO_STACK.length > 0 then UNDO_STACK[UNDO_STACK.length - 1].label else ""
   rl = if REDO_STACK.length > 0 then REDO_STACK[REDO_STACK.length - 1].label else ""
   for o in JB_GROVE_OBJS
@@ -135,7 +135,7 @@ def _sync_undo_labels -> ()
       ui_core.write_raw o "undoLabel" (ui_js.str ul)
       ui_core.write_raw o "redoLabel" (ui_js.str rl)
 
-def _unique_dest_path dir:String base_name:String -> String
+pub def _unique_dest_path dir:String base_name:String -> String
   cand = if dir == "/" then "/$base_name" else "$dir/$base_name"
   if not (fs.path_exists cand)
     return cand
@@ -150,7 +150,7 @@ def _unique_dest_path dir:String base_name:String -> String
     n += 1
   cand
 
-def _rm_recursive p:String -> bool
+pub def _rm_recursive p:String -> bool
   if p.is_empty or p == "/" or not (fs.path_exists p)
     return true
   if core_fs.grove_is_dir p
@@ -163,7 +163,7 @@ def _rm_recursive p:String -> bool
   r = fs.remove_file p
   not r.is_err
 
-def _touched_arr_json dirs:Array[String] -> String
+pub def _touched_arr_json dirs:Array[String] -> String
   mut seen: Dict[String, bool] = Dict.new
   mut out: Array[String] = []
   for d in dirs
@@ -219,7 +219,7 @@ pub def drain_job_updates -> bool
 
 # ── File Job Worker (copy / move / duplicate / link / trash) ─────────────────
 
-def _file_job_worker obj:i64 jid:i64 kind:String srcs:Array[String] dest:String ch:Channel[JobEvent] -> i64
+pub def _file_job_worker obj:i64 jid:i64 kind:String srcs:Array[String] dest:String ch:Channel[JobEvent] -> i64
   total = srcs.length
   mut touched: Array[String] = []
   if not dest.is_empty
@@ -268,7 +268,7 @@ def _file_job_worker obj:i64 jid:i64 kind:String srcs:Array[String] dest:String 
   ui.ui_wake_ui
   0
 
-def _start_file_job obj:i64 kind:String srcs:Array[String] dest:String record_undo:bool -> i64
+pub def _start_file_job obj:i64 kind:String srcs:Array[String] dest:String record_undo:bool -> i64
   if srcs.is_empty
     return -1
   _ensure_job_channels
@@ -307,7 +307,7 @@ pub def g_paste_into r:ui_js.HostReq -> ui_js.Val
   jid = _start_file_job r.h kind srcs dest true
   ui_js.num (jid as f64)
 
-def _delete_worker obj:i64 jid:i64 key:String paths:Array[String] ch:Channel[JobEvent] -> i64
+pub def _delete_worker obj:i64 jid:i64 key:String paths:Array[String] ch:Channel[JobEvent] -> i64
   mut errs: Array[String] = []
   mut touched: Array[String] = []
   for p in paths
@@ -441,7 +441,7 @@ pub def g_run_in_terminal r:ui_js.HostReq -> ui_js.Val
 
 # ── FolderSize Background Counter ────────────────────────────────────────────
 
-def _count_tree_size p:String depth:i64 max_depth:i64 -> (i64, i64)
+pub def _count_tree_size p:String depth:i64 max_depth:i64 -> (i64, i64)
   if depth > max_depth or not (fs.path_exists p)
     return (0, 0)
   st = core_fs.grove_lstat p
@@ -461,7 +461,7 @@ def _count_tree_size p:String depth:i64 max_depth:i64 -> (i64, i64)
     items += sub.1
   (bytes, items)
 
-def _folder_size_worker obj:i64 key:String p:String ch:Channel[SizeEvent] -> i64
+pub def _folder_size_worker obj:i64 key:String p:String ch:Channel[SizeEvent] -> i64
   res = _count_tree_size p 0 20
   _ = ch.send (SizeEvent { obj, key, bytes: res.0, items: res.1, done: true })
   ui.ui_wake_ui
@@ -480,7 +480,7 @@ pub def g_folder_size r:ui_js.HostReq -> ui_js.Val
 
 # ── Archive Jobs (compress, extract, arcStart/Progress/Answer/Cancel/Pause/Forget) ──
 
-def _compress_worker obj:i64 jid:i64 srcs:Array[String] out_arc:String fmt:String ch:Channel[JobEvent] -> i64
+pub def _compress_worker obj:i64 jid:i64 srcs:Array[String] out_arc:String fmt:String ch:Channel[JobEvent] -> i64
   res = core_archives.grove_archive_compress_opts srcs out_arc fmt 6 ""
   st_s = if res.ok then "done" else "failed"
   par = core_fs.grove_parent_dir out_arc
@@ -518,7 +518,7 @@ pub def g_compress r:ui_js.HostReq -> ui_js.Val
   ui_js.num (jid as f64)
 
 # The pane lists the destination, so a nested entry selects its top-level folder.
-def _created_paths dest:String res:ArchiveResult -> String
+pub def _created_paths dest:String res:ArchiveResult -> String
   mut paths: Array[String] = []
   for e in res.entries
     top = (e.name.split "/")[0]
@@ -526,7 +526,7 @@ def _created_paths dest:String res:ArchiveResult -> String
       paths.push (if dest == "/" then "/$top" else "$dest/$top")
   _touched_arr_json paths
 
-def _extract_worker obj:i64 jid:i64 arc_path:String dest_dir:String ch:Channel[JobEvent] -> i64
+pub def _extract_worker obj:i64 jid:i64 arc_path:String dest_dir:String ch:Channel[JobEvent] -> i64
   res = core_archives.grove_archive_extract arc_path dest_dir
   st_s = if res.ok then "done" else "failed"
   _ = ch.send (JobEvent {
@@ -559,7 +559,7 @@ pub def g_extract r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _extract_worker obj_h jid arc_path dst ch)
   ui_js.num (jid as f64)
 
-def _arc_job_worker obj:i64 jid:i64 kind:String args_str:String done_ch:Channel[ArcDoneEvent] -> i64
+pub def _arc_job_worker obj:i64 jid:i64 kind:String args_str:String done_ch:Channel[ArcDoneEvent] -> i64
   j = json.parse args_str
   arc_p = j.s "archive"
   mut dest = j.s "dest"
@@ -747,7 +747,7 @@ pub def g_arc_forget r:ui_js.HostReq -> ui_js.Val
 
 # ── Burn to Disc / ISO Image ─────────────────────────────────────────────────
 
-def _iso_volume_id raw:String -> String
+pub def _iso_volume_id raw:String -> String
   mut out = ""
   mut i: i64 = 0
   while i < raw.length and out.length < 32
@@ -763,7 +763,7 @@ def _iso_volume_id raw:String -> String
     return "DISC"
   out
 
-def _burn_worker obj:i64 jid:i64 req_str:String ch:Channel[JobEvent] -> i64
+pub def _burn_worker obj:i64 jid:i64 req_str:String ch:Channel[JobEvent] -> i64
   j = json.parse req_str
   mut paths: Array[String] = []
   pj = j.get "paths"

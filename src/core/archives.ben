@@ -4,32 +4,32 @@ import fs
 import string
 import core_fs
 
-struct ArchiveEntry
-  name: String
-  size: i64
-  is_dir: bool
-  kind: String
+pub struct ArchiveEntry
+  pub name: String
+  pub size: i64
+  pub is_dir: bool
+  pub kind: String
 
-struct ArchiveResult
-  ok: bool
-  message: String
-  entries: Array[ArchiveEntry]
+pub struct ArchiveResult
+  pub ok: bool
+  pub message: String
+  pub entries: Array[ArchiveEntry]
 
-def grove_is_archive_path path:String -> bool
+pub def grove_is_archive_path path:String -> bool
   ext = core_fs.grove_ext (core_fs.grove_basename path)
   ext == "zip" or ext == "tar" or ext == "gz" or ext == "tgz" or ext == "xz" or ext == "txz" or ext == "zst" or ext == "bz2" or ext == "7z" or ext == "rar" or ext == "iso" or ext == "cab" or ext == "deb" or ext == "rpm"
 
-def _open_libarchive -> i64
+pub def _open_libarchive -> i64
   unsafe
     mut h = ffi.dlopen "libarchive.so.13"
     if h == 0
       h = ffi.dlopen "libarchive.so"
     h
 
-def grove_libarchive_available -> bool
+pub def grove_libarchive_available -> bool
   _open_libarchive != 0
 
-def _read_cstr ptr:i64 max_len:i64 -> String
+pub def _read_cstr ptr:i64 max_len:i64 -> String
   if ptr == 0
     return ""
   mut out = ""
@@ -43,13 +43,13 @@ def _read_cstr ptr:i64 max_len:i64 -> String
       i += 1
   out
 
-def _sext32 v:i64 -> i64
+pub def _sext32 v:i64 -> i64
   u = v & 4294967295
   if u >= 2147483648
     return u - 4294967296
   u
 
-def grove_archive_list path:String -> ArchiveResult
+pub def grove_archive_list path:String -> ArchiveResult
   if not (fs.path_exists path)
     return ArchiveResult { ok: false, message: "Archive not found: $path", entries: [] }
   mut out: Array[ArchiveEntry] = []
@@ -110,7 +110,7 @@ def grove_archive_list path:String -> ArchiveResult
     return ArchiveResult { ok: false, message: "Failed to list archive: $path", entries: [] }
   ArchiveResult { ok: true, message: "Listed ${out.length} item(s) in ${core_fs.grove_basename path}", entries: out }
 
-def _sanitize_rel p:String -> String
+pub def _sanitize_rel p:String -> String
   mut s = p
   while s.starts_with "/"
     s = s[1:]
@@ -119,7 +119,7 @@ def _sanitize_rel p:String -> String
   s = s.replace "../" ""
   s
 
-def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
+pub def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
   if not (fs.path_exists archive_path)
     return ArchiveResult { ok: false, message: "Archive not found: $archive_path", entries: [] }
   _ = fs.mkdir_p dest_dir
@@ -224,7 +224,7 @@ def grove_archive_extract archive_path:String dest_dir:String -> ArchiveResult
     return ArchiveResult { ok: true, message: "Extracted ${core_fs.grove_basename archive_path} to $dest_dir", entries: extracted }
   ArchiveResult { ok: false, message: "Failed to extract $archive_path", entries: [] }
 
-def _write_archive_entry la:i64 a:i64 src_path:String rel_name:String depth:i64 -> bool
+pub def _write_archive_entry la:i64 a:i64 src_path:String rel_name:String depth:i64 -> bool
   if depth > 16 or not (fs.path_exists src_path)
     return false
   st = core_fs.grove_lstat src_path
@@ -295,7 +295,7 @@ def _write_archive_entry la:i64 a:i64 src_path:String rel_name:String depth:i64 
       _ = _write_archive_entry la a "$src_path/$nm" "$rel_name/$nm" (depth + 1)
   ok
 
-def _create_archive_opts srcs:Array[String] out_archive:String fmt:String vol_label:String level:i64 password:String -> ArchiveResult
+pub def _create_archive_opts srcs:Array[String] out_archive:String fmt:String vol_label:String level:i64 password:String -> ArchiveResult
   if srcs.is_empty
     return ArchiveResult { ok: false, message: "No source paths specified", entries: [] }
   mut ok = false
@@ -369,13 +369,13 @@ def _create_archive_opts srcs:Array[String] out_archive:String fmt:String vol_la
     return ArchiveResult { ok: true, message: "Created archive $out_archive (${fmt}, L${level})", entries: [] }
   ArchiveResult { ok: false, message: "Failed to create archive $out_archive", entries: [] }
 
-def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:String -> ArchiveResult
+pub def _create_archive srcs:Array[String] out_archive:String fmt:String vol_label:String -> ArchiveResult
   _create_archive_opts srcs out_archive fmt vol_label 6 ""
 
-def grove_archive_compress_opts srcs:Array[String] out_archive:String fmt:String level:i64 password:String -> ArchiveResult
+pub def grove_archive_compress_opts srcs:Array[String] out_archive:String fmt:String level:i64 password:String -> ArchiveResult
   _create_archive_opts srcs out_archive fmt "" level password
 
-def grove_archive_parent_dir cwd:String -> String
+pub def grove_archive_parent_dir cwd:String -> String
   mut p = cwd
   while p.ends_with "/"
     p = p[0:(p.length - 1)]
@@ -391,7 +391,7 @@ def grove_archive_parent_dir cwd:String -> String
     i += 1
   (out.join "/") <> "/"
 
-def grove_archive_list_dir entries:Array[ArchiveEntry] cwd:String -> Array[ArchiveEntry]
+pub def grove_archive_list_dir entries:Array[ArchiveEntry] cwd:String -> Array[ArchiveEntry]
   mut pfx = cwd
   while pfx.starts_with "/"
     pfx = pfx[1:]
@@ -429,7 +429,7 @@ def grove_archive_list_dir entries:Array[ArchiveEntry] cwd:String -> Array[Archi
     out.push f
   out
 
-def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResult
+pub def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResult
   ext = core_fs.grove_ext (core_fs.grove_basename out_archive)
   mut fmt = "gz"
   if ext == "zip"
@@ -446,7 +446,7 @@ def grove_archive_compress srcs:Array[String] out_archive:String -> ArchiveResul
     fmt = "iso"
   _create_archive srcs out_archive fmt ""
 
-def grove_archive_test archive_path:String -> ArchiveResult
+pub def grove_archive_test archive_path:String -> ArchiveResult
   if not (fs.path_exists archive_path)
     return ArchiveResult { ok: false, message: "Archive not found: $archive_path", entries: [] }
   res = grove_archive_list archive_path
@@ -454,7 +454,7 @@ def grove_archive_test archive_path:String -> ArchiveResult
     return ArchiveResult { ok: true, message: "Archive OK: ${core_fs.grove_basename archive_path} (${res.entries.length} entries verified)", entries: res.entries }
   ArchiveResult { ok: false, message: "Archive test failed: $archive_path", entries: [] }
 
-def grove_optical_drives -> Array[String]
+pub def grove_optical_drives -> Array[String]
   mut out: Array[String] = []
   if fs.path_exists "/sys/class/block"
     for nm in (fs.list_dir "/sys/class/block")
@@ -462,7 +462,7 @@ def grove_optical_drives -> Array[String]
         out.push "/dev/$nm"
   out
 
-def grove_burn_iso srcs:Array[String] out_iso:String vol_label:String -> String
+pub def grove_burn_iso srcs:Array[String] out_iso:String vol_label:String -> String
   if srcs.is_empty
     return "No files selected to burn"
   mut lbl = vol_label.trim

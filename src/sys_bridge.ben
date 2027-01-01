@@ -16,23 +16,23 @@ import ui_items
 import ui_js
 import ui_scene
 
-struct SysAsyncReply
-  obj: i64
-  key: String
-  payload: String
+pub struct SysAsyncReply
+  pub obj: i64
+  pub key: String
+  pub payload: String
 
-static mut SYS_ASYNC_CH: Option[Channel[SysAsyncReply]] = None
-static mut SYS_GROVE_OBJS: Array[i64] = []
-static mut SYS_RCLONE_CANCEL: bool = false
-static mut SYS_DISK_CANCEL: bool = false
-static mut SYS_CHOOSER_LAST: String = ""
-static mut SYS_DISK_OP_SEQ: i64 = 1
+pub static mut SYS_ASYNC_CH: Option[Channel[SysAsyncReply]] = None
+pub static mut SYS_GROVE_OBJS: Array[i64] = []
+pub static mut SYS_RCLONE_CANCEL: bool = false
+pub static mut SYS_DISK_CANCEL: bool = false
+pub static mut SYS_CHOOSER_LAST: String = ""
+pub static mut SYS_DISK_OP_SEQ: i64 = 1
 
 pub def register_grove_obj obj:i64 -> ()
   if not (SYS_GROVE_OBJS.contains obj)
     SYS_GROVE_OBJS.push obj
 
-def _ensure_sys_ch -> ()
+pub def _ensure_sys_ch -> ()
   if SYS_ASYNC_CH.is_none
     ch: Channel[SysAsyncReply] = channel 128
     SYS_ASYNC_CH = Some ch
@@ -46,28 +46,28 @@ pub def drain_sys_updates -> bool
         ui_core.emit res.obj "asyncReply" [(ui_js.str res.key), (ui_js.str res.payload)]
   any
 
-def _home_dir -> String
+pub def _home_dir -> String
   (env.get_env "HOME") ?? "/home/ben"
 
-def _state_dir -> String
+pub def _state_dir -> String
   xdg = (env.get_env "XDG_STATE_HOME") ?? ""
   if not xdg.is_empty
     return "$xdg/grove"
   "${_home_dir}/.local/state/grove"
 
-def _bump_places_revision -> ()
+pub def _bump_places_revision -> ()
   for o in SYS_GROVE_OBJS
     if ui_core.alive o
       cur = (ui_core.peek_num o "placesRevision") as i64
       ui_core.write_raw o "placesRevision" (ui_js.num ((cur + 1) as f64))
 
-def _emit_now obj:i64 key:String payload:String -> ()
+pub def _emit_now obj:i64 key:String payload:String -> ()
   if not key.is_empty and obj >= 0 and ui_core.alive obj
     ui_core.emit obj "asyncReply" [(ui_js.str key), (ui_js.str payload)]
 
 # ── Favourites (settings.json `favourites` array) ────────────────────────────
 
-def _load_favourites -> Array[String]
+pub def _load_favourites -> Array[String]
   cfg = "${core_settings.grove_config_dir}/settings.json"
   if fs.path_exists cfg
     raw = (fs.read_text cfg) ?? ""
@@ -84,7 +84,7 @@ def _load_favourites -> Array[String]
           return out
   core_settings.grove_default_favourites
 
-def _save_favourites favs:Array[String] -> ()
+pub def _save_favourites favs:Array[String] -> ()
   dir = core_settings.grove_config_dir
   _ = fs.mkdir_p dir
   cfg = "$dir/settings.json"
@@ -213,10 +213,10 @@ pub def g_remove_smart_folder r:ui_js.HostReq -> ui_js.Val
 
 # ── Player Recents ───────────────────────────────────────────────────────────
 
-def _player_recents_file -> String
+pub def _player_recents_file -> String
   "${_state_dir}/player-recents.json"
 
-def _read_player_recents -> Array[String]
+pub def _read_player_recents -> Array[String]
   p = _player_recents_file
   mut out: Array[String] = []
   if fs.path_exists p
@@ -300,7 +300,7 @@ pub def g_forget_server r:ui_js.HostReq -> ui_js.Val
 
 # ── Network Discovery, Nearby Devices, Rclone ────────────────────────────────
 
-def _discover_network_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+pub def _discover_network_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
   mut found: Array[String] = []
   # Include saved servers
   for sv in core_settings.grove_load_servers
@@ -337,7 +337,7 @@ pub def g_discover_network r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _discover_network_worker obj_h key ch)
   ui_js.Val.Undef
 
-def _nearby_devices_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+pub def _nearby_devices_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
   mut devs: Array[String] = []
   # Probe avahi-browse for _localsend._tcp if installed (quick non-blocking terminate)
   mut cmd = process.Command.new "avahi-browse"
@@ -368,7 +368,7 @@ pub def g_nearby_devices r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _nearby_devices_worker obj_h key ch)
   ui_js.Val.Undef
 
-def _parse_rclone_conf conf_path:String -> String
+pub def _parse_rclone_conf conf_path:String -> String
   if not (fs.path_exists conf_path)
     return "{\"drives\":[]}"
   raw = (fs.read_text conf_path) ?? ""
@@ -392,7 +392,7 @@ def _parse_rclone_conf conf_path:String -> String
     drives.push (json.obj [json.kv "name" cur_name, json.kv "type" cur_type])
   "{\"drives\":${json.arr drives}}"
 
-def _rclone_drives_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+pub def _rclone_drives_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
   xdg = (env.get_env "XDG_CONFIG_HOME") ?? ""
   base = if not xdg.is_empty then xdg else "${_home_dir}/.config"
   payload = _parse_rclone_conf "$base/rclone/rclone.conf"
@@ -408,7 +408,7 @@ pub def g_rclone_drives r:ui_js.HostReq -> ui_js.Val
     _ = spawn (fn () -> i64 = _rclone_drives_worker obj_h key ch)
   ui_js.Val.Undef
 
-def _rclone_providers_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
+pub def _rclone_providers_worker obj:i64 key:String ch:Channel[SysAsyncReply] -> i64
   mut cmd = process.Command.new "rclone"
   _ = cmd.args ["config", "providers"]
   mut payload = ""
@@ -483,7 +483,7 @@ pub def g_templates r:ui_js.HostReq -> ui_js.Val
 
 # ── Dolphin / KIO Service Menus ──────────────────────────────────────────────
 
-def _parse_servicemenu_file fp:String inout out:Array[String] -> ()
+pub def _parse_servicemenu_file fp:String inout out:Array[String] -> ()
   raw = (fs.read_text fp) ?? ""
   if raw.is_empty
     return ()
@@ -588,7 +588,7 @@ pub def g_run_service_menu r:ui_js.HostReq -> ui_js.Val
 
 # ── Btrfs Snapshots & SubvolTop ──────────────────────────────────────────────
 
-def _snapshots_worker obj:i64 key:String p:String ch:Channel[SysAsyncReply] -> i64
+pub def _snapshots_worker obj:i64 key:String p:String ch:Channel[SysAsyncReply] -> i64
   mut list_j: Array[String] = []
   mut cur_s = "null"
   if not p.is_empty and (p.starts_with "/")
@@ -653,7 +653,7 @@ pub def g_open_subvol_top r:ui_js.HostReq -> ui_js.Val
 
 # ── Disk Utility Planner (diskPlan / diskPush / diskCancel) ──────────────────
 
-def _describe_disk_op op:json.Json -> String
+pub def _describe_disk_op op:json.Json -> String
   k = op.s "kind"
   if k.is_empty
     k2 = op.s "op"
@@ -771,7 +771,7 @@ pub def g_accounts_sign_in r:ui_js.HostReq -> ui_js.Val
 
 # ── Synthetic Input Test Helpers (wired to real BenUI ui_scene dispatch) ─────
 
-def _active_window -> i64
+pub def _active_window -> i64
   wins = ui_scene.visible_windows
   if wins.length > 0
     return wins[0]
@@ -840,7 +840,7 @@ pub def g_test_touchpad r:ui_js.HostReq -> ui_js.Val
     ui_core.mark_dirty
   ui_js.Val.Undef
 
-def _apply_pinch_walk item:i64 factor:f64 -> ()
+pub def _apply_pinch_walk item:i64 factor:f64 -> ()
   if item < 0 or not (ui_core.alive item)
     return ()
   if ui_core.inherits item "PinchHandler" and ui_core.peek_bool item "enabled"
