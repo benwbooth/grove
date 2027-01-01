@@ -1,163 +1,146 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, add, num, mul, get, lookup, str
+from ui_values import bool, sub, undefined, truthy, seq, neg, call_method, bor
+from ui_values import obj_put, arg, arr, invoke
 
 
-pub def ma_anchors_leftMargin context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.add (dataValue.num 24.0) (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "r") "depth") (dataValue.num 14.0)))
+pub def ma_anchors_leftMargin context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (add (num 24.0) (mul (get (lookup context scopeObject locals "r") "depth") (num 14.0)))
 
 pub def buildItem_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "r"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.property "name" "string" (dataValue.str "")
-    ui.property "path" "string" (dataValue.str "")
-    ui.property "expanded" "bool" (dataValue.bool false)
-    ui.property "depth" "int" (dataValue.num 0.0)
-    ui.property "iconName" "string" (dataValue.str "")
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "lv") "width")
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      (dataValue.sub (dataValue.get (ui.lookup s "Theme") "sidebarRow") (dataValue.num 4.0))
-    ui.Widget "Rectangle"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "leftMargin" (dataValue.num 6.0) "anchors"
-      ui.value "rightMargin" (dataValue.num 6.0) "anchors"
-      ui.num "radius" 6.0
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t0 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "r") "path") (dataValue.get (ui.lookup s "fp") "currentPath"))
-          _q_t0 = (dataValue.get (ui.lookup s "Theme") "selectedInactive")
+  Item
+    @id r
+    @property index: int = (num 0.0)
+    @property name: string = (str "")
+    @property path: string = (str "")
+    @property expanded: bool = (bool false)
+    @property depth: int = (num 0.0)
+    @property iconName: string = (str "")
+    width: get (ui.lookup s "lv") "width"
+    height:
+      (sub (get (ui.lookup s "Theme") "sidebarRow") (num 4.0))
+    Rectangle
+      anchors.fill: ui.lookup s "parent"
+      ui.value "leftMargin" (num 6.0) "anchors"
+      ui.value "rightMargin" (num 6.0) "anchors"
+      radius: 6.0
+      color:
+        mut value0 = undefined
+        if truthy (seq (get (ui.lookup s "r") "path") (get (ui.lookup s "fp") "currentPath"))
+          value0 = (get (ui.lookup s "Theme") "selectedInactive")
         else
-          mut _q_t1 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "ma") "containsMouse")
-            _q_t1 = (dataValue.get (ui.lookup s "Theme") "hover")
-          else
-            _q_t1 = (dataValue.str "transparent")
-          _q_t0 = _q_t1
-        _q_t0
-    ui.Widget "GLabel"
-      ui.live "x" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.num 10.0) (dataValue.mul (dataValue.get (ui.lookup s "r") "depth") (dataValue.num 14.0)))
-      ui.explicit "width"
-      ui.num "width" 14.0
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.text "text" "›"
-      ui.live "rotation" fn (s:ui.Scope) -> ui.Value
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "r") "expanded")
-          _q_t2 = (dataValue.num 90.0)
-        else
-          _q_t2 = (dataValue.num 0.0)
-        _q_t2
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.Widget "MouseArea"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "margins" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 4.0)) "anchors"
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "tree") "toggleExpanded" [(dataValue.get (ui.lookup s "r") "index")]))
-    ui.Widget "GIcon"
-      ui.id "ic"
-      ui.live "x" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.num 26.0) (dataValue.mul (dataValue.get (ui.lookup s "r") "depth") (dataValue.num 14.0)))
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.num "size" 16.0
-      ui.live "name" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "r") "iconName")
-    ui.Widget "GLabel"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ic") "right") "anchors"
-      ui.value "leftMargin" (dataValue.num 6.0) "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 8.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "r") "name")
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-    ui.Widget "MouseArea"
-      ui.id "ma"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
+          value1 = if truthy (get (ui.lookup s "ma") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
+          value0 = value1
+        value0
+    GLabel
+      x:
+        (add (num 10.0) (mul (get (ui.lookup s "r") "depth") (num 14.0)))
+      width: 14.0
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      text: "›"
+      rotation:
+        value2 = if truthy (get (ui.lookup s "r") "expanded") then (num 90.0) else (num 0.0)
+        value2
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      MouseArea
+        anchors.fill: ui.lookup s "parent"
+        anchors.margins: neg (num 4.0)
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "tree") "toggleExpanded" [(get (ui.lookup s "r") "index")]))
+    GIcon
+      @id ic
+      x:
+        (add (num 26.0) (mul (get (ui.lookup s "r") "depth") (num 14.0)))
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      size: 16.0
+      name: get (ui.lookup s "r") "iconName"
+    GLabel
+      anchors.left: get (ui.lookup s "ic") "right"
+      ui.value "leftMargin" (num 6.0) "anchors"
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 8.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      text: get (ui.lookup s "r") "name"
+      font.pixelSize: get (ui.lookup s "Theme") "small"
+    MouseArea
+      @id ma
+      anchors.fill: ui.lookup s "parent"
       ui.bind "leftMargin" ma_anchors_leftMargin "anchors"
-      ui.flag "hoverEnabled" true
-      ui.live "acceptedButtons" fn (s:ui.Scope) -> ui.Value
-        (dataValue.bor (dataValue.get (ui.lookup s "Qt") "LeftButton") (dataValue.get (ui.lookup s "Qt") "MiddleButton"))
+      hoverEnabled: true
+      acceptedButtons:
+        (bor (get (ui.lookup s "Qt") "LeftButton") (get (ui.lookup s "Qt") "MiddleButton"))
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "m") "button") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "MiddleButton"))
-          _q_t3 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "fp") "win") "newTab" [(dataValue.get (dataValue.lookup context scopeObject locals "r") "path"), (dataValue.arr [])])
-        else
-          _q_t3 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "fp") "win") "go" [(dataValue.get (dataValue.lookup context scopeObject locals "r") "path")])
-        _q_t3
-      ui.action "doubleClicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "tree") "toggleExpanded" [(dataValue.get (ui.lookup s "r") "index")]))
-    ui.Widget "FolderDrop"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "pane" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "fp") "win") "activePane")
-      ui.live "path" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "r") "path")
-    ui.Widget "GTip"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ma") "containsMouse")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "r") "path") (dataValue.str " — click to open, double-click or the triangle to show its folders"))
+        locals = rootScope
+        obj_put locals "m" (arg arguments 0)
+        value3 = if truthy (seq (get (lookup context scopeObject locals "m") "button") (get (lookup context scopeObject locals "Qt") "MiddleButton")) then (call_method (get (lookup context scopeObject locals "fp") "win") "newTab" [(get (lookup context scopeObject locals "r") "path"), (arr [])]) else (call_method (get (lookup context scopeObject locals "fp") "win") "go" [(get (lookup context scopeObject locals "r") "path")])
+        value3
+      ui.action "doubleClicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "tree") "toggleExpanded" [(get (ui.lookup s "r") "index")]))
+    FolderDrop
+      anchors.fill: ui.lookup s "parent"
+      pane: get (get (ui.lookup s "fp") "win") "activePane"
+      path: get (ui.lookup s "r") "path"
+    GTip
+      visible: get (ui.lookup s "ma") "containsMouse"
+      text:
+        (add (get (ui.lookup s "r") "path") (str " — click to open, double-click or the triangle to show its folders"))
 
 pub def build_FoldersPanel buildRequest:ui_core.BuildReq -> i64
   ui.mount "FoldersPanel" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "fp"
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "currentPath" "string" (dataValue.str "")
+  Item
+    @id fp
+    @property win: var = (undefined)
+    @property currentPath: string = (str "")
     ui.factoryId "r" "Item" buildItem_delegate
-    ui.live "currentPath" fn (s:ui.Scope) -> ui.Value
-      mut _q_t4 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "win") "activePane")
-        _q_t4 = (dataValue.get (dataValue.get (ui.lookup s "win") "activePane") "path")
-      else
-        _q_t4 = (dataValue.str "")
-      _q_t4
-    ui.Widget "Kinetic"
-      ui.id "fpKinetic"
-      ui.live "target" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "lv")
-      ui.num "notch" 60.0
-    ui.Widget "WheelHandler"
-      ui.live "acceptedDevices" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "PointerDevice") "AllDevices")
-      ui.live "acceptedModifiers" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "NoModifier")
+    currentPath:
+      value4 = if truthy (get (ui.lookup s "win") "activePane") then (get (get (ui.lookup s "win") "activePane") "path") else (str "")
+      value4
+    Kinetic
+      @id fpKinetic
+      target: ui.lookup s "lv"
+      notch: 60.0
+    WheelHandler
+      acceptedDevices: get (ui.lookup s "PointerDevice") "AllDevices"
+      acceptedModifiers: get (ui.lookup s "Qt") "NoModifier"
       ui.on "wheel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-        (dataValue.call_method (dataValue.lookup context scopeObject locals "fpKinetic") "wheel" [(dataValue.lookup context scopeObject locals "e")])
-    ui.Widget "FolderModel"
-      ui.id "tree"
+        locals = rootScope
+        obj_put locals "e" (arg arguments 0)
+        (call_method (lookup context scopeObject locals "fpKinetic") "wheel" [(lookup context scopeObject locals "e")])
+    FolderModel
+      @id tree
       ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.invoke context scopeObject locals "applyDirsOnly" [(dataValue.bool true)])
-        _ = (dataValue.invoke context scopeObject locals "applyShowHidden" [(dataValue.bool false)])
-        _ = (dataValue.invoke context scopeObject locals "applySort" [(dataValue.str "name"), (dataValue.bool false)])
-        _ = (dataValue.invoke context scopeObject locals "loadPath" [(dataValue.str "/")])
-        dataValue.undefined
-    ui.Widget "GlassPanel"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "tint" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "sidebar")
-    ui.Widget "GLabel"
-      ui.num "x" 12.0
-      ui.num "y" 10.0
-      ui.text "text" "Folders"
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-      ui.value "bold" (dataValue.bool true) "font"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgTertiary")
-    ui.Widget "ListView"
-      ui.id "lv"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.value "topMargin" (dataValue.num 30.0) "anchors"
-      ui.value "bottomMargin" (dataValue.num 8.0) "anchors"
-      ui.flag "clip" true
-      ui.live "model" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "tree")
-      ui.flag "reuseItems" true
-      ui.flag "interactive" false
-      ui.Attached "ScrollBar"
+        locals = rootScope
+        invoke context scopeObject locals "applyDirsOnly" [(bool true)]
+        invoke context scopeObject locals "applyShowHidden" [(bool false)]
+        invoke context scopeObject locals "applySort" [(str "name"), (bool false)]
+        invoke context scopeObject locals "loadPath" [(str "/")]
+        undefined
+    GlassPanel
+      anchors.fill: ui.lookup s "parent"
+      tint: get (ui.lookup s "Theme") "sidebar"
+    GLabel
+      x: 12.0
+      y: 10.0
+      text: "Folders"
+      font.pixelSize: get (ui.lookup s "Theme") "small"
+      ui.value "bold" (bool true) "font"
+      color: get (ui.lookup s "Theme") "fgTertiary"
+    ListView
+      @id lv
+      anchors.fill: ui.lookup s "parent"
+      ui.value "topMargin" (num 30.0) "anchors"
+      ui.value "bottomMargin" (num 8.0) "anchors"
+      clip: true
+      model: ui.lookup s "tree"
+      reuseItems: true
+      interactive: false
+      @attached ScrollBar
         ui.reference "vertical" 7
       ui.delegate "delegate" "Item" buildItem_delegate
       ui.leaf "GScrollBar"

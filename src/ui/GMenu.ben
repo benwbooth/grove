@@ -1,7 +1,8 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, obj_put, arg, add, call_method, lookup
+from ui_values import str, get, rootScope, fun, Call
 
 
 pub def buildGMenuItem_delegate buildRequest:ui_core.BuildReq -> i64
@@ -10,22 +11,22 @@ pub def buildGMenuItem_delegate buildRequest:ui_core.BuildReq -> i64
 def view1 -> ui.Entry
   ui.leaf "GMenuItem"
 
-pub def MacMenu_iconUrlCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "name" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "px" (dataValue.arg arguments 1)
-  (dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "Theme") "iconUrl" [(dataValue.lookup context scopeObject locals "name")]) (dataValue.str "&exact=1"))
+pub def MacMenu_iconUrlCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "name" (arg arguments 0)
+  obj_put locals "px" (arg arguments 1)
+  (add (call_method (lookup context scopeObject locals "Theme") "iconUrl" [(lookup context scopeObject locals "name")]) (str "&exact=1"))
 
 pub def build_GMenu buildRequest:ui_core.BuildReq -> i64
   ui.mount "GMenu" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "MacMenu"
-    ui.live "dark" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "dark")
-    ui.live "accent" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
+  MacMenu
+    dark: get (ui.lookup s "Theme") "dark"
+    accent: get (ui.lookup s "Theme") "accent"
     ui.bind "iconUrl" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = MacMenu_iconUrlCallback context scopeObject locals invocation.args))
+      locals = rootScope
+      (fun "" (fn (invocation:Call) -> Value = MacMenu_iconUrlCallback context scopeObject locals invocation.args))
     ui.delegate "delegate" "GMenuItem" buildGMenuItem_delegate
 
 pub def register -> ()

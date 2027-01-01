@@ -1,50 +1,51 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import undefined, str, bool, arr, rootScope, obj_put, arg, assign
+from ui_values import call_method, lookup, get, truthy
 
 
 pub def build_FolderDrop buildRequest:ui_core.BuildReq -> i64
   ui.mount "FolderDrop" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "DropArea"
-    ui.id "d"
-    ui.property "pane" "var" (dataValue.undefined)
-    ui.property "path" "string" (dataValue.str "")
-    ui.property "enabledFor" "bool" (dataValue.bool false)
-    ui.property "hovering" "bool" (dataValue.bool false)
-    ui.text "path" ""
-    ui.flag "enabledFor" true
-    ui.flag "hovering" false
-    ui.live "keys" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "text/uri-list")])
-    ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "enabledFor")
+  DropArea
+    @id d
+    @property pane: var = (undefined)
+    @property path: string = (str "")
+    @property enabledFor: bool = (bool false)
+    @property hovering: bool = (bool false)
+    path: ""
+    enabledFor: true
+    hovering: false
+    keys: arr [(str "text/uri-list")]
+    enabled: ui.lookup s "enabledFor"
     ui.on "entered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "drag" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "hovering" (dataValue.bool true))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "spring") "restart" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "drag" (arg arguments 0)
+      assign context scopeObject locals "hovering" (bool true)
+      call_method (lookup context scopeObject locals "spring") "restart" []
+      undefined
     ui.on "exited" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "hovering" (dataValue.bool false))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "spring") "stop" [])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "hovering" (bool false)
+      call_method (lookup context scopeObject locals "spring") "stop" []
+      undefined
     ui.on "dropped" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "drop" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "hovering" (dataValue.bool false))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "spring") "stop" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "dropInto" [(dataValue.get (dataValue.lookup context scopeObject locals "d") "path"), (dataValue.lookup context scopeObject locals "drop")])
-      dataValue.undefined
-    ui.Widget "Timer"
-      ui.id "spring"
-      ui.num "interval" 1200.0
+      locals = rootScope
+      obj_put locals "drop" (arg arguments 0)
+      assign context scopeObject locals "hovering" (bool false)
+      call_method (lookup context scopeObject locals "spring") "stop" []
+      call_method (lookup context scopeObject locals "pane") "dropInto" [(get (lookup context scopeObject locals "d") "path"), (lookup context scopeObject locals "drop")]
+      undefined
+    Timer
+      @id spring
+      interval: 1200.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "d") "hovering")
-          _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "pane") "navigate" [(dataValue.get (dataValue.lookup context scopeObject locals "d") "path")])
-        dataValue.undefined
+        locals = rootScope
+        if truthy (get (lookup context scopeObject locals "d") "hovering")
+          call_method (get (lookup context scopeObject locals "d") "pane") "navigate" [(get (lookup context scopeObject locals "d") "path")]
+        undefined
 
 pub def register -> ()
   ui_items.init

@@ -1,164 +1,142 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, obj_put, arg, call_method, get, lookup
+from ui_values import truthy, arr, set, bool, undefined, add, num, mul
+from ui_values import construct, str, sub, lnot, rootScope, assign, invoke, fun
+from ui_values import Call, seq
 
 
-pub def ss_startCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "snapshots" [(dataValue.lookup context scopeObject locals "k"), (dataValue.lookup context scopeObject locals "p")])
+pub def ss_startCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "k" (arg arguments 0)
+  (call_method (get (lookup context scopeObject locals "app") "grove") "snapshots" [(lookup context scopeObject locals "k"), (lookup context scopeObject locals "p")])
 
-pub def ss_startCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  mut _q_t1 = (dataValue.lookup context scopeObject locals "r")
-  if dataValue.truthy _q_t1
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "list")
-  mut _q_t0 = _q_t1
-  if not (dataValue.truthy _q_t0)
-    _q_t0 = (dataValue.arr [])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ss") "list" _q_t0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ss") "loading" (dataValue.bool false))
-  dataValue.undefined
+pub def ss_startCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  mut value1 = (lookup context scopeObject locals "r")
+  if truthy value1
+    value1 = (get (lookup context scopeObject locals "r") "list")
+  mut value0 = value1
+  if not (truthy value0)
+    value0 = (arr [])
+  set (lookup context scopeObject locals "ss") "list" value0
+  set (lookup context scopeObject locals "ss") "loading" (bool false)
+  undefined
 
 pub def buildItem_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "lv") "width")
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "Theme") "rowHeight") (dataValue.num 8.0))
-    ui.Widget "GLabel"
-      ui.num "x" 8.0
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 0.5))
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (dataValue.construct (ui.lookup s "Date") [(dataValue.mul (dataValue.get (ui.lookup s "modelData") "date") (dataValue.num 1000.0))]) "toLocaleString" [(dataValue.call_method (ui.lookup s "Qt") "locale" []), (dataValue.str "ddd d MMM yyyy, h:mm AP")])
-    ui.Widget "GLabel"
-      ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 0.5))
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.sub (dataValue.mul (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 0.5)) (dataValue.get (ui.lookup s "openBtn") "width")) (dataValue.num 16.0))
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy (dataValue.lnot (dataValue.get (ui.lookup s "modelData") "exists"))
-          _q_t2 = (dataValue.str "(this folder didn't exist yet)")
+  Item
+    @property modelData: var = (undefined)
+    width: get (ui.lookup s "lv") "width"
+    height:
+      (add (get (ui.lookup s "Theme") "rowHeight") (num 8.0))
+    GLabel
+      x: 8.0
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      width: mul (get (ui.lookup s "parent") "width") (num 0.5)
+      text:
+        (call_method (construct (ui.lookup s "Date") [(mul (get (ui.lookup s "modelData") "date") (num 1000.0))]) "toLocaleString" [(call_method (ui.lookup s "Qt") "locale" []), (str "ddd d MMM yyyy, h:mm AP")])
+    GLabel
+      x: mul (get (ui.lookup s "parent") "width") (num 0.5)
+      width:
+        (sub (sub (mul (get (ui.lookup s "parent") "width") (num 0.5)) (get (ui.lookup s "openBtn") "width")) (num 16.0))
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      text:
+        mut value2 = undefined
+        if truthy (lnot (get (ui.lookup s "modelData") "exists"))
+          value2 = (str "(this folder didn't exist yet)")
         else
-          mut _q_t3 = (dataValue.get (ui.lookup s "modelData") "description")
-          if not (dataValue.truthy _q_t3)
-            _q_t3 = (dataValue.str "")
-          _q_t2 = _q_t3
-        _q_t2
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-    ui.Widget "GButton"
-      ui.id "openBtn"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 6.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.text "text" "Open"
-      ui.flag "flat" false
-      ui.flag "capsule" true
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        mut _q_t4 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "modelData") "exists")
-          _q_t4 = (dataValue.add (dataValue.add (dataValue.str "Open “") (dataValue.get (ui.lookup s "ss") "folderName")) (dataValue.str "” as it was then (read-only)"))
-        else
-          _q_t4 = (dataValue.str "Open the nearest folder above it that existed then (read-only)")
-        _q_t4
+          value3 = orDefault (get (ui.lookup s "modelData") "description") (str "")
+          value2 = value3
+        value2
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      elide: get (ui.lookup s "Text") "ElideRight"
+    GButton
+      @id openBtn
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 6.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      text: "Open"
+      flat: false
+      capsule: true
+      tip:
+        value4 = if truthy (get (ui.lookup s "modelData") "exists") then (add (add (str "Open “") (get (ui.lookup s "ss") "folderName")) (str "” as it was then (read-only)")) else (str "Open the nearest folder above it that existed then (read-only)")
+        value4
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ss") "close" [])
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ss") "win") "go" [(dataValue.get (dataValue.lookup context scopeObject locals "modelData") "path")])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "ss") "close" []
+        call_method (get (lookup context scopeObject locals "ss") "win") "go" [(get (lookup context scopeObject locals "modelData") "path")]
+        undefined
 
 pub def build_SnapshotsSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "SnapshotsSheet" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "ss"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "path" "string" (dataValue.str "")
-    ui.property "list" "var" (dataValue.undefined)
-    ui.property "loading" "bool" (dataValue.bool false)
-    ui.readonly "folderName" "string" (dataValue.str "")
+  Sheet
+    @id ss
+    @property app: var = (undefined)
+    @property win: var = (undefined)
+    @property path: string = (str "")
+    @property list: var = (undefined)
+    @property loading: bool = (bool false)
+    @readonly folderName: string = (str "")
     ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "path" (dataValue.lookup context scopeObject locals "p"))
-      _ = (dataValue.assign context scopeObject locals "list" (dataValue.arr []))
-      _ = (dataValue.assign context scopeObject locals "loading" (dataValue.bool true))
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.get (dataValue.lookup context scopeObject locals "app") "grove"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = ss_startCallback context scopeObject locals invocation.args)), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = ss_startCallback2 context scopeObject locals invocation.args))])
-      dataValue.undefined
-    ui.text "path" ""
-    ui.live "list" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "loading" false
-    ui.live "folderName" fn (s:ui.Scope) -> ui.Value
-      mut _q_t5 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (ui.lookup s "path") (dataValue.str "/"))
-        _q_t5 = (dataValue.str "/")
-      else
-        _q_t5 = (dataValue.call_method (ui.lookup s "path") "substring" [(dataValue.add (dataValue.call_method (ui.lookup s "path") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])
-      _q_t5
-    ui.text "title" "Snapshots"
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t6 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t6 = (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 40.0))
-      else
-        _q_t6 = (dataValue.num 620.0)
-      (dataValue.call_method (ui.lookup s "Math") "min" [_q_t6, (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 560.0) (dataValue.get (ui.lookup s "Theme") "pt"))])])
+      locals = rootScope
+      obj_put locals "p" (arg arguments 0)
+      assign context scopeObject locals "path" (lookup context scopeObject locals "p")
+      assign context scopeObject locals "list" (arr [])
+      assign context scopeObject locals "loading" (bool true)
+      invoke context scopeObject locals "open" []
+      call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" (fn (invocation:Call) -> Value = ss_startCallback context scopeObject locals invocation.args)), (fun "" (fn (invocation:Call) -> Value = ss_startCallback2 context scopeObject locals invocation.args))]
+      undefined
+    path: ""
+    list: arr []
+    loading: false
+    folderName:
+      value5 = if truthy (seq (ui.lookup s "path") (str "/")) then (str "/") else (call_method (ui.lookup s "path") "substring" [(add (call_method (ui.lookup s "path") "lastIndexOf" [(str "/")]) (num 1.0))])
+      value5
+    title: "Snapshots"
+    width:
+      value6 = if truthy (ui.lookup s "parent") then (sub (get (ui.lookup s "parent") "width") (num 40.0)) else (num 620.0)
+      (call_method (ui.lookup s "Math") "min" [value6, (call_method (ui.lookup s "Math") "round" [(mul (num 560.0) (get (ui.lookup s "Theme") "pt"))])])
     ui.references "buttons" [1]
-    ui.Widget "PushButton"
-      ui.text "text" "Done"
-      ui.flag "primary" true
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ss") "close" []))
-    ui.Widget "GLabel"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t7 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "ss") "loading")
-          _q_t7 = (dataValue.str "Looking for snapshots…")
+    PushButton
+      text: "Done"
+      primary: true
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ss") "close" []))
+    GLabel
+      width: get (ui.lookup s "parent") "width"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      text:
+        mut value7 = undefined
+        if truthy (get (ui.lookup s "ss") "loading")
+          value7 = (str "Looking for snapshots…")
         else
-          mut _q_t8 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "ss") "list") "length")
-            _q_t8 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "“") (dataValue.get (ui.lookup s "ss") "folderName")) (dataValue.str "” as it was in each of this disk's ")) (dataValue.get (dataValue.get (ui.lookup s "ss") "list") "length")) (dataValue.str " snapshots. They open read-only: copy things out, or drag them back, to restore them."))
-          else
-            _q_t8 = (dataValue.str "This disk has no snapshots grove can read (btrfs snapshots made by snapper, in .snapshots).")
-          _q_t7 = _q_t8
-        _q_t7
-    ui.Widget "Rectangle"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.explicit "height"
-      ui.live "height" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 360.0), (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 40.0), (dataValue.add (dataValue.get (ui.lookup s "lv") "contentHeight") (dataValue.num 8.0))])])
-      ui.num "radius" 8.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-      ui.Widget "KineticWheel"
-        ui.live "flickable" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "lv")
-      ui.Widget "ListView"
-        ui.id "lv"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.value "margins" (dataValue.num 4.0) "anchors"
-        ui.flag "clip" true
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ss") "list")
-        ui.Attached "ScrollBar"
+          value8 = if truthy (get (get (ui.lookup s "ss") "list") "length") then (add (add (add (add (str "“") (get (ui.lookup s "ss") "folderName")) (str "” as it was in each of this disk's ")) (get (get (ui.lookup s "ss") "list") "length")) (str " snapshots. They open read-only: copy things out, or drag them back, to restore them.")) else (str "This disk has no snapshots grove can read (btrfs snapshots made by snapper, in .snapshots).")
+          value7 = value8
+        value7
+    Rectangle
+      width: get (ui.lookup s "parent") "width"
+      height:
+        (call_method (ui.lookup s "Math") "min" [(num 360.0), (call_method (ui.lookup s "Math") "max" [(num 40.0), (add (get (ui.lookup s "lv") "contentHeight") (num 8.0))])])
+      radius: 8.0
+      color: get (ui.lookup s "Theme") "field"
+      KineticWheel
+        flickable: ui.lookup s "lv"
+      ListView
+        @id lv
+        anchors.fill: ui.lookup s "parent"
+        ui.value "margins" (num 4.0) "anchors"
+        clip: true
+        model: get (ui.lookup s "ss") "list"
+        @attached ScrollBar
           ui.reference "vertical" 6
         ui.delegate "delegate" "Item" buildItem_delegate
         ui.leaf "GScrollBar"

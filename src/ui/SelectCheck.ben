@@ -1,70 +1,57 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, truthy, lookup, get, undefined, num, bool
+from ui_values import neg, call_method, str
 
 
-pub def ck_border_color context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "checked")
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "accentText")
-  else
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "fgTertiary")
-  _q_t1
+pub def ck_border_color context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value1 = if truthy (lookup context scopeObject locals "checked") then (get (lookup context scopeObject locals "Theme") "accentText") else (get (lookup context scopeObject locals "Theme") "fgTertiary")
+  value1
 
 pub def build_SelectCheck buildRequest:ui_core.BuildReq -> i64
   ui.mount "SelectCheck" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "ck"
-    ui.property "pane" "var" (dataValue.undefined)
-    ui.property "row" "int" (dataValue.num 0.0)
-    ui.property "checked" "bool" (dataValue.bool false)
-    ui.live "row" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.flag "checked" false
-    ui.explicit "width"
-    ui.num "width" 18.0
-    ui.explicit "height"
-    ui.num "height" 18.0
-    ui.num "radius" 9.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "checked")
-        _q_t0 = (dataValue.get (ui.lookup s "Theme") "accent")
-      else
-        _q_t0 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.get (dataValue.get (ui.lookup s "Theme") "content") "r"), (dataValue.get (dataValue.get (ui.lookup s "Theme") "content") "g"), (dataValue.get (dataValue.get (ui.lookup s "Theme") "content") "b"), (dataValue.num 0.85)])
-      _q_t0
-    ui.value "width" (dataValue.num 1.5) "border"
+  Rectangle
+    @id ck
+    @property pane: var = (undefined)
+    @property row: int = (num 0.0)
+    @property checked: bool = (bool false)
+    row: neg (num 1.0)
+    checked: false
+    width: 18.0
+    height: 18.0
+    radius: 9.0
+    color:
+      value0 = if truthy (ui.lookup s "checked") then (get (ui.lookup s "Theme") "accent") else (call_method (ui.lookup s "Qt") "rgba" [(get (get (ui.lookup s "Theme") "content") "r"), (get (get (ui.lookup s "Theme") "content") "g"), (get (get (ui.lookup s "Theme") "content") "b"), (num 0.85)])
+      value0
+    ui.value "width" (num 1.5) "border"
     ui.bind "color" ck_border_color "border"
-    ui.Widget "GLabel"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ck") "checked")
-      ui.text "text" "✓"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accentText")
-      ui.value "pixelSize" (dataValue.num 12.0) "font"
-      ui.value "bold" (dataValue.bool true) "font"
-    ui.Widget "MouseArea"
-      ui.id "m"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "margins" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 3.0)) "anchors"
-      ui.flag "hoverEnabled" true
+    GLabel
+      anchors.centerIn: ui.lookup s "parent"
+      visible: get (ui.lookup s "ck") "checked"
+      text: "✓"
+      color: get (ui.lookup s "Theme") "accentText"
+      ui.value "pixelSize" (num 12.0) "font"
+      ui.value "bold" (bool true) "font"
+    MouseArea
+      @id m
+      anchors.fill: ui.lookup s "parent"
+      anchors.margins: neg (num 3.0)
+      hoverEnabled: true
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ck") "pane") "activated" [])
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ck") "pane") "forceActiveFocus" [])
-        _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ck") "pane") "model") "select" [(dataValue.get (dataValue.lookup context scopeObject locals "ck") "row"), (dataValue.str "toggle")])
-        dataValue.undefined
-    ui.Widget "GTip"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "m") "containsMouse")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "ck") "checked")
-          _q_t2 = (dataValue.str "Deselect this item (Space)")
-        else
-          _q_t2 = (dataValue.str "Select this item (Space)")
-        _q_t2
+        locals = rootScope
+        call_method (get (lookup context scopeObject locals "ck") "pane") "activated" []
+        call_method (get (lookup context scopeObject locals "ck") "pane") "forceActiveFocus" []
+        call_method (get (get (lookup context scopeObject locals "ck") "pane") "model") "select" [(get (lookup context scopeObject locals "ck") "row"), (str "toggle")]
+        undefined
+    GTip
+      visible: get (ui.lookup s "m") "containsMouse"
+      text:
+        value2 = if truthy (get (ui.lookup s "ck") "checked") then (str "Deselect this item (Space)") else (str "Select this item (Space)")
+        value2
 
 pub def register -> ()
   ui_items.init

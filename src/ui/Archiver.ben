@@ -1,7 +1,12 @@
+from ui_values import objectOrEmpty
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, for_of_values, lookup, truthy, seq
+from ui_values import get, call_method, new_obj, str, nullValue, object, assign, arr
+from ui_values import Call, childScope, sne, fun, invoke, undefined, bool, lnot
+from ui_values import get_idx, num, add, Object, strict_eq
 
 
 pub def buildArchiveWindow_winComp buildRequest:ui_core.BuildReq -> i64
@@ -34,420 +39,380 @@ pub def buildFileChooser_chooserComp buildRequest:ui_core.BuildReq -> i64
 def view5 -> ui.Entry
   ui.leaf "FileChooser"
 
-pub def _q_fn_7 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "x" (dataValue.arg inputs1.args 0)
-    (dataValue.sne (dataValue.lookup context scopeObject callbackScope1 "x") (dataValue.lookup context scopeObject callbackScope1 "w"))
-  (dataValue.assign context scopeObject locals "windows" (dataValue.call_method (dataValue.lookup context scopeObject locals "windows") "filter" [(dataValue.fun "" onResult1)]))
+pub def openWindow context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "path" (arg arguments 0)
+  for value0 in for_of_values (lookup context scopeObject locals "windows")
+    obj_put locals "w" value0
+    mut value1 = (lookup context scopeObject locals "path")
+    if truthy value1
+      value1 = (seq (get (lookup context scopeObject locals "w") "path") (lookup context scopeObject locals "path"))
+    if truthy value1
+      call_method (lookup context scopeObject locals "w") "raise" []
+      call_method (lookup context scopeObject locals "w") "requestActivate" []
+      return (lookup context scopeObject locals "w")
+  value2 = new_obj
+  obj_put value2 "app" (lookup context scopeObject locals "app")
+  obj_put value2 "archiver" (lookup context scopeObject locals "ar")
+  value3 = orDefault (lookup context scopeObject locals "path") (str "")
+  obj_put value2 "path" value3
+  obj_put locals "w" (call_method (lookup context scopeObject locals "winComp") "createObject" [nullValue, (object value2)])
+  assign context scopeObject locals "windows" (call_method (lookup context scopeObject locals "windows") "concat" [(arr [(lookup context scopeObject locals "w")])])
+  onResultStage11 = fn (replyStage11:Call) -> Value
+    replyScopeStage11 = childScope locals
+    onResult1 = fn (inputs1:Call) -> Value
+      callbackScope1 = childScope replyScopeStage11
+      obj_put callbackScope1 "x" (arg inputs1.args 0)
+      (sne (lookup context scopeObject callbackScope1 "x") (lookup context scopeObject callbackScope1 "w"))
+    (assign context scopeObject replyScopeStage11 "windows" (call_method (lookup context scopeObject replyScopeStage11 "windows") "filter" [(fun "" onResult1)]))
+  call_method (get (lookup context scopeObject locals "w") "closing") "connect" [(fun "" onResultStage11)]
+  invoke context scopeObject locals "show" [(lookup context scopeObject locals "w")]
+  return (lookup context scopeObject locals "w")
+  undefined
 
-pub def openWindow context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "path" (dataValue.arg arguments 0)
-  for _q_t0 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "windows")
-    dataValue.obj_put locals "w" _q_t0
-    mut _q_t1 = (dataValue.lookup context scopeObject locals "path")
-    if dataValue.truthy _q_t1
-      _q_t1 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "w") "path") (dataValue.lookup context scopeObject locals "path"))
-    if dataValue.truthy _q_t1
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "raise" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "requestActivate" [])
-      return (dataValue.lookup context scopeObject locals "w")
-  _q_t2 = dataValue.new_obj
-  dataValue.obj_put _q_t2 "app" (dataValue.lookup context scopeObject locals "app")
-  dataValue.obj_put _q_t2 "archiver" (dataValue.lookup context scopeObject locals "ar")
-  mut _q_t3 = (dataValue.lookup context scopeObject locals "path")
-  if not (dataValue.truthy _q_t3)
-    _q_t3 = (dataValue.str "")
-  dataValue.obj_put _q_t2 "path" _q_t3
-  dataValue.obj_put locals "w" (dataValue.call_method (dataValue.lookup context scopeObject locals "winComp") "createObject" [dataValue.nullValue, (dataValue.object _q_t2)])
-  _ = (dataValue.assign context scopeObject locals "windows" (dataValue.call_method (dataValue.lookup context scopeObject locals "windows") "concat" [(dataValue.arr [(dataValue.lookup context scopeObject locals "w")])]))
-  _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "w") "closing") "connect" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = _q_fn_7 context scopeObject locals invocation.args))])
-  _ = (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "w")])
-  return (dataValue.lookup context scopeObject locals "w")
-  dataValue.undefined
+pub def run context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "kind" (arg arguments 0)
+  obj_put locals "args" (arg arguments 1)
+  obj_put locals "done" (arg arguments 2)
+  value4 = new_obj
+  obj_put value4 "app" (lookup context scopeObject locals "app")
+  obj_put value4 "archiver" (lookup context scopeObject locals "ar")
+  obj_put value4 "kind" (lookup context scopeObject locals "kind")
+  obj_put value4 "args" (lookup context scopeObject locals "args")
+  obj_put locals "w" (call_method (lookup context scopeObject locals "progComp") "createObject" [nullValue, (object value4)])
+  if truthy (lookup context scopeObject locals "done")
+    call_method (get (lookup context scopeObject locals "w") "finished") "connect" [(lookup context scopeObject locals "done")]
+  invoke context scopeObject locals "show" [(lookup context scopeObject locals "w")]
+  return (lookup context scopeObject locals "w")
+  undefined
 
-pub def run context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "kind" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "args" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "done" (dataValue.arg arguments 2)
-  _q_t4 = dataValue.new_obj
-  dataValue.obj_put _q_t4 "app" (dataValue.lookup context scopeObject locals "app")
-  dataValue.obj_put _q_t4 "archiver" (dataValue.lookup context scopeObject locals "ar")
-  dataValue.obj_put _q_t4 "kind" (dataValue.lookup context scopeObject locals "kind")
-  dataValue.obj_put _q_t4 "args" (dataValue.lookup context scopeObject locals "args")
-  dataValue.obj_put locals "w" (dataValue.call_method (dataValue.lookup context scopeObject locals "progComp") "createObject" [dataValue.nullValue, (dataValue.object _q_t4)])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "done")
-    _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "w") "finished") "connect" [(dataValue.lookup context scopeObject locals "done")])
-  _ = (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "w")])
-  return (dataValue.lookup context scopeObject locals "w")
-  dataValue.undefined
+pub def extractHere context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "path" (arg arguments 0)
+  value5 = orDefault (get (lookup context scopeObject locals "s") "extract_location") (str "beside")
+  if truthy (seq value5 (str "ask"))
+    value6 = new_obj
+    return (invoke context scopeObject locals "extractDialog" [(lookup context scopeObject locals "path"), (object value6)])
+  value7 = new_obj
+  obj_put value7 "archive" (lookup context scopeObject locals "path")
+  obj_put value7 "dest" (str "")
+  value8 = orDefault (get (lookup context scopeObject locals "s") "extract_folder") (str "auto")
+  obj_put value7 "folder" value8
+  obj_put value7 "overwrite" (str "ask")
+  invoke context scopeObject locals "extract" [(object value7), (bool true)]
+  undefined
 
-pub def extractHere context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "path" (dataValue.arg arguments 0)
-  mut _q_t5 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "extract_location")
-  if not (dataValue.truthy _q_t5)
-    _q_t5 = (dataValue.str "beside")
-  if dataValue.truthy (dataValue.seq _q_t5 (dataValue.str "ask"))
-    _q_t6 = dataValue.new_obj
-    return (dataValue.invoke context scopeObject locals "extractDialog" [(dataValue.lookup context scopeObject locals "path"), (dataValue.object _q_t6)])
-  _q_t7 = dataValue.new_obj
-  dataValue.obj_put _q_t7 "archive" (dataValue.lookup context scopeObject locals "path")
-  dataValue.obj_put _q_t7 "dest" (dataValue.str "")
-  mut _q_t8 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "extract_folder")
-  if not (dataValue.truthy _q_t8)
-    _q_t8 = (dataValue.str "auto")
-  dataValue.obj_put _q_t7 "folder" _q_t8
-  dataValue.obj_put _q_t7 "overwrite" (dataValue.str "ask")
-  _ = (dataValue.invoke context scopeObject locals "extract" [(dataValue.object _q_t7), (dataValue.bool true)])
-  dataValue.undefined
+pub def extract context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "args" (arg arguments 0)
+  obj_put locals "afterwards" (arg arguments 1)
+  obj_put locals "opts" (arg arguments 2)
+  value10 = objectOrEmpty (lookup context scopeObject locals "opts")
+  obj_put locals "o" value10
+  onResultStage12 = fn (replyStage12:Call) -> Value
+    replyScopeStage12 = childScope locals
+    obj_put replyScopeStage12 "r" (arg replyStage12.args 0)
+    value12 = if truthy (sne (get (lookup context scopeObject replyScopeStage12 "o") "reveal") undefined) then (get (lookup context scopeObject replyScopeStage12 "o") "reveal") else (lnot (lnot (get (lookup context scopeObject replyScopeStage12 "s") "archive_reveal")))
+    obj_put replyScopeStage12 "reveal" value12
+    value13 = if truthy (sne (get (lookup context scopeObject replyScopeStage12 "o") "trash") undefined) then (get (lookup context scopeObject replyScopeStage12 "o") "trash") else (lnot (lnot (get (lookup context scopeObject replyScopeStage12 "s") "archive_trash_after")))
+    obj_put replyScopeStage12 "trash" value13
+    mut value14 = (lnot (lookup context scopeObject replyScopeStage12 "afterwards"))
+    if truthy value14
+      value14 = (lnot (get (lookup context scopeObject replyScopeStage12 "o") "force"))
+    if truthy value14
+      return undefined
+    mut value15 = (lookup context scopeObject replyScopeStage12 "reveal")
+    if truthy value15
+      value15 = (get (lookup context scopeObject replyScopeStage12 "r") "shown")
+    if truthy value15
+      obj_put replyScopeStage12 "shown" (get (lookup context scopeObject replyScopeStage12 "r") "shown")
+      obj_put replyScopeStage12 "dest" (get (lookup context scopeObject replyScopeStage12 "r") "dest")
+      if truthy (seq (lookup context scopeObject replyScopeStage12 "shown") (lookup context scopeObject replyScopeStage12 "dest"))
+        mut value16 = (get (lookup context scopeObject replyScopeStage12 "r") "created")
+        if not (truthy value16)
+          value16 = (arr [])
+        call_method (lookup context scopeObject replyScopeStage12 "app") "openOrTab" [(arr [(lookup context scopeObject replyScopeStage12 "dest")]), value16]
+      else
+        call_method (lookup context scopeObject replyScopeStage12 "app") "openOrTab" [(arr [(lookup context scopeObject replyScopeStage12 "dest")]), (arr [(lookup context scopeObject replyScopeStage12 "shown")])]
+    mut value18 = (lookup context scopeObject replyScopeStage12 "trash")
+    if truthy value18
+      value18 = (get (lookup context scopeObject replyScopeStage12 "r") "whole")
+    mut value17 = value18
+    if truthy value17
+      mut value20 = (get (lookup context scopeObject replyScopeStage12 "r") "report")
+      if truthy value20
+        value20 = (get (get (lookup context scopeObject replyScopeStage12 "r") "report") "errors")
+      mut value19 = value20
+      if truthy value19
+        value19 = (get (get (get (lookup context scopeObject replyScopeStage12 "r") "report") "errors") "length")
+      value17 = (lnot value19)
+    if truthy value17
+      onResult2 = fn (inputs2:Call) -> Value
+        callbackScope2 = childScope replyScopeStage12
+        obj_put callbackScope2 "k" (arg inputs2.args 0)
+        (call_method (lookup context scopeObject callbackScope2 "grove") "trashPaths" [(lookup context scopeObject callbackScope2 "k"), (call_method (lookup context scopeObject callbackScope2 "JSON") "stringify" [(arr [(get (lookup context scopeObject callbackScope2 "args") "archive")])])])
+      onResult3 = fn (inputs3:Call) -> Value
+        callbackScope3 = childScope replyScopeStage12
+        obj_put callbackScope3 "x" (arg inputs3.args 0)
+        (call_method (lookup context scopeObject callbackScope3 "app") "refreshTrash" [])
+      call_method (lookup context scopeObject replyScopeStage12 "Async") "call" [(lookup context scopeObject replyScopeStage12 "grove"), (fun "" onResult2), (fun "" onResult3)]
+    undefined
+  return (invoke context scopeObject locals "run" [(str "extract"), (lookup context scopeObject locals "args"), (fun "" onResultStage12)])
+  undefined
 
-pub def _q_fn_13 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  mut _q_t12 = dataValue.undefined
-  if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "o") "reveal") dataValue.undefined)
-    _q_t12 = (dataValue.get (dataValue.lookup context scopeObject locals "o") "reveal")
-  else
-    _q_t12 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "s") "archive_reveal")))
-  dataValue.obj_put locals "reveal" _q_t12
-  mut _q_t13 = dataValue.undefined
-  if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "o") "trash") dataValue.undefined)
-    _q_t13 = (dataValue.get (dataValue.lookup context scopeObject locals "o") "trash")
-  else
-    _q_t13 = (dataValue.lnot (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "s") "archive_trash_after")))
-  dataValue.obj_put locals "trash" _q_t13
-  mut _q_t14 = (dataValue.lnot (dataValue.lookup context scopeObject locals "afterwards"))
-  if dataValue.truthy _q_t14
-    _q_t14 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "o") "force"))
-  if dataValue.truthy _q_t14
-    return dataValue.undefined
-  mut _q_t15 = (dataValue.lookup context scopeObject locals "reveal")
-  if dataValue.truthy _q_t15
-    _q_t15 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "shown")
-  if dataValue.truthy _q_t15
-    dataValue.obj_put locals "shown" (dataValue.get (dataValue.lookup context scopeObject locals "r") "shown")
-    dataValue.obj_put locals "dest" (dataValue.get (dataValue.lookup context scopeObject locals "r") "dest")
-    if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "shown") (dataValue.lookup context scopeObject locals "dest"))
-      mut _q_t16 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "created")
-      if not (dataValue.truthy _q_t16)
-        _q_t16 = (dataValue.arr [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "app") "openOrTab" [(dataValue.arr [(dataValue.lookup context scopeObject locals "dest")]), _q_t16])
-    else
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "app") "openOrTab" [(dataValue.arr [(dataValue.lookup context scopeObject locals "dest")]), (dataValue.arr [(dataValue.lookup context scopeObject locals "shown")])])
-  mut _q_t18 = (dataValue.lookup context scopeObject locals "trash")
-  if dataValue.truthy _q_t18
-    _q_t18 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "whole")
-  mut _q_t17 = _q_t18
-  if dataValue.truthy _q_t17
-    mut _q_t20 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "report")
-    if dataValue.truthy _q_t20
-      _q_t20 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "r") "report") "errors")
-    mut _q_t19 = _q_t20
-    if dataValue.truthy _q_t19
-      _q_t19 = (dataValue.get (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "r") "report") "errors") "length")
-    _q_t17 = (dataValue.lnot _q_t19)
-  if dataValue.truthy _q_t17
-    onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-      callbackScope2 = dataValue.childScope locals
-      dataValue.obj_put callbackScope2 "k" (dataValue.arg inputs2.args 0)
-      (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "grove") "trashPaths" [(dataValue.lookup context scopeObject callbackScope2 "k"), (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "JSON") "stringify" [(dataValue.arr [(dataValue.get (dataValue.lookup context scopeObject callbackScope2 "args") "archive")])])])
-    onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-      callbackScope3 = dataValue.childScope locals
-      dataValue.obj_put callbackScope3 "x" (dataValue.arg inputs3.args 0)
-      (dataValue.call_method (dataValue.lookup context scopeObject callbackScope3 "app") "refreshTrash" [])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.lookup context scopeObject locals "grove"), (dataValue.fun "" onResult2), (dataValue.fun "" onResult3)])
-  dataValue.undefined
+pub def extractDialog context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "path" (arg arguments 0)
+  obj_put locals "extra" (arg arguments 1)
+  value21 = new_obj
+  obj_put value21 "app" (lookup context scopeObject locals "app")
+  obj_put value21 "archiver" (lookup context scopeObject locals "ar")
+  obj_put value21 "archive" (lookup context scopeObject locals "path")
+  value22 = objectOrEmpty (lookup context scopeObject locals "extra")
+  obj_put value21 "extra" value22
+  obj_put locals "w" (call_method (lookup context scopeObject locals "extractComp") "createObject" [nullValue, (object value21)])
+  invoke context scopeObject locals "show" [(lookup context scopeObject locals "w")]
+  return (lookup context scopeObject locals "w")
+  undefined
 
-pub def extract context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "args" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "afterwards" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "opts" (dataValue.arg arguments 2)
-  mut _q_t10 = (dataValue.lookup context scopeObject locals "opts")
-  if not (dataValue.truthy _q_t10)
-    _q_t11 = dataValue.new_obj
-    _q_t10 = (dataValue.object _q_t11)
-  dataValue.obj_put locals "o" _q_t10
-  return (dataValue.invoke context scopeObject locals "run" [(dataValue.str "extract"), (dataValue.lookup context scopeObject locals "args"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = _q_fn_13 context scopeObject locals invocation.args))])
-  dataValue.undefined
+pub def compressDialog context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "paths" (arg arguments 0)
+  value24 = new_obj
+  obj_put value24 "app" (lookup context scopeObject locals "app")
+  obj_put value24 "archiver" (lookup context scopeObject locals "ar")
+  obj_put value24 "items" (lookup context scopeObject locals "paths")
+  obj_put locals "w" (call_method (lookup context scopeObject locals "compressComp") "createObject" [nullValue, (object value24)])
+  invoke context scopeObject locals "show" [(lookup context scopeObject locals "w")]
+  return (lookup context scopeObject locals "w")
+  undefined
 
-pub def extractDialog context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "path" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "extra" (dataValue.arg arguments 1)
-  _q_t21 = dataValue.new_obj
-  dataValue.obj_put _q_t21 "app" (dataValue.lookup context scopeObject locals "app")
-  dataValue.obj_put _q_t21 "archiver" (dataValue.lookup context scopeObject locals "ar")
-  dataValue.obj_put _q_t21 "archive" (dataValue.lookup context scopeObject locals "path")
-  mut _q_t22 = (dataValue.lookup context scopeObject locals "extra")
-  if not (dataValue.truthy _q_t22)
-    _q_t23 = dataValue.new_obj
-    _q_t22 = (dataValue.object _q_t23)
-  dataValue.obj_put _q_t21 "extra" _q_t22
-  dataValue.obj_put locals "w" (dataValue.call_method (dataValue.lookup context scopeObject locals "extractComp") "createObject" [dataValue.nullValue, (dataValue.object _q_t21)])
-  _ = (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "w")])
-  return (dataValue.lookup context scopeObject locals "w")
-  dataValue.undefined
+pub def quickCompress context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "paths" (arg arguments 0)
+  obj_put locals "fmt" (arg arguments 1)
+  if truthy (lnot (get (lookup context scopeObject locals "paths") "length"))
+    return undefined
+  obj_put locals "first" (get_idx (lookup context scopeObject locals "paths") (num 0.0))
+  value25 = orDefault (call_method (lookup context scopeObject locals "first") "substring" [(num 0.0), (call_method (lookup context scopeObject locals "first") "lastIndexOf" [(str "/")])]) (str "/")
+  obj_put locals "dir" value25
+  value26 = if truthy (seq (get (lookup context scopeObject locals "paths") "length") (num 1.0)) then (call_method (lookup context scopeObject locals "first") "substring" [(add (call_method (lookup context scopeObject locals "first") "lastIndexOf" [(str "/")]) (num 1.0))]) else (str "Archive")
+  obj_put locals "base" value26
+  onResultStage13 = fn (replyStage13:Call) -> Value
+    replyScopeStage13 = childScope locals
+    obj_put replyScopeStage13 "out" (arg replyStage13.args 0)
+    value27 = new_obj
+    obj_put value27 "items" (lookup context scopeObject replyScopeStage13 "paths")
+    obj_put value27 "out" (lookup context scopeObject replyScopeStage13 "out")
+    obj_put value27 "format" (lookup context scopeObject replyScopeStage13 "fmt")
+    value28 = if truthy (sne (get (lookup context scopeObject replyScopeStage13 "s") "archive_level") undefined) then (get (lookup context scopeObject replyScopeStage13 "s") "archive_level") else (num 5.0)
+    obj_put value27 "level" value28
+    onResult4 = fn (inputs4:Call) -> Value
+      callbackScope4 = childScope replyScopeStage13
+      obj_put callbackScope4 "r" (arg inputs4.args 0)
+      mut value30 = (get (lookup context scopeObject callbackScope4 "s") "archive_reveal")
+      if truthy value30
+        value30 = (get (lookup context scopeObject callbackScope4 "r") "files")
+      mut value29 = value30
+      if truthy value29
+        value29 = (get (get (lookup context scopeObject callbackScope4 "r") "files") "length")
+      if truthy value29
+        call_method (lookup context scopeObject callbackScope4 "app") "openOrTab" [(arr [(lookup context scopeObject callbackScope4 "dir")]), (get (lookup context scopeObject callbackScope4 "r") "files")]
+      undefined
+    (invoke context scopeObject replyScopeStage13 "run" [(str "create"), (object value27), (fun "" onResult4)])
+  invoke context scopeObject locals "uniqueOut" [(add (add (add (add (lookup context scopeObject locals "dir") (str "/")) (lookup context scopeObject locals "base")) (str ".")) (lookup context scopeObject locals "fmt")), (fun "" onResultStage13)]
+  undefined
 
-pub def compressDialog context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "paths" (dataValue.arg arguments 0)
-  _q_t24 = dataValue.new_obj
-  dataValue.obj_put _q_t24 "app" (dataValue.lookup context scopeObject locals "app")
-  dataValue.obj_put _q_t24 "archiver" (dataValue.lookup context scopeObject locals "ar")
-  dataValue.obj_put _q_t24 "items" (dataValue.lookup context scopeObject locals "paths")
-  dataValue.obj_put locals "w" (dataValue.call_method (dataValue.lookup context scopeObject locals "compressComp") "createObject" [dataValue.nullValue, (dataValue.object _q_t24)])
-  _ = (dataValue.invoke context scopeObject locals "show" [(dataValue.lookup context scopeObject locals "w")])
-  return (dataValue.lookup context scopeObject locals "w")
-  dataValue.undefined
+pub def ar_uniqueOutCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "k" (arg arguments 0)
+  (call_method (lookup context scopeObject locals "grove") "arcUnique" [(lookup context scopeObject locals "k"), (lookup context scopeObject locals "path")])
 
-pub def _q_fn_19 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "out" (dataValue.arg arguments 0)
-  _q_t27 = dataValue.new_obj
-  dataValue.obj_put _q_t27 "items" (dataValue.lookup context scopeObject locals "paths")
-  dataValue.obj_put _q_t27 "out" (dataValue.lookup context scopeObject locals "out")
-  dataValue.obj_put _q_t27 "format" (dataValue.lookup context scopeObject locals "fmt")
-  mut _q_t28 = dataValue.undefined
-  if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "s") "archive_level") dataValue.undefined)
-    _q_t28 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "archive_level")
-  else
-    _q_t28 = (dataValue.num 5.0)
-  dataValue.obj_put _q_t27 "level" _q_t28
-  onResult4 = fn (inputs4:dataValue.Call) -> dataValue.Value
-    callbackScope4 = dataValue.childScope locals
-    dataValue.obj_put callbackScope4 "r" (dataValue.arg inputs4.args 0)
-    mut _q_t30 = (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "s") "archive_reveal")
-    if dataValue.truthy _q_t30
-      _q_t30 = (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "r") "files")
-    mut _q_t29 = _q_t30
-    if dataValue.truthy _q_t29
-      _q_t29 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "r") "files") "length")
-    if dataValue.truthy _q_t29
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject callbackScope4 "app") "openOrTab" [(dataValue.arr [(dataValue.lookup context scopeObject callbackScope4 "dir")]), (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "r") "files")])
-    dataValue.undefined
-  (dataValue.invoke context scopeObject locals "run" [(dataValue.str "create"), (dataValue.object _q_t27), (dataValue.fun "" onResult4)])
+pub def ar_uniqueOutCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  mut value33 = (get (lookup context scopeObject locals "r") "path")
+  if not (truthy value33)
+    value33 = (lookup context scopeObject locals "path")
+  (invoke context scopeObject locals "fn" [value33])
 
-pub def quickCompress context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "paths" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "fmt" (dataValue.arg arguments 1)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "paths") "length"))
-    return dataValue.undefined
-  dataValue.obj_put locals "first" (dataValue.get_idx (dataValue.lookup context scopeObject locals "paths") (dataValue.num 0.0))
-  mut _q_t25 = (dataValue.call_method (dataValue.lookup context scopeObject locals "first") "substring" [(dataValue.num 0.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "first") "lastIndexOf" [(dataValue.str "/")])])
-  if not (dataValue.truthy _q_t25)
-    _q_t25 = (dataValue.str "/")
-  dataValue.obj_put locals "dir" _q_t25
-  mut _q_t26 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "paths") "length") (dataValue.num 1.0))
-    _q_t26 = (dataValue.call_method (dataValue.lookup context scopeObject locals "first") "substring" [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "first") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])
-  else
-    _q_t26 = (dataValue.str "Archive")
-  dataValue.obj_put locals "base" _q_t26
-  _ = (dataValue.invoke context scopeObject locals "uniqueOut" [(dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.lookup context scopeObject locals "dir") (dataValue.str "/")) (dataValue.lookup context scopeObject locals "base")) (dataValue.str ".")) (dataValue.lookup context scopeObject locals "fmt")), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = _q_fn_19 context scopeObject locals invocation.args))])
-  dataValue.undefined
+pub def size context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "n" (arg arguments 0)
+  return (call_method (lookup context scopeObject locals "app") "size" [(lookup context scopeObject locals "n")])
+  undefined
 
-pub def ar_uniqueOutCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcUnique" [(dataValue.lookup context scopeObject locals "k"), (dataValue.lookup context scopeObject locals "path")])
+pub def choose context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "title" (arg arguments 0)
+  obj_put locals "opts" (arg arguments 1)
+  obj_put locals "fn" (arg arguments 2)
+  value34 = new_obj
+  obj_put value34 "title" (lookup context scopeObject locals "title")
+  obj_put value34 "mode" (str "open")
+  obj_put value34 "archivesAsFiles" (bool true)
+  value35 = objectOrEmpty (lookup context scopeObject locals "opts")
+  obj_put locals "req" (call_method (lookup context scopeObject locals "Object") "assign" [(object value34), value35])
+  value37 = new_obj
+  obj_put value37 "app" (lookup context scopeObject locals "app")
+  obj_put value37 "request" (lookup context scopeObject locals "req")
+  obj_put value37 "onChosen" (lookup context scopeObject locals "fn")
+  obj_put locals "c" (call_method (lookup context scopeObject locals "chooserComp") "createObject" [nullValue, (object value37)])
+  call_method (lookup context scopeObject locals "c") "show" []
+  call_method (lookup context scopeObject locals "c") "raise" []
+  call_method (lookup context scopeObject locals "c") "requestActivate" []
+  return (lookup context scopeObject locals "c")
+  undefined
 
-pub def ar_uniqueOutCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  mut _q_t33 = (dataValue.get (dataValue.lookup context scopeObject locals "r") "path")
-  if not (dataValue.truthy _q_t33)
-    _q_t33 = (dataValue.lookup context scopeObject locals "path")
-  (dataValue.invoke context scopeObject locals "fn" [_q_t33])
-
-pub def size context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "n" (dataValue.arg arguments 0)
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "app") "size" [(dataValue.lookup context scopeObject locals "n")])
-  dataValue.undefined
-
-pub def choose context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "title" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "opts" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "fn" (dataValue.arg arguments 2)
-  _q_t34 = dataValue.new_obj
-  dataValue.obj_put _q_t34 "title" (dataValue.lookup context scopeObject locals "title")
-  dataValue.obj_put _q_t34 "mode" (dataValue.str "open")
-  dataValue.obj_put _q_t34 "archivesAsFiles" (dataValue.bool true)
-  mut _q_t35 = (dataValue.lookup context scopeObject locals "opts")
-  if not (dataValue.truthy _q_t35)
-    _q_t36 = dataValue.new_obj
-    _q_t35 = (dataValue.object _q_t36)
-  dataValue.obj_put locals "req" (dataValue.call_method (dataValue.lookup context scopeObject locals "Object") "assign" [(dataValue.object _q_t34), _q_t35])
-  _q_t37 = dataValue.new_obj
-  dataValue.obj_put _q_t37 "app" (dataValue.lookup context scopeObject locals "app")
-  dataValue.obj_put _q_t37 "request" (dataValue.lookup context scopeObject locals "req")
-  dataValue.obj_put _q_t37 "onChosen" (dataValue.lookup context scopeObject locals "fn")
-  dataValue.obj_put locals "c" (dataValue.call_method (dataValue.lookup context scopeObject locals "chooserComp") "createObject" [dataValue.nullValue, (dataValue.object _q_t37)])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "show" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "raise" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "c") "requestActivate" [])
-  return (dataValue.lookup context scopeObject locals "c")
-  dataValue.undefined
-
-pub def handle context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "req" (dataValue.arg arguments 0)
-  mut _q_t39 = (dataValue.get (dataValue.lookup context scopeObject locals "req") "paths")
-  if not (dataValue.truthy _q_t39)
-    _q_t39 = (dataValue.arr [])
-  dataValue.obj_put locals "ps" _q_t39
-  _q_t40 = (dataValue.get (dataValue.lookup context scopeObject locals "req") "action")
-  mut _q_t41: i64 = -1
-  if _q_t41 < 0
-    if dataValue.strict_eq _q_t40 (dataValue.str "archive")
-      _q_t41 = 0
-  if _q_t41 < 0
-    if dataValue.strict_eq _q_t40 (dataValue.str "extracthere")
-      _q_t41 = 1
-  if _q_t41 < 0
-    if dataValue.strict_eq _q_t40 (dataValue.str "extractto")
-      _q_t41 = 2
-  if _q_t41 < 0
-    if dataValue.strict_eq _q_t40 (dataValue.str "compress")
-      _q_t41 = 3
-  if _q_t41 < 0
-    if dataValue.strict_eq _q_t40 (dataValue.str "testarchive")
-      _q_t41 = 4
-  mut _q_t42 = false
+pub def handle context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "req" (arg arguments 0)
+  mut value39 = (get (lookup context scopeObject locals "req") "paths")
+  if not (truthy value39)
+    value39 = (arr [])
+  obj_put locals "ps" value39
+  value40 = (get (lookup context scopeObject locals "req") "action")
+  mut value41: i64 = -1
+  if value41 < 0
+    if strict_eq value40 (str "archive")
+      value41 = 0
+  if value41 < 0
+    if strict_eq value40 (str "extracthere")
+      value41 = 1
+  if value41 < 0
+    if strict_eq value40 (str "extractto")
+      value41 = 2
+  if value41 < 0
+    if strict_eq value40 (str "compress")
+      value41 = 3
+  if value41 < 0
+    if strict_eq value40 (str "testarchive")
+      value41 = 4
+  mut value42 = false
   while true
-    if _q_t42 or _q_t41 == 0
-      _q_t42 = true
-      if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "ps") "length"))
-        _ = (dataValue.invoke context scopeObject locals "openWindow" [(dataValue.str "")])
-      for _q_t43 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "ps")
-        dataValue.obj_put locals "p" _q_t43
-        _ = (dataValue.invoke context scopeObject locals "openWindow" [(dataValue.lookup context scopeObject locals "p")])
-      return (dataValue.bool true)
-    if _q_t42 or _q_t41 == 1
-      _q_t42 = true
-      for _q_t44 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "ps")
-        dataValue.obj_put locals "p" _q_t44
-        _ = (dataValue.invoke context scopeObject locals "extractHere" [(dataValue.lookup context scopeObject locals "p")])
-      return (dataValue.bool true)
-    if _q_t42 or _q_t41 == 2
-      _q_t42 = true
-      for _q_t45 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "ps")
-        dataValue.obj_put locals "p" _q_t45
-        _q_t46 = dataValue.new_obj
-        _ = (dataValue.invoke context scopeObject locals "extractDialog" [(dataValue.lookup context scopeObject locals "p"), (dataValue.object _q_t46)])
-      return (dataValue.bool true)
-    if _q_t42 or _q_t41 == 3
-      _q_t42 = true
-      _ = (dataValue.invoke context scopeObject locals "compressDialog" [(dataValue.lookup context scopeObject locals "ps")])
-      return (dataValue.bool true)
-    if _q_t42 or _q_t41 == 4
-      _q_t42 = true
-      for _q_t47 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "ps")
-        dataValue.obj_put locals "p" _q_t47
-        _ = (dataValue.invoke context scopeObject locals "test" [(dataValue.lookup context scopeObject locals "p"), (dataValue.str "")])
-      return (dataValue.bool true)
+    if value42 or value41 == 0
+      value42 = true
+      if truthy (lnot (get (lookup context scopeObject locals "ps") "length"))
+        invoke context scopeObject locals "openWindow" [(str "")]
+      for value43 in for_of_values (lookup context scopeObject locals "ps")
+        obj_put locals "p" value43
+        invoke context scopeObject locals "openWindow" [(lookup context scopeObject locals "p")]
+      return (bool true)
+    if value42 or value41 == 1
+      value42 = true
+      for value44 in for_of_values (lookup context scopeObject locals "ps")
+        obj_put locals "p" value44
+        invoke context scopeObject locals "extractHere" [(lookup context scopeObject locals "p")]
+      return (bool true)
+    if value42 or value41 == 2
+      value42 = true
+      for value45 in for_of_values (lookup context scopeObject locals "ps")
+        obj_put locals "p" value45
+        value46 = new_obj
+        invoke context scopeObject locals "extractDialog" [(lookup context scopeObject locals "p"), (object value46)]
+      return (bool true)
+    if value42 or value41 == 3
+      value42 = true
+      invoke context scopeObject locals "compressDialog" [(lookup context scopeObject locals "ps")]
+      return (bool true)
+    if value42 or value41 == 4
+      value42 = true
+      for value47 in for_of_values (lookup context scopeObject locals "ps")
+        obj_put locals "p" value47
+        invoke context scopeObject locals "test" [(lookup context scopeObject locals "p"), (str "")]
+      return (bool true)
     break
-  return (dataValue.bool false)
-  dataValue.undefined
+  return (bool false)
+  undefined
 
 pub def build_Archiver buildRequest:ui_core.BuildReq -> i64
   ui.mount "Archiver" buildRequest view6
 
 def view6 -> ui.Entry
-  ui.Widget "QtObject"
-    ui.id "ar"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "windows" "var" (dataValue.undefined)
-    ui.readonly "grove" "var" (dataValue.undefined)
-    ui.readonly "s" "var" (dataValue.undefined)
-    ui.property "winComp" "var" (dataValue.undefined)
-    ui.property "progComp" "var" (dataValue.undefined)
-    ui.property "extractComp" "var" (dataValue.undefined)
-    ui.property "compressComp" "var" (dataValue.undefined)
-    ui.property "chooserComp" "var" (dataValue.undefined)
-    ui.property "shot" "var" (dataValue.undefined)
+  QtObject
+    @id ar
+    @property app: var = (undefined)
+    @property windows: var = (undefined)
+    @readonly grove: var = (undefined)
+    @readonly s: var = (undefined)
+    @property winComp: var = (undefined)
+    @property progComp: var = (undefined)
+    @property extractComp: var = (undefined)
+    @property compressComp: var = (undefined)
+    @property chooserComp: var = (undefined)
+    @property shot: var = (undefined)
     ui.method "show" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "w" (dataValue.arg arguments 0)
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "show" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "raise" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "w") "requestActivate" [])
-      _ = (dataValue.invoke context scopeObject locals "shotLater" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "w" (arg arguments 0)
+      call_method (lookup context scopeObject locals "w") "show" []
+      call_method (lookup context scopeObject locals "w") "raise" []
+      call_method (lookup context scopeObject locals "w") "requestActivate" []
+      invoke context scopeObject locals "shotLater" []
+      undefined
     ui.method "openWindow" openWindow
     ui.method "run" run
     ui.method "extractHere" extractHere
     ui.method "extractToFolder" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "path" (dataValue.arg arguments 0)
-      _q_t9 = dataValue.new_obj
-      dataValue.obj_put _q_t9 "archive" (dataValue.lookup context scopeObject locals "path")
-      dataValue.obj_put _q_t9 "dest" (dataValue.str "")
-      dataValue.obj_put _q_t9 "folder" (dataValue.str "always")
-      dataValue.obj_put _q_t9 "overwrite" (dataValue.str "ask")
-      _ = (dataValue.invoke context scopeObject locals "extract" [(dataValue.object _q_t9), (dataValue.bool true)])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "path" (arg arguments 0)
+      value9 = new_obj
+      obj_put value9 "archive" (lookup context scopeObject locals "path")
+      obj_put value9 "dest" (str "")
+      obj_put value9 "folder" (str "always")
+      obj_put value9 "overwrite" (str "ask")
+      invoke context scopeObject locals "extract" [(object value9), (bool true)]
+      undefined
     ui.method "extract" extract
     ui.method "extractDialog" extractDialog
     ui.method "compressDialog" compressDialog
     ui.method "quickCompress" quickCompress
     ui.method "test" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "path" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "password" (dataValue.arg arguments 1)
-      _q_t31 = dataValue.new_obj
-      dataValue.obj_put _q_t31 "archive" (dataValue.lookup context scopeObject locals "path")
-      mut _q_t32 = (dataValue.lookup context scopeObject locals "password")
-      if not (dataValue.truthy _q_t32)
-        _q_t32 = (dataValue.str "")
-      dataValue.obj_put _q_t31 "password" _q_t32
-      _ = (dataValue.invoke context scopeObject locals "run" [(dataValue.str "test"), (dataValue.object _q_t31)])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "path" (arg arguments 0)
+      obj_put locals "password" (arg arguments 1)
+      value31 = new_obj
+      obj_put value31 "archive" (lookup context scopeObject locals "path")
+      value32 = orDefault (lookup context scopeObject locals "password") (str "")
+      obj_put value31 "password" value32
+      invoke context scopeObject locals "run" [(str "test"), (object value31)]
+      undefined
     ui.method "uniqueOut" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "path" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "fn" (dataValue.arg arguments 1)
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.lookup context scopeObject locals "grove"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = ar_uniqueOutCallback context scopeObject locals invocation.args)), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = ar_uniqueOutCallback2 context scopeObject locals invocation.args))])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "path" (arg arguments 0)
+      obj_put locals "fn" (arg arguments 1)
+      call_method (lookup context scopeObject locals "Async") "call" [(lookup context scopeObject locals "grove"), (fun "" (fn (invocation:Call) -> Value = ar_uniqueOutCallback context scopeObject locals invocation.args)), (fun "" (fn (invocation:Call) -> Value = ar_uniqueOutCallback2 context scopeObject locals invocation.args))]
+      undefined
     ui.method "size" size
     ui.method "choose" choose
     ui.method "shotLater" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t38 = (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject locals "app") "screenshot") (dataValue.str ""))
-      if dataValue.truthy _q_t38
-        _q_t38 = (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "shot") "running"))
-      if dataValue.truthy _q_t38
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "shot") "start" [])
-      dataValue.undefined
+      locals = rootScope
+      mut value38 = (sne (get (lookup context scopeObject locals "app") "screenshot") (str ""))
+      if truthy value38
+        value38 = (lnot (get (lookup context scopeObject locals "shot") "running"))
+      if truthy value38
+        call_method (lookup context scopeObject locals "shot") "start" []
+      undefined
     ui.method "handle" handle
-    ui.live "windows" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "grove" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "app") "grove")
-    ui.live "s" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "app") "settings")
+    windows: arr []
+    grove: get (ui.lookup s "app") "grove"
+    s: get (ui.lookup s "app") "settings"
     ui.delegate "winComp" "ArchiveWindow" buildArchiveWindow_winComp
     ui.delegate "progComp" "ArcProgressWindow" buildArcProgressWindow_progComp
     ui.delegate "extractComp" "ExtractDialog" buildExtractDialog_extractComp
     ui.delegate "compressComp" "CompressDialog" buildCompressDialog_compressComp
     ui.delegate "chooserComp" "FileChooser" buildFileChooser_chooserComp
     ui.reference "shot" 1
-    ui.Widget "Timer"
+    Timer
       ui.bind "interval" fn (context:i64, scopeObject:i64) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t48 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ar") "grove") "env" [(dataValue.str "GROVE_ARC_SHOT_MS")])
-        if not (dataValue.truthy _q_t48)
-          _q_t48 = (dataValue.num 2500.0)
-        (dataValue.invoke context scopeObject locals "Number" [_q_t48])
+        locals = rootScope
+        value48 = orDefault (call_method (get (lookup context scopeObject locals "ar") "grove") "env" [(str "GROVE_ARC_SHOT_MS")]) (num 2500.0)
+        (invoke context scopeObject locals "Number" [value48])
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ar") "grove") "grabWindows" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ar") "app") "screenshot")])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "quit" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (get (lookup context scopeObject locals "ar") "grove") "grabWindows" [(get (get (lookup context scopeObject locals "ar") "app") "screenshot")]
+        call_method (lookup context scopeObject locals "Qt") "quit" []
+        undefined
 
 pub def register -> ()
   ui_items.init

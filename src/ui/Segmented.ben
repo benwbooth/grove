@@ -1,52 +1,51 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import undefined, call_method, mul, num, get, sub, seq, str
+from ui_values import arr, add, div
 
 
 pub def buildGButton_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "GButton"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 34.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "s") "height") (dataValue.num 4.0))
-    ui.flag "capsule" true
-    ui.live "iconName" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "icon")
-    ui.live "tip" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "tip")
-    ui.live "checked" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "s") "current") (dataValue.get (ui.lookup s "modelData") "value"))
-    ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "s") "picked" [(dataValue.get (ui.lookup s "modelData") "value")]))
+  GButton
+    @property modelData: var = (undefined)
+    width:
+      (call_method (ui.lookup s "Math") "round" [(mul (num 34.0) (get (ui.lookup s "Theme") "pt"))])
+    height: sub (get (ui.lookup s "s") "height") (num 4.0)
+    capsule: true
+    iconName: get (ui.lookup s "modelData") "icon"
+    tip: get (ui.lookup s "modelData") "tip"
+    checked:
+      (seq (get (ui.lookup s "s") "current") (get (ui.lookup s "modelData") "value"))
+    ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "s") "picked" [(get (ui.lookup s "modelData") "value")]))
 
 pub def build_Segmented buildRequest:ui_core.BuildReq -> i64
   ui.mount "Segmented" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "s"
-    ui.property "items" "var" (dataValue.undefined)
-    ui.property "current" "string" (dataValue.str "")
+  Item
+    @id s
+    @property items: var = (undefined)
+    @property current: string = (str "")
     ui.signal "picked" ["value"]
-    ui.live "items" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.text "current" ""
-    ui.live "implicitHeight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "controlHeight")
-    ui.live "implicitWidth" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "row") "implicitWidth") (dataValue.num 4.0))
-    ui.Widget "GlassPanel"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "height") (dataValue.num 2.0))
-      ui.flag "shadow" false
-      ui.live "tint" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-    ui.Widget "Row"
-      ui.id "row"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.num "spacing" 0.0
-      ui.Widget "Repeater"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "s") "items")
+    items: arr []
+    current: ""
+    implicitHeight: get (ui.lookup s "Theme") "controlHeight"
+    implicitWidth:
+      (add (get (ui.lookup s "row") "implicitWidth") (num 4.0))
+    GlassPanel
+      anchors.fill: ui.lookup s "parent"
+      radius: div (ui.lookup s "height") (num 2.0)
+      shadow: false
+      tint: get (ui.lookup s "Theme") "field"
+    Row
+      @id row
+      anchors.centerIn: ui.lookup s "parent"
+      spacing: 0.0
+      Repeater
+        model: get (ui.lookup s "s") "items"
         ui.delegate "delegate" "GButton" buildGButton_delegate
 
 pub def register -> ()

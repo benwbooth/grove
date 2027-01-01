@@ -1,52 +1,50 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import num, get, mul, sub, bool
 
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.explicit "width"
-    ui.num "width" 6.0
-    ui.explicit "height"
-    ui.num "height" 6.0
-    ui.num "radius" 3.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-    ui.Widget "SequentialAnimation"
-      ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "b") "running")
-      ui.live "loops" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Animation") "Infinite")
+  Rectangle
+    @property index: int = (num 0.0)
+    width: 6.0
+    height: 6.0
+    radius: 3.0
+    color: get (ui.lookup s "Theme") "fgSecondary"
+    SequentialAnimation
+      running: get (ui.lookup s "b") "running"
+      loops: get (ui.lookup s "Animation") "Infinite"
       ui.reference "target" 0
-      ui.text "property" "opacity"
-      ui.Widget "PauseAnimation"
-        ui.live "duration" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (ui.lookup s "index") (dataValue.num 150.0))
-      ui.Widget "NumberAnimation"
-        ui.num "from" 0.2
-        ui.num "to" 1.0
-        ui.num "duration" 300.0
-      ui.Widget "NumberAnimation"
-        ui.num "from" 1.0
-        ui.num "to" 0.2
-        ui.num "duration" 300.0
-      ui.Widget "PauseAnimation"
-        ui.live "duration" fn (s:ui.Scope) -> ui.Value
-          (dataValue.mul (dataValue.sub (dataValue.num 2.0) (ui.lookup s "index")) (dataValue.num 150.0))
+      property: "opacity"
+      PauseAnimation
+        duration: mul (ui.lookup s "index") (num 150.0)
+      NumberAnimation
+        from: 0.2
+        to: 1.0
+        duration: 300.0
+      NumberAnimation
+        from: 1.0
+        to: 0.2
+        duration: 300.0
+      PauseAnimation
+        duration:
+          (mul (sub (num 2.0) (ui.lookup s "index")) (num 150.0))
 
 pub def build_BusyDots buildRequest:ui_core.BuildReq -> i64
   ui.mount "BusyDots" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Row"
-    ui.id "b"
-    ui.property "running" "bool" (dataValue.bool false)
-    ui.flag "running" false
-    ui.num "spacing" 4.0
-    ui.live "visible" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "running")
-    ui.Widget "Repeater"
-      ui.num "model" 3.0
+  Row
+    @id b
+    @property running: bool = (bool false)
+    running: false
+    spacing: 4.0
+    visible: ui.lookup s "running"
+    Repeater
+      model: 3.0
       ui.delegate "delegate" "Rectangle" buildRectangle_delegate
 
 pub def register -> ()

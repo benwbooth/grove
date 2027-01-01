@@ -1,222 +1,184 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, assign, lookup, bool, arr
+from ui_values import truthy, seq, get, num, call_method, get_idx, add, str
+from ui_values import new_regexp, set, invoke, Call, childScope, undefined, fun, new_obj
+from ui_values import object, Object, ge, gt, sne, sub, lnot
 
 
-pub def start context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "list" (dataValue.arg arguments 0)
-  _ = (dataValue.assign context scopeObject locals "paths" (dataValue.lookup context scopeObject locals "list"))
-  _ = (dataValue.assign context scopeObject locals "looked" (dataValue.bool false))
-  _ = (dataValue.assign context scopeObject locals "drives" (dataValue.arr []))
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "list") "length") (dataValue.num 1.0))
-    _q_t0 = (dataValue.call_method (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "list") (dataValue.num 0.0)) "substring" [(dataValue.add (dataValue.call_method (dataValue.get_idx (dataValue.lookup context scopeObject locals "list") (dataValue.num 0.0)) "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))]) "replace" [(dataValue.new_regexp "\\.[^.]*\$" ""), (dataValue.str "")])
-  else
-    _q_t0 = (dataValue.str "Disc")
-  dataValue.obj_put locals "base" _q_t0
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "volField") "text" (dataValue.lookup context scopeObject locals "base"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "isoField") "text" (dataValue.add (dataValue.add (dataValue.add (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "home" []) (dataValue.str "/")) (dataValue.lookup context scopeObject locals "base")) (dataValue.str ".iso")))
-  _ = (dataValue.invoke context scopeObject locals "open" [])
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "k" (dataValue.arg inputs1.args 0)
-    (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "app") "grove") "opticalDrives" [(dataValue.lookup context scopeObject callbackScope1 "k")])
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "r" (dataValue.arg inputs2.args 0)
-    mut _q_t1 = (dataValue.lookup context scopeObject callbackScope2 "r")
-    if not (dataValue.truthy _q_t1)
-      _q_t1 = (dataValue.arr [])
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "bs") "drives" _q_t1)
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "bs") "looked" (dataValue.bool true))
-    _ = (dataValue.set (dataValue.lookup context scopeObject callbackScope2 "picker") "currentIndex" (dataValue.num 0.0))
-    dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.get (dataValue.lookup context scopeObject locals "app") "grove"), (dataValue.fun "" onResult1), (dataValue.fun "" onResult2)])
-  dataValue.undefined
+pub def start context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "list" (arg arguments 0)
+  assign context scopeObject locals "paths" (lookup context scopeObject locals "list")
+  assign context scopeObject locals "looked" (bool false)
+  assign context scopeObject locals "drives" (arr [])
+  value0 = if truthy (seq (get (lookup context scopeObject locals "list") "length") (num 1.0)) then (call_method (call_method (get_idx (lookup context scopeObject locals "list") (num 0.0)) "substring" [(add (call_method (get_idx (lookup context scopeObject locals "list") (num 0.0)) "lastIndexOf" [(str "/")]) (num 1.0))]) "replace" [(new_regexp "\\.[^.]*\$" ""), (str "")]) else (str "Disc")
+  obj_put locals "base" value0
+  set (lookup context scopeObject locals "volField") "text" (lookup context scopeObject locals "base")
+  set (lookup context scopeObject locals "isoField") "text" (add (add (add (call_method (get (lookup context scopeObject locals "app") "grove") "home" []) (str "/")) (lookup context scopeObject locals "base")) (str ".iso"))
+  invoke context scopeObject locals "open" []
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "k" (arg inputs1.args 0)
+    (call_method (get (lookup context scopeObject callbackScope1 "app") "grove") "opticalDrives" [(lookup context scopeObject callbackScope1 "k")])
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "r" (arg inputs2.args 0)
+    mut value1 = (lookup context scopeObject callbackScope2 "r")
+    if not (truthy value1)
+      value1 = (arr [])
+    set (lookup context scopeObject callbackScope2 "bs") "drives" value1
+    set (lookup context scopeObject callbackScope2 "bs") "looked" (bool true)
+    set (lookup context scopeObject callbackScope2 "picker") "currentIndex" (num 0.0)
+    undefined
+  call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" onResult1), (fun "" onResult2)]
+  undefined
 
-pub def go context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t2 = dataValue.new_obj
-  dataValue.obj_put _q_t2 "paths" (dataValue.get (dataValue.lookup context scopeObject locals "bs") "paths")
-  dataValue.obj_put _q_t2 "volid" (dataValue.get (dataValue.lookup context scopeObject locals "volField") "text")
-  dataValue.obj_put _q_t2 "eject" (dataValue.get (dataValue.lookup context scopeObject locals "ejectBox") "checked")
-  dataValue.obj_put _q_t2 "simulate" (dataValue.get (dataValue.lookup context scopeObject locals "simBox") "checked")
-  mut _q_t3 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "bs") "isoChoice")
-    _q_t3 = (dataValue.str "")
-  else
-    _q_t3 = (dataValue.get (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "bs") "drives") (dataValue.get (dataValue.lookup context scopeObject locals "picker") "currentIndex")) "dev")
-  dataValue.obj_put _q_t2 "device" _q_t3
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "bs") "isoChoice")
-    _q_t4 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "isoField") "text") "replace" [(dataValue.new_regexp "^~" ""), (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "bs") "app") "grove") "home" [])])
-  else
-    _q_t4 = (dataValue.str "")
-  dataValue.obj_put _q_t2 "iso" _q_t4
-  dataValue.obj_put _q_t2 "dry_run" (dataValue.seq (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "bs") "app") "grove") "env" [(dataValue.str "GROVE_BURN_DRY_RUN")]) (dataValue.str "1"))
-  dataValue.obj_put locals "req" (dataValue.object _q_t2)
-  _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "bs") "app") "grove") "burn" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "req")])])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "bs") "close" [])
-  dataValue.undefined
+pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value2 = new_obj
+  obj_put value2 "paths" (get (lookup context scopeObject locals "bs") "paths")
+  obj_put value2 "volid" (get (lookup context scopeObject locals "volField") "text")
+  obj_put value2 "eject" (get (lookup context scopeObject locals "ejectBox") "checked")
+  obj_put value2 "simulate" (get (lookup context scopeObject locals "simBox") "checked")
+  value3 = if truthy (get (lookup context scopeObject locals "bs") "isoChoice") then (str "") else (get (get_idx (get (lookup context scopeObject locals "bs") "drives") (get (lookup context scopeObject locals "picker") "currentIndex")) "dev")
+  obj_put value2 "device" value3
+  value4 = if truthy (get (lookup context scopeObject locals "bs") "isoChoice") then (call_method (get (lookup context scopeObject locals "isoField") "text") "replace" [(new_regexp "^~" ""), (call_method (get (get (lookup context scopeObject locals "bs") "app") "grove") "home" [])]) else (str "")
+  obj_put value2 "iso" value4
+  obj_put value2 "dry_run" (seq (call_method (get (get (lookup context scopeObject locals "bs") "app") "grove") "env" [(str "GROVE_BURN_DRY_RUN")]) (str "1"))
+  obj_put locals "req" (object value2)
+  call_method (get (get (lookup context scopeObject locals "bs") "app") "grove") "burn" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "req")])]
+  call_method (lookup context scopeObject locals "bs") "close" []
+  undefined
 
-pub def picker_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  mut _q_t14 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "d") "canWrite")
-    _q_t14 = (dataValue.str "")
-  else
-    _q_t14 = (dataValue.str " — reads only")
-  (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "d") "name") (dataValue.str " (")) (dataValue.get (dataValue.lookup context scopeObject locals "d") "dev")) (dataValue.str ")")) _q_t14)
+pub def picker_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "d" (arg arguments 0)
+  value14 = if truthy (get (lookup context scopeObject locals "d") "canWrite") then (str "") else (str " — reads only")
+  (add (add (add (add (get (lookup context scopeObject locals "d") "name") (str " (")) (get (lookup context scopeObject locals "d") "dev")) (str ")")) value14)
 
 pub def build_BurnSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "BurnSheet" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "bs"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "paths" "var" (dataValue.undefined)
-    ui.property "drives" "var" (dataValue.undefined)
-    ui.property "looked" "bool" (dataValue.bool false)
-    ui.readonly "isoChoice" "bool" (dataValue.bool false)
-    ui.readonly "what" "string" (dataValue.str "")
+  Sheet
+    @id bs
+    @property app: var = (undefined)
+    @property win: var = (undefined)
+    @property paths: var = (undefined)
+    @property drives: var = (undefined)
+    @property looked: bool = (bool false)
+    @readonly isoChoice: bool = (bool false)
+    @readonly what: string = (str "")
     ui.method "start" start
     ui.method "goImage" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "picker") "currentIndex" (dataValue.get (dataValue.lookup context scopeObject locals "drives") "length"))
-      _ = (dataValue.invoke context scopeObject locals "go" [])
-      dataValue.undefined
+      locals = rootScope
+      set (lookup context scopeObject locals "picker") "currentIndex" (get (lookup context scopeObject locals "drives") "length")
+      invoke context scopeObject locals "go" []
+      undefined
     ui.method "go" go
-    ui.live "paths" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "drives" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "looked" false
-    ui.live "isoChoice" fn (s:ui.Scope) -> ui.Value
-      (dataValue.ge (dataValue.get (ui.lookup s "picker") "currentIndex") (dataValue.get (ui.lookup s "drives") "length"))
-    ui.live "what" fn (s:ui.Scope) -> ui.Value
-      mut _q_t5 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "paths") "length") (dataValue.num 1.0))
-        _q_t5 = (dataValue.add (dataValue.add (dataValue.str "“") (dataValue.call_method (dataValue.get_idx (ui.lookup s "paths") (dataValue.num 0.0)) "substring" [(dataValue.add (dataValue.call_method (dataValue.get_idx (ui.lookup s "paths") (dataValue.num 0.0)) "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])) (dataValue.str "”"))
-      else
-        _q_t5 = (dataValue.add (dataValue.get (ui.lookup s "paths") "length") (dataValue.str " items"))
-      _q_t5
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.add (dataValue.str "Burn ") (ui.lookup s "what")) (dataValue.str " to Disc"))
-    ui.live "message" fn (s:ui.Scope) -> ui.Value
-      mut _q_t6 = (ui.lookup s "looked")
-      if dataValue.truthy _q_t6
-        _q_t6 = (dataValue.seq (dataValue.get (ui.lookup s "drives") "length") (dataValue.num 0.0))
-      mut _q_t7 = dataValue.undefined
-      if dataValue.truthy _q_t6
-        _q_t7 = (dataValue.str "There's no disc burner connected to this computer. Grove can save a disc image (.iso) instead: burn it later on another computer, or open it in a virtual machine.")
-      else
-        _q_t7 = (dataValue.str "Insert a blank or rewritable disc. A folder's contents go at the top of the disc.")
-      _q_t7
+    paths: arr []
+    drives: arr []
+    looked: false
+    isoChoice:
+      (ge (get (ui.lookup s "picker") "currentIndex") (get (ui.lookup s "drives") "length"))
+    what:
+      value5 = if truthy (seq (get (ui.lookup s "paths") "length") (num 1.0)) then (add (add (str "“") (call_method (get_idx (ui.lookup s "paths") (num 0.0)) "substring" [(add (call_method (get_idx (ui.lookup s "paths") (num 0.0)) "lastIndexOf" [(str "/")]) (num 1.0))])) (str "”")) else (add (get (ui.lookup s "paths") "length") (str " items"))
+      value5
+    title:
+      (add (add (str "Burn ") (ui.lookup s "what")) (str " to Disc"))
+    message:
+      mut value6 = (ui.lookup s "looked")
+      if truthy value6
+        value6 = (seq (get (ui.lookup s "drives") "length") (num 0.0))
+      value7 = if truthy value6 then (str "There's no disc burner connected to this computer. Grove can save a disc image (.iso) instead: burn it later on another computer, or open it in a virtual machine.") else (str "Insert a blank or rewritable disc. A folder's contents go at the top of the disc.")
+      value7
     ui.references "buttons" [1, 2]
-    ui.Widget "PushButton"
-      ui.text "text" "Cancel"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "bs") "close" []))
-    ui.Widget "PushButton"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t8 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "bs") "isoChoice")
-          _q_t8 = (dataValue.str "Save Image")
-        else
-          _q_t8 = (dataValue.str "Burn")
-        _q_t8
-      ui.flag "primary" true
-      ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-        mut _q_t10 = (dataValue.get (ui.lookup s "bs") "looked")
-        if dataValue.truthy _q_t10
-          _q_t10 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "bs") "paths") "length") (dataValue.num 0.0))
-        mut _q_t9 = _q_t10
-        if dataValue.truthy _q_t9
-          mut _q_t11 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "bs") "isoChoice")
-            _q_t11 = (dataValue.sne (dataValue.get (ui.lookup s "isoField") "text") (dataValue.str ""))
+    PushButton
+      text: "Cancel"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "bs") "close" []))
+    PushButton
+      text:
+        value8 = if truthy (get (ui.lookup s "bs") "isoChoice") then (str "Save Image") else (str "Burn")
+        value8
+      primary: true
+      enabled:
+        mut value10 = (get (ui.lookup s "bs") "looked")
+        if truthy value10
+          value10 = (gt (get (get (ui.lookup s "bs") "paths") "length") (num 0.0))
+        mut value9 = value10
+        if truthy value9
+          mut value11 = undefined
+          if truthy (get (ui.lookup s "bs") "isoChoice")
+            value11 = (sne (get (ui.lookup s "isoField") "text") (str ""))
           else
-            mut _q_t12 = (dataValue.get_idx (dataValue.get (ui.lookup s "bs") "drives") (dataValue.get (ui.lookup s "picker") "currentIndex"))
-            if dataValue.truthy _q_t12
-              _q_t12 = (dataValue.get (dataValue.get_idx (dataValue.get (ui.lookup s "bs") "drives") (dataValue.get (ui.lookup s "picker") "currentIndex")) "canWrite")
-            _q_t11 = _q_t12
-          _q_t9 = _q_t11
-        _q_t9
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        mut _q_t13 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "bs") "isoChoice")
-          _q_t13 = (dataValue.str "Write a disc image file with these items")
-        else
-          _q_t13 = (dataValue.str "Burn these items to the disc in the drive")
-        _q_t13
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "bs") "go" []))
-    ui.Widget "Row"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.text "text" "Burner:"
-        ui.explicit "width"
-        ui.num "width" 90.0
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.Widget "GCombo"
-        ui.id "picker"
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 98.0))
+            mut value12 = (get_idx (get (ui.lookup s "bs") "drives") (get (ui.lookup s "picker") "currentIndex"))
+            if truthy value12
+              value12 = (get (get_idx (get (ui.lookup s "bs") "drives") (get (ui.lookup s "picker") "currentIndex")) "canWrite")
+            value11 = value12
+          value9 = value11
+        value9
+      tip:
+        value13 = if truthy (get (ui.lookup s "bs") "isoChoice") then (str "Write a disc image file with these items") else (str "Burn these items to the disc in the drive")
+        value13
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "bs") "go" []))
+    Row
+      width: get (ui.lookup s "parent") "width"
+      spacing: 8.0
+      GLabel
+        text: "Burner:"
+        width: 90.0
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+      GCombo
+        @id picker
+        width:
+          (sub (get (ui.lookup s "parent") "width") (num 98.0))
         ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "bs") "drives") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = picker_modelCallback context scopeObject locals invocation.args))]) "concat" [(dataValue.arr [(dataValue.str "Disc image file (.iso)")])])
-        ui.text "tip" "Which drive to burn with, or a disc image file"
-    ui.Widget "Row"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.text "text" "Disc name:"
-        ui.explicit "width"
-        ui.num "width" 90.0
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.Widget "GField"
-        ui.id "volField"
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 98.0))
-        ui.text "placeholderText" "Disc name"
-        ui.text "tip" "The name the disc shows when it's inserted (capitals, digits and _ only; others become _)"
-    ui.Widget "Row"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "bs") "isoChoice")
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.text "text" "Save as:"
-        ui.explicit "width"
-        ui.num "width" 90.0
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.Widget "GField"
-        ui.id "isoField"
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 98.0))
-        ui.text "tip" "Where to save the disc image"
-    ui.Widget "Column"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "bs") "isoChoice"))
-      ui.num "spacing" 4.0
-      ui.Widget "GCheck"
-        ui.id "ejectBox"
-        ui.text "text" "Eject the disc when it's done"
-        ui.flag "checked" true
-        ui.text "tip" "Push the disc out after burning"
-      ui.Widget "GCheck"
-        ui.id "simBox"
-        ui.text "text" "Test only (nothing is written)"
-        ui.text "tip" "The drive goes through the burn without writing, to check it would work"
+          locals = rootScope
+          (call_method (call_method (get (lookup context scopeObject locals "bs") "drives") "map" [(fun "" (fn (invocation:Call) -> Value = picker_modelCallback context scopeObject locals invocation.args))]) "concat" [(arr [(str "Disc image file (.iso)")])])
+        tip: "Which drive to burn with, or a disc image file"
+    Row
+      width: get (ui.lookup s "parent") "width"
+      spacing: 8.0
+      GLabel
+        text: "Disc name:"
+        width: 90.0
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+      GField
+        @id volField
+        width:
+          (sub (get (ui.lookup s "parent") "width") (num 98.0))
+        placeholderText: "Disc name"
+        tip: "The name the disc shows when it's inserted (capitals, digits and _ only; others become _)"
+    Row
+      visible: get (ui.lookup s "bs") "isoChoice"
+      width: get (ui.lookup s "parent") "width"
+      spacing: 8.0
+      GLabel
+        text: "Save as:"
+        width: 90.0
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+      GField
+        @id isoField
+        width:
+          (sub (get (ui.lookup s "parent") "width") (num 98.0))
+        tip: "Where to save the disc image"
+    Column
+      visible: lnot (get (ui.lookup s "bs") "isoChoice")
+      spacing: 4.0
+      GCheck
+        @id ejectBox
+        text: "Eject the disc when it's done"
+        checked: true
+        tip: "Push the disc out after burning"
+      GCheck
+        @id simBox
+        text: "Test only (nothing is written)"
+        tip: "The drive goes through the burn without writing, to check it would work"
 
 pub def register -> ()
   ui_items.init

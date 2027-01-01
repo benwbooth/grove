@@ -1,267 +1,236 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, call_method, lookup, num, truthy
+from ui_values import seq, undefined, set, sub, div, mul, get, assign
+from ui_values import le, invoke, lnot, gt, lt, band, bool, sne
+from ui_values import str, add, nullValue
 
 
-pub def zoomAt context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "px" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "py" (dataValue.arg arguments 1)
-  dataValue.obj_put locals "z" (dataValue.arg arguments 2)
-  dataValue.obj_put locals "nz" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 1.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.lookup context scopeObject locals "maxZoom"), (dataValue.lookup context scopeObject locals "z")])])
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "nz") (dataValue.lookup context scopeObject locals "zoom"))
-    return dataValue.undefined
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "stage") "x" (dataValue.sub (dataValue.lookup context scopeObject locals "px") (dataValue.div (dataValue.mul (dataValue.sub (dataValue.lookup context scopeObject locals "px") (dataValue.get (dataValue.lookup context scopeObject locals "stage") "x")) (dataValue.lookup context scopeObject locals "nz")) (dataValue.lookup context scopeObject locals "zoom"))))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "stage") "y" (dataValue.sub (dataValue.lookup context scopeObject locals "py") (dataValue.div (dataValue.mul (dataValue.sub (dataValue.lookup context scopeObject locals "py") (dataValue.get (dataValue.lookup context scopeObject locals "stage") "y")) (dataValue.lookup context scopeObject locals "nz")) (dataValue.lookup context scopeObject locals "zoom"))))
-  _ = (dataValue.assign context scopeObject locals "zoom" (dataValue.lookup context scopeObject locals "nz"))
-  if dataValue.truthy (dataValue.le (dataValue.lookup context scopeObject locals "zoom") (dataValue.num 1.001))
-    _ = (dataValue.invoke context scopeObject locals "reset" [])
+pub def zoomAt context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "px" (arg arguments 0)
+  obj_put locals "py" (arg arguments 1)
+  obj_put locals "z" (arg arguments 2)
+  obj_put locals "nz" (call_method (lookup context scopeObject locals "Math") "max" [(num 1.0), (call_method (lookup context scopeObject locals "Math") "min" [(lookup context scopeObject locals "maxZoom"), (lookup context scopeObject locals "z")])])
+  if truthy (seq (lookup context scopeObject locals "nz") (lookup context scopeObject locals "zoom"))
+    return undefined
+  set (lookup context scopeObject locals "stage") "x" (sub (lookup context scopeObject locals "px") (div (mul (sub (lookup context scopeObject locals "px") (get (lookup context scopeObject locals "stage") "x")) (lookup context scopeObject locals "nz")) (lookup context scopeObject locals "zoom")))
+  set (lookup context scopeObject locals "stage") "y" (sub (lookup context scopeObject locals "py") (div (mul (sub (lookup context scopeObject locals "py") (get (lookup context scopeObject locals "stage") "y")) (lookup context scopeObject locals "nz")) (lookup context scopeObject locals "zoom")))
+  assign context scopeObject locals "zoom" (lookup context scopeObject locals "nz")
+  if truthy (le (lookup context scopeObject locals "zoom") (num 1.001))
+    invoke context scopeObject locals "reset" []
   else
-    _ = (dataValue.invoke context scopeObject locals "clampPan" [])
-  dataValue.undefined
+    invoke context scopeObject locals "clampPan" []
+  undefined
 
-pub def PinchHandler_activeScaleChanged context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t7 = (dataValue.lnot (dataValue.lookup context scopeObject locals "active"))
-  if not (dataValue.truthy _q_t7)
-    _q_t7 = (dataValue.le (dataValue.lookup context scopeObject locals "last") (dataValue.num 0.0))
-  if dataValue.truthy _q_t7
-    return dataValue.undefined
-  dataValue.obj_put locals "f" (dataValue.div (dataValue.lookup context scopeObject locals "activeScale") (dataValue.lookup context scopeObject locals "last"))
-  _ = (dataValue.assign context scopeObject locals "last" (dataValue.lookup context scopeObject locals "activeScale"))
-  mut _q_t8 = (dataValue.gt (dataValue.lookup context scopeObject locals "f") (dataValue.num 0.0))
-  if dataValue.truthy _q_t8
-    _q_t8 = (dataValue.lt (dataValue.lookup context scopeObject locals "f") (dataValue.num 100.0))
-  if dataValue.truthy _q_t8
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "zoomAt" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "centroid") "position") "x"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "centroid") "position") "y"), (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "zv") "zoom") (dataValue.lookup context scopeObject locals "f"))])
-  dataValue.undefined
+pub def PinchHandler_activeScaleChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value7 = (lnot (lookup context scopeObject locals "active"))
+  if not (truthy value7)
+    value7 = (le (lookup context scopeObject locals "last") (num 0.0))
+  if truthy value7
+    return undefined
+  obj_put locals "f" (div (lookup context scopeObject locals "activeScale") (lookup context scopeObject locals "last"))
+  assign context scopeObject locals "last" (lookup context scopeObject locals "activeScale")
+  mut value8 = (gt (lookup context scopeObject locals "f") (num 0.0))
+  if truthy value8
+    value8 = (lt (lookup context scopeObject locals "f") (num 100.0))
+  if truthy value8
+    call_method (lookup context scopeObject locals "zv") "zoomAt" [(get (get (lookup context scopeObject locals "centroid") "position") "x"), (get (get (lookup context scopeObject locals "centroid") "position") "y"), (mul (get (lookup context scopeObject locals "zv") "zoom") (lookup context scopeObject locals "f"))]
+  undefined
 
-pub def WheelHandler_wheel context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.band (dataValue.get (dataValue.lookup context scopeObject locals "e") "modifiers") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "ControlModifier"))
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "e") "accepted" (dataValue.bool false))
-    return dataValue.undefined
-  mut _q_t10 = (dataValue.sne (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "x") (dataValue.num 0.0))
-  if not (dataValue.truthy _q_t10)
-    _q_t10 = (dataValue.sne (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "y") (dataValue.num 0.0))
-  mut _q_t11 = dataValue.undefined
-  if dataValue.truthy _q_t10
-    _q_t11 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "x")
-  else
-    _q_t11 = (dataValue.div (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "angleDelta") "x") (dataValue.num 2.0))
-  dataValue.obj_put locals "dx" _q_t11
-  mut _q_t12 = (dataValue.sne (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "x") (dataValue.num 0.0))
-  if not (dataValue.truthy _q_t12)
-    _q_t12 = (dataValue.sne (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "y") (dataValue.num 0.0))
-  mut _q_t13 = dataValue.undefined
-  if dataValue.truthy _q_t12
-    _q_t13 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "y")
-  else
-    _q_t13 = (dataValue.div (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "angleDelta") "y") (dataValue.num 2.0))
-  dataValue.obj_put locals "dy" _q_t13
-  if dataValue.truthy (dataValue.band (dataValue.get (dataValue.lookup context scopeObject locals "e") "modifiers") (dataValue.get (dataValue.lookup context scopeObject locals "Qt") "ShiftModifier"))
-    _ = (dataValue.assign context scopeObject locals "dx" (dataValue.lookup context scopeObject locals "dy"))
-    _ = (dataValue.assign context scopeObject locals "dy" (dataValue.num 0.0))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "panBy" [(dataValue.lookup context scopeObject locals "dx"), (dataValue.lookup context scopeObject locals "dy")])
-  dataValue.undefined
+pub def WheelHandler_wheel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "e" (arg arguments 0)
+  if truthy (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ControlModifier"))
+    set (lookup context scopeObject locals "e") "accepted" (bool false)
+    return undefined
+  mut value10 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0))
+  if not (truthy value10)
+    value10 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0))
+  value11 = if truthy value10 then (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") else (div (get (get (lookup context scopeObject locals "e") "angleDelta") "x") (num 2.0))
+  obj_put locals "dx" value11
+  mut value12 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0))
+  if not (truthy value12)
+    value12 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0))
+  value13 = if truthy value12 then (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") else (div (get (get (lookup context scopeObject locals "e") "angleDelta") "y") (num 2.0))
+  obj_put locals "dy" value13
+  if truthy (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))
+    assign context scopeObject locals "dx" (lookup context scopeObject locals "dy")
+    assign context scopeObject locals "dy" (num 0.0)
+  call_method (lookup context scopeObject locals "zv") "panBy" [(lookup context scopeObject locals "dx"), (lookup context scopeObject locals "dy")]
+  undefined
 
 pub def build_ZoomView buildRequest:ui_core.BuildReq -> i64
   ui.mount "ZoomView" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "zv"
-    ui.property "key" "string" (dataValue.str "")
-    ui.property "actualZoom" "real" (dataValue.num 0.0)
-    ui.property "zoom" "real" (dataValue.num 0.0)
-    ui.readonly "maxZoom" "real" (dataValue.num 0.0)
-    ui.readonly "zoomed" "bool" (dataValue.bool false)
+  Item
+    @id zv
+    @property key: string = (str "")
+    @property actualZoom: real = (num 0.0)
+    @property zoom: real = (num 0.0)
+    @readonly maxZoom: real = (num 0.0)
+    @readonly zoomed: bool = (bool false)
     ui.method "reset" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "zoom" (dataValue.num 1.0))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "stage") "x" (dataValue.num 0.0))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "stage") "y" (dataValue.num 0.0))
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "zoom" (num 1.0)
+      set (lookup context scopeObject locals "stage") "x" (num 0.0)
+      set (lookup context scopeObject locals "stage") "y" (num 0.0)
+      undefined
     ui.method "clampPan" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "stage") "x" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 0.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.sub (dataValue.lookup context scopeObject locals "width") (dataValue.mul (dataValue.lookup context scopeObject locals "width") (dataValue.lookup context scopeObject locals "zoom"))), (dataValue.get (dataValue.lookup context scopeObject locals "stage") "x")])]))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "stage") "y" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.num 0.0), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.sub (dataValue.lookup context scopeObject locals "height") (dataValue.mul (dataValue.lookup context scopeObject locals "height") (dataValue.lookup context scopeObject locals "zoom"))), (dataValue.get (dataValue.lookup context scopeObject locals "stage") "y")])]))
-      dataValue.undefined
+      locals = rootScope
+      set (lookup context scopeObject locals "stage") "x" (call_method (lookup context scopeObject locals "Math") "min" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "max" [(sub (lookup context scopeObject locals "width") (mul (lookup context scopeObject locals "width") (lookup context scopeObject locals "zoom"))), (get (lookup context scopeObject locals "stage") "x")])])
+      set (lookup context scopeObject locals "stage") "y" (call_method (lookup context scopeObject locals "Math") "min" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "max" [(sub (lookup context scopeObject locals "height") (mul (lookup context scopeObject locals "height") (lookup context scopeObject locals "zoom"))), (get (lookup context scopeObject locals "stage") "y")])])
+      undefined
     ui.method "zoomAt" zoomAt
     ui.method "panBy" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "dx" (dataValue.arg arguments 0)
-      dataValue.obj_put locals "dy" (dataValue.arg arguments 1)
-      _q_t1 = (dataValue.lookup context scopeObject locals "stage")
-      mut _q_t0 = dataValue.get _q_t1 "x"
-      _q_t0 = dataValue.set _q_t1 "x" (dataValue.add _q_t0 (dataValue.lookup context scopeObject locals "dx"))
-      _ = _q_t0
-      _q_t3 = (dataValue.lookup context scopeObject locals "stage")
-      mut _q_t2 = dataValue.get _q_t3 "y"
-      _q_t2 = dataValue.set _q_t3 "y" (dataValue.add _q_t2 (dataValue.lookup context scopeObject locals "dy"))
-      _ = _q_t2
-      _ = (dataValue.invoke context scopeObject locals "clampPan" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "dx" (arg arguments 0)
+      obj_put locals "dy" (arg arguments 1)
+      value1 = (lookup context scopeObject locals "stage")
+      mut value0 = get value1 "x"
+      value0 = set value1 "x" (add value0 (lookup context scopeObject locals "dx"))
+      value3 = (lookup context scopeObject locals "stage")
+      mut value2 = get value3 "y"
+      value2 = set value3 "y" (add value2 (lookup context scopeObject locals "dy"))
+      invoke context scopeObject locals "clampPan" []
+      undefined
     ui.alias "content" "stage" "data"
     ui.defaultProperty "content"
-    ui.text "key" ""
-    ui.num "actualZoom" 2.0
-    ui.num "zoom" 1.0
-    ui.live "maxZoom" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 16.0), (dataValue.mul (ui.lookup s "actualZoom") (dataValue.num 4.0))])
-    ui.live "zoomed" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (ui.lookup s "zoom") (dataValue.num 1.001))
-    ui.flag "clip" true
+    key: ""
+    actualZoom: 2.0
+    zoom: 1.0
+    maxZoom:
+      (call_method (ui.lookup s "Math") "max" [(num 16.0), (mul (ui.lookup s "actualZoom") (num 4.0))])
+    zoomed: gt (ui.lookup s "zoom") (num 1.001)
+    clip: true
     ui.on "keyChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "reset" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "reset" []
+      undefined
     ui.on "widthChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "clampPan" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "clampPan" []
+      undefined
     ui.on "heightChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "clampPan" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "clampPan" []
+      undefined
     ui.on "zoomChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "badge") "opacity" (dataValue.num 1.0))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "badgeTimer") "restart" [])
-      dataValue.undefined
-    ui.Widget "Item"
-      ui.id "stage"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "zv") "width")
-      ui.explicit "height"
-      ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "zv") "height")
-      ui.live "scale" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "zv") "zoom")
-      ui.live "transformOrigin" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Item") "TopLeft")
-    ui.Widget "PinchHandler"
-      ui.property "last" "real" (dataValue.num 0.0)
-      ui.num "last" 1.0
-      ui.value "target" (dataValue.nullValue)
+      locals = rootScope
+      set (lookup context scopeObject locals "badge") "opacity" (num 1.0)
+      call_method (lookup context scopeObject locals "badgeTimer") "restart" []
+      undefined
+    Item
+      @id stage
+      width: get (ui.lookup s "zv") "width"
+      height: get (ui.lookup s "zv") "height"
+      scale: get (ui.lookup s "zv") "zoom"
+      transformOrigin: get (ui.lookup s "Item") "TopLeft"
+    PinchHandler
+      @property last: real = (num 0.0)
+      last: 1.0
+      ui.value "target" (nullValue)
       ui.on "activeChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t5 = (dataValue.lookup context scopeObject locals "active")
-        if dataValue.truthy _q_t5
-          _q_t5 = (dataValue.gt (dataValue.lookup context scopeObject locals "activeScale") (dataValue.num 0.0))
-        mut _q_t6 = dataValue.undefined
-        if dataValue.truthy _q_t5
-          _q_t6 = (dataValue.lookup context scopeObject locals "activeScale")
-        else
-          _q_t6 = (dataValue.num 1.0)
-        _ = (dataValue.assign context scopeObject locals "last" _q_t6)
-        dataValue.undefined
+        locals = rootScope
+        mut value5 = (lookup context scopeObject locals "active")
+        if truthy value5
+          value5 = (gt (lookup context scopeObject locals "activeScale") (num 0.0))
+        value6 = if truthy value5 then (lookup context scopeObject locals "activeScale") else (num 1.0)
+        assign context scopeObject locals "last" value6
+        undefined
       ui.on "activeScaleChanged" PinchHandler_activeScaleChanged
-    ui.Widget "WheelHandler"
-      ui.live "orientation" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "Vertical")
-      ui.live "acceptedModifiers" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "ControlModifier")
-      ui.live "acceptedDevices" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "PointerDevice") "AllDevices")
+    WheelHandler
+      orientation: get (ui.lookup s "Qt") "Vertical"
+      acceptedModifiers: get (ui.lookup s "Qt") "ControlModifier"
+      acceptedDevices: get (ui.lookup s "PointerDevice") "AllDevices"
       ui.on "wheel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-        mut _q_t9 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "angleDelta") "y") (dataValue.num 0.0))
-          _q_t9 = (dataValue.div (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "angleDelta") "y") (dataValue.num 120.0))
-        else
-          _q_t9 = (dataValue.div (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "y") (dataValue.num 50.0))
-        dataValue.obj_put locals "d" _q_t9
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "zoomAt" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "point") "position") "x"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "point") "position") "y"), (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "zv") "zoom") (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "pow" [(dataValue.num 1.2), (dataValue.lookup context scopeObject locals "d")]))])
-        dataValue.undefined
-    ui.Widget "WheelHandler"
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "zv") "zoomed")
-      ui.live "orientation" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "Vertical")
-      ui.live "acceptedModifiers" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "KeyboardModifierMask")
-      ui.live "acceptedDevices" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "PointerDevice") "AllDevices")
+        locals = rootScope
+        obj_put locals "e" (arg arguments 0)
+        value9 = if truthy (sne (get (get (lookup context scopeObject locals "e") "angleDelta") "y") (num 0.0)) then (div (get (get (lookup context scopeObject locals "e") "angleDelta") "y") (num 120.0)) else (div (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 50.0))
+        obj_put locals "d" value9
+        call_method (lookup context scopeObject locals "zv") "zoomAt" [(get (get (lookup context scopeObject locals "point") "position") "x"), (get (get (lookup context scopeObject locals "point") "position") "y"), (mul (get (lookup context scopeObject locals "zv") "zoom") (call_method (lookup context scopeObject locals "Math") "pow" [(num 1.2), (lookup context scopeObject locals "d")]))]
+        undefined
+    WheelHandler
+      enabled: get (ui.lookup s "zv") "zoomed"
+      orientation: get (ui.lookup s "Qt") "Vertical"
+      acceptedModifiers: get (ui.lookup s "Qt") "KeyboardModifierMask"
+      acceptedDevices: get (ui.lookup s "PointerDevice") "AllDevices"
       ui.on "wheel" WheelHandler_wheel
-    ui.Widget "WheelHandler"
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "zv") "zoomed")
-      ui.live "orientation" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "Horizontal")
-      ui.live "acceptedModifiers" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "NoModifier")
-      ui.live "acceptedDevices" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "PointerDevice") "AllDevices")
+    WheelHandler
+      enabled: get (ui.lookup s "zv") "zoomed"
+      orientation: get (ui.lookup s "Qt") "Horizontal"
+      acceptedModifiers: get (ui.lookup s "Qt") "NoModifier"
+      acceptedDevices: get (ui.lookup s "PointerDevice") "AllDevices"
       ui.on "wheel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "e" (dataValue.arg arguments 0)
-        mut _q_t14 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "x") (dataValue.num 0.0))
-          _q_t14 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "pixelDelta") "x")
-        else
-          _q_t14 = (dataValue.div (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "e") "angleDelta") "x") (dataValue.num 2.0))
-        (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "panBy" [_q_t14, (dataValue.num 0.0)])
-    ui.Widget "DragHandler"
-      ui.property "lx" "real" (dataValue.num 0.0)
-      ui.property "ly" "real" (dataValue.num 0.0)
-      ui.num "lx" 0.0
-      ui.num "ly" 0.0
-      ui.value "target" (dataValue.nullValue)
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "zv") "zoomed")
-      ui.live "cursorShape" fn (s:ui.Scope) -> ui.Value
-        mut _q_t15 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "active")
-          _q_t15 = (dataValue.get (ui.lookup s "Qt") "ClosedHandCursor")
-        else
-          _q_t15 = (dataValue.get (ui.lookup s "Qt") "OpenHandCursor")
-        _q_t15
+        locals = rootScope
+        obj_put locals "e" (arg arguments 0)
+        value14 = if truthy (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0)) then (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") else (div (get (get (lookup context scopeObject locals "e") "angleDelta") "x") (num 2.0))
+        (call_method (lookup context scopeObject locals "zv") "panBy" [value14, (num 0.0)])
+    DragHandler
+      @property lx: real = (num 0.0)
+      @property ly: real = (num 0.0)
+      lx: 0.0
+      ly: 0.0
+      ui.value "target" (nullValue)
+      enabled: get (ui.lookup s "zv") "zoomed"
+      cursorShape:
+        value15 = if truthy (ui.lookup s "active") then (get (ui.lookup s "Qt") "ClosedHandCursor") else (get (ui.lookup s "Qt") "OpenHandCursor")
+        value15
       ui.on "activeChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.assign context scopeObject locals "lx" (dataValue.num 0.0))
-        _ = (dataValue.assign context scopeObject locals "ly" (dataValue.num 0.0))
-        dataValue.undefined
+        locals = rootScope
+        assign context scopeObject locals "lx" (num 0.0)
+        assign context scopeObject locals "ly" (num 0.0)
+        undefined
       ui.on "translationChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "panBy" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "translation") "x") (dataValue.lookup context scopeObject locals "lx")), (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "translation") "y") (dataValue.lookup context scopeObject locals "ly"))])
-        _ = (dataValue.assign context scopeObject locals "lx" (dataValue.get (dataValue.lookup context scopeObject locals "translation") "x"))
-        _ = (dataValue.assign context scopeObject locals "ly" (dataValue.get (dataValue.lookup context scopeObject locals "translation") "y"))
-        dataValue.undefined
-    ui.Widget "TapHandler"
-      ui.live "acceptedButtons" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "LeftButton")
+        locals = rootScope
+        call_method (lookup context scopeObject locals "zv") "panBy" [(sub (get (lookup context scopeObject locals "translation") "x") (lookup context scopeObject locals "lx")), (sub (get (lookup context scopeObject locals "translation") "y") (lookup context scopeObject locals "ly"))]
+        assign context scopeObject locals "lx" (get (lookup context scopeObject locals "translation") "x")
+        assign context scopeObject locals "ly" (get (lookup context scopeObject locals "translation") "y")
+        undefined
+    TapHandler
+      acceptedButtons: get (ui.lookup s "Qt") "LeftButton"
       ui.on "doubleTapped" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "ev" (dataValue.arg arguments 0)
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "zv") "zoomed")
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "reset" [])
+        locals = rootScope
+        obj_put locals "ev" (arg arguments 0)
+        if truthy (get (lookup context scopeObject locals "zv") "zoomed")
+          call_method (lookup context scopeObject locals "zv") "reset" []
         else
-          mut _q_t16 = dataValue.undefined
-          if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "zv") "actualZoom") (dataValue.num 1.05))
-            _q_t16 = (dataValue.get (dataValue.lookup context scopeObject locals "zv") "actualZoom")
-          else
-            _q_t16 = (dataValue.num 2.0)
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "zv") "zoomAt" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ev") "position") "x"), (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "ev") "position") "y"), _q_t16])
-        dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.id "badge"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "bottom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "bottom") "anchors"
-      ui.value "margins" (dataValue.num 8.0) "anchors"
-      ui.num "radius" 6.0
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.55)])
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "badgeText") "implicitWidth") (dataValue.num 14.0))
-      ui.explicit "height"
-      ui.live "height" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.get (ui.lookup s "badgeText") "implicitHeight") (dataValue.num 6.0))
-      ui.num "opacity" 0.0
-      ui.Widget "Behavior"
+          value16 = if truthy (gt (get (lookup context scopeObject locals "zv") "actualZoom") (num 1.05)) then (get (lookup context scopeObject locals "zv") "actualZoom") else (num 2.0)
+          call_method (lookup context scopeObject locals "zv") "zoomAt" [(get (get (lookup context scopeObject locals "ev") "position") "x"), (get (get (lookup context scopeObject locals "ev") "position") "y"), value16]
+        undefined
+    Rectangle
+      @id badge
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.bottom: get (ui.lookup s "parent") "bottom"
+      ui.value "margins" (num 8.0) "anchors"
+      radius: 6.0
+      color:
+        (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.55)])
+      width:
+        (add (get (ui.lookup s "badgeText") "implicitWidth") (num 14.0))
+      height:
+        (add (get (ui.lookup s "badgeText") "implicitHeight") (num 6.0))
+      opacity: 0.0
+      Behavior
         ui.reference "animation" 10
-        ui.Widget "NumberAnimation"
-          ui.num "duration" 250.0
+        NumberAnimation
+          duration: 250.0
           ui.reference "target" 8
-          ui.text "property" "opacity"
-      ui.Widget "GLabel"
-        ui.id "badgeText"
-        ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.text "color" "white"
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.div (dataValue.get (ui.lookup s "zv") "zoom") (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.01), (dataValue.get (ui.lookup s "zv") "actualZoom")])) (dataValue.num 100.0))]) (dataValue.str "%"))
-    ui.Widget "Timer"
-      ui.id "badgeTimer"
-      ui.num "interval" 900.0
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "badge") "opacity" (dataValue.num 0.0)))
+          property: "opacity"
+      GLabel
+        @id badgeText
+        anchors.centerIn: ui.lookup s "parent"
+        color: "white"
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+        text:
+          (add (call_method (ui.lookup s "Math") "round" [(mul (div (get (ui.lookup s "zv") "zoom") (call_method (ui.lookup s "Math") "max" [(num 0.01), (get (ui.lookup s "zv") "actualZoom")])) (num 100.0))]) (str "%"))
+    Timer
+      @id badgeTimer
+      interval: 900.0
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "badge") "opacity" (num 0.0)))
 
 pub def register -> ()
   ui_items.init

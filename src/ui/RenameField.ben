@@ -1,81 +1,82 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import undefined, num, str, bool, neg, get, rootScope, assign
+from ui_values import lookup, invoke, obj_put, call_method, lnot, truthy, gt, set
 
 
 pub def build_RenameField buildRequest:ui_core.BuildReq -> i64
   ui.mount "RenameField" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "TextField"
-    ui.id "f"
-    ui.property "pane" "var" (dataValue.undefined)
-    ui.property "row" "int" (dataValue.num 0.0)
-    ui.property "original" "string" (dataValue.str "")
-    ui.property "isDir" "bool" (dataValue.bool false)
-    ui.property "done" "bool" (dataValue.bool false)
-    ui.live "row" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.text "original" ""
-    ui.flag "isDir" false
-    ui.flag "done" false
-    ui.live "family" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "family") "font"
-    ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "body") "font"
-    ui.live "renderType" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "NativeRendering")
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fg")
-    ui.live "selectionColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
-    ui.live "selectedTextColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accentText")
-    ui.num "padding" 2.0
-    ui.num "leftPadding" 4.0
-    ui.num "rightPadding" 4.0
-    ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "AlignLeft")
+  TextField
+    @id f
+    @property pane: var = (undefined)
+    @property row: int = (num 0.0)
+    @property original: string = (str "")
+    @property isDir: bool = (bool false)
+    @property done: bool = (bool false)
+    row: neg (num 1.0)
+    original: ""
+    isDir: false
+    done: false
+    font.family: get (ui.lookup s "Theme") "family"
+    font.pixelSize: get (ui.lookup s "Theme") "body"
+    renderType: get (ui.lookup s "Text") "NativeRendering"
+    color: get (ui.lookup s "Theme") "fg"
+    selectionColor: get (ui.lookup s "Theme") "accent"
+    selectedTextColor: get (ui.lookup s "Theme") "accentText"
+    padding: 2.0
+    leftPadding: 4.0
+    rightPadding: 4.0
+    horizontalAlignment: get (ui.lookup s "TextInput") "AlignLeft"
     ui.reference "background" 1
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "text" (dataValue.lookup context scopeObject locals "original"))
-      _ = (dataValue.invoke context scopeObject locals "forceActiveFocus" [])
-      dataValue.obj_put locals "dot" (dataValue.call_method (dataValue.lookup context scopeObject locals "original") "lastIndexOf" [(dataValue.str ".")])
-      mut _q_t0 = (dataValue.lnot (dataValue.lookup context scopeObject locals "isDir"))
-      if dataValue.truthy _q_t0
-        _q_t0 = (dataValue.gt (dataValue.lookup context scopeObject locals "dot") (dataValue.num 0.0))
-      if dataValue.truthy _q_t0
-        _ = (dataValue.invoke context scopeObject locals "select" [(dataValue.num 0.0), (dataValue.lookup context scopeObject locals "dot")])
+      locals = rootScope
+      assign context scopeObject locals "text" (lookup context scopeObject locals "original")
+      invoke context scopeObject locals "forceActiveFocus" []
+      obj_put locals "dot" (call_method (lookup context scopeObject locals "original") "lastIndexOf" [(str ".")])
+      mut value0 = (lnot (lookup context scopeObject locals "isDir"))
+      if truthy value0
+        value0 = (gt (lookup context scopeObject locals "dot") (num 0.0))
+      if truthy value0
+        invoke context scopeObject locals "select" [(num 0.0), (lookup context scopeObject locals "dot")]
       else
-        _ = (dataValue.invoke context scopeObject locals "selectAll" [])
-      dataValue.undefined
-    ui.Attached "Keys"
+        invoke context scopeObject locals "selectAll" []
+      undefined
+    @attached Keys
       ui.on "returnPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.assign context scopeObject locals "done" (dataValue.bool true))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "commitRename" [(dataValue.lookup context scopeObject locals "row"), (dataValue.lookup context scopeObject locals "text")])
-        dataValue.undefined
-    ui.Attached "Keys"
+        locals = rootScope
+        assign context scopeObject locals "done" (bool true)
+        call_method (lookup context scopeObject locals "pane") "commitRename" [(lookup context scopeObject locals "row"), (lookup context scopeObject locals "text")]
+        undefined
+    @attached Keys
       ui.on "enterPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.assign context scopeObject locals "done" (dataValue.bool true))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "commitRename" [(dataValue.lookup context scopeObject locals "row"), (dataValue.lookup context scopeObject locals "text")])
-        dataValue.undefined
-    ui.Attached "Keys"
+        locals = rootScope
+        assign context scopeObject locals "done" (bool true)
+        call_method (lookup context scopeObject locals "pane") "commitRename" [(lookup context scopeObject locals "row"), (lookup context scopeObject locals "text")]
+        undefined
+    @attached Keys
       ui.on "escapePressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.assign context scopeObject locals "done" (dataValue.bool true))
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "pane") "renamingRow" (dataValue.neg (dataValue.num 1.0)))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "forceActiveFocus" [])
-        dataValue.undefined
+        locals = rootScope
+        assign context scopeObject locals "done" (bool true)
+        set (lookup context scopeObject locals "pane") "renamingRow" (neg (num 1.0))
+        call_method (lookup context scopeObject locals "pane") "forceActiveFocus" []
+        undefined
     ui.on "activeFocusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t4 = (dataValue.lnot (dataValue.lookup context scopeObject locals "activeFocus"))
-      if dataValue.truthy _q_t4
-        _q_t4 = (dataValue.lnot (dataValue.lookup context scopeObject locals "done"))
-      if dataValue.truthy _q_t4
-        _ = (dataValue.assign context scopeObject locals "done" (dataValue.bool true))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "commitRename" [(dataValue.lookup context scopeObject locals "row"), (dataValue.lookup context scopeObject locals "text")])
-      dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "window")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent") "border"
-      ui.value "width" (dataValue.num 2.0) "border"
-      ui.num "radius" 4.0
+      locals = rootScope
+      mut value4 = (lnot (lookup context scopeObject locals "activeFocus"))
+      if truthy value4
+        value4 = (lnot (lookup context scopeObject locals "done"))
+      if truthy value4
+        assign context scopeObject locals "done" (bool true)
+        call_method (lookup context scopeObject locals "pane") "commitRename" [(lookup context scopeObject locals "row"), (lookup context scopeObject locals "text")]
+      undefined
+    Rectangle
+      color: get (ui.lookup s "Theme") "window"
+      border.color: get (ui.lookup s "Theme") "accent"
+      ui.value "width" (num 2.0) "border"
+      radius: 4.0
 
 pub def register -> ()
   ui_items.init

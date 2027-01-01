@@ -1,290 +1,230 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import num, str, sub, get, seq, rootScope, truthy, lookup
+from ui_values import set, undefined, call_method, add, Object, Value, childScope, obj_put
+from ui_values import Call, arg, ge, fun, lt, arr, bool, sne
+from ui_values import mul, invoke, gt, get_idx, assign
 
 
 pub def buildItemDelegate_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "ItemDelegate"
-    ui.id "d"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.property "modelData" "string" (dataValue.str "")
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "list") "width") (dataValue.num 4.0))
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "menuRow")
-    ui.live "highlighted" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "list") "currentIndex") (ui.lookup s "index"))
-    ui.flag "hoverEnabled" true
+  ItemDelegate
+    @id d
+    @property index: int = (num 0.0)
+    @property modelData: string = (str "")
+    width: sub (get (ui.lookup s "list") "width") (num 4.0)
+    height: get (ui.lookup s "Theme") "menuRow"
+    highlighted:
+      (seq (get (ui.lookup s "list") "currentIndex") (ui.lookup s "index"))
+    hoverEnabled: true
     ui.reference "background" 1
     ui.reference "contentItem" 2
     ui.on "hoveredChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "hovered")
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "list") "currentIndex" (dataValue.lookup context scopeObject locals "index"))
-      dataValue.undefined
-    ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "sp") "choose" [(dataValue.get (ui.lookup s "d") "modelData")]))
-    ui.Widget "Rectangle"
-      ui.num "radius" 6.0
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t0 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "d") "highlighted")
-          _q_t0 = (dataValue.get (ui.lookup s "Theme") "accent")
-        else
-          _q_t0 = (dataValue.str "transparent")
-        _q_t0
-    ui.Widget "GLabel"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t1 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "d") "modelData") (dataValue.get (dataValue.get (ui.lookup s "sp") "doc") "syntax"))
-          _q_t1 = (dataValue.str "✓ ")
-        else
-          _q_t1 = (dataValue.str "    ")
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "d") "modelData") (dataValue.str ""))
-          _q_t2 = (dataValue.get (ui.lookup s "sp") "autoLabel")
-        else
-          _q_t2 = (dataValue.get (ui.lookup s "d") "modelData")
-        (dataValue.add _q_t1 _q_t2)
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "d") "highlighted")
-          _q_t3 = (dataValue.get (ui.lookup s "Theme") "accentText")
-        else
-          _q_t3 = (dataValue.get (ui.lookup s "Theme") "fg")
-        _q_t3
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideRight")
-      ui.num "leftPadding" 4.0
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "hovered")
+        set (lookup context scopeObject locals "list") "currentIndex" (lookup context scopeObject locals "index")
+      undefined
+    ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sp") "choose" [(get (ui.lookup s "d") "modelData")]))
+    Rectangle
+      radius: 6.0
+      color:
+        value0 = if truthy (get (ui.lookup s "d") "highlighted") then (get (ui.lookup s "Theme") "accent") else (str "transparent")
+        value0
+    GLabel
+      text:
+        value1 = if truthy (seq (get (ui.lookup s "d") "modelData") (get (get (ui.lookup s "sp") "doc") "syntax")) then (str "✓ ") else (str "    ")
+        value2 = if truthy (seq (get (ui.lookup s "d") "modelData") (str "")) then (get (ui.lookup s "sp") "autoLabel") else (get (ui.lookup s "d") "modelData")
+        (add value1 value2)
+      color:
+        value3 = if truthy (get (ui.lookup s "d") "highlighted") then (get (ui.lookup s "Theme") "accentText") else (get (ui.lookup s "Theme") "fg")
+        value3
+      elide: get (ui.lookup s "Text") "ElideRight"
+      leftPadding: 4.0
 
-pub def sp_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "q" (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "search") "text") "trim" []) "toLowerCase" [])
-  mut _q_t7 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "q")
-    onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-      callbackScope1 = dataValue.childScope locals
-      dataValue.obj_put callbackScope1 "n" (dataValue.arg inputs1.args 0)
-      (dataValue.ge (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject callbackScope1 "n") "toLowerCase" []) "indexOf" [(dataValue.lookup context scopeObject callbackScope1 "q")]) (dataValue.num 0.0))
-    _q_t7 = (dataValue.call_method (dataValue.lookup context scopeObject locals "all") "filter" [(dataValue.fun "" onResult1)])
+pub def sp_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "q" (call_method (call_method (get (lookup context scopeObject locals "search") "text") "trim" []) "toLowerCase" [])
+  mut value7 = undefined
+  if truthy (lookup context scopeObject locals "q")
+    onResult1 = fn (inputs1:Call) -> Value
+      callbackScope1 = childScope locals
+      obj_put callbackScope1 "n" (arg inputs1.args 0)
+      (ge (call_method (call_method (lookup context scopeObject callbackScope1 "n") "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope1 "q")]) (num 0.0))
+    value7 = (call_method (lookup context scopeObject locals "all") "filter" [(fun "" onResult1)])
   else
-    _q_t7 = (dataValue.lookup context scopeObject locals "all")
-  dataValue.obj_put locals "l" _q_t7
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "q")
-    onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-      callbackScope2 = dataValue.childScope locals
-      dataValue.obj_put callbackScope2 "a" (dataValue.arg inputs2.args 0)
-      dataValue.obj_put callbackScope2 "b" (dataValue.arg inputs2.args 1)
-      mut _q_t8 = dataValue.undefined
-      if dataValue.truthy (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "b") "toLowerCase" []) "startsWith" [(dataValue.lookup context scopeObject callbackScope2 "q")])
-        _q_t8 = (dataValue.num 1.0)
-      else
-        _q_t8 = (dataValue.num 0.0)
-      mut _q_t9 = dataValue.undefined
-      if dataValue.truthy (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject callbackScope2 "a") "toLowerCase" []) "startsWith" [(dataValue.lookup context scopeObject callbackScope2 "q")])
-        _q_t9 = (dataValue.num 1.0)
-      else
-        _q_t9 = (dataValue.num 0.0)
-      (dataValue.sub _q_t8 _q_t9)
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "l") "sort" [(dataValue.fun "" onResult2)])
-  mut _q_t10 = (dataValue.lookup context scopeObject locals "q")
-  if dataValue.truthy _q_t10
-    _q_t10 = (dataValue.lt (dataValue.call_method (dataValue.str "automatic") "indexOf" [(dataValue.lookup context scopeObject locals "q")]) (dataValue.num 0.0))
-  mut _q_t11 = dataValue.undefined
-  if dataValue.truthy _q_t10
-    _q_t11 = (dataValue.arr [])
-  else
-    _q_t11 = (dataValue.arr [(dataValue.str "")])
-  return (dataValue.call_method _q_t11 "concat" [(dataValue.lookup context scopeObject locals "l")])
-  dataValue.undefined
+    value7 = (lookup context scopeObject locals "all")
+  obj_put locals "l" value7
+  if truthy (lookup context scopeObject locals "q")
+    onResult2 = fn (inputs2:Call) -> Value
+      callbackScope2 = childScope locals
+      obj_put callbackScope2 "a" (arg inputs2.args 0)
+      obj_put callbackScope2 "b" (arg inputs2.args 1)
+      value8 = if truthy (call_method (call_method (lookup context scopeObject callbackScope2 "b") "toLowerCase" []) "startsWith" [(lookup context scopeObject callbackScope2 "q")]) then (num 1.0) else (num 0.0)
+      value9 = if truthy (call_method (call_method (lookup context scopeObject callbackScope2 "a") "toLowerCase" []) "startsWith" [(lookup context scopeObject callbackScope2 "q")]) then (num 1.0) else (num 0.0)
+      (sub value8 value9)
+    call_method (lookup context scopeObject locals "l") "sort" [(fun "" onResult2)]
+  mut value10 = (lookup context scopeObject locals "q")
+  if truthy value10
+    value10 = (lt (call_method (str "automatic") "indexOf" [(lookup context scopeObject locals "q")]) (num 0.0))
+  value11 = if truthy value10 then (arr []) else (arr [(str "")])
+  return (call_method value11 "concat" [(lookup context scopeObject locals "l")])
+  undefined
 
 pub def build_SyntaxPicker buildRequest:ui_core.BuildReq -> i64
   ui.mount "SyntaxPicker" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "GButton"
-    ui.id "sp"
-    ui.property "doc" "var" (dataValue.undefined)
-    ui.property "slim" "bool" (dataValue.bool false)
-    ui.readonly "current" "string" (dataValue.str "")
-    ui.readonly "autoLabel" "string" (dataValue.str "")
-    ui.readonly "all" "var" (dataValue.undefined)
-    ui.readonly "shown" "var" (dataValue.undefined)
+  GButton
+    @id sp
+    @property doc: var = (undefined)
+    @property slim: bool = (bool false)
+    @readonly current: string = (str "")
+    @readonly autoLabel: string = (str "")
+    @readonly all: var = (undefined)
+    @readonly shown: var = (undefined)
     ui.method "open" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "doc") "requestLanguages" [])
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "search") "text" (dataValue.str ""))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "menu") "open" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "search") "forceActiveFocus" [])
-      dataValue.undefined
+      locals = rootScope
+      call_method (lookup context scopeObject locals "doc") "requestLanguages" []
+      set (lookup context scopeObject locals "search") "text" (str "")
+      call_method (lookup context scopeObject locals "menu") "open" []
+      call_method (lookup context scopeObject locals "search") "forceActiveFocus" []
+      undefined
     ui.method "choose" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "lang" (dataValue.arg arguments 0)
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "menu") "close" [])
-      if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "lang") (dataValue.get (dataValue.lookup context scopeObject locals "doc") "syntax"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "doc") "chooseSyntax" [(dataValue.lookup context scopeObject locals "lang")])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "lang" (arg arguments 0)
+      call_method (lookup context scopeObject locals "menu") "close" []
+      if truthy (sne (lookup context scopeObject locals "lang") (get (lookup context scopeObject locals "doc") "syntax"))
+        call_method (lookup context scopeObject locals "doc") "chooseSyntax" [(lookup context scopeObject locals "lang")]
+      undefined
     ui.factoryId "d" "ItemDelegate" buildItemDelegate_delegate
-    ui.flag "slim" false
-    ui.live "current" fn (s:ui.Scope) -> ui.Value
-      mut _q_t4 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "doc") "syntax") (dataValue.str ""))
-        _q_t4 = (dataValue.get (ui.lookup s "doc") "syntax")
-      else
-        _q_t4 = (dataValue.str "Automatic")
-      _q_t4
-    ui.live "autoLabel" fn (s:ui.Scope) -> ui.Value
-      mut _q_t5 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "doc") "detected")
-        _q_t5 = (dataValue.add (dataValue.add (dataValue.str " (") (dataValue.get (ui.lookup s "doc") "detected")) (dataValue.str ")"))
-      else
-        _q_t5 = (dataValue.str "")
-      (dataValue.add (dataValue.str "Automatic") _q_t5)
-    ui.live "all" fn (s:ui.Scope) -> ui.Value
-      mut _q_t6 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "doc") "languages")
-        _q_t6 = (dataValue.call_method (ui.lookup s "JSON") "parse" [(dataValue.get (ui.lookup s "doc") "languages")])
-      else
-        _q_t6 = (dataValue.arr [])
-      _q_t6
+    slim: false
+    current:
+      value4 = if truthy (sne (get (ui.lookup s "doc") "syntax") (str "")) then (get (ui.lookup s "doc") "syntax") else (str "Automatic")
+      value4
+    autoLabel:
+      value5 = if truthy (get (ui.lookup s "doc") "detected") then (add (add (str " (") (get (ui.lookup s "doc") "detected")) (str ")")) else (str "")
+      (add (str "Automatic") value5)
+    all:
+      value6 = if truthy (get (ui.lookup s "doc") "languages") then (call_method (ui.lookup s "JSON") "parse" [(get (ui.lookup s "doc") "languages")]) else (arr [])
+      value6
     ui.bind "shown" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (sp_shownCallback context scopeObject locals [])
-    ui.live "text" fn (s:ui.Scope) -> ui.Value
-      mut _q_t12 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "doc") "syntax") (dataValue.str ""))
-        _q_t12 = (dataValue.get (ui.lookup s "doc") "syntax")
+    text:
+      mut value12 = undefined
+      if truthy (sne (get (ui.lookup s "doc") "syntax") (str ""))
+        value12 = (get (ui.lookup s "doc") "syntax")
       else
-        mut _q_t13 = (dataValue.get (ui.lookup s "doc") "detected")
-        if not (dataValue.truthy _q_t13)
-          _q_t13 = (dataValue.str "Automatic")
-        _q_t12 = _q_t13
-      (dataValue.add _q_t12 (dataValue.str "  ⌄"))
-    ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-      mut _q_t14 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "slim")
-        _q_t14 = (dataValue.num 22.0)
+        value13 = orDefault (get (ui.lookup s "doc") "detected") (str "Automatic")
+        value12 = value13
+      (add value12 (str "  ⌄"))
+    implicitHeight:
+      value14 = if truthy (ui.lookup s "slim") then (num 22.0) else (num 28.0)
+      (call_method (ui.lookup s "Math") "round" [(mul value14 (get (ui.lookup s "Theme") "pt"))])
+    tip:
+      mut value15 = undefined
+      if truthy (sne (get (ui.lookup s "doc") "syntax") (str ""))
+        value16 = orDefault (get (ui.lookup s "doc") "detected") (str "the guess")
+        value15 = (add (add (add (add (str "Colouring as ") (get (ui.lookup s "doc") "syntax")) (str ", chosen for this file (click to change; Automatic goes back to ")) value16) (str ")"))
       else
-        _q_t14 = (dataValue.num 28.0)
-      (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul _q_t14 (dataValue.get (ui.lookup s "Theme") "pt"))])
-    ui.live "tip" fn (s:ui.Scope) -> ui.Value
-      mut _q_t15 = dataValue.undefined
-      if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "doc") "syntax") (dataValue.str ""))
-        mut _q_t16 = (dataValue.get (ui.lookup s "doc") "detected")
-        if not (dataValue.truthy _q_t16)
-          _q_t16 = (dataValue.str "the guess")
-        _q_t15 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Colouring as ") (dataValue.get (ui.lookup s "doc") "syntax")) (dataValue.str ", chosen for this file (click to change; Automatic goes back to ")) _q_t16) (dataValue.str ")"))
-      else
-        mut _q_t17 = (dataValue.get (ui.lookup s "doc") "detected")
-        if not (dataValue.truthy _q_t17)
-          _q_t17 = (dataValue.str "automatic")
-        _q_t15 = (dataValue.add (dataValue.add (dataValue.str "Syntax colouring: ") _q_t17) (dataValue.str ", picked from the name and content (click to choose another language for this file)"))
-      _q_t15
-    ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "menu") "visible")
+        value17 = orDefault (get (ui.lookup s "doc") "detected") (str "automatic")
+        value15 = (add (add (str "Syntax colouring: ") value17) (str ", picked from the name and content (click to choose another language for this file)"))
+      value15
+    checked: get (ui.lookup s "menu") "visible"
     ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      dataValue.undefined
-    ui.Widget "Popup"
-      ui.id "menu"
-      ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.add (dataValue.get (ui.lookup s "sp") "height") (dataValue.num 2.0))
-      ui.live "x" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 0.0), (dataValue.sub (dataValue.get (ui.lookup s "sp") "width") (ui.lookup s "width"))])
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 240.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-      ui.explicit "height"
-      ui.live "height" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 420.0) (dataValue.get (ui.lookup s "Theme") "pt"))]), (dataValue.add (dataValue.get (ui.lookup s "col") "implicitHeight") (dataValue.num 8.001))])
-      ui.num "padding" 4.0
-      ui.num "topPadding" 4.001
-      ui.num "leftPadding" 4.001
+      locals = rootScope
+      invoke context scopeObject locals "open" []
+      undefined
+    Popup
+      @id menu
+      y: add (get (ui.lookup s "sp") "height") (num 2.0)
+      x:
+        (call_method (ui.lookup s "Math") "min" [(num 0.0), (sub (get (ui.lookup s "sp") "width") (ui.lookup s "width"))])
+      width:
+        (call_method (ui.lookup s "Math") "round" [(mul (num 240.0) (get (ui.lookup s "Theme") "pt"))])
+      height:
+        (call_method (ui.lookup s "Math") "min" [(call_method (ui.lookup s "Math") "round" [(mul (num 420.0) (get (ui.lookup s "Theme") "pt"))]), (add (get (ui.lookup s "col") "implicitHeight") (num 8.001))])
+      padding: 4.0
+      topPadding: 4.001
+      leftPadding: 4.001
       ui.reference "background" 2
-      ui.action "opened" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "list") "showCurrent" []))
-      ui.Widget "GlassPanel"
-        ui.live "tint" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassMenu")
-      ui.Widget "Column"
-        ui.id "col"
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.num "spacing" 4.0
-        ui.Widget "GField"
-          ui.id "search"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.text "iconName" "edit-find"
-          ui.text "placeholderText" "Language"
-          ui.text "tip" "Type to find a language"
+      ui.action "opened" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "list") "showCurrent" []))
+      GlassPanel
+        tint: get (ui.lookup s "Theme") "glassMenu"
+      Column
+        @id col
+        width: get (ui.lookup s "parent") "width"
+        spacing: 4.0
+        GField
+          @id search
+          width: get (ui.lookup s "parent") "width"
+          iconName: "edit-find"
+          placeholderText: "Language"
+          tip: "Type to find a language"
           ui.on "textChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            mut _q_t18 = (dataValue.gt (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "sp") "shown") "length") (dataValue.num 1.0))
-            if dataValue.truthy _q_t18
-              _q_t18 = (dataValue.lookup context scopeObject locals "text")
-            mut _q_t19 = dataValue.undefined
-            if dataValue.truthy _q_t18
-              _q_t19 = (dataValue.num 1.0)
-            else
-              _q_t19 = (dataValue.num 0.0)
-            _ = (dataValue.set (dataValue.lookup context scopeObject locals "list") "currentIndex" _q_t19)
-            dataValue.undefined
-          ui.Attached "Keys"
+            locals = rootScope
+            mut value18 = (gt (get (get (lookup context scopeObject locals "sp") "shown") "length") (num 1.0))
+            if truthy value18
+              value18 = (lookup context scopeObject locals "text")
+            value19 = if truthy value18 then (num 1.0) else (num 0.0)
+            set (lookup context scopeObject locals "list") "currentIndex" value19
+            undefined
+          @attached Keys
             ui.on "downPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "list") "currentIndex" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "list") "count") (dataValue.num 1.0)), (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "list") "currentIndex") (dataValue.num 1.0))]))
-              dataValue.undefined
-          ui.Attached "Keys"
+              locals = rootScope
+              set (lookup context scopeObject locals "list") "currentIndex" (call_method (lookup context scopeObject locals "Math") "min" [(sub (get (lookup context scopeObject locals "list") "count") (num 1.0)), (add (get (lookup context scopeObject locals "list") "currentIndex") (num 1.0))])
+              undefined
+          @attached Keys
             ui.on "upPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "list") "currentIndex" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "list") "currentIndex") (dataValue.num 1.0))]))
-              dataValue.undefined
-          ui.Attached "Keys"
+              locals = rootScope
+              set (lookup context scopeObject locals "list") "currentIndex" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (sub (get (lookup context scopeObject locals "list") "currentIndex") (num 1.0))])
+              undefined
+          @attached Keys
             ui.on "returnPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t22 = (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "list") "currentIndex") (dataValue.num 0.0))
-              if dataValue.truthy _q_t22
-                _q_t22 = (dataValue.lt (dataValue.get (dataValue.lookup context scopeObject locals "list") "currentIndex") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "sp") "shown") "length"))
-              if dataValue.truthy _q_t22
-                _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sp") "choose" [(dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "sp") "shown") (dataValue.get (dataValue.lookup context scopeObject locals "list") "currentIndex"))])
-              dataValue.undefined
-          ui.Attached "Keys"
-            ui.action "escapePressed" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "menu") "close" []))
-        ui.Widget "Item"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.explicit "height"
-          ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "list") "height")
-          ui.Widget "KineticWheel"
-            ui.live "flickable" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "list")
-            ui.live "notch" fn (s:ui.Scope) -> ui.Value
-              (dataValue.mul (dataValue.get (ui.lookup s "Theme") "menuRow") (dataValue.num 3.0))
-          ui.Widget "ListView"
-            ui.id "list"
+              locals = rootScope
+              mut value22 = (ge (get (lookup context scopeObject locals "list") "currentIndex") (num 0.0))
+              if truthy value22
+                value22 = (lt (get (lookup context scopeObject locals "list") "currentIndex") (get (get (lookup context scopeObject locals "sp") "shown") "length"))
+              if truthy value22
+                call_method (lookup context scopeObject locals "sp") "choose" [(get_idx (get (lookup context scopeObject locals "sp") "shown") (get (lookup context scopeObject locals "list") "currentIndex"))]
+              undefined
+          @attached Keys
+            ui.action "escapePressed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "menu") "close" []))
+        Item
+          width: get (ui.lookup s "parent") "width"
+          height: get (ui.lookup s "list") "height"
+          KineticWheel
+            flickable: ui.lookup s "list"
+            notch:
+              (mul (get (ui.lookup s "Theme") "menuRow") (num 3.0))
+          ListView
+            @id list
             ui.method "showCurrent" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.assign context scopeObject locals "currentIndex" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "sp") "shown") "indexOf" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "sp") "doc") "syntax")])]))
-              _ = (dataValue.invoke context scopeObject locals "positionViewAtIndex" [(dataValue.lookup context scopeObject locals "currentIndex"), (dataValue.get (dataValue.lookup context scopeObject locals "ListView") "Center")])
-              dataValue.undefined
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.explicit "height"
-            ui.live "height" fn (s:ui.Scope) -> ui.Value
-              (dataValue.call_method (ui.lookup s "Math") "min" [(ui.lookup s "contentHeight"), (dataValue.sub (dataValue.sub (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 420.0) (dataValue.get (ui.lookup s "Theme") "pt"))]) (dataValue.get (ui.lookup s "search") "height")) (dataValue.num 12.0))])
-            ui.flag "clip" true
-            ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "shown")
-            ui.num "highlightMoveDuration" 0.0
-            ui.Attached "ScrollBar"
+              locals = rootScope
+              assign context scopeObject locals "currentIndex" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (get (lookup context scopeObject locals "sp") "shown") "indexOf" [(get (get (lookup context scopeObject locals "sp") "doc") "syntax")])])
+              invoke context scopeObject locals "positionViewAtIndex" [(lookup context scopeObject locals "currentIndex"), (get (lookup context scopeObject locals "ListView") "Center")]
+              undefined
+            width: get (ui.lookup s "parent") "width"
+            height:
+              (call_method (ui.lookup s "Math") "min" [(ui.lookup s "contentHeight"), (sub (sub (call_method (ui.lookup s "Math") "round" [(mul (num 420.0) (get (ui.lookup s "Theme") "pt"))]) (get (ui.lookup s "search") "height")) (num 12.0))])
+            clip: true
+            model: get (ui.lookup s "sp") "shown"
+            highlightMoveDuration: 0.0
+            @attached ScrollBar
               ui.reference "vertical" 8
             ui.delegate "delegate" "ItemDelegate" buildItemDelegate_delegate
             ui.on "countChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t26 = (dataValue.get (dataValue.lookup context scopeObject locals "menu") "visible")
-              if dataValue.truthy _q_t26
-                _q_t26 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "search") "text") (dataValue.str ""))
-              if dataValue.truthy _q_t26
-                _ = (dataValue.invoke context scopeObject locals "showCurrent" [])
-              dataValue.undefined
+              locals = rootScope
+              mut value26 = (get (lookup context scopeObject locals "menu") "visible")
+              if truthy value26
+                value26 = (seq (get (lookup context scopeObject locals "search") "text") (str ""))
+              if truthy value26
+                invoke context scopeObject locals "showCurrent" []
+              undefined
             ui.leaf "GScrollBar"
 
 pub def register -> ()

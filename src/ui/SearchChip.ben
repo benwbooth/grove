@@ -1,184 +1,154 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import undefined, get, seq, call_method, Object, Value, childScope, for_of_values
+from ui_values import lookup, obj_put, truthy, rootScope, num, arg, gt, sub
+from ui_values import str, add, bool, arr, sne, div, lnot
 
 
 pub def buildGMenuItem_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "GMenuItem"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "t")
-    ui.text "iconName" "view-filter|funnel"
-    ui.flag "checkable" true
-    ui.live "checked" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "sc") "value") (dataValue.get (ui.lookup s "modelData") "v"))
-    ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "sc") "picked" [(dataValue.get (ui.lookup s "modelData") "v")]))
+  GMenuItem
+    @property modelData: var = (undefined)
+    text: get (ui.lookup s "modelData") "t"
+    iconName: "view-filter|funnel"
+    checkable: true
+    checked:
+      (seq (get (ui.lookup s "sc") "value") (get (ui.lookup s "modelData") "v"))
+    ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sc") "picked" [(get (ui.lookup s "modelData") "v")]))
 
-pub def sc_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  for _q_t0 in dataValue.for_of_values (dataValue.lookup context scopeObject locals "choices")
-    dataValue.obj_put locals "c" _q_t0
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "c") "v") (dataValue.lookup context scopeObject locals "value"))
-      return (dataValue.get (dataValue.lookup context scopeObject locals "c") "t")
-  return (dataValue.lookup context scopeObject locals "value")
-  dataValue.undefined
+pub def sc_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  for value0 in for_of_values (lookup context scopeObject locals "choices")
+    obj_put locals "c" value0
+    if truthy (seq (get (lookup context scopeObject locals "c") "v") (lookup context scopeObject locals "value"))
+      return (get (lookup context scopeObject locals "c") "t")
+  return (lookup context scopeObject locals "value")
+  undefined
 
-pub def sc_anchors_verticalCenter context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "parent")
-    _q_t1 = (dataValue.get (dataValue.lookup context scopeObject locals "parent") "verticalCenter")
-  else
-    _q_t1 = dataValue.undefined
-  _q_t1
+pub def sc_anchors_verticalCenter context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value1 = if truthy (lookup context scopeObject locals "parent") then (get (lookup context scopeObject locals "parent") "verticalCenter") else undefined
+  value1
 
-pub def Rectangle_border_width context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t4 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "sc") "set")
-    _q_t4 = (dataValue.num 0.0)
-  else
-    _q_t4 = (dataValue.num 1.0)
-  _q_t4
+pub def Rectangle_border_width context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value4 = if truthy (get (lookup context scopeObject locals "sc") "set") then (num 0.0) else (num 1.0)
+  value4
 
-pub def ma_clicked context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "m" (dataValue.arg arguments 0)
-  mut _q_t9 = (dataValue.get (dataValue.lookup context scopeObject locals "sc") "set")
-  if dataValue.truthy _q_t9
-    _q_t9 = (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "m") "x") (dataValue.sub (dataValue.lookup context scopeObject locals "width") (dataValue.num 18.0)))
-  if dataValue.truthy _q_t9
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sc") "picked" [(dataValue.str "")])
-    return dataValue.undefined
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sc") "aboutToOpen" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "menu") "popup" [(dataValue.lookup context scopeObject locals "sc"), (dataValue.num 0.0), (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "sc") "height") (dataValue.num 4.0))])
-  dataValue.undefined
+pub def ma_clicked context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "m" (arg arguments 0)
+  mut value9 = (get (lookup context scopeObject locals "sc") "set")
+  if truthy value9
+    value9 = (gt (get (lookup context scopeObject locals "m") "x") (sub (lookup context scopeObject locals "width") (num 18.0)))
+  if truthy value9
+    call_method (lookup context scopeObject locals "sc") "picked" [(str "")]
+    return undefined
+  call_method (lookup context scopeObject locals "sc") "aboutToOpen" []
+  call_method (lookup context scopeObject locals "menu") "popup" [(lookup context scopeObject locals "sc"), (num 0.0), (add (get (lookup context scopeObject locals "sc") "height") (num 4.0))]
+  undefined
 
 pub def build_SearchChip buildRequest:ui_core.BuildReq -> i64
   ui.mount "SearchChip" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "sc"
-    ui.property "label" "string" (dataValue.str "")
-    ui.property "value" "string" (dataValue.str "")
-    ui.property "choices" "var" (dataValue.undefined)
-    ui.property "tip" "string" (dataValue.str "")
-    ui.readonly "set" "bool" (dataValue.bool false)
-    ui.readonly "shown" "string" (dataValue.str "")
+  Item
+    @id sc
+    @property label: string = (str "")
+    @property value: string = (str "")
+    @property choices: var = (undefined)
+    @property tip: string = (str "")
+    @readonly set: bool = (bool false)
+    @readonly shown: string = (str "")
     ui.signal "picked" ["v"]
     ui.signal "aboutToOpen" []
-    ui.text "label" ""
-    ui.text "value" ""
-    ui.live "choices" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.text "tip" ""
-    ui.live "set" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (ui.lookup s "value") (dataValue.str ""))
+    label: ""
+    value: ""
+    choices: arr []
+    tip: ""
+    set: sne (ui.lookup s "value") (str "")
     ui.bind "shown" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (sc_shownCallback context scopeObject locals [])
-    ui.live "implicitWidth" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "row") "implicitWidth") (dataValue.num 20.0))
-    ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-      (dataValue.sub (dataValue.get (ui.lookup s "Theme") "controlHeight") (dataValue.num 4.0))
+    implicitWidth:
+      (add (get (ui.lookup s "row") "implicitWidth") (num 20.0))
+    implicitHeight:
+      (sub (get (ui.lookup s "Theme") "controlHeight") (num 4.0))
     ui.bind "verticalCenter" sc_anchors_verticalCenter "anchors"
-    ui.Widget "Rectangle"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "height") (dataValue.num 2.0))
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t2 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "sc") "set")
-          _q_t2 = (dataValue.get (ui.lookup s "Theme") "accent")
+    Rectangle
+      anchors.fill: ui.lookup s "parent"
+      radius: div (ui.lookup s "height") (num 2.0)
+      color:
+        mut value2 = undefined
+        if truthy (get (ui.lookup s "sc") "set")
+          value2 = (get (ui.lookup s "Theme") "accent")
         else
-          mut _q_t3 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "ma") "containsMouse")
-            _q_t3 = (dataValue.get (ui.lookup s "Theme") "hover")
-          else
-            _q_t3 = (dataValue.str "transparent")
-          _q_t2 = _q_t3
-        _q_t2
+          value3 = if truthy (get (ui.lookup s "ma") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
+          value2 = value3
+        value2
       ui.bind "width" Rectangle_border_width "border"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "separator") "border"
-    ui.Widget "Row"
-      ui.id "row"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.num "spacing" 5.0
-      ui.Widget "GLabel"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t5 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "sc") "set")
-            _q_t5 = (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "sc") "label") (dataValue.str ": ")) (dataValue.get (ui.lookup s "sc") "shown"))
-          else
-            _q_t5 = (dataValue.get (ui.lookup s "sc") "label")
-          _q_t5
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t6 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "sc") "set")
-            _q_t6 = (dataValue.get (ui.lookup s "Theme") "accentText")
-          else
-            _q_t6 = (dataValue.get (ui.lookup s "Theme") "fg")
-          _q_t6
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "GLabel"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t7 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "sc") "set")
-            _q_t7 = (dataValue.str "×")
-          else
-            _q_t7 = (dataValue.str "⌄")
-          _q_t7
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t8 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "sc") "set")
-            _q_t8 = (dataValue.get (ui.lookup s "Theme") "accentText")
-          else
-            _q_t8 = (dataValue.get (ui.lookup s "Theme") "fgSecondary")
-          _q_t8
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-    ui.Widget "MouseArea"
-      ui.id "ma"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
+      border.color: get (ui.lookup s "Theme") "separator"
+    Row
+      @id row
+      anchors.centerIn: ui.lookup s "parent"
+      spacing: 5.0
+      GLabel
+        text:
+          value5 = if truthy (get (ui.lookup s "sc") "set") then (add (add (get (ui.lookup s "sc") "label") (str ": ")) (get (ui.lookup s "sc") "shown")) else (get (ui.lookup s "sc") "label")
+          value5
+        color:
+          value6 = if truthy (get (ui.lookup s "sc") "set") then (get (ui.lookup s "Theme") "accentText") else (get (ui.lookup s "Theme") "fg")
+          value6
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      GLabel
+        text:
+          value7 = if truthy (get (ui.lookup s "sc") "set") then (str "×") else (str "⌄")
+          value7
+        color:
+          value8 = if truthy (get (ui.lookup s "sc") "set") then (get (ui.lookup s "Theme") "accentText") else (get (ui.lookup s "Theme") "fgSecondary")
+          value8
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+    MouseArea
+      @id ma
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
       ui.on "clicked" ma_clicked
-    ui.Widget "GTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t10 = (dataValue.get (ui.lookup s "ma") "containsMouse")
-        if dataValue.truthy _q_t10
-          _q_t10 = (dataValue.lnot (dataValue.get (ui.lookup s "menu") "visible"))
-        _q_t10
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t11 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "sc") "set")
-          _q_t11 = (dataValue.add (dataValue.get (ui.lookup s "sc") "tip") (dataValue.str ". Click × to clear."))
-        else
-          _q_t11 = (dataValue.get (ui.lookup s "sc") "tip")
-        _q_t11
-    ui.Widget "GMenu"
-      ui.id "menu"
-      ui.Widget "GMenuItem"
-        ui.text "text" "Any"
-        ui.text "iconName" "edit-clear"
-        ui.flag "checkable" true
-        ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "sc") "set"))
-        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "sc") "picked" [(dataValue.str "")]))
+    GTip
+      visible:
+        mut value10 = (get (ui.lookup s "ma") "containsMouse")
+        if truthy value10
+          value10 = (lnot (get (ui.lookup s "menu") "visible"))
+        value10
+      text:
+        value11 = if truthy (get (ui.lookup s "sc") "set") then (add (get (ui.lookup s "sc") "tip") (str ". Click × to clear.")) else (get (ui.lookup s "sc") "tip")
+        value11
+    GMenu
+      @id menu
+      GMenuItem
+        text: "Any"
+        iconName: "edit-clear"
+        checkable: true
+        checked: lnot (get (ui.lookup s "sc") "set")
+        ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sc") "picked" [(str "")]))
       ui.leaf "GMenuSeparator"
-      ui.Widget "Instantiator"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sc") "choices")
+      Instantiator
+        model: get (ui.lookup s "sc") "choices"
         ui.delegate "delegate" "GMenuItem" buildGMenuItem_delegate
         ui.on "objectAdded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "o" (dataValue.arg arguments 1)
-          (dataValue.call_method (dataValue.lookup context scopeObject locals "menu") "insertItem" [(dataValue.add (dataValue.lookup context scopeObject locals "i") (dataValue.num 2.0)), (dataValue.lookup context scopeObject locals "o")])
+          locals = rootScope
+          obj_put locals "i" (arg arguments 0)
+          obj_put locals "o" (arg arguments 1)
+          (call_method (lookup context scopeObject locals "menu") "insertItem" [(add (lookup context scopeObject locals "i") (num 2.0)), (lookup context scopeObject locals "o")])
         ui.on "objectRemoved" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-          dataValue.obj_put locals "o" (dataValue.arg arguments 1)
-          (dataValue.call_method (dataValue.lookup context scopeObject locals "menu") "removeItem" [(dataValue.lookup context scopeObject locals "o")])
+          locals = rootScope
+          obj_put locals "i" (arg arguments 0)
+          obj_put locals "o" (arg arguments 1)
+          (call_method (lookup context scopeObject locals "menu") "removeItem" [(lookup context scopeObject locals "o")])
 
 pub def register -> ()
   ui_items.init

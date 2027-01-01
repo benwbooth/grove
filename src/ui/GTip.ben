@@ -1,42 +1,39 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import bool, get, truthy, add, num, rootScope, lookup, lnot
+from ui_values import assign, new_obj, obj_put, call_method, object, undefined
 
 
 pub def build_GTip buildRequest:ui_core.BuildReq -> i64
   ui.mount "GTip" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "ToolTip"
-    ui.id "tip"
-    ui.property "_built" "bool" (dataValue.bool false)
-    ui.flag "_built" false
-    ui.live "delay" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tooltipDelay")
-    ui.live "popupType" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "Item")
-    ui.live "y" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t0 = (dataValue.add (dataValue.get (ui.lookup s "parent") "height") (dataValue.num 6.0))
-      else
-        _q_t0 = (dataValue.num 0.0)
-      _q_t0
-    ui.num "timeout" 12000.0
-    ui.num "padding" 0.0
-    ui.num "topPadding" 0.001
-    ui.num "leftPadding" 0.001
+  ToolTip
+    @id tip
+    @property _built: bool = (bool false)
+    _built: false
+    delay: get (ui.lookup s "Theme") "tooltipDelay"
+    popupType: get (ui.lookup s "Popup") "Item"
+    y:
+      value0 = if truthy (ui.lookup s "parent") then (add (get (ui.lookup s "parent") "height") (num 6.0)) else (num 0.0)
+      value0
+    timeout: 12000.0
+    padding: 0.0
+    topPadding: 0.001
+    leftPadding: 0.001
     ui.on "visibleChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t1 = (dataValue.lookup context scopeObject locals "visible")
-      if dataValue.truthy _q_t1
-        _q_t1 = (dataValue.lnot (dataValue.lookup context scopeObject locals "_built"))
-      if dataValue.truthy _q_t1
-        _ = (dataValue.assign context scopeObject locals "_built" (dataValue.bool true))
-        _q_t2 = dataValue.new_obj
-        dataValue.obj_put _q_t2 "tip" (dataValue.lookup context scopeObject locals "tip")
-        _ = (dataValue.assign context scopeObject locals "contentItem" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "tipContent") "createObject" [(dataValue.lookup context scopeObject locals "tip"), (dataValue.object _q_t2)]))
-        _ = (dataValue.assign context scopeObject locals "background" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "Theme") "tipBg") "createObject" [(dataValue.lookup context scopeObject locals "tip")]))
-      dataValue.undefined
+      locals = rootScope
+      mut value1 = (lookup context scopeObject locals "visible")
+      if truthy value1
+        value1 = (lnot (lookup context scopeObject locals "_built"))
+      if truthy value1
+        assign context scopeObject locals "_built" (bool true)
+        value2 = new_obj
+        obj_put value2 "tip" (lookup context scopeObject locals "tip")
+        assign context scopeObject locals "contentItem" (call_method (get (lookup context scopeObject locals "Theme") "tipContent") "createObject" [(lookup context scopeObject locals "tip"), (object value2)])
+        assign context scopeObject locals "background" (call_method (get (lookup context scopeObject locals "Theme") "tipBg") "createObject" [(lookup context scopeObject locals "tip")])
+      undefined
 
 pub def register -> ()
   ui_items.init

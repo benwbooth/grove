@@ -1,259 +1,226 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, call_method, lookup, mul, num, get, Object
+from ui_values import childScope, obj_put, truthy, lnot, str, arr, gt, add
+from ui_values import construct, undefined, bool, neg, nullValue, seq, ge, assign
+from ui_values import sub, invoke
 
 
-pub def big_sourceSize_width context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "ceil" [(dataValue.mul (dataValue.num 256.0) (dataValue.get (dataValue.lookup context scopeObject locals "Screen") "devicePixelRatio"))])
+pub def big_sourceSize_width context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (call_method (lookup context scopeObject locals "Math") "ceil" [(mul (num 256.0) (get (lookup context scopeObject locals "Screen") "devicePixelRatio"))])
 
-pub def big_sourceSize_height context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "ceil" [(dataValue.mul (dataValue.num 256.0) (dataValue.get (dataValue.lookup context scopeObject locals "Screen") "devicePixelRatio"))])
+pub def big_sourceSize_height context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  (call_method (lookup context scopeObject locals "Math") "ceil" [(mul (num 256.0) (get (lookup context scopeObject locals "Screen") "devicePixelRatio"))])
 
-pub def GLabel_textCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "it" (dataValue.get (dataValue.lookup context scopeObject locals "tip") "item")
-  if dataValue.truthy (dataValue.lnot (dataValue.lookup context scopeObject locals "it"))
-    return (dataValue.str "")
-  dataValue.obj_put locals "lines" (dataValue.arr [(dataValue.get (dataValue.lookup context scopeObject locals "it") "kind")])
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "it") "isDir"))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "push" [(dataValue.get (dataValue.lookup context scopeObject locals "it") "sizeText")])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "it") "dims")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "push" [(dataValue.get (dataValue.lookup context scopeObject locals "it") "dims")])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "it") "duration")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "push" [(dataValue.get (dataValue.lookup context scopeObject locals "it") "duration")])
-  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "it") "mtime") (dataValue.num 0.0))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "push" [(dataValue.add (dataValue.str "Modified ") (dataValue.call_method (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "it") "mtime") (dataValue.num 1000.0))]) "toLocaleString" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []), (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "ShortFormat")]))])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "it") "tagText")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "push" [(dataValue.add (dataValue.str "Tags: ") (dataValue.get (dataValue.lookup context scopeObject locals "it") "tagText"))])
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "lines") "join" [(dataValue.str "\n")])
-  dataValue.undefined
+pub def GLabel_textCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "it" (get (lookup context scopeObject locals "tip") "item")
+  if truthy (lnot (lookup context scopeObject locals "it"))
+    return (str "")
+  obj_put locals "lines" (arr [(get (lookup context scopeObject locals "it") "kind")])
+  if truthy (lnot (get (lookup context scopeObject locals "it") "isDir"))
+    call_method (lookup context scopeObject locals "lines") "push" [(get (lookup context scopeObject locals "it") "sizeText")]
+  if truthy (get (lookup context scopeObject locals "it") "dims")
+    call_method (lookup context scopeObject locals "lines") "push" [(get (lookup context scopeObject locals "it") "dims")]
+  if truthy (get (lookup context scopeObject locals "it") "duration")
+    call_method (lookup context scopeObject locals "lines") "push" [(get (lookup context scopeObject locals "it") "duration")]
+  if truthy (gt (get (lookup context scopeObject locals "it") "mtime") (num 0.0))
+    call_method (lookup context scopeObject locals "lines") "push" [(add (str "Modified ") (call_method (construct (lookup context scopeObject locals "Date") [(mul (get (lookup context scopeObject locals "it") "mtime") (num 1000.0))]) "toLocaleString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (get (lookup context scopeObject locals "Locale") "ShortFormat")]))]
+  if truthy (get (lookup context scopeObject locals "it") "tagText")
+    call_method (lookup context scopeObject locals "lines") "push" [(add (str "Tags: ") (get (lookup context scopeObject locals "it") "tagText"))]
+  return (call_method (lookup context scopeObject locals "lines") "join" [(str "\n")])
+  undefined
 
 pub def build_PreviewTip buildRequest:ui_core.BuildReq -> i64
   ui.mount "PreviewTip" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "ToolTip"
-    ui.id "tip"
-    ui.property "pane" "var" (dataValue.undefined)
-    ui.property "row" "int" (dataValue.num 0.0)
-    ui.property "path" "string" (dataValue.str "")
-    ui.property "name" "string" (dataValue.str "")
-    ui.property "thumb" "bool" (dataValue.bool false)
-    ui.property "mtime" "real" (dataValue.num 0.0)
-    ui.property "truncated" "bool" (dataValue.bool false)
-    ui.property "hovering" "bool" (dataValue.bool false)
-    ui.readonly "rich" "bool" (dataValue.bool false)
-    ui.property "item" "var" (dataValue.undefined)
-    ui.readonly "forced" "bool" (dataValue.bool false)
-    ui.live "row" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.text "path" ""
-    ui.text "name" ""
-    ui.flag "thumb" false
-    ui.num "mtime" 0.0
-    ui.flag "truncated" false
-    ui.flag "hovering" false
-    ui.live "rich" fn (s:ui.Scope) -> ui.Value
-      mut _q_t1 = (ui.lookup s "pane")
-      if dataValue.truthy _q_t1
-        _q_t1 = (dataValue.get (ui.lookup s "pane") "app")
-      mut _q_t0 = _q_t1
-      if dataValue.truthy _q_t0
-        _q_t0 = (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "pane") "app") "settings") "preview_tooltips")
-      (dataValue.lnot (dataValue.lnot _q_t0))
-    ui.value "item" (dataValue.nullValue)
-    ui.live "forced" fn (s:ui.Scope) -> ui.Value
-      mut _q_t3 = (dataValue.lnot (dataValue.lnot (ui.lookup s "pane")))
-      if dataValue.truthy _q_t3
-        _q_t3 = (dataValue.seq (dataValue.get (ui.lookup s "pane") "testTip") (ui.lookup s "row"))
-      mut _q_t2 = _q_t3
-      if dataValue.truthy _q_t2
-        _q_t2 = (dataValue.ge (ui.lookup s "row") (dataValue.num 0.0))
-      _q_t2
-    ui.live "popupType" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "Item")
-    ui.live "visible" fn (s:ui.Scope) -> ui.Value
-      mut _q_t5 = (ui.lookup s "hovering")
-      if not (dataValue.truthy _q_t5)
-        _q_t5 = (ui.lookup s "forced")
-      mut _q_t4 = _q_t5
-      if dataValue.truthy _q_t4
-        mut _q_t6 = (ui.lookup s "rich")
-        if not (dataValue.truthy _q_t6)
-          _q_t6 = (ui.lookup s "truncated")
-        _q_t4 = _q_t6
-      _q_t4
-    ui.live "delay" fn (s:ui.Scope) -> ui.Value
-      mut _q_t7 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "forced")
-        _q_t7 = (dataValue.num 0.0)
+  ToolTip
+    @id tip
+    @property pane: var = (undefined)
+    @property row: int = (num 0.0)
+    @property path: string = (str "")
+    @property name: string = (str "")
+    @property thumb: bool = (bool false)
+    @property mtime: real = (num 0.0)
+    @property truncated: bool = (bool false)
+    @property hovering: bool = (bool false)
+    @readonly rich: bool = (bool false)
+    @property item: var = (undefined)
+    @readonly forced: bool = (bool false)
+    row: neg (num 1.0)
+    path: ""
+    name: ""
+    thumb: false
+    mtime: 0.0
+    truncated: false
+    hovering: false
+    rich:
+      mut value1 = (ui.lookup s "pane")
+      if truthy value1
+        value1 = (get (ui.lookup s "pane") "app")
+      mut value0 = value1
+      if truthy value0
+        value0 = (get (get (get (ui.lookup s "pane") "app") "settings") "preview_tooltips")
+      (lnot (lnot value0))
+    ui.value "item" (nullValue)
+    forced:
+      mut value3 = (lnot (lnot (ui.lookup s "pane")))
+      if truthy value3
+        value3 = (seq (get (ui.lookup s "pane") "testTip") (ui.lookup s "row"))
+      mut value2 = value3
+      if truthy value2
+        value2 = (ge (ui.lookup s "row") (num 0.0))
+      value2
+    popupType: get (ui.lookup s "Popup") "Item"
+    visible:
+      mut value5 = (ui.lookup s "hovering")
+      if not (truthy value5)
+        value5 = (ui.lookup s "forced")
+      mut value4 = value5
+      if truthy value4
+        mut value6 = (ui.lookup s "rich")
+        if not (truthy value6)
+          value6 = (ui.lookup s "truncated")
+        value4 = value6
+      value4
+    delay:
+      mut value7 = undefined
+      if truthy (ui.lookup s "forced")
+        value7 = (num 0.0)
       else
-        mut _q_t8 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "rich")
-          _q_t8 = (dataValue.num 700.0)
-        else
-          _q_t8 = (dataValue.get (ui.lookup s "Theme") "tooltipDelay")
-        _q_t7 = _q_t8
-      _q_t7
-    ui.num "timeout" 15000.0
-    ui.num "padding" 0.0
-    ui.num "topPadding" 0.001
-    ui.num "leftPadding" 0.001
-    ui.live "text" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "name")
+        value8 = if truthy (ui.lookup s "rich") then (num 700.0) else (get (ui.lookup s "Theme") "tooltipDelay")
+        value7 = value8
+      value7
+    timeout: 15000.0
+    padding: 0.0
+    topPadding: 0.001
+    leftPadding: 0.001
+    text: ui.lookup s "name"
     ui.reference "contentItem" 1
     ui.reference "background" 9
     ui.reference "enter" 10
     ui.reference "exit" 12
     ui.on "visibleChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t20 = (dataValue.lookup context scopeObject locals "visible")
-      if dataValue.truthy _q_t20
-        _q_t20 = (dataValue.lookup context scopeObject locals "rich")
-      mut _q_t19 = _q_t20
-      if dataValue.truthy _q_t19
-        _q_t19 = (dataValue.ge (dataValue.lookup context scopeObject locals "row") (dataValue.num 0.0))
-      if dataValue.truthy _q_t19
-        _ = (dataValue.assign context scopeObject locals "item" (dataValue.call_method (dataValue.lookup context scopeObject locals "pane") "itemAt" [(dataValue.lookup context scopeObject locals "row")]))
-      dataValue.undefined
-    ui.Widget "Item"
-      ui.live "implicitWidth" fn (s:ui.Scope) -> ui.Value
-        mut _q_t9 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "tip") "rich")
-          _q_t9 = (dataValue.add (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 200.0), (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 320.0), (dataValue.get (ui.lookup s "col") "implicitWidth")])]) (dataValue.num 20.0))
-        else
-          _q_t9 = (dataValue.get (ui.lookup s "plain") "implicitWidth")
-        _q_t9
-      ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-        mut _q_t10 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "tip") "rich")
-          _q_t10 = (dataValue.add (dataValue.get (ui.lookup s "col") "implicitHeight") (dataValue.num 20.0))
-        else
-          _q_t10 = (dataValue.get (ui.lookup s "plain") "implicitHeight")
-        _q_t10
-      ui.Widget "GLabel"
-        ui.id "plain"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "tip") "rich"))
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tip") "name")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-        ui.num "leftPadding" 8.0
-        ui.num "rightPadding" 8.0
-        ui.num "topPadding" 4.0
-        ui.num "bottomPadding" 4.0
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (dataValue.num 360.0)])
-      ui.Widget "Column"
-        ui.id "col"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tip") "rich")
-        ui.num "x" 10.0
-        ui.num "y" 10.0
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 20.0))
-        ui.num "spacing" 4.0
-        ui.Widget "Item"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.explicit "height"
-          ui.live "height" fn (s:ui.Scope) -> ui.Value
-            mut _q_t11 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "big") "visible")
-              mut _q_t12 = dataValue.undefined
-              if dataValue.truthy (dataValue.gt (dataValue.get (ui.lookup s "big") "paintedHeight") (dataValue.num 0.0))
-                _q_t12 = (dataValue.get (ui.lookup s "big") "paintedHeight")
-              else
-                _q_t12 = (dataValue.num 200.0)
-              _q_t11 = (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 220.0), _q_t12])
+      locals = rootScope
+      mut value20 = (lookup context scopeObject locals "visible")
+      if truthy value20
+        value20 = (lookup context scopeObject locals "rich")
+      mut value19 = value20
+      if truthy value19
+        value19 = (ge (lookup context scopeObject locals "row") (num 0.0))
+      if truthy value19
+        assign context scopeObject locals "item" (call_method (lookup context scopeObject locals "pane") "itemAt" [(lookup context scopeObject locals "row")])
+      undefined
+    Item
+      implicitWidth:
+        value9 = if truthy (get (ui.lookup s "tip") "rich") then (add (call_method (ui.lookup s "Math") "max" [(num 200.0), (call_method (ui.lookup s "Math") "min" [(num 320.0), (get (ui.lookup s "col") "implicitWidth")])]) (num 20.0)) else (get (ui.lookup s "plain") "implicitWidth")
+        value9
+      implicitHeight:
+        value10 = if truthy (get (ui.lookup s "tip") "rich") then (add (get (ui.lookup s "col") "implicitHeight") (num 20.0)) else (get (ui.lookup s "plain") "implicitHeight")
+        value10
+      GLabel
+        @id plain
+        visible: lnot (get (ui.lookup s "tip") "rich")
+        text: get (ui.lookup s "tip") "name"
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+        wrapMode: get (ui.lookup s "Text") "Wrap"
+        elide: get (ui.lookup s "Text") "ElideNone"
+        leftPadding: 8.0
+        rightPadding: 8.0
+        topPadding: 4.0
+        bottomPadding: 4.0
+        width:
+          (call_method (ui.lookup s "Math") "min" [(ui.lookup s "implicitWidth"), (num 360.0)])
+      Column
+        @id col
+        visible: get (ui.lookup s "tip") "rich"
+        x: 10.0
+        y: 10.0
+        width:
+          (sub (get (ui.lookup s "parent") "width") (num 20.0))
+        spacing: 4.0
+        Item
+          width: get (ui.lookup s "parent") "width"
+          height:
+            mut value11 = undefined
+            if truthy (get (ui.lookup s "big") "visible")
+              value12 = if truthy (gt (get (ui.lookup s "big") "paintedHeight") (num 0.0)) then (get (ui.lookup s "big") "paintedHeight") else (num 200.0)
+              value11 = (call_method (ui.lookup s "Math") "min" [(num 220.0), value12])
             else
-              _q_t11 = (dataValue.get (ui.lookup s "icon") "height")
-            _q_t11
-          ui.Widget "Image"
-            ui.id "big"
-            ui.live "horizontalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "horizontalCenter") "anchors"
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.explicit "height"
-            ui.num "height" 200.0
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              mut _q_t13 = (dataValue.get (ui.lookup s "tip") "thumb")
-              if dataValue.truthy _q_t13
-                _q_t13 = (dataValue.seq (ui.lookup s "status") (dataValue.get (ui.lookup s "Image") "Ready"))
-              _q_t13
-            ui.live "fillMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Image") "PreserveAspectFit")
-            ui.flag "asynchronous" true
+              value11 = (get (ui.lookup s "icon") "height")
+            value11
+          Image
+            @id big
+            anchors.horizontalCenter: get (ui.lookup s "parent") "horizontalCenter"
+            width: get (ui.lookup s "parent") "width"
+            height: 200.0
+            visible:
+              mut value13 = (get (ui.lookup s "tip") "thumb")
+              if truthy value13
+                value13 = (seq (ui.lookup s "status") (get (ui.lookup s "Image") "Ready"))
+              value13
+            fillMode: get (ui.lookup s "Image") "PreserveAspectFit"
+            asynchronous: true
             ui.bind "width" big_sourceSize_width "sourceSize"
             ui.bind "height" big_sourceSize_height "sourceSize"
             ui.bind "source" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t15 = (dataValue.get (dataValue.lookup context scopeObject locals "tip") "visible")
-              if dataValue.truthy _q_t15
-                _q_t15 = (dataValue.get (dataValue.lookup context scopeObject locals "tip") "rich")
-              mut _q_t14 = _q_t15
-              if dataValue.truthy _q_t14
-                _q_t14 = (dataValue.get (dataValue.lookup context scopeObject locals "tip") "thumb")
-              mut _q_t16 = dataValue.undefined
-              if dataValue.truthy _q_t14
-                _q_t16 = (dataValue.add (dataValue.add (dataValue.add (dataValue.str "image://thumb/") (dataValue.invoke context scopeObject locals "encodeURIComponent" [(dataValue.get (dataValue.lookup context scopeObject locals "tip") "path")])) (dataValue.str "?m=")) (dataValue.get (dataValue.lookup context scopeObject locals "tip") "mtime"))
-              else
-                _q_t16 = (dataValue.str "")
-              _q_t16
-          ui.Widget "GIcon"
-            ui.id "icon"
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "big") "visible"))
-            ui.live "horizontalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "horizontalCenter") "anchors"
-            ui.num "size" 96.0
-            ui.live "name" fn (s:ui.Scope) -> ui.Value
-              mut _q_t17 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "tip") "item")
-                _q_t17 = (dataValue.get (dataValue.get (ui.lookup s "tip") "item") "icon")
-              else
-                _q_t17 = (dataValue.str "")
-              _q_t17
-        ui.Widget "GLabel"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "tip") "name")
-          ui.value "bold" (dataValue.bool true) "font"
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WrapAnywhere")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-          ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignHCenter")
-        ui.Widget "GLabel"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignHCenter")
-          ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
+              locals = rootScope
+              mut value15 = (get (lookup context scopeObject locals "tip") "visible")
+              if truthy value15
+                value15 = (get (lookup context scopeObject locals "tip") "rich")
+              mut value14 = value15
+              if truthy value14
+                value14 = (get (lookup context scopeObject locals "tip") "thumb")
+              value16 = if truthy value14 then (add (add (add (str "image://thumb/") (invoke context scopeObject locals "encodeURIComponent" [(get (lookup context scopeObject locals "tip") "path")])) (str "?m=")) (get (lookup context scopeObject locals "tip") "mtime")) else (str "")
+              value16
+          GIcon
+            @id icon
+            visible: lnot (get (ui.lookup s "big") "visible")
+            anchors.horizontalCenter: get (ui.lookup s "parent") "horizontalCenter"
+            size: 96.0
+            name:
+              value17 = if truthy (get (ui.lookup s "tip") "item") then (get (get (ui.lookup s "tip") "item") "icon") else (str "")
+              value17
+        GLabel
+          width: get (ui.lookup s "parent") "width"
+          text: get (ui.lookup s "tip") "name"
+          ui.value "bold" (bool true) "font"
+          wrapMode: get (ui.lookup s "Text") "WrapAnywhere"
+          elide: get (ui.lookup s "Text") "ElideNone"
+          horizontalAlignment: get (ui.lookup s "Text") "AlignHCenter"
+        GLabel
+          width: get (ui.lookup s "parent") "width"
+          horizontalAlignment: get (ui.lookup s "Text") "AlignHCenter"
+          font.pixelSize: get (ui.lookup s "Theme") "small"
+          color: get (ui.lookup s "Theme") "fgSecondary"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
           ui.bind "text" fn (context:i64, scopeObject:i64) -> ui.Value
-            locals = dataValue.rootScope
+            locals = rootScope
             (GLabel_textCallback context scopeObject locals [])
-    ui.Widget "Rectangle"
-      ui.live "radius" fn (s:ui.Scope) -> ui.Value
-        mut _q_t18 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "tip") "rich")
-          _q_t18 = (dataValue.num 10.0)
-        else
-          _q_t18 = (dataValue.num 7.0)
-        _q_t18
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassMenu")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassEdge") "border"
-      ui.value "width" (dataValue.num 1.0) "border"
-    ui.Widget "Transition"
-      ui.Widget "NumberAnimation"
-        ui.text "property" "opacity"
-        ui.num "from" 0.0
-        ui.num "to" 1.0
-        ui.num "duration" 110.0
-    ui.Widget "Transition"
-      ui.Widget "NumberAnimation"
-        ui.text "property" "opacity"
-        ui.num "from" 1.0
-        ui.num "to" 0.0
-        ui.num "duration" 160.0
+    Rectangle
+      radius:
+        value18 = if truthy (get (ui.lookup s "tip") "rich") then (num 10.0) else (num 7.0)
+        value18
+      color: get (ui.lookup s "Theme") "glassMenu"
+      border.color: get (ui.lookup s "Theme") "glassEdge"
+      ui.value "width" (num 1.0) "border"
+    Transition
+      NumberAnimation
+        property: "opacity"
+        from: 0.0
+        to: 1.0
+        duration: 110.0
+    Transition
+      NumberAnimation
+        property: "opacity"
+        from: 1.0
+        to: 0.0
+        duration: 160.0
 
 pub def register -> ()
   ui_items.init

@@ -1,164 +1,145 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, obj_put, arg, call_method, get, lookup
+from ui_values import set, bool, truthy, undefined, seq, str, rootScope, add
+from ui_values import assign, arr, invoke, fun, Call, num, get_idx, lnot
+from ui_values import sne
 
 
-pub def sh_lookCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "nearbyDevices" [(dataValue.lookup context scopeObject locals "k")])
+pub def sh_lookCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "k" (arg arguments 0)
+  (call_method (get (lookup context scopeObject locals "app") "grove") "nearbyDevices" [(lookup context scopeObject locals "k")])
 
-pub def sh_lookCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "sh") "looking" (dataValue.bool false))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "r") "error")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "sh") "error" (dataValue.get (dataValue.lookup context scopeObject locals "r") "error"))
+pub def sh_lookCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  set (lookup context scopeObject locals "sh") "looking" (bool false)
+  if truthy (get (lookup context scopeObject locals "r") "error")
+    set (lookup context scopeObject locals "sh") "error" (get (lookup context scopeObject locals "r") "error")
   else
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "sh") "devices" (dataValue.get (dataValue.lookup context scopeObject locals "r") "devices"))
-  dataValue.undefined
+    set (lookup context scopeObject locals "sh") "devices" (get (lookup context scopeObject locals "r") "devices")
+  undefined
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.num "width" 120.0
-    ui.explicit "height"
-    ui.num "height" 100.0
-    ui.num "radius" 12.0
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "dm") "containsMouse")
-        _q_t0 = (dataValue.get (ui.lookup s "Theme") "hover")
-      else
-        _q_t0 = (dataValue.get (ui.lookup s "Theme") "field")
-      _q_t0
-    ui.Widget "Column"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.num "spacing" 6.0
-      ui.Widget "GIcon"
-        ui.live "horizontalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "horizontalCenter") "anchors"
-        ui.num "size" 40.0
-        ui.live "name" fn (s:ui.Scope) -> ui.Value
-          mut _q_t1 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "device_type") (dataValue.str "mobile"))
-            _q_t1 = (dataValue.str "smartphone|phone")
+  Rectangle
+    @property modelData: var = (undefined)
+    width: 120.0
+    height: 100.0
+    radius: 12.0
+    color:
+      value0 = if truthy (get (ui.lookup s "dm") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (get (ui.lookup s "Theme") "field")
+      value0
+    Column
+      anchors.centerIn: ui.lookup s "parent"
+      spacing: 6.0
+      GIcon
+        anchors.horizontalCenter: get (ui.lookup s "parent") "horizontalCenter"
+        size: 40.0
+        name:
+          mut value1 = undefined
+          if truthy (seq (get (ui.lookup s "modelData") "device_type") (str "mobile"))
+            value1 = (str "smartphone|phone")
           else
-            mut _q_t2 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "device_type") (dataValue.str "web"))
-              _q_t2 = (dataValue.str "internet-web-browser")
-            else
-              _q_t2 = (dataValue.str "computer")
-            _q_t1 = _q_t2
-          _q_t1
-      ui.Widget "GLabel"
-        ui.live "horizontalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "horizontalCenter") "anchors"
-        ui.explicit "width"
-        ui.num "width" 110.0
-        ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignHCenter")
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "alias")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-    ui.Widget "MouseArea"
-      ui.id "dm"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
+            value2 = if truthy (seq (get (ui.lookup s "modelData") "device_type") (str "web")) then (str "internet-web-browser") else (str "computer")
+            value1 = value2
+          value1
+      GLabel
+        anchors.horizontalCenter: get (ui.lookup s "parent") "horizontalCenter"
+        width: 110.0
+        horizontalAlignment: get (ui.lookup s "Text") "AlignHCenter"
+        text: get (ui.lookup s "modelData") "alias"
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+    MouseArea
+      @id dm
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "sh") "app") "grove") "shareLocalsend" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "modelData")]), (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "sh") "paths")])])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sh") "close" [])
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "sh") "win") "toast" [(dataValue.str "info"), (dataValue.add (dataValue.add (dataValue.str "Sending to ") (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "alias")) (dataValue.str " — accept on the other device"))])
-        dataValue.undefined
-    ui.Widget "GTip"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "dm") "containsMouse")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "modelData") "alias") (dataValue.str " (")) (dataValue.get (ui.lookup s "modelData") "ip")) (dataValue.str ", ")) (dataValue.get (ui.lookup s "modelData") "device_model")) (dataValue.str ")"))
+        locals = rootScope
+        call_method (get (get (lookup context scopeObject locals "sh") "app") "grove") "shareLocalsend" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "modelData")]), (call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "sh") "paths")])]
+        call_method (lookup context scopeObject locals "sh") "close" []
+        call_method (get (lookup context scopeObject locals "sh") "win") "toast" [(str "info"), (add (add (str "Sending to ") (get (lookup context scopeObject locals "modelData") "alias")) (str " — accept on the other device"))]
+        undefined
+    GTip
+      visible: get (ui.lookup s "dm") "containsMouse"
+      text:
+        (add (add (add (add (add (get (ui.lookup s "modelData") "alias") (str " (")) (get (ui.lookup s "modelData") "ip")) (str ", ")) (get (ui.lookup s "modelData") "device_model")) (str ")"))
 
 pub def build_ShareSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "ShareSheet" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "sh"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "paths" "var" (dataValue.undefined)
-    ui.property "devices" "var" (dataValue.undefined)
-    ui.property "looking" "bool" (dataValue.bool false)
-    ui.property "error" "string" (dataValue.str "")
+  Sheet
+    @id sh
+    @property app: var = (undefined)
+    @property win: var = (undefined)
+    @property paths: var = (undefined)
+    @property devices: var = (undefined)
+    @property looking: bool = (bool false)
+    @property error: string = (str "")
     ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "paths" (dataValue.lookup context scopeObject locals "p"))
-      _ = (dataValue.assign context scopeObject locals "devices" (dataValue.arr []))
-      _ = (dataValue.assign context scopeObject locals "error" (dataValue.str ""))
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      _ = (dataValue.invoke context scopeObject locals "look" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "p" (arg arguments 0)
+      assign context scopeObject locals "paths" (lookup context scopeObject locals "p")
+      assign context scopeObject locals "devices" (arr [])
+      assign context scopeObject locals "error" (str "")
+      invoke context scopeObject locals "open" []
+      invoke context scopeObject locals "look" []
+      undefined
     ui.method "look" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "looking" (dataValue.bool true))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.get (dataValue.lookup context scopeObject locals "app") "grove"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = sh_lookCallback context scopeObject locals invocation.args)), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = sh_lookCallback2 context scopeObject locals invocation.args))])
-      dataValue.undefined
-    ui.live "paths" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "devices" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "looking" false
-    ui.text "error" ""
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      mut _q_t3 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "paths") "length") (dataValue.num 1.0))
-        _q_t3 = (dataValue.add (dataValue.add (dataValue.str "“") (dataValue.call_method (dataValue.get_idx (ui.lookup s "paths") (dataValue.num 0.0)) "substring" [(dataValue.add (dataValue.call_method (dataValue.get_idx (ui.lookup s "paths") (dataValue.num 0.0)) "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])) (dataValue.str "”"))
-      else
-        _q_t3 = (dataValue.add (dataValue.get (ui.lookup s "paths") "length") (dataValue.str " items"))
-      (dataValue.add (dataValue.add (dataValue.str "Send ") _q_t3) (dataValue.str " to a Nearby Device"))
+      locals = rootScope
+      assign context scopeObject locals "looking" (bool true)
+      call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" (fn (invocation:Call) -> Value = sh_lookCallback context scopeObject locals invocation.args)), (fun "" (fn (invocation:Call) -> Value = sh_lookCallback2 context scopeObject locals invocation.args))]
+      undefined
+    paths: arr []
+    devices: arr []
+    looking: false
+    error: ""
+    title:
+      value3 = if truthy (seq (get (ui.lookup s "paths") "length") (num 1.0)) then (add (add (str "“") (call_method (get_idx (ui.lookup s "paths") (num 0.0)) "substring" [(add (call_method (get_idx (ui.lookup s "paths") (num 0.0)) "lastIndexOf" [(str "/")]) (num 1.0))])) (str "”")) else (add (get (ui.lookup s "paths") "length") (str " items"))
+      (add (add (str "Send ") value3) (str " to a Nearby Device"))
     ui.references "buttons" [1]
-    ui.Widget "PushButton"
-      ui.text "text" "Cancel"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "sh") "close" []))
-    ui.Widget "GLabel"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.text "text" "Devices running LocalSend (free for Android, iPhone, Windows, Mac and Linux) on this network show up here. On the other device, open LocalSend and accept the files."
-    ui.Widget "Row"
-      ui.num "spacing" 8.0
-      ui.Widget "BusyDots"
-        ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sh") "looking")
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "GLabel"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t4 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "sh") "looking")
-            _q_t4 = (dataValue.str "Looking for devices…")
-          else
-            _q_t4 = (dataValue.add (dataValue.get (dataValue.get (ui.lookup s "sh") "devices") "length") (dataValue.str " found"))
-          _q_t4
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.Widget "GButton"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "sh") "looking"))
-        ui.text "text" "Look Again"
-        ui.flag "flat" false
-        ui.flag "capsule" true
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "sh") "look" []))
-    ui.Widget "GLabel"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "sh") "error") (dataValue.str ""))
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sh") "error")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "danger")
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "Flow"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 10.0
-      ui.Widget "Repeater"
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sh") "devices")
+    PushButton
+      text: "Cancel"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sh") "close" []))
+    GLabel
+      width: get (ui.lookup s "parent") "width"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      text: "Devices running LocalSend (free for Android, iPhone, Windows, Mac and Linux) on this network show up here. On the other device, open LocalSend and accept the files."
+    Row
+      spacing: 8.0
+      BusyDots
+        running: get (ui.lookup s "sh") "looking"
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      GLabel
+        text:
+          value4 = if truthy (get (ui.lookup s "sh") "looking") then (str "Looking for devices…") else (add (get (get (ui.lookup s "sh") "devices") "length") (str " found"))
+          value4
+        color: get (ui.lookup s "Theme") "fgSecondary"
+      GButton
+        visible: lnot (get (ui.lookup s "sh") "looking")
+        text: "Look Again"
+        flat: false
+        capsule: true
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "sh") "look" []))
+    GLabel
+      visible: sne (get (ui.lookup s "sh") "error") (str "")
+      text: get (ui.lookup s "sh") "error"
+      color: get (ui.lookup s "Theme") "danger"
+      width: get (ui.lookup s "parent") "width"
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+    Flow
+      width: get (ui.lookup s "parent") "width"
+      spacing: 10.0
+      Repeater
+        model: get (ui.lookup s "sh") "devices"
         ui.delegate "delegate" "Rectangle" buildRectangle_delegate
 
 pub def register -> ()

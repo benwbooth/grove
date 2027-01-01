@@ -1,109 +1,101 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import num, div, sub, get, call_method, mul, add, undefined
+from ui_values import bool, color, nullValue, truthy, seq, rootScope, lookup, assign
+from ui_values import set, lnot
 
 
 pub def buildRectangle_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.property "index" "int" (dataValue.num 0.0)
-    ui.live "x" fn (s:ui.Scope) -> ui.Value
-      (dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "sp") "size") (ui.lookup s "width")) (dataValue.num 2.0))
-    ui.num "y" 0.0
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 1.5), (dataValue.mul (dataValue.get (ui.lookup s "sp") "size") (dataValue.num 0.12))])
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (dataValue.get (ui.lookup s "sp") "size") (dataValue.num 0.3))
-    ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "width") (dataValue.num 2.0))
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "color")
-    ui.live "opacity" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.num 0.2) (dataValue.mul (dataValue.num 0.8) (dataValue.div (ui.lookup s "index") (dataValue.num 7.0))))
+  Rectangle
+    @property index: int = (num 0.0)
+    x:
+      (div (sub (get (ui.lookup s "sp") "size") (ui.lookup s "width")) (num 2.0))
+    y: 0.0
+    width:
+      (call_method (ui.lookup s "Math") "max" [(num 1.5), (mul (get (ui.lookup s "sp") "size") (num 0.12))])
+    height: mul (get (ui.lookup s "sp") "size") (num 0.3)
+    radius: div (ui.lookup s "width") (num 2.0)
+    color: get (ui.lookup s "sp") "color"
+    opacity:
+      (add (num 0.2) (mul (num 0.8) (div (ui.lookup s "index") (num 7.0))))
     ui.reference "transform" 1
-    ui.Widget "Rotation"
-      ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "width") (dataValue.num 2.0)) "origin"
-      ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.div (dataValue.get (ui.lookup s "sp") "size") (dataValue.num 2.0)) "origin"
-      ui.live "angle" (fn (s:ui.Scope) -> ui.Value = dataValue.mul (ui.lookup s "index") (dataValue.num 45.0))
+    Rotation
+      origin.x: div (ui.lookup s "width") (num 2.0)
+      origin.y: div (get (ui.lookup s "sp") "size") (num 2.0)
+      angle: mul (ui.lookup s "index") (num 45.0)
 
 pub def build_PreviewSpinner buildRequest:ui_core.BuildReq -> i64
   ui.mount "PreviewSpinner" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "sp"
-    ui.property "image" "var" (dataValue.undefined)
-    ui.property "pending" "bool" (dataValue.bool false)
-    ui.property "size" "int" (dataValue.num 0.0)
-    ui.property "delay" "int" (dataValue.num 0.0)
-    ui.property "color" "color" (dataValue.color 0)
-    ui.property "shown" "bool" (dataValue.bool false)
-    ui.property "backdrop" "bool" (dataValue.bool false)
-    ui.value "image" (dataValue.nullValue)
-    ui.live "pending" fn (s:ui.Scope) -> ui.Value
-      mut _q_t0 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "image")
-        _q_t0 = (dataValue.seq (dataValue.get (ui.lookup s "image") "status") (dataValue.get (ui.lookup s "Image") "Loading"))
-      else
-        _q_t0 = (dataValue.bool false)
-      _q_t0
-    ui.num "size" 16.0
-    ui.num "delay" 250.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-    ui.flag "shown" false
-    ui.flag "backdrop" true
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "size")
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "size")
-    ui.live "visible" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "shown")
+  Item
+    @id sp
+    @property image: var = (undefined)
+    @property pending: bool = (bool false)
+    @property size: int = (num 0.0)
+    @property delay: int = (num 0.0)
+    @property color: color = (color 0)
+    @property shown: bool = (bool false)
+    @property backdrop: bool = (bool false)
+    ui.value "image" (nullValue)
+    pending:
+      value0 = if truthy (ui.lookup s "image") then (seq (get (ui.lookup s "image") "status") (get (ui.lookup s "Image") "Loading")) else (bool false)
+      value0
+    size: 16.0
+    delay: 250.0
+    color: get (ui.lookup s "Theme") "fgSecondary"
+    shown: false
+    backdrop: true
+    width: ui.lookup s "size"
+    height: ui.lookup s "size"
+    visible: ui.lookup s "shown"
     ui.on "pendingChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "pending")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "wait") "restart" [])
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "pending")
+        call_method (lookup context scopeObject locals "wait") "restart" []
       else
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "wait") "stop" [])
-        _ = (dataValue.assign context scopeObject locals "shown" (dataValue.bool false))
-      dataValue.undefined
+        call_method (lookup context scopeObject locals "wait") "stop" []
+        assign context scopeObject locals "shown" (bool false)
+      undefined
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "pending")
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "wait") "start" [])
-      dataValue.undefined
-    ui.Widget "Timer"
-      ui.id "wait"
-      ui.live "interval" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "delay")
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "sp") "shown" (dataValue.get (ui.lookup s "sp") "pending")))
-    ui.Widget "Rectangle"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "backdrop")
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.add (dataValue.get (ui.lookup s "sp") "size") (dataValue.num 6.0))
-      ui.explicit "height"
-      ui.live "height" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "width")
-      ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "width") (dataValue.num 2.0))
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glass")
-      ui.value "width" (dataValue.num 1.0) "border"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassEdge") "border"
-    ui.Widget "Item"
-      ui.id "wheel"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.Widget "RotationAnimator"
-        ui.live "running" fn (s:ui.Scope) -> ui.Value
-          mut _q_t1 = (dataValue.get (ui.lookup s "sp") "shown")
-          if dataValue.truthy _q_t1
-            _q_t1 = (dataValue.lnot (dataValue.get (ui.lookup s "Theme") "reduceMotion"))
-          _q_t1
-        ui.num "from" 0.0
-        ui.num "to" 360.0
-        ui.num "duration" 900.0
-        ui.live "loops" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Animation") "Infinite")
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "pending")
+        call_method (lookup context scopeObject locals "wait") "start" []
+      undefined
+    Timer
+      @id wait
+      interval: get (ui.lookup s "sp") "delay"
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "sp") "shown" (get (ui.lookup s "sp") "pending")))
+    Rectangle
+      visible: get (ui.lookup s "sp") "backdrop"
+      anchors.centerIn: ui.lookup s "parent"
+      width: add (get (ui.lookup s "sp") "size") (num 6.0)
+      height: ui.lookup s "width"
+      radius: div (ui.lookup s "width") (num 2.0)
+      color: get (ui.lookup s "Theme") "glass"
+      ui.value "width" (num 1.0) "border"
+      border.color: get (ui.lookup s "Theme") "glassEdge"
+    Item
+      @id wheel
+      anchors.fill: ui.lookup s "parent"
+      RotationAnimator
+        running:
+          mut value1 = (get (ui.lookup s "sp") "shown")
+          if truthy value1
+            value1 = (lnot (get (ui.lookup s "Theme") "reduceMotion"))
+          value1
+        from: 0.0
+        to: 360.0
+        duration: 900.0
+        loops: get (ui.lookup s "Animation") "Infinite"
         ui.reference "target" 3
-        ui.text "property" "rotation"
-      ui.Widget "Repeater"
-        ui.num "model" 8.0
+        property: "rotation"
+      Repeater
+        model: 8.0
         ui.delegate "delegate" "Rectangle" buildRectangle_delegate
 
 pub def register -> ()

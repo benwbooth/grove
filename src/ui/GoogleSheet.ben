@@ -1,490 +1,432 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Object, Value, childScope, obj_put, arg, call_method, get, lookup
+from ui_values import set, bool, truthy, undefined, num, to_num, add, str
+from ui_values import rootScope, new_obj, arr, object, nullValue, assign, invoke, fun
+from ui_values import Call, seq, sub, mul, get_idx, lnot, set_idx, gt
+from ui_values import lt, sne, ge
 
 
-pub def gs_signInCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "googleSignIn" [(dataValue.lookup context scopeObject locals "k")])
+pub def gs_signInCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "k" (arg arguments 0)
+  (call_method (get (lookup context scopeObject locals "app") "grove") "googleSignIn" [(lookup context scopeObject locals "k")])
 
-pub def gs_signInCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "gs") "busy" (dataValue.bool false))
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "r") "error")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "gs") "error" (dataValue.get (dataValue.lookup context scopeObject locals "r") "error"))
-    return dataValue.undefined
-  _q_t5 = (dataValue.get (dataValue.lookup context scopeObject locals "gs") "app")
-  _q_t3 = dataValue.num (dataValue.to_num (dataValue.get _q_t5 "googleSignIns"))
-  _q_t4 = dataValue.add _q_t3 (dataValue.num 1.0)
-  _ = dataValue.set _q_t5 "googleSignIns" _q_t4
-  _ = _q_t3
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "gs") "done" (dataValue.add (dataValue.add (dataValue.str "Signed in as ") (dataValue.get (dataValue.lookup context scopeObject locals "r") "email")) (dataValue.str ". Google documents now show in previews.")))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "gs") "refresh" [])
-  _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "gs") "win") "toast" [(dataValue.str "info"), (dataValue.add (dataValue.str "Signed in to Google as ") (dataValue.get (dataValue.lookup context scopeObject locals "r") "email"))])
-  dataValue.undefined
+pub def gs_signInCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  set (lookup context scopeObject locals "gs") "busy" (bool false)
+  if truthy (get (lookup context scopeObject locals "r") "error")
+    set (lookup context scopeObject locals "gs") "error" (get (lookup context scopeObject locals "r") "error")
+    return undefined
+  value5 = (get (lookup context scopeObject locals "gs") "app")
+  value3 = num (to_num (get value5 "googleSignIns"))
+  value4 = add value3 (num 1.0)
+  set value5 "googleSignIns" value4
+  set (lookup context scopeObject locals "gs") "done" (add (add (str "Signed in as ") (get (lookup context scopeObject locals "r") "email")) (str ". Google documents now show in previews."))
+  call_method (lookup context scopeObject locals "gs") "refresh" []
+  call_method (get (lookup context scopeObject locals "gs") "win") "toast" [(str "info"), (add (str "Signed in to Google as ") (get (lookup context scopeObject locals "r") "email"))]
+  undefined
 
 pub def buildRow_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Row"
-    ui.property "modelData" "string" (dataValue.str "")
-    ui.num "spacing" 8.0
-    ui.Widget "GIcon"
-      ui.text "name" "user-identity|avatar-default"
-      ui.num "size" 18.0
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-    ui.Widget "GLabel"
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "modelData")
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-    ui.Widget "PushButton"
-      ui.text "text" "Sign Out"
-      ui.text "tip" "Forget this account (its permission is removed from the keyring)"
+  Row
+    @property modelData: string = (str "")
+    spacing: 8.0
+    GIcon
+      name: "user-identity|avatar-default"
+      size: 18.0
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+    GLabel
+      text: get (ui.lookup s "parent") "modelData"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+    PushButton
+      text: "Sign Out"
+      tip: "Forget this account (its permission is removed from the keyring)"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "gs") "app") "grove") "googleSignOut" [(dataValue.get (dataValue.lookup context scopeObject locals "parent") "modelData")])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "gs") "refresh" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (get (get (lookup context scopeObject locals "gs") "app") "grove") "googleSignOut" [(get (lookup context scopeObject locals "parent") "modelData")]
+        call_method (lookup context scopeObject locals "gs") "refresh" []
+        undefined
 
-pub def gs_value_steps context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t6 = dataValue.new_obj
-  dataValue.obj_put _q_t6 "url" (dataValue.str "https://console.cloud.google.com/projectcreate")
-  dataValue.obj_put _q_t6 "say" (dataValue.str "Make a Google Cloud project for grove. Type a name (grove is fine), then click Create. It's free.")
-  dataValue.obj_put _q_t6 "address" (dataValue.str "console.cloud.google.com/projectcreate")
-  dataValue.obj_put _q_t6 "heading" (dataValue.str "New Project")
-  _q_t7 = dataValue.new_obj
-  dataValue.obj_put _q_t7 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t7 "label" (dataValue.str "Project name *")
-  dataValue.obj_put _q_t7 "value" (dataValue.str "grove")
-  dataValue.obj_put _q_t7 "hot" (dataValue.bool true)
-  _q_t8 = dataValue.new_obj
-  dataValue.obj_put _q_t8 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t8 "label" (dataValue.str "Location")
-  dataValue.obj_put _q_t8 "value" (dataValue.str "No organization")
-  _q_t9 = dataValue.new_obj
-  dataValue.obj_put _q_t9 "kind" (dataValue.str "button")
-  dataValue.obj_put _q_t9 "label" (dataValue.str "CREATE")
-  dataValue.obj_put _q_t9 "hot" (dataValue.bool true)
-  dataValue.obj_put _q_t6 "rows" (dataValue.arr [(dataValue.object _q_t7), (dataValue.object _q_t8), (dataValue.object _q_t9)])
-  _q_t10 = dataValue.new_obj
-  dataValue.obj_put _q_t10 "url" (dataValue.str "https://console.cloud.google.com/apis/library/drive.googleapis.com")
-  dataValue.obj_put _q_t10 "say" (dataValue.str "Turn on the Google Drive API for it: make sure your new project is picked at the top of the page, then click Enable.")
-  dataValue.obj_put _q_t10 "address" (dataValue.str "console.cloud.google.com/apis/library/drive.googleapis.com")
-  dataValue.obj_put _q_t10 "heading" (dataValue.str "Google Drive API")
-  _q_t11 = dataValue.new_obj
-  dataValue.obj_put _q_t11 "kind" (dataValue.str "text")
-  dataValue.obj_put _q_t11 "label" (dataValue.str "Google Enterprise API · Create and manage resources in Google Drive.")
-  _q_t12 = dataValue.new_obj
-  dataValue.obj_put _q_t12 "kind" (dataValue.str "button")
-  dataValue.obj_put _q_t12 "label" (dataValue.str "ENABLE")
-  dataValue.obj_put _q_t12 "hot" (dataValue.bool true)
-  dataValue.obj_put _q_t10 "rows" (dataValue.arr [(dataValue.object _q_t11), (dataValue.object _q_t12)])
-  _q_t13 = dataValue.new_obj
-  dataValue.obj_put _q_t13 "url" (dataValue.str "https://console.cloud.google.com/auth/overview/create")
-  dataValue.obj_put _q_t13 "say" (dataValue.str "Set up the sign-in screen. It has four parts, each ending with Next: fill in what's highlighted. The email comes twice (support email, then contact email: yours both times). At the end tick the agreement, then Continue and Create.")
-  dataValue.obj_put _q_t13 "address" (dataValue.str "console.cloud.google.com/auth/overview/create")
-  dataValue.obj_put _q_t13 "heading" (dataValue.str "Project configuration")
-  _q_t14 = dataValue.new_obj
-  dataValue.obj_put _q_t14 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t14 "label" (dataValue.str "1 · App Information: App name *")
-  dataValue.obj_put _q_t14 "value" (dataValue.str "grove")
-  dataValue.obj_put _q_t14 "hot" (dataValue.bool true)
-  _q_t15 = dataValue.new_obj
-  dataValue.obj_put _q_t15 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t15 "label" (dataValue.str "1 · User support email *")
-  dataValue.obj_put _q_t15 "value" (dataValue.str "you@gmail.com")
-  dataValue.obj_put _q_t15 "hot" (dataValue.bool true)
-  _q_t16 = dataValue.new_obj
-  dataValue.obj_put _q_t16 "kind" (dataValue.str "choice")
-  dataValue.obj_put _q_t16 "label" (dataValue.str "2 · Audience: External")
-  dataValue.obj_put _q_t16 "value" (dataValue.bool true)
-  dataValue.obj_put _q_t16 "hot" (dataValue.bool true)
-  _q_t17 = dataValue.new_obj
-  dataValue.obj_put _q_t17 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t17 "label" (dataValue.str "3 · Contact Information: Email addresses *")
-  dataValue.obj_put _q_t17 "value" (dataValue.str "you@gmail.com")
-  dataValue.obj_put _q_t17 "hot" (dataValue.bool true)
-  _q_t18 = dataValue.new_obj
-  dataValue.obj_put _q_t18 "kind" (dataValue.str "choice")
-  dataValue.obj_put _q_t18 "label" (dataValue.str "4 · Finish: I agree to the Google API Services: User Data Policy")
-  dataValue.obj_put _q_t18 "value" (dataValue.bool true)
-  dataValue.obj_put _q_t18 "hot" (dataValue.bool true)
-  dataValue.obj_put _q_t13 "rows" (dataValue.arr [(dataValue.object _q_t14), (dataValue.object _q_t15), (dataValue.object _q_t16), (dataValue.object _q_t17), (dataValue.object _q_t18)])
-  _q_t19 = dataValue.new_obj
-  dataValue.obj_put _q_t19 "url" (dataValue.str "https://console.cloud.google.com/auth/audience")
-  dataValue.obj_put _q_t19 "say" (dataValue.str "Let your Google account use it: under Test users click Add users, type your Gmail address, then Save. (Leave it in Testing: publishing would need a website and privacy policy. In Testing, Google ends the sign-in every 7 days; grove then asks you to sign in again, one click.)")
-  dataValue.obj_put _q_t19 "address" (dataValue.str "console.cloud.google.com/auth/audience")
-  dataValue.obj_put _q_t19 "heading" (dataValue.str "Audience")
-  _q_t20 = dataValue.new_obj
-  dataValue.obj_put _q_t20 "kind" (dataValue.str "text")
-  dataValue.obj_put _q_t20 "label" (dataValue.str "Publishing status: Testing")
-  _q_t21 = dataValue.new_obj
-  dataValue.obj_put _q_t21 "kind" (dataValue.str "text")
-  dataValue.obj_put _q_t21 "label" (dataValue.str "Test users")
-  _q_t22 = dataValue.new_obj
-  dataValue.obj_put _q_t22 "kind" (dataValue.str "button")
-  dataValue.obj_put _q_t22 "label" (dataValue.str "+ ADD USERS")
-  dataValue.obj_put _q_t22 "hot" (dataValue.bool true)
-  _q_t23 = dataValue.new_obj
-  dataValue.obj_put _q_t23 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t23 "label" (dataValue.str "Add users")
-  dataValue.obj_put _q_t23 "value" (dataValue.str "you@gmail.com")
-  dataValue.obj_put _q_t23 "hot" (dataValue.bool true)
-  _q_t24 = dataValue.new_obj
-  dataValue.obj_put _q_t24 "kind" (dataValue.str "button")
-  dataValue.obj_put _q_t24 "label" (dataValue.str "SAVE")
-  dataValue.obj_put _q_t19 "rows" (dataValue.arr [(dataValue.object _q_t20), (dataValue.object _q_t21), (dataValue.object _q_t22), (dataValue.object _q_t23), (dataValue.object _q_t24)])
-  _q_t25 = dataValue.new_obj
-  dataValue.obj_put _q_t25 "url" (dataValue.str "https://console.cloud.google.com/auth/clients/create")
-  dataValue.obj_put _q_t25 "say" (dataValue.str "Make grove's client: Application type Desktop app, name grove, then Create. A box shows its Client ID and Client secret: keep it open for the next step.")
-  dataValue.obj_put _q_t25 "address" (dataValue.str "console.cloud.google.com/auth/clients/create")
-  dataValue.obj_put _q_t25 "heading" (dataValue.str "Create OAuth client ID")
-  _q_t26 = dataValue.new_obj
-  dataValue.obj_put _q_t26 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t26 "label" (dataValue.str "Application type *")
-  dataValue.obj_put _q_t26 "value" (dataValue.str "Desktop app")
-  dataValue.obj_put _q_t26 "hot" (dataValue.bool true)
-  _q_t27 = dataValue.new_obj
-  dataValue.obj_put _q_t27 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t27 "label" (dataValue.str "Name *")
-  dataValue.obj_put _q_t27 "value" (dataValue.str "grove")
-  _q_t28 = dataValue.new_obj
-  dataValue.obj_put _q_t28 "kind" (dataValue.str "button")
-  dataValue.obj_put _q_t28 "label" (dataValue.str "CREATE")
-  dataValue.obj_put _q_t28 "hot" (dataValue.bool true)
-  dataValue.obj_put _q_t25 "rows" (dataValue.arr [(dataValue.object _q_t26), (dataValue.object _q_t27), (dataValue.object _q_t28)])
-  _q_t29 = dataValue.new_obj
-  dataValue.obj_put _q_t29 "url" (dataValue.str "https://console.cloud.google.com/auth/clients")
-  dataValue.obj_put _q_t29 "say" (dataValue.str "Copy the Client ID and the Client secret from that box (or from the client's page under Clients) into the boxes below, then Save and sign in.")
-  dataValue.obj_put _q_t29 "address" (dataValue.str "console.cloud.google.com/auth/clients")
-  dataValue.obj_put _q_t29 "heading" (dataValue.str "OAuth client created")
-  _q_t30 = dataValue.new_obj
-  dataValue.obj_put _q_t30 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t30 "label" (dataValue.str "Client ID")
-  dataValue.obj_put _q_t30 "value" (dataValue.str "123456789-abc….apps.googleusercontent.com")
-  dataValue.obj_put _q_t30 "hot" (dataValue.bool true)
-  _q_t31 = dataValue.new_obj
-  dataValue.obj_put _q_t31 "kind" (dataValue.str "field")
-  dataValue.obj_put _q_t31 "label" (dataValue.str "Client secret")
-  dataValue.obj_put _q_t31 "value" (dataValue.str "GOCSPX-…")
-  dataValue.obj_put _q_t31 "hot" (dataValue.bool true)
-  _q_t32 = dataValue.new_obj
-  dataValue.obj_put _q_t32 "kind" (dataValue.str "button")
-  dataValue.obj_put _q_t32 "label" (dataValue.str "OK")
-  dataValue.obj_put _q_t29 "rows" (dataValue.arr [(dataValue.object _q_t30), (dataValue.object _q_t31), (dataValue.object _q_t32)])
-  (dataValue.arr [dataValue.nullValue, (dataValue.object _q_t6), (dataValue.object _q_t10), (dataValue.object _q_t13), (dataValue.object _q_t19), (dataValue.object _q_t25), (dataValue.object _q_t29)])
+pub def gs_value_steps context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value6 = new_obj
+  obj_put value6 "url" (str "https://console.cloud.google.com/projectcreate")
+  obj_put value6 "say" (str "Make a Google Cloud project for grove. Type a name (grove is fine), then click Create. It's free.")
+  obj_put value6 "address" (str "console.cloud.google.com/projectcreate")
+  obj_put value6 "heading" (str "New Project")
+  value7 = new_obj
+  obj_put value7 "kind" (str "field")
+  obj_put value7 "label" (str "Project name *")
+  obj_put value7 "value" (str "grove")
+  obj_put value7 "hot" (bool true)
+  value8 = new_obj
+  obj_put value8 "kind" (str "field")
+  obj_put value8 "label" (str "Location")
+  obj_put value8 "value" (str "No organization")
+  value9 = new_obj
+  obj_put value9 "kind" (str "button")
+  obj_put value9 "label" (str "CREATE")
+  obj_put value9 "hot" (bool true)
+  obj_put value6 "rows" (arr [(object value7), (object value8), (object value9)])
+  value10 = new_obj
+  obj_put value10 "url" (str "https://console.cloud.google.com/apis/library/drive.googleapis.com")
+  obj_put value10 "say" (str "Turn on the Google Drive API for it: make sure your new project is picked at the top of the page, then click Enable.")
+  obj_put value10 "address" (str "console.cloud.google.com/apis/library/drive.googleapis.com")
+  obj_put value10 "heading" (str "Google Drive API")
+  value11 = new_obj
+  obj_put value11 "kind" (str "text")
+  obj_put value11 "label" (str "Google Enterprise API · Create and manage resources in Google Drive.")
+  value12 = new_obj
+  obj_put value12 "kind" (str "button")
+  obj_put value12 "label" (str "ENABLE")
+  obj_put value12 "hot" (bool true)
+  obj_put value10 "rows" (arr [(object value11), (object value12)])
+  value13 = new_obj
+  obj_put value13 "url" (str "https://console.cloud.google.com/auth/overview/create")
+  obj_put value13 "say" (str "Set up the sign-in screen. It has four parts, each ending with Next: fill in what's highlighted. The email comes twice (support email, then contact email: yours both times). At the end tick the agreement, then Continue and Create.")
+  obj_put value13 "address" (str "console.cloud.google.com/auth/overview/create")
+  obj_put value13 "heading" (str "Project configuration")
+  value14 = new_obj
+  obj_put value14 "kind" (str "field")
+  obj_put value14 "label" (str "1 · App Information: App name *")
+  obj_put value14 "value" (str "grove")
+  obj_put value14 "hot" (bool true)
+  value15 = new_obj
+  obj_put value15 "kind" (str "field")
+  obj_put value15 "label" (str "1 · User support email *")
+  obj_put value15 "value" (str "you@gmail.com")
+  obj_put value15 "hot" (bool true)
+  value16 = new_obj
+  obj_put value16 "kind" (str "choice")
+  obj_put value16 "label" (str "2 · Audience: External")
+  obj_put value16 "value" (bool true)
+  obj_put value16 "hot" (bool true)
+  value17 = new_obj
+  obj_put value17 "kind" (str "field")
+  obj_put value17 "label" (str "3 · Contact Information: Email addresses *")
+  obj_put value17 "value" (str "you@gmail.com")
+  obj_put value17 "hot" (bool true)
+  value18 = new_obj
+  obj_put value18 "kind" (str "choice")
+  obj_put value18 "label" (str "4 · Finish: I agree to the Google API Services: User Data Policy")
+  obj_put value18 "value" (bool true)
+  obj_put value18 "hot" (bool true)
+  obj_put value13 "rows" (arr [(object value14), (object value15), (object value16), (object value17), (object value18)])
+  value19 = new_obj
+  obj_put value19 "url" (str "https://console.cloud.google.com/auth/audience")
+  obj_put value19 "say" (str "Let your Google account use it: under Test users click Add users, type your Gmail address, then Save. (Leave it in Testing: publishing would need a website and privacy policy. In Testing, Google ends the sign-in every 7 days; grove then asks you to sign in again, one click.)")
+  obj_put value19 "address" (str "console.cloud.google.com/auth/audience")
+  obj_put value19 "heading" (str "Audience")
+  value20 = new_obj
+  obj_put value20 "kind" (str "text")
+  obj_put value20 "label" (str "Publishing status: Testing")
+  value21 = new_obj
+  obj_put value21 "kind" (str "text")
+  obj_put value21 "label" (str "Test users")
+  value22 = new_obj
+  obj_put value22 "kind" (str "button")
+  obj_put value22 "label" (str "+ ADD USERS")
+  obj_put value22 "hot" (bool true)
+  value23 = new_obj
+  obj_put value23 "kind" (str "field")
+  obj_put value23 "label" (str "Add users")
+  obj_put value23 "value" (str "you@gmail.com")
+  obj_put value23 "hot" (bool true)
+  value24 = new_obj
+  obj_put value24 "kind" (str "button")
+  obj_put value24 "label" (str "SAVE")
+  obj_put value19 "rows" (arr [(object value20), (object value21), (object value22), (object value23), (object value24)])
+  value25 = new_obj
+  obj_put value25 "url" (str "https://console.cloud.google.com/auth/clients/create")
+  obj_put value25 "say" (str "Make grove's client: Application type Desktop app, name grove, then Create. A box shows its Client ID and Client secret: keep it open for the next step.")
+  obj_put value25 "address" (str "console.cloud.google.com/auth/clients/create")
+  obj_put value25 "heading" (str "Create OAuth client ID")
+  value26 = new_obj
+  obj_put value26 "kind" (str "field")
+  obj_put value26 "label" (str "Application type *")
+  obj_put value26 "value" (str "Desktop app")
+  obj_put value26 "hot" (bool true)
+  value27 = new_obj
+  obj_put value27 "kind" (str "field")
+  obj_put value27 "label" (str "Name *")
+  obj_put value27 "value" (str "grove")
+  value28 = new_obj
+  obj_put value28 "kind" (str "button")
+  obj_put value28 "label" (str "CREATE")
+  obj_put value28 "hot" (bool true)
+  obj_put value25 "rows" (arr [(object value26), (object value27), (object value28)])
+  value29 = new_obj
+  obj_put value29 "url" (str "https://console.cloud.google.com/auth/clients")
+  obj_put value29 "say" (str "Copy the Client ID and the Client secret from that box (or from the client's page under Clients) into the boxes below, then Save and sign in.")
+  obj_put value29 "address" (str "console.cloud.google.com/auth/clients")
+  obj_put value29 "heading" (str "OAuth client created")
+  value30 = new_obj
+  obj_put value30 "kind" (str "field")
+  obj_put value30 "label" (str "Client ID")
+  obj_put value30 "value" (str "123456789-abc….apps.googleusercontent.com")
+  obj_put value30 "hot" (bool true)
+  value31 = new_obj
+  obj_put value31 "kind" (str "field")
+  obj_put value31 "label" (str "Client secret")
+  obj_put value31 "value" (str "GOCSPX-…")
+  obj_put value31 "hot" (bool true)
+  value32 = new_obj
+  obj_put value32 "kind" (str "button")
+  obj_put value32 "label" (str "OK")
+  obj_put value29 "rows" (arr [(object value30), (object value31), (object value32)])
+  (arr [nullValue, (object value6), (object value10), (object value13), (object value19), (object value25), (object value29)])
 
-pub def PushButton_clickedCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "gs") "refresh" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "gs") "signIn" [])
-  dataValue.undefined
+pub def PushButton_clickedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  call_method (lookup context scopeObject locals "gs") "refresh" []
+  call_method (lookup context scopeObject locals "gs") "signIn" []
+  undefined
 
 pub def build_GoogleSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "GoogleSheet" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "gs"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "step" "int" (dataValue.num 0.0)
-    ui.property "configured" "bool" (dataValue.bool false)
-    ui.property "accounts" "var" (dataValue.undefined)
-    ui.property "busy" "bool" (dataValue.bool false)
-    ui.property "error" "string" (dataValue.str "")
-    ui.property "done" "string" (dataValue.str "")
-    ui.readonly "steps" "var" (dataValue.undefined)
-    ui.property "openedSteps" "var" (dataValue.undefined)
+  Sheet
+    @id gs
+    @property app: var = (undefined)
+    @property win: var = (undefined)
+    @property step: int = (num 0.0)
+    @property configured: bool = (bool false)
+    @property accounts: var = (undefined)
+    @property busy: bool = (bool false)
+    @property error: string = (str "")
+    @property done: string = (str "")
+    @readonly steps: var = (undefined)
+    @property openedSteps: var = (undefined)
     ui.method "refresh" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "googleStatus" [])])
-      _ = (dataValue.assign context scopeObject locals "configured" (dataValue.get (dataValue.lookup context scopeObject locals "s") "configured"))
-      mut _q_t0 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "accounts")
-      if not (dataValue.truthy _q_t0)
-        _q_t0 = (dataValue.arr [])
-      _ = (dataValue.assign context scopeObject locals "accounts" _q_t0)
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "s" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (get (lookup context scopeObject locals "app") "grove") "googleStatus" [])])
+      assign context scopeObject locals "configured" (get (lookup context scopeObject locals "s") "configured")
+      mut value0 = (get (lookup context scopeObject locals "s") "accounts")
+      if not (truthy value0)
+        value0 = (arr [])
+      assign context scopeObject locals "accounts" value0
+      undefined
     ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "refresh" [])
-      _ = (dataValue.assign context scopeObject locals "step" (dataValue.num 0.0))
-      _ = (dataValue.assign context scopeObject locals "error" (dataValue.str ""))
-      _ = (dataValue.assign context scopeObject locals "done" (dataValue.str ""))
-      _ = (dataValue.assign context scopeObject locals "busy" (dataValue.bool false))
-      mut _q_t1 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "app") "settings") "google_client_id")
-      if not (dataValue.truthy _q_t1)
-        _q_t1 = (dataValue.str "")
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "idField") "text" _q_t1)
-      mut _q_t2 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "app") "settings") "google_client_secret")
-      if not (dataValue.truthy _q_t2)
-        _q_t2 = (dataValue.str "")
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "secretField") "text" _q_t2)
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "refresh" []
+      assign context scopeObject locals "step" (num 0.0)
+      assign context scopeObject locals "error" (str "")
+      assign context scopeObject locals "done" (str "")
+      assign context scopeObject locals "busy" (bool false)
+      value1 = orDefault (get (get (lookup context scopeObject locals "app") "settings") "google_client_id") (str "")
+      set (lookup context scopeObject locals "idField") "text" value1
+      value2 = orDefault (get (get (lookup context scopeObject locals "app") "settings") "google_client_secret") (str "")
+      set (lookup context scopeObject locals "secretField") "text" value2
+      invoke context scopeObject locals "open" []
+      undefined
     ui.method "signIn" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "busy" (dataValue.bool true))
-      _ = (dataValue.assign context scopeObject locals "error" (dataValue.str ""))
-      _ = (dataValue.assign context scopeObject locals "done" (dataValue.str ""))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.get (dataValue.lookup context scopeObject locals "app") "grove"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = gs_signInCallback context scopeObject locals invocation.args)), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = gs_signInCallback2 context scopeObject locals invocation.args))])
-      dataValue.undefined
-    ui.num "step" 0.0
-    ui.flag "configured" false
-    ui.live "accounts" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.flag "busy" false
-    ui.text "error" ""
-    ui.text "done" ""
+      locals = rootScope
+      assign context scopeObject locals "busy" (bool true)
+      assign context scopeObject locals "error" (str "")
+      assign context scopeObject locals "done" (str "")
+      call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" (fn (invocation:Call) -> Value = gs_signInCallback context scopeObject locals invocation.args)), (fun "" (fn (invocation:Call) -> Value = gs_signInCallback2 context scopeObject locals invocation.args))]
+      undefined
+    step: 0.0
+    configured: false
+    accounts: arr []
+    busy: false
+    error: ""
+    done: ""
     ui.bind "steps" gs_value_steps
-    ui.live "openedSteps" fn (s:ui.Scope) -> ui.Value
-      _q_t33 = dataValue.new_obj
-      (dataValue.object _q_t33)
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      mut _q_t34 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (ui.lookup s "step") (dataValue.num 0.0))
-        _q_t34 = (dataValue.str "Sign in with Google")
-      else
-        _q_t34 = (dataValue.add (dataValue.add (dataValue.str "Set up Google sign-in — step ") (ui.lookup s "step")) (dataValue.str " of 6"))
-      _q_t34
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t35 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t35 = (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 40.0))
-      else
-        _q_t35 = (dataValue.num 640.0)
-      (dataValue.call_method (ui.lookup s "Math") "min" [_q_t35, (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 640.0) (dataValue.get (ui.lookup s "Theme") "pt"))])])
-    ui.live "closePolicy" fn (s:ui.Scope) -> ui.Value
-      mut _q_t36 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "busy")
-        _q_t36 = (dataValue.get (ui.lookup s "Popup") "NoAutoClose")
-      else
-        _q_t36 = (dataValue.get (ui.lookup s "Popup") "CloseOnEscape")
-      _q_t36
+    openedSteps:
+      value33 = new_obj
+      (object value33)
+    title:
+      value34 = if truthy (seq (ui.lookup s "step") (num 0.0)) then (str "Sign in with Google") else (add (add (str "Set up Google sign-in — step ") (ui.lookup s "step")) (str " of 6"))
+      value34
+    width:
+      value35 = if truthy (ui.lookup s "parent") then (sub (get (ui.lookup s "parent") "width") (num 40.0)) else (num 640.0)
+      (call_method (ui.lookup s "Math") "min" [value35, (call_method (ui.lookup s "Math") "round" [(mul (num 640.0) (get (ui.lookup s "Theme") "pt"))])])
+    closePolicy:
+      value36 = if truthy (ui.lookup s "busy") then (get (ui.lookup s "Popup") "NoAutoClose") else (get (ui.lookup s "Popup") "CloseOnEscape")
+      value36
     ui.references "buttons" [1, 2, 3, 4, 5, 6]
     ui.on "stepChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "error" (dataValue.str ""))
-      dataValue.obj_put locals "s" (dataValue.get_idx (dataValue.lookup context scopeObject locals "steps") (dataValue.lookup context scopeObject locals "step"))
-      mut _q_t42 = (dataValue.lookup context scopeObject locals "s")
-      if dataValue.truthy _q_t42
-        _q_t42 = (dataValue.lnot (dataValue.get_idx (dataValue.lookup context scopeObject locals "openedSteps") (dataValue.lookup context scopeObject locals "step")))
-      if dataValue.truthy _q_t42
-        _ = (dataValue.set_idx (dataValue.lookup context scopeObject locals "openedSteps") (dataValue.lookup context scopeObject locals "step") (dataValue.bool true))
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "openUrl" [(dataValue.get (dataValue.lookup context scopeObject locals "s") "url")])
-      dataValue.undefined
-    ui.Widget "PushButton"
-      ui.text "text" "Close"
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "gs") "busy"))
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "gs") "close" []))
-    ui.Widget "PushButton"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-      ui.text "text" "Back"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "gs") "step" (dataValue.sub (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 1.0))))
-    ui.Widget "PushButton"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t37 = (dataValue.seq (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-        if dataValue.truthy _q_t37
-          _q_t37 = (dataValue.lnot (dataValue.get (ui.lookup s "gs") "configured"))
-        _q_t37
-      ui.text "text" "Start Setup"
-      ui.flag "primary" true
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "gs") "step" (dataValue.num 1.0)))
-    ui.Widget "PushButton"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t38 = (dataValue.seq (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-        if dataValue.truthy _q_t38
-          _q_t38 = (dataValue.get (ui.lookup s "gs") "configured")
-        _q_t38
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t39 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "gs") "accounts") "length")
-          _q_t39 = (dataValue.str "Sign In Another Account")
-        else
-          _q_t39 = (dataValue.str "Sign In with Google")
-        _q_t39
-      ui.flag "primary" true
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "gs") "busy"))
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "gs") "signIn" []))
-    ui.Widget "PushButton"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t40 = (dataValue.gt (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-        if dataValue.truthy _q_t40
-          _q_t40 = (dataValue.lt (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 6.0))
-        _q_t40
-      ui.text "text" "Next"
-      ui.flag "primary" true
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "gs") "step" (dataValue.add (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 1.0))))
-    ui.Widget "PushButton"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 6.0))
-      ui.text "text" "Save and Sign In"
-      ui.flag "primary" true
-      ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-        mut _q_t41 = (dataValue.gt (dataValue.call_method (dataValue.call_method (dataValue.get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(dataValue.str ".apps.googleusercontent.com")]) (dataValue.num 0.0))
-        if dataValue.truthy _q_t41
-          _q_t41 = (dataValue.sne (dataValue.call_method (dataValue.get (ui.lookup s "secretField") "text") "trim" []) (dataValue.str ""))
-        _q_t41
+      locals = rootScope
+      assign context scopeObject locals "error" (str "")
+      obj_put locals "s" (get_idx (lookup context scopeObject locals "steps") (lookup context scopeObject locals "step"))
+      mut value42 = (lookup context scopeObject locals "s")
+      if truthy value42
+        value42 = (lnot (get_idx (lookup context scopeObject locals "openedSteps") (lookup context scopeObject locals "step")))
+      if truthy value42
+        set_idx (lookup context scopeObject locals "openedSteps") (lookup context scopeObject locals "step") (bool true)
+        call_method (get (lookup context scopeObject locals "app") "grove") "openUrl" [(get (lookup context scopeObject locals "s") "url")]
+      undefined
+    PushButton
+      text: "Close"
+      enabled: lnot (get (ui.lookup s "gs") "busy")
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "gs") "close" []))
+    PushButton
+      visible: gt (get (ui.lookup s "gs") "step") (num 0.0)
+      text: "Back"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "gs") "step" (sub (get (ui.lookup s "gs") "step") (num 1.0))))
+    PushButton
+      visible:
+        mut value37 = (seq (get (ui.lookup s "gs") "step") (num 0.0))
+        if truthy value37
+          value37 = (lnot (get (ui.lookup s "gs") "configured"))
+        value37
+      text: "Start Setup"
+      primary: true
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "gs") "step" (num 1.0)))
+    PushButton
+      visible:
+        mut value38 = (seq (get (ui.lookup s "gs") "step") (num 0.0))
+        if truthy value38
+          value38 = (get (ui.lookup s "gs") "configured")
+        value38
+      text:
+        value39 = if truthy (get (get (ui.lookup s "gs") "accounts") "length") then (str "Sign In Another Account") else (str "Sign In with Google")
+        value39
+      primary: true
+      enabled: lnot (get (ui.lookup s "gs") "busy")
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "gs") "signIn" []))
+    PushButton
+      visible:
+        mut value40 = (gt (get (ui.lookup s "gs") "step") (num 0.0))
+        if truthy value40
+          value40 = (lt (get (ui.lookup s "gs") "step") (num 6.0))
+        value40
+      text: "Next"
+      primary: true
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "gs") "step" (add (get (ui.lookup s "gs") "step") (num 1.0))))
+    PushButton
+      visible: seq (get (ui.lookup s "gs") "step") (num 6.0)
+      text: "Save and Sign In"
+      primary: true
+      enabled:
+        mut value41 = (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0))
+        if truthy value41
+          value41 = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str ""))
+        value41
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "gs") "win") "setSetting" [(dataValue.str "google_client_id"), (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "idField") "text") "trim" [])])
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "gs") "win") "setSetting" [(dataValue.str "google_client_secret"), (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "secretField") "text") "trim" [])])
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "gs") "step" (dataValue.num 0.0))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "callLater" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = PushButton_clickedCallback context scopeObject locals invocation.args))])
-        dataValue.undefined
-    ui.Widget "Column"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 12.0
-      ui.Widget "Column"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.num "spacing" 10.0
-        ui.Widget "GLabel"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t43 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "gs") "configured")
-              _q_t43 = (dataValue.str "Sign in to the Google account your Docs, Sheets and Slides are in. Your browser shows Google's own sign-in page; grove only keeps the permission to read your Drive (in your keyring).")
-            else
-              _q_t43 = (dataValue.str "Google documents in your synced folders are only links. To show what's in them, grove signs in to Google, which first needs a one-time setup in Google Cloud (about 5 minutes, free). Each step opens its page and shows what to click.")
-            _q_t43
-        ui.Widget "Repeater"
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "gs") "accounts")
+        locals = rootScope
+        call_method (get (lookup context scopeObject locals "gs") "win") "setSetting" [(str "google_client_id"), (call_method (get (lookup context scopeObject locals "idField") "text") "trim" [])]
+        call_method (get (lookup context scopeObject locals "gs") "win") "setSetting" [(str "google_client_secret"), (call_method (get (lookup context scopeObject locals "secretField") "text") "trim" [])]
+        set (lookup context scopeObject locals "gs") "step" (num 0.0)
+        call_method (lookup context scopeObject locals "Qt") "callLater" [(fun "" (fn (invocation:Call) -> Value = PushButton_clickedCallback context scopeObject locals invocation.args))]
+        undefined
+    Column
+      width: get (ui.lookup s "parent") "width"
+      spacing: 12.0
+      Column
+        visible: seq (get (ui.lookup s "gs") "step") (num 0.0)
+        width: get (ui.lookup s "parent") "width"
+        spacing: 10.0
+        GLabel
+          width: get (ui.lookup s "parent") "width"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          color: get (ui.lookup s "Theme") "fgSecondary"
+          text:
+            value43 = if truthy (get (ui.lookup s "gs") "configured") then (str "Sign in to the Google account your Docs, Sheets and Slides are in. Your browser shows Google's own sign-in page; grove only keeps the permission to read your Drive (in your keyring).") else (str "Google documents in your synced folders are only links. To show what's in them, grove signs in to Google, which first needs a one-time setup in Google Cloud (about 5 minutes, free). Each step opens its page and shows what to click.")
+            value43
+        Repeater
+          model: get (ui.lookup s "gs") "accounts"
           ui.delegate "delegate" "Row" buildRow_delegate
-        ui.Widget "GLabel"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "gs") "busy")
-          ui.text "text" "Finish signing in in your browser…"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.Widget "GLabel"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "gs") "done") (dataValue.str ""))
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "gs") "done")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "good")
-        ui.Widget "GLabel"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "gs") "error") (dataValue.str ""))
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "danger")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t44 = (dataValue.ge (dataValue.call_method (dataValue.get (ui.lookup s "gs") "error") "indexOf" [(dataValue.str "unverified")]) (dataValue.num 0.0))
-            if not (dataValue.truthy _q_t44)
-              _q_t44 = (dataValue.ge (dataValue.call_method (dataValue.get (ui.lookup s "gs") "error") "indexOf" [(dataValue.str "access_denied")]) (dataValue.num 0.0))
-            mut _q_t45 = dataValue.undefined
-            if dataValue.truthy _q_t44
-              _q_t45 = (dataValue.str "")
-            else
-              _q_t45 = (dataValue.str "")
-            (dataValue.add (dataValue.get (ui.lookup s "gs") "error") _q_t45)
-        ui.Widget "GLabel"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t46 = (dataValue.get (ui.lookup s "gs") "configured")
-            if dataValue.truthy _q_t46
-              _q_t46 = (dataValue.lnot (dataValue.get (ui.lookup s "gs") "busy"))
-            _q_t46
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgTertiary")
-          ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-          ui.text "text" "Google will say \"Google hasn't verified this app\": it's your own app. Click Continue (or Advanced, then \"Go to grove (unsafe)\"), then Continue again. If it says access is blocked, add your account as a test user (setup step 4)."
-      ui.Widget "Column"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.gt (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.num "spacing" 10.0
-        ui.Widget "GLabel"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t47 = dataValue.undefined
-            if dataValue.truthy (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step"))
-              _q_t47 = (dataValue.get (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step")) "say")
-            else
-              _q_t47 = (dataValue.str "")
-            _q_t47
-        ui.Widget "StepPicture"
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "address" fn (s:ui.Scope) -> ui.Value
-            mut _q_t48 = dataValue.undefined
-            if dataValue.truthy (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step"))
-              _q_t48 = (dataValue.get (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step")) "address")
-            else
-              _q_t48 = (dataValue.str "")
-            _q_t48
-          ui.live "heading" fn (s:ui.Scope) -> ui.Value
-            mut _q_t49 = dataValue.undefined
-            if dataValue.truthy (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step"))
-              _q_t49 = (dataValue.get (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step")) "heading")
-            else
-              _q_t49 = (dataValue.str "")
-            _q_t49
-          ui.live "rows" fn (s:ui.Scope) -> ui.Value
-            mut _q_t50 = dataValue.undefined
-            if dataValue.truthy (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step"))
-              _q_t50 = (dataValue.get (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step")) "rows")
-            else
-              _q_t50 = (dataValue.arr [])
-            _q_t50
-        ui.Widget "PushButton"
-          ui.text "text" "Open This Page Again"
-          ui.live "tip" fn (s:ui.Scope) -> ui.Value
-            mut _q_t51 = dataValue.undefined
-            if dataValue.truthy (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step"))
-              _q_t51 = (dataValue.get (dataValue.get_idx (dataValue.get (ui.lookup s "gs") "steps") (dataValue.get (ui.lookup s "gs") "step")) "url")
-            else
-              _q_t51 = (dataValue.str "")
-            _q_t51
+        GLabel
+          visible: get (ui.lookup s "gs") "busy"
+          text: "Finish signing in in your browser…"
+          color: get (ui.lookup s "Theme") "fgSecondary"
+        GLabel
+          visible: sne (get (ui.lookup s "gs") "done") (str "")
+          text: get (ui.lookup s "gs") "done"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          width: get (ui.lookup s "parent") "width"
+          color: get (ui.lookup s "Theme") "good"
+        GLabel
+          visible: sne (get (ui.lookup s "gs") "error") (str "")
+          width: get (ui.lookup s "parent") "width"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          color: get (ui.lookup s "Theme") "danger"
+          text:
+            mut value44 = (ge (call_method (get (ui.lookup s "gs") "error") "indexOf" [(str "unverified")]) (num 0.0))
+            if not (truthy value44)
+              value44 = (ge (call_method (get (ui.lookup s "gs") "error") "indexOf" [(str "access_denied")]) (num 0.0))
+            value45 = if truthy value44 then (str "") else (str "")
+            (add (get (ui.lookup s "gs") "error") value45)
+        GLabel
+          visible:
+            mut value46 = (get (ui.lookup s "gs") "configured")
+            if truthy value46
+              value46 = (lnot (get (ui.lookup s "gs") "busy"))
+            value46
+          width: get (ui.lookup s "parent") "width"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          color: get (ui.lookup s "Theme") "fgTertiary"
+          font.pixelSize: get (ui.lookup s "Theme") "small"
+          text: "Google will say \"Google hasn't verified this app\": it's your own app. Click Continue (or Advanced, then \"Go to grove (unsafe)\"), then Continue again. If it says access is blocked, add your account as a test user (setup step 4)."
+      Column
+        visible: gt (get (ui.lookup s "gs") "step") (num 0.0)
+        width: get (ui.lookup s "parent") "width"
+        spacing: 10.0
+        GLabel
+          width: get (ui.lookup s "parent") "width"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          text:
+            value47 = if truthy (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) then (get (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) "say") else (str "")
+            value47
+        StepPicture
+          width: get (ui.lookup s "parent") "width"
+          address:
+            value48 = if truthy (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) then (get (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) "address") else (str "")
+            value48
+          heading:
+            value49 = if truthy (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) then (get (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) "heading") else (str "")
+            value49
+          rows:
+            value50 = if truthy (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) then (get (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) "rows") else (arr [])
+            value50
+        PushButton
+          text: "Open This Page Again"
+          tip:
+            value51 = if truthy (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) then (get (get_idx (get (ui.lookup s "gs") "steps") (get (ui.lookup s "gs") "step")) "url") else (str "")
+            value51
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-            locals = dataValue.rootScope
-            _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "gs") "app") "grove") "openUrl" [(dataValue.get (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "gs") "steps") (dataValue.get (dataValue.lookup context scopeObject locals "gs") "step")) "url")])
-            dataValue.undefined
-        ui.Widget "Column"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 6.0))
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.num "spacing" 6.0
-          ui.Widget "GLabel"
-            ui.text "text" "Client ID"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-          ui.Widget "GField"
-            ui.id "idField"
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.text "placeholderText" "…apps.googleusercontent.com"
-          ui.Widget "GLabel"
-            ui.text "text" "Client secret"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-          ui.Widget "GField"
-            ui.id "secretField"
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.text "placeholderText" "GOCSPX-…"
-        ui.Widget "GLabel"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t52 = (dataValue.sne (dataValue.get (ui.lookup s "gs") "error") (dataValue.str ""))
-            if dataValue.truthy _q_t52
-              _q_t52 = (dataValue.gt (dataValue.get (ui.lookup s "gs") "step") (dataValue.num 0.0))
-            _q_t52
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "gs") "error")
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "danger")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
+            locals = rootScope
+            call_method (get (get (lookup context scopeObject locals "gs") "app") "grove") "openUrl" [(get (get_idx (get (lookup context scopeObject locals "gs") "steps") (get (lookup context scopeObject locals "gs") "step")) "url")]
+            undefined
+        Column
+          visible: seq (get (ui.lookup s "gs") "step") (num 6.0)
+          width: get (ui.lookup s "parent") "width"
+          spacing: 6.0
+          GLabel
+            text: "Client ID"
+            color: get (ui.lookup s "Theme") "fgSecondary"
+            font.pixelSize: get (ui.lookup s "Theme") "small"
+          GField
+            @id idField
+            width: get (ui.lookup s "parent") "width"
+            placeholderText: "…apps.googleusercontent.com"
+          GLabel
+            text: "Client secret"
+            color: get (ui.lookup s "Theme") "fgSecondary"
+            font.pixelSize: get (ui.lookup s "Theme") "small"
+          GField
+            @id secretField
+            width: get (ui.lookup s "parent") "width"
+            placeholderText: "GOCSPX-…"
+        GLabel
+          visible:
+            mut value52 = (sne (get (ui.lookup s "gs") "error") (str ""))
+            if truthy value52
+              value52 = (gt (get (ui.lookup s "gs") "step") (num 0.0))
+            value52
+          text: get (ui.lookup s "gs") "error"
+          color: get (ui.lookup s "Theme") "danger"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          width: get (ui.lookup s "parent") "width"
 
 pub def register -> ()
   ui_items.init

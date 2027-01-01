@@ -1,169 +1,148 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, truthy, lookup, new_obj, call_method
+from ui_values import object, undefined, assign, set, bool, invoke, construct, mul
+from ui_values import num, get, str, ge, fun, Call, neg, arr
+from ui_values import add, lnot, gt, lt
 
 
-pub def ask context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "id" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "i" (dataValue.arg arguments 1)
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "opened")
-    _q_t0 = dataValue.new_obj
-    dataValue.obj_put _q_t0 "id" (dataValue.lookup context scopeObject locals "id")
-    dataValue.obj_put _q_t0 "info" (dataValue.lookup context scopeObject locals "i")
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "queue") "push" [(dataValue.object _q_t0)])
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "jobId" (dataValue.lookup context scopeObject locals "id"))
-  _ = (dataValue.assign context scopeObject locals "info" (dataValue.lookup context scopeObject locals "i"))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "all") "checked" (dataValue.bool false))
-  _ = (dataValue.invoke context scopeObject locals "open" [])
-  dataValue.undefined
+pub def ask context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "id" (arg arguments 0)
+  obj_put locals "i" (arg arguments 1)
+  if truthy (lookup context scopeObject locals "opened")
+    value0 = new_obj
+    obj_put value0 "id" (lookup context scopeObject locals "id")
+    obj_put value0 "info" (lookup context scopeObject locals "i")
+    call_method (lookup context scopeObject locals "queue") "push" [(object value0)]
+    return undefined
+  assign context scopeObject locals "jobId" (lookup context scopeObject locals "id")
+  assign context scopeObject locals "info" (lookup context scopeObject locals "i")
+  set (lookup context scopeObject locals "all") "checked" (bool false)
+  invoke context scopeObject locals "open" []
+  undefined
 
-pub def fmt context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "t" (dataValue.arg arguments 0)
-  mut _q_t1 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "t")
-    _q_t1 = (dataValue.call_method (dataValue.construct (dataValue.lookup context scopeObject locals "Date") [(dataValue.mul (dataValue.lookup context scopeObject locals "t") (dataValue.num 1000.0))]) "toLocaleString" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "locale" []), (dataValue.get (dataValue.lookup context scopeObject locals "Locale") "ShortFormat")])
-  else
-    _q_t1 = (dataValue.str "")
-  return _q_t1
-  dataValue.undefined
+pub def fmt context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "t" (arg arguments 0)
+  value1 = if truthy (lookup context scopeObject locals "t") then (call_method (construct (lookup context scopeObject locals "Date") [(mul (lookup context scopeObject locals "t") (num 1000.0))]) "toLocaleString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (get (lookup context scopeObject locals "Locale") "ShortFormat")]) else (str "")
+  return value1
+  undefined
 
 pub def build_ConflictDialog buildRequest:ui_core.BuildReq -> i64
   ui.mount "ConflictDialog" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "c"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "jobId" "int" (dataValue.num 0.0)
-    ui.property "info" "var" (dataValue.undefined)
-    ui.property "queue" "var" (dataValue.undefined)
-    ui.readonly "name" "string" (dataValue.str "")
-    ui.readonly "where" "string" (dataValue.str "")
-    ui.readonly "bothDirs" "bool" (dataValue.bool false)
+  Sheet
+    @id c
+    @property app: var = (undefined)
+    @property jobId: int = (num 0.0)
+    @property info: var = (undefined)
+    @property queue: var = (undefined)
+    @readonly name: string = (str "")
+    @readonly where: string = (str "")
+    @readonly bothDirs: bool = (bool false)
     ui.method "ask" ask
     ui.method "answer" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-      if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "jobId") (dataValue.num 0.0))
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "answerConflict" [(dataValue.lookup context scopeObject locals "jobId"), (dataValue.lookup context scopeObject locals "r"), (dataValue.get (dataValue.lookup context scopeObject locals "all") "checked")])
-      _ = (dataValue.invoke context scopeObject locals "close" [])
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "queue") "length")
-        dataValue.obj_put locals "n" (dataValue.call_method (dataValue.lookup context scopeObject locals "queue") "shift" [])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "callLater" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.invoke context scopeObject locals "ask" [(dataValue.get (dataValue.lookup context scopeObject locals "n") "id"), (dataValue.get (dataValue.lookup context scopeObject locals "n") "info")])))])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "r" (arg arguments 0)
+      if truthy (ge (lookup context scopeObject locals "jobId") (num 0.0))
+        call_method (get (lookup context scopeObject locals "app") "grove") "answerConflict" [(lookup context scopeObject locals "jobId"), (lookup context scopeObject locals "r"), (get (lookup context scopeObject locals "all") "checked")]
+      invoke context scopeObject locals "close" []
+      if truthy (get (lookup context scopeObject locals "queue") "length")
+        obj_put locals "n" (call_method (lookup context scopeObject locals "queue") "shift" [])
+        call_method (lookup context scopeObject locals "Qt") "callLater" [(fun "" (fn (invocation:Call) -> Value = (invoke context scopeObject locals "ask" [(get (lookup context scopeObject locals "n") "id"), (get (lookup context scopeObject locals "n") "info")])))]
+      undefined
     ui.method "fmt" fmt
-    ui.live "jobId" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.live "info" fn (s:ui.Scope) -> ui.Value
-      _q_t2 = dataValue.new_obj
-      (dataValue.object _q_t2)
-    ui.live "queue" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "name" fn (s:ui.Scope) -> ui.Value
-      mut _q_t3 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "info") "target")
-        _q_t3 = (dataValue.call_method (dataValue.get (ui.lookup s "info") "target") "substring" [(dataValue.add (dataValue.call_method (dataValue.get (ui.lookup s "info") "target") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])
-      else
-        _q_t3 = (dataValue.str "")
-      _q_t3
-    ui.live "where" fn (s:ui.Scope) -> ui.Value
-      mut _q_t4 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "info") "target")
-        _q_t4 = (dataValue.call_method (dataValue.get (ui.lookup s "info") "target") "substring" [(dataValue.num 0.0), (dataValue.call_method (dataValue.get (ui.lookup s "info") "target") "lastIndexOf" [(dataValue.str "/")])])
-      else
-        _q_t4 = (dataValue.str "")
-      _q_t4
-    ui.live "bothDirs" fn (s:ui.Scope) -> ui.Value
-      mut _q_t5 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "info") "source_is_dir")))
-      if dataValue.truthy _q_t5
-        _q_t5 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "info") "target_is_dir")))
-      _q_t5
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.add (dataValue.str "“") (ui.lookup s "name")) (dataValue.str "” already exists"))
-    ui.live "message" fn (s:ui.Scope) -> ui.Value
-      mut _q_t6 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "bothDirs")
-        _q_t6 = (dataValue.add (dataValue.add (dataValue.str "A folder with this name is already in “") (dataValue.call_method (ui.lookup s "where") "substring" [(dataValue.add (dataValue.call_method (ui.lookup s "where") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])) (dataValue.str "”. Merge puts the contents together (you'll be asked about files that are in both); Replace moves the existing folder to the Trash."))
-      else
-        _q_t6 = (dataValue.add (dataValue.add (dataValue.str "An item with this name is already in “") (dataValue.call_method (ui.lookup s "where") "substring" [(dataValue.add (dataValue.call_method (ui.lookup s "where") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])) (dataValue.str "”. Replace moves the existing one to the Trash, so you can get it back."))
-      _q_t6
-    ui.live "closePolicy" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Popup") "NoAutoClose")
+    jobId: neg (num 1.0)
+    info:
+      value2 = new_obj
+      (object value2)
+    queue: arr []
+    name:
+      value3 = if truthy (get (ui.lookup s "info") "target") then (call_method (get (ui.lookup s "info") "target") "substring" [(add (call_method (get (ui.lookup s "info") "target") "lastIndexOf" [(str "/")]) (num 1.0))]) else (str "")
+      value3
+    where:
+      value4 = if truthy (get (ui.lookup s "info") "target") then (call_method (get (ui.lookup s "info") "target") "substring" [(num 0.0), (call_method (get (ui.lookup s "info") "target") "lastIndexOf" [(str "/")])]) else (str "")
+      value4
+    bothDirs:
+      mut value5 = (lnot (lnot (get (ui.lookup s "info") "source_is_dir")))
+      if truthy value5
+        value5 = (lnot (lnot (get (ui.lookup s "info") "target_is_dir")))
+      value5
+    title:
+      (add (add (str "“") (ui.lookup s "name")) (str "” already exists"))
+    message:
+      value6 = if truthy (ui.lookup s "bothDirs") then (add (add (str "A folder with this name is already in “") (call_method (ui.lookup s "where") "substring" [(add (call_method (ui.lookup s "where") "lastIndexOf" [(str "/")]) (num 1.0))])) (str "”. Merge puts the contents together (you'll be asked about files that are in both); Replace moves the existing folder to the Trash.")) else (add (add (str "An item with this name is already in “") (call_method (ui.lookup s "where") "substring" [(add (call_method (ui.lookup s "where") "lastIndexOf" [(str "/")]) (num 1.0))])) (str "”. Replace moves the existing one to the Trash, so you can get it back."))
+      value6
+    closePolicy: get (ui.lookup s "Popup") "NoAutoClose"
     ui.references "buttons" [1, 2, 3, 4, 5]
-    ui.Widget "PushButton"
-      ui.text "text" "Stop"
-      ui.text "tip" "Stop the whole operation (what's done stays done)"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "c") "answer" [(dataValue.str "cancel")]))
-    ui.Widget "PushButton"
-      ui.text "text" "Skip"
-      ui.text "tip" "Leave the existing item and don't copy/move this one"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "c") "answer" [(dataValue.str "skip")]))
-    ui.Widget "PushButton"
-      ui.text "text" "Keep Both"
-      ui.text "tip" "Give the new one a different name (“name 2”)"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "c") "answer" [(dataValue.str "keepboth")]))
-    ui.Widget "PushButton"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "c") "bothDirs")
-      ui.text "text" "Merge"
-      ui.flag "primary" true
-      ui.text "tip" "Put the contents of both folders together"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "c") "answer" [(dataValue.str "merge")]))
-    ui.Widget "PushButton"
-      ui.text "text" "Replace"
-      ui.live "primary" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "c") "bothDirs"))
-      ui.text "tip" "Move the existing item to the Trash and put the new one here"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "c") "answer" [(dataValue.str "replace")]))
-    ui.Widget "Grid"
-      ui.num "columns" 2.0
-      ui.num "columnSpacing" 16.0
-      ui.num "rowSpacing" 4.0
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.Widget "GLabel"
-        ui.text "text" "Existing:"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.value "bold" (dataValue.bool true) "font"
-      ui.Widget "GLabel"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t7 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "c") "info") "target_is_dir")
-            _q_t7 = (dataValue.str "Folder")
+    PushButton
+      text: "Stop"
+      tip: "Stop the whole operation (what's done stays done)"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "c") "answer" [(str "cancel")]))
+    PushButton
+      text: "Skip"
+      tip: "Leave the existing item and don't copy/move this one"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "c") "answer" [(str "skip")]))
+    PushButton
+      text: "Keep Both"
+      tip: "Give the new one a different name (“name 2”)"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "c") "answer" [(str "keepboth")]))
+    PushButton
+      visible: get (ui.lookup s "c") "bothDirs"
+      text: "Merge"
+      primary: true
+      tip: "Put the contents of both folders together"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "c") "answer" [(str "merge")]))
+    PushButton
+      text: "Replace"
+      primary: lnot (get (ui.lookup s "c") "bothDirs")
+      tip: "Move the existing item to the Trash and put the new one here"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "c") "answer" [(str "replace")]))
+    Grid
+      columns: 2.0
+      columnSpacing: 16.0
+      rowSpacing: 4.0
+      width: get (ui.lookup s "parent") "width"
+      GLabel
+        text: "Existing:"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+        ui.value "bold" (bool true) "font"
+      GLabel
+        text:
+          mut value7 = undefined
+          if truthy (get (get (ui.lookup s "c") "info") "target_is_dir")
+            value7 = (str "Folder")
           else
-            mut _q_t8 = (dataValue.get (dataValue.get (ui.lookup s "c") "info") "target_size")
-            if not (dataValue.truthy _q_t8)
-              _q_t8 = (dataValue.num 0.0)
-            _q_t7 = (dataValue.call_method (dataValue.get (ui.lookup s "c") "app") "size" [_q_t8])
-          (dataValue.add (dataValue.add _q_t7 (dataValue.str ", modified ")) (dataValue.call_method (ui.lookup s "c") "fmt" [(dataValue.get (dataValue.get (ui.lookup s "c") "info") "target_mtime")]))
-      ui.Widget "GLabel"
-        ui.text "text" "New:"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.value "bold" (dataValue.bool true) "font"
-      ui.Widget "GLabel"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t9 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "c") "info") "source_is_dir")
-            _q_t9 = (dataValue.str "Folder")
+            value8 = orDefault (get (get (ui.lookup s "c") "info") "target_size") (num 0.0)
+            value7 = (call_method (get (ui.lookup s "c") "app") "size" [value8])
+          (add (add value7 (str ", modified ")) (call_method (ui.lookup s "c") "fmt" [(get (get (ui.lookup s "c") "info") "target_mtime")]))
+      GLabel
+        text: "New:"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+        ui.value "bold" (bool true) "font"
+      GLabel
+        text:
+          mut value9 = undefined
+          if truthy (get (get (ui.lookup s "c") "info") "source_is_dir")
+            value9 = (str "Folder")
           else
-            mut _q_t10 = (dataValue.get (dataValue.get (ui.lookup s "c") "info") "source_size")
-            if not (dataValue.truthy _q_t10)
-              _q_t10 = (dataValue.num 0.0)
-            _q_t9 = (dataValue.call_method (dataValue.get (ui.lookup s "c") "app") "size" [_q_t10])
-          mut _q_t11 = dataValue.undefined
-          if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "c") "info") "source_mtime") (dataValue.get (dataValue.get (ui.lookup s "c") "info") "target_mtime"))
-            _q_t11 = (dataValue.str "  (newer)")
+            value10 = orDefault (get (get (ui.lookup s "c") "info") "source_size") (num 0.0)
+            value9 = (call_method (get (ui.lookup s "c") "app") "size" [value10])
+          mut value11 = undefined
+          if truthy (gt (get (get (ui.lookup s "c") "info") "source_mtime") (get (get (ui.lookup s "c") "info") "target_mtime"))
+            value11 = (str "  (newer)")
           else
-            mut _q_t12 = dataValue.undefined
-            if dataValue.truthy (dataValue.lt (dataValue.get (dataValue.get (ui.lookup s "c") "info") "source_mtime") (dataValue.get (dataValue.get (ui.lookup s "c") "info") "target_mtime"))
-              _q_t12 = (dataValue.str "  (older)")
-            else
-              _q_t12 = (dataValue.str "")
-            _q_t11 = _q_t12
-          (dataValue.add (dataValue.add (dataValue.add _q_t9 (dataValue.str ", modified ")) (dataValue.call_method (ui.lookup s "c") "fmt" [(dataValue.get (dataValue.get (ui.lookup s "c") "info") "source_mtime")])) _q_t11)
-    ui.Widget "GCheck"
-      ui.id "all"
-      ui.text "text" "Do this for all remaining conflicts"
-      ui.text "tip" "Use the same answer for every other item that already exists in this operation"
+            value12 = if truthy (lt (get (get (ui.lookup s "c") "info") "source_mtime") (get (get (ui.lookup s "c") "info") "target_mtime")) then (str "  (older)") else (str "")
+            value11 = value12
+          (add (add (add value9 (str ", modified ")) (call_method (ui.lookup s "c") "fmt" [(get (get (ui.lookup s "c") "info") "source_mtime")])) value11)
+    GCheck
+      @id all
+      text: "Do this for all remaining conflicts"
+      tip: "Use the same answer for every other item that already exists in this operation"
 
 pub def register -> ()
   ui_items.init

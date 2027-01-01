@@ -1,752 +1,614 @@
+from ui_values import objectOrEmpty
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, new_obj, obj_put, num, object, str, div
+from ui_values import sub, get, truthy, sne, lt, lookup, undefined, call_method
+from ui_values import assign, seq, set, bool, invoke, arg, arr, add
+from ui_values import lnot, ge, mod, neg, gt, mul, construct
 
 
-pub def fv_font_features context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t0 = dataValue.new_obj
-  dataValue.obj_put _q_t0 "tnum" (dataValue.num 1.0)
-  (dataValue.object _q_t0)
+pub def fv_font_features context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value0 = new_obj
+  obj_put value0 "tnum" (num 1.0)
+  (object value0)
 
-pub def buildArcProgressWindow__Fact_Fact buildRequest:ui_core.BuildReq -> i64
+pub def buildArcProgressWindowFact_Fact buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Row"
-    ui.property "k" "string" (dataValue.str "")
-    ui.property "v" "string" (dataValue.str "")
-    ui.property "tip" "string" (dataValue.str "")
-    ui.text "k" ""
-    ui.text "v" ""
-    ui.text "tip" ""
-    ui.num "spacing" 8.0
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      (dataValue.div (dataValue.sub (dataValue.get (ui.lookup s "content") "width") (dataValue.num 16.0)) (dataValue.num 2.0))
-    ui.Widget "GLabel"
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "k")
-      ui.explicit "width"
-      ui.num "width" 96.0
-      ui.live "horizontalAlignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "AlignRight")
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-    ui.Widget "GLabel"
-      ui.id "fv"
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "v")
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 104.0))
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
+  Row
+    @property k: string = (str "")
+    @property v: string = (str "")
+    @property tip: string = (str "")
+    k: ""
+    v: ""
+    tip: ""
+    spacing: 8.0
+    width:
+      (div (sub (get (ui.lookup s "content") "width") (num 16.0)) (num 2.0))
+    GLabel
+      text: get (ui.lookup s "parent") "k"
+      width: 96.0
+      horizontalAlignment: get (ui.lookup s "Text") "AlignRight"
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      font.pixelSize: get (ui.lookup s "Theme") "small"
+    GLabel
+      @id fv
+      text: get (ui.lookup s "parent") "v"
+      width:
+        (sub (get (ui.lookup s "parent") "width") (num 104.0))
+      font.pixelSize: get (ui.lookup s "Theme") "small"
       ui.bind "features" fv_font_features "font"
-    ui.Widget "HoverHandler"
-      ui.id "fh"
-    ui.Widget "GTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t1 = (dataValue.get (ui.lookup s "fh") "hovered")
-        if dataValue.truthy _q_t1
-          _q_t1 = (dataValue.sne (dataValue.get (ui.lookup s "parent") "tip") (dataValue.str ""))
-        _q_t1
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "tip")
+    HoverHandler
+      @id fh
+    GTip
+      visible:
+        mut value1 = (get (ui.lookup s "fh") "hovered")
+        if truthy value1
+          value1 = (sne (get (ui.lookup s "parent") "tip") (str ""))
+        value1
+      text: get (ui.lookup s "parent") "tip"
 
-pub def tick context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "jobId") (dataValue.num 0.0))
-    return dataValue.undefined
-  dataValue.obj_put locals "s" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [(dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcProgress" [(dataValue.lookup context scopeObject locals "jobId")])])
-  _ = (dataValue.assign context scopeObject locals "snap" (dataValue.lookup context scopeObject locals "s"))
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "state") (dataValue.str "asking"))
-    if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "phase") (dataValue.str "asking"))
-      _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "asking"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "allBox") "checked" (dataValue.bool false))
-      _ = (dataValue.invoke context scopeObject locals "showAgain" [])
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "phase") (dataValue.str "asking"))
-    _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "running"))
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "state") (dataValue.str "done"))
-    return (dataValue.invoke context scopeObject locals "end" [(dataValue.lookup context scopeObject locals "s")])
-  mut _q_t3 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "state") (dataValue.str "failed"))
-  if not (dataValue.truthy _q_t3)
-    _q_t3 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "state") (dataValue.str "cancelled"))
-  if dataValue.truthy _q_t3
-    return (dataValue.invoke context scopeObject locals "fail" [(dataValue.lookup context scopeObject locals "s")])
-  dataValue.undefined
+pub def tick context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lt (lookup context scopeObject locals "jobId") (num 0.0))
+    return undefined
+  obj_put locals "s" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (lookup context scopeObject locals "grove") "arcProgress" [(lookup context scopeObject locals "jobId")])])
+  assign context scopeObject locals "snap" (lookup context scopeObject locals "s")
+  if truthy (seq (get (lookup context scopeObject locals "s") "state") (str "asking"))
+    if truthy (sne (lookup context scopeObject locals "phase") (str "asking"))
+      assign context scopeObject locals "phase" (str "asking")
+      set (lookup context scopeObject locals "allBox") "checked" (bool false)
+      invoke context scopeObject locals "showAgain" []
+    return undefined
+  if truthy (seq (lookup context scopeObject locals "phase") (str "asking"))
+    assign context scopeObject locals "phase" (str "running")
+  if truthy (seq (get (lookup context scopeObject locals "s") "state") (str "done"))
+    return (invoke context scopeObject locals "end" [(lookup context scopeObject locals "s")])
+  mut value3 = (seq (get (lookup context scopeObject locals "s") "state") (str "failed"))
+  if not (truthy value3)
+    value3 = (seq (get (lookup context scopeObject locals "s") "state") (str "cancelled"))
+  if truthy value3
+    return (invoke context scopeObject locals "fail" [(lookup context scopeObject locals "s")])
+  undefined
 
-pub def end context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "s" (dataValue.arg arguments 0)
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "poll") "stop" [])
-  mut _q_t5 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "report")
-  if dataValue.truthy _q_t5
-    _q_t5 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "report") "errors")
-  mut _q_t4 = _q_t5
-  if not (dataValue.truthy _q_t4)
-    _q_t4 = (dataValue.arr [])
-  dataValue.obj_put locals "errs" _q_t4
-  _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "done"))
-  if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "kind") (dataValue.str "test"))
-    mut _q_t6 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "errs") "length")
-      mut _q_t7 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "errs") "length") (dataValue.num 1.0))
-        _q_t7 = (dataValue.str " problem found:\n")
-      else
-        _q_t7 = (dataValue.str " problems found:\n")
-      _q_t6 = (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "errs") "length") _q_t7) (dataValue.call_method (dataValue.lookup context scopeObject locals "errs") "join" [(dataValue.str "\n")]))
+pub def end context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "s" (arg arguments 0)
+  call_method (lookup context scopeObject locals "poll") "stop" []
+  mut value5 = (get (lookup context scopeObject locals "s") "report")
+  if truthy value5
+    value5 = (get (get (lookup context scopeObject locals "s") "report") "errors")
+  mut value4 = value5
+  if not (truthy value4)
+    value4 = (arr [])
+  obj_put locals "errs" value4
+  assign context scopeObject locals "phase" (str "done")
+  if truthy (seq (lookup context scopeObject locals "kind") (str "test"))
+    mut value6 = undefined
+    if truthy (get (lookup context scopeObject locals "errs") "length")
+      value7 = if truthy (seq (get (lookup context scopeObject locals "errs") "length") (num 1.0)) then (str " problem found:\n") else (str " problems found:\n")
+      value6 = (add (add (get (lookup context scopeObject locals "errs") "length") value7) (call_method (lookup context scopeObject locals "errs") "join" [(str "\n")]))
     else
-      mut _q_t8 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "report") "files") (dataValue.num 1.0))
-        _q_t8 = (dataValue.str " file")
-      else
-        _q_t8 = (dataValue.str " files")
-      mut _q_t9 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "report") "bytes")
-      if not (dataValue.truthy _q_t9)
-        _q_t9 = (dataValue.num 0.0)
-      _q_t6 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "No errors found. ") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "s") "report") "files")) _q_t8) (dataValue.str ", ")) (dataValue.call_method (dataValue.lookup context scopeObject locals "app") "size" [_q_t9])) (dataValue.str " checked."))
-    _ = (dataValue.assign context scopeObject locals "message" _q_t6)
-    _ = (dataValue.invoke context scopeObject locals "showAgain" [])
+      value8 = if truthy (seq (get (get (lookup context scopeObject locals "s") "report") "files") (num 1.0)) then (str " file") else (str " files")
+      value9 = orDefault (get (get (lookup context scopeObject locals "s") "report") "bytes") (num 0.0)
+      value6 = (add (add (add (add (add (str "No errors found. ") (get (get (lookup context scopeObject locals "s") "report") "files")) value8) (str ", ")) (call_method (lookup context scopeObject locals "app") "size" [value9])) (str " checked."))
+    assign context scopeObject locals "message" value6
+    invoke context scopeObject locals "showAgain" []
   else
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "errs") "length")
-      mut _q_t10 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "errs") "length") (dataValue.num 1.0))
-        _q_t10 = (dataValue.str " problem:\n")
-      else
-        _q_t10 = (dataValue.str " problems:\n")
-      _ = (dataValue.assign context scopeObject locals "message" (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Finished with ") (dataValue.get (dataValue.lookup context scopeObject locals "errs") "length")) _q_t10) (dataValue.call_method (dataValue.lookup context scopeObject locals "errs") "join" [(dataValue.str "\n")])))
-      _ = (dataValue.invoke context scopeObject locals "showAgain" [])
+    if truthy (get (lookup context scopeObject locals "errs") "length")
+      value10 = if truthy (seq (get (lookup context scopeObject locals "errs") "length") (num 1.0)) then (str " problem:\n") else (str " problems:\n")
+      assign context scopeObject locals "message" (add (add (add (str "Finished with ") (get (lookup context scopeObject locals "errs") "length")) value10) (call_method (lookup context scopeObject locals "errs") "join" [(str "\n")]))
+      invoke context scopeObject locals "showAgain" []
     else
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "callLater" [(dataValue.lookup context scopeObject locals "close")])
-  _ = (dataValue.invoke context scopeObject locals "finished" [(dataValue.lookup context scopeObject locals "s")])
-  dataValue.undefined
+      call_method (lookup context scopeObject locals "Qt") "callLater" [(lookup context scopeObject locals "close")]
+  invoke context scopeObject locals "finished" [(lookup context scopeObject locals "s")]
+  undefined
 
-pub def reportFailure context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "s" (dataValue.arg arguments 0)
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "poll") "stop" [])
-  mut _q_t11 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "code") (dataValue.str "needPassword"))
-  if not (dataValue.truthy _q_t11)
-    _q_t11 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "code") (dataValue.str "badPassword"))
-  if dataValue.truthy _q_t11
-    _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "password"))
-    mut _q_t12 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "code") (dataValue.str "badPassword"))
-      _q_t12 = (dataValue.str "That password didn't work. Try again:")
+pub def reportFailure context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "s" (arg arguments 0)
+  call_method (lookup context scopeObject locals "poll") "stop" []
+  mut value11 = (seq (get (lookup context scopeObject locals "s") "code") (str "needPassword"))
+  if not (truthy value11)
+    value11 = (seq (get (lookup context scopeObject locals "s") "code") (str "badPassword"))
+  if truthy value11
+    assign context scopeObject locals "phase" (str "password")
+    mut value12 = undefined
+    if truthy (seq (get (lookup context scopeObject locals "s") "code") (str "badPassword"))
+      value12 = (str "That password didn't work. Try again:")
     else
-      mut _q_t13 = (dataValue.get (dataValue.lookup context scopeObject locals "args") "archive")
-      if not (dataValue.truthy _q_t13)
-        _q_t13 = (dataValue.str "")
-      _q_t12 = (dataValue.add (dataValue.add (dataValue.str "“") (dataValue.invoke context scopeObject locals "name" [_q_t13])) (dataValue.str "” is protected by a password."))
-    _ = (dataValue.assign context scopeObject locals "message" _q_t12)
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "pwField") "text" (dataValue.str ""))
-    _ = (dataValue.invoke context scopeObject locals "showAgain" [])
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pwField") "forceActiveFocus" [])
-    return dataValue.undefined
-  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "s") "state") (dataValue.str "cancelled"))
-    _ = (dataValue.invoke context scopeObject locals "close" [])
-    return dataValue.undefined
-  _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "failed"))
-  mut _q_t14 = (dataValue.get (dataValue.lookup context scopeObject locals "s") "error")
-  if not (dataValue.truthy _q_t14)
-    _q_t14 = (dataValue.str "Something went wrong.")
-  _ = (dataValue.assign context scopeObject locals "message" _q_t14)
-  _ = (dataValue.invoke context scopeObject locals "showAgain" [])
-  dataValue.undefined
+      value13 = orDefault (get (lookup context scopeObject locals "args") "archive") (str "")
+      value12 = (add (add (str "“") (invoke context scopeObject locals "name" [value13])) (str "” is protected by a password."))
+    assign context scopeObject locals "message" value12
+    set (lookup context scopeObject locals "pwField") "text" (str "")
+    invoke context scopeObject locals "showAgain" []
+    call_method (lookup context scopeObject locals "pwField") "forceActiveFocus" []
+    return undefined
+  if truthy (seq (get (lookup context scopeObject locals "s") "state") (str "cancelled"))
+    invoke context scopeObject locals "close" []
+    return undefined
+  assign context scopeObject locals "phase" (str "failed")
+  value14 = orDefault (get (lookup context scopeObject locals "s") "error") (str "Something went wrong.")
+  assign context scopeObject locals "message" value14
+  invoke context scopeObject locals "showAgain" []
+  undefined
 
-pub def name context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-  return (dataValue.call_method (dataValue.lookup context scopeObject locals "p") "substring" [(dataValue.add (dataValue.call_method (dataValue.lookup context scopeObject locals "p") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])
-  dataValue.undefined
+pub def name context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "p" (arg arguments 0)
+  return (call_method (lookup context scopeObject locals "p") "substring" [(add (call_method (lookup context scopeObject locals "p") "lastIndexOf" [(str "/")]) (num 1.0))])
+  undefined
 
-pub def retryWithPassword context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "pwField") "text"))
-    return dataValue.undefined
-  _q_t15 = dataValue.new_obj
-  dataValue.obj_put locals "a" (dataValue.call_method (dataValue.lookup context scopeObject locals "Object") "assign" [(dataValue.object _q_t15), (dataValue.lookup context scopeObject locals "args")])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "a") "password" (dataValue.get (dataValue.lookup context scopeObject locals "pwField") "text"))
-  _ = (dataValue.assign context scopeObject locals "args" (dataValue.lookup context scopeObject locals "a"))
-  if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "jobId") (dataValue.num 0.0))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcForget" [(dataValue.lookup context scopeObject locals "jobId")])
-  _ = (dataValue.invoke context scopeObject locals "start" [])
-  dataValue.undefined
+pub def retryWithPassword context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  if truthy (lnot (get (lookup context scopeObject locals "pwField") "text"))
+    return undefined
+  value15 = new_obj
+  obj_put locals "a" (call_method (lookup context scopeObject locals "Object") "assign" [(object value15), (lookup context scopeObject locals "args")])
+  set (lookup context scopeObject locals "a") "password" (get (lookup context scopeObject locals "pwField") "text")
+  assign context scopeObject locals "args" (lookup context scopeObject locals "a")
+  if truthy (ge (lookup context scopeObject locals "jobId") (num 0.0))
+    call_method (lookup context scopeObject locals "grove") "arcForget" [(lookup context scopeObject locals "jobId")]
+  invoke context scopeObject locals "start" []
+  undefined
 
-pub def hms context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "sec" (dataValue.arg arguments 0)
-  mut _q_t20 = (dataValue.lnot (dataValue.invoke context scopeObject locals "isFinite" [(dataValue.lookup context scopeObject locals "sec")]))
-  if not (dataValue.truthy _q_t20)
-    _q_t20 = (dataValue.lt (dataValue.lookup context scopeObject locals "sec") (dataValue.num 0.0))
-  if dataValue.truthy _q_t20
-    return (dataValue.str "—")
-  _ = (dataValue.assign context scopeObject locals "sec" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "round" [(dataValue.lookup context scopeObject locals "sec")]))
-  dataValue.obj_put locals "h" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.lookup context scopeObject locals "sec") (dataValue.num 3600.0))])
-  dataValue.obj_put locals "m" (dataValue.mod (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "floor" [(dataValue.div (dataValue.lookup context scopeObject locals "sec") (dataValue.num 60.0))]) (dataValue.num 60.0))
-  dataValue.obj_put locals "s" (dataValue.mod (dataValue.lookup context scopeObject locals "sec") (dataValue.num 60.0))
-  mut _q_t21 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "h")
-    _q_t21 = (dataValue.add (dataValue.add (dataValue.lookup context scopeObject locals "h") (dataValue.str ":")) (dataValue.call_method (dataValue.add (dataValue.str "0") (dataValue.lookup context scopeObject locals "m")) "slice" [(dataValue.neg (dataValue.num 2.0))]))
-  else
-    _q_t21 = (dataValue.lookup context scopeObject locals "m")
-  return (dataValue.add (dataValue.add _q_t21 (dataValue.str ":")) (dataValue.call_method (dataValue.add (dataValue.str "0") (dataValue.lookup context scopeObject locals "s")) "slice" [(dataValue.neg (dataValue.num 2.0))]))
-  dataValue.undefined
+pub def hms context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "sec" (arg arguments 0)
+  mut value20 = (lnot (invoke context scopeObject locals "isFinite" [(lookup context scopeObject locals "sec")]))
+  if not (truthy value20)
+    value20 = (lt (lookup context scopeObject locals "sec") (num 0.0))
+  if truthy value20
+    return (str "—")
+  assign context scopeObject locals "sec" (call_method (lookup context scopeObject locals "Math") "round" [(lookup context scopeObject locals "sec")])
+  obj_put locals "h" (call_method (lookup context scopeObject locals "Math") "floor" [(div (lookup context scopeObject locals "sec") (num 3600.0))])
+  obj_put locals "m" (mod (call_method (lookup context scopeObject locals "Math") "floor" [(div (lookup context scopeObject locals "sec") (num 60.0))]) (num 60.0))
+  obj_put locals "s" (mod (lookup context scopeObject locals "sec") (num 60.0))
+  value21 = if truthy (lookup context scopeObject locals "h") then (add (add (lookup context scopeObject locals "h") (str ":")) (call_method (add (str "0") (lookup context scopeObject locals "m")) "slice" [(neg (num 2.0))])) else (lookup context scopeObject locals "m")
+  return (add (add value21 (str ":")) (call_method (add (str "0") (lookup context scopeObject locals "s")) "slice" [(neg (num 2.0))]))
+  undefined
 
 pub def build_ArcProgressWindow buildRequest:ui_core.BuildReq -> i64
   ui.mount "ArcProgressWindow" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Window"
-    ui.id "pw"
-    ui.component "Fact" "ArcProgressWindow__Fact" buildArcProgressWindow__Fact_Fact
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "archiver" "var" (dataValue.undefined)
-    ui.property "kind" "string" (dataValue.str "")
-    ui.property "args" "var" (dataValue.undefined)
-    ui.property "jobId" "int" (dataValue.num 0.0)
-    ui.property "snap" "var" (dataValue.undefined)
-    ui.property "phase" "string" (dataValue.str "")
-    ui.property "message" "string" (dataValue.str "")
-    ui.property "hiddenByUser" "bool" (dataValue.bool false)
-    ui.readonly "grove" "var" (dataValue.undefined)
-    ui.readonly "fraction" "real" (dataValue.num 0.0)
-    ui.readonly "speed" "real" (dataValue.num 0.0)
-    ui.readonly "remaining" "real" (dataValue.num 0.0)
-    ui.readonly "paused" "bool" (dataValue.bool false)
+  Window
+    @id pw
+    ui.component "Fact" "ArcProgressWindow.Fact" buildArcProgressWindowFact_Fact
+    @property app: var = (undefined)
+    @property archiver: var = (undefined)
+    @property kind: string = (str "")
+    @property args: var = (undefined)
+    @property jobId: int = (num 0.0)
+    @property snap: var = (undefined)
+    @property phase: string = (str "")
+    @property message: string = (str "")
+    @property hiddenByUser: bool = (bool false)
+    @readonly grove: var = (undefined)
+    @readonly fraction: real = (num 0.0)
+    @readonly speed: real = (num 0.0)
+    @readonly remaining: real = (num 0.0)
+    @readonly paused: bool = (bool false)
     ui.signal "finished" ["result"]
     ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "running"))
-      _ = (dataValue.assign context scopeObject locals "message" (dataValue.str ""))
-      _q_t2 = dataValue.new_obj
-      _ = (dataValue.assign context scopeObject locals "snap" (dataValue.object _q_t2))
-      _ = (dataValue.assign context scopeObject locals "jobId" (dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcStart" [(dataValue.lookup context scopeObject locals "kind"), (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "args")])]))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "poll") "start" [])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "phase" (str "running")
+      assign context scopeObject locals "message" (str "")
+      value2 = new_obj
+      assign context scopeObject locals "snap" (object value2)
+      assign context scopeObject locals "jobId" (call_method (lookup context scopeObject locals "grove") "arcStart" [(lookup context scopeObject locals "kind"), (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "args")])])
+      call_method (lookup context scopeObject locals "poll") "start" []
+      undefined
     ui.method "tick" tick
     ui.method "showAgain" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      if dataValue.truthy (dataValue.lookup context scopeObject locals "hiddenByUser")
-        _ = (dataValue.assign context scopeObject locals "hiddenByUser" (dataValue.bool false))
-        _ = (dataValue.invoke context scopeObject locals "show" [])
-      _ = (dataValue.invoke context scopeObject locals "raise" [])
-      _ = (dataValue.invoke context scopeObject locals "requestActivate" [])
-      dataValue.undefined
+      locals = rootScope
+      if truthy (lookup context scopeObject locals "hiddenByUser")
+        assign context scopeObject locals "hiddenByUser" (bool false)
+        invoke context scopeObject locals "show" []
+      invoke context scopeObject locals "raise" []
+      invoke context scopeObject locals "requestActivate" []
+      undefined
     ui.method "end" end
     ui.method "fail" reportFailure
     ui.method "name" name
     ui.method "retryWithPassword" retryWithPassword
     ui.method "answer" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-      mut _q_t16 = (dataValue.get (dataValue.lookup context scopeObject locals "allBox") "checked")
-      if dataValue.truthy _q_t16
-        _q_t16 = (dataValue.sne (dataValue.lookup context scopeObject locals "a") (dataValue.str "cancel"))
-      mut _q_t17 = dataValue.undefined
-      if dataValue.truthy _q_t16
-        _q_t17 = (dataValue.add (dataValue.lookup context scopeObject locals "a") (dataValue.str "All"))
-      else
-        _q_t17 = (dataValue.lookup context scopeObject locals "a")
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcAnswer" [(dataValue.lookup context scopeObject locals "jobId"), _q_t17])
-      _ = (dataValue.assign context scopeObject locals "phase" (dataValue.str "running"))
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "a" (arg arguments 0)
+      mut value16 = (get (lookup context scopeObject locals "allBox") "checked")
+      if truthy value16
+        value16 = (sne (lookup context scopeObject locals "a") (str "cancel"))
+      value17 = if truthy value16 then (add (lookup context scopeObject locals "a") (str "All")) else (lookup context scopeObject locals "a")
+      call_method (lookup context scopeObject locals "grove") "arcAnswer" [(lookup context scopeObject locals "jobId"), value17]
+      assign context scopeObject locals "phase" (str "running")
+      undefined
     ui.method "cancel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t18 = (dataValue.ge (dataValue.lookup context scopeObject locals "jobId") (dataValue.num 0.0))
-      if dataValue.truthy _q_t18
-        mut _q_t19 = (dataValue.seq (dataValue.lookup context scopeObject locals "phase") (dataValue.str "running"))
-        if not (dataValue.truthy _q_t19)
-          _q_t19 = (dataValue.seq (dataValue.lookup context scopeObject locals "phase") (dataValue.str "asking"))
-        _q_t18 = _q_t19
-      if dataValue.truthy _q_t18
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcCancel" [(dataValue.lookup context scopeObject locals "jobId")])
+      locals = rootScope
+      mut value18 = (ge (lookup context scopeObject locals "jobId") (num 0.0))
+      if truthy value18
+        mut value19 = (seq (lookup context scopeObject locals "phase") (str "running"))
+        if not (truthy value19)
+          value19 = (seq (lookup context scopeObject locals "phase") (str "asking"))
+        value18 = value19
+      if truthy value18
+        call_method (lookup context scopeObject locals "grove") "arcCancel" [(lookup context scopeObject locals "jobId")]
       else
-        _ = (dataValue.invoke context scopeObject locals "close" [])
-      dataValue.undefined
+        invoke context scopeObject locals "close" []
+      undefined
     ui.method "hms" hms
-    ui.text "kind" "extract"
-    ui.live "args" fn (s:ui.Scope) -> ui.Value
-      _q_t23 = dataValue.new_obj
-      (dataValue.object _q_t23)
-    ui.live "jobId" (fn (s:ui.Scope) -> ui.Value = dataValue.neg (dataValue.num 1.0))
-    ui.live "snap" fn (s:ui.Scope) -> ui.Value
-      _q_t24 = dataValue.new_obj
-      (dataValue.object _q_t24)
-    ui.text "phase" "running"
-    ui.text "message" ""
-    ui.flag "hiddenByUser" false
-    ui.live "grove" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "app") "grove")
-    ui.live "fraction" fn (s:ui.Scope) -> ui.Value
-      mut _q_t25 = dataValue.undefined
-      if dataValue.truthy (dataValue.gt (dataValue.get (ui.lookup s "snap") "total") (dataValue.num 0.0))
-        _q_t25 = (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 1.0), (dataValue.div (dataValue.get (ui.lookup s "snap") "done") (dataValue.get (ui.lookup s "snap") "total"))])
+    kind: "extract"
+    args:
+      value23 = new_obj
+      (object value23)
+    jobId: neg (num 1.0)
+    snap:
+      value24 = new_obj
+      (object value24)
+    phase: "running"
+    message: ""
+    hiddenByUser: false
+    grove: get (ui.lookup s "app") "grove"
+    fraction:
+      value25 = if truthy (gt (get (ui.lookup s "snap") "total") (num 0.0)) then (call_method (ui.lookup s "Math") "min" [(num 1.0), (div (get (ui.lookup s "snap") "done") (get (ui.lookup s "snap") "total"))]) else (num 0.0)
+      value25
+    speed:
+      mut value26 = undefined
+      if truthy (gt (get (ui.lookup s "snap") "elapsed") (num 0.2))
+        value27 = orDefault (get (ui.lookup s "snap") "bytes") (num 0.0)
+        value26 = (div value27 (get (ui.lookup s "snap") "elapsed"))
       else
-        _q_t25 = (dataValue.num 0.0)
-      _q_t25
-    ui.live "speed" fn (s:ui.Scope) -> ui.Value
-      mut _q_t26 = dataValue.undefined
-      if dataValue.truthy (dataValue.gt (dataValue.get (ui.lookup s "snap") "elapsed") (dataValue.num 0.2))
-        mut _q_t27 = (dataValue.get (ui.lookup s "snap") "bytes")
-        if not (dataValue.truthy _q_t27)
-          _q_t27 = (dataValue.num 0.0)
-        _q_t26 = (dataValue.div _q_t27 (dataValue.get (ui.lookup s "snap") "elapsed"))
-      else
-        _q_t26 = (dataValue.num 0.0)
-      _q_t26
-    ui.live "remaining" fn (s:ui.Scope) -> ui.Value
-      mut _q_t28 = dataValue.undefined
-      if dataValue.truthy (dataValue.gt (ui.lookup s "fraction") (dataValue.num 0.01))
-        _q_t28 = (dataValue.div (dataValue.mul (dataValue.get (ui.lookup s "snap") "elapsed") (dataValue.sub (dataValue.num 1.0) (ui.lookup s "fraction"))) (ui.lookup s "fraction"))
-      else
-        _q_t28 = (dataValue.neg (dataValue.num 1.0))
-      _q_t28
-    ui.live "paused" fn (s:ui.Scope) -> ui.Value
-      (dataValue.seq (dataValue.get (ui.lookup s "snap") "state") (dataValue.str "paused"))
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 470.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-    ui.explicit "height"
-    ui.live "height" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "content") "implicitHeight") (dataValue.num 32.0))
-    ui.num "minimumWidth" 380.0
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "window")
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      mut _q_t29 = (dataValue.get (ui.lookup s "snap") "title")
-      if not (dataValue.truthy _q_t29)
-        mut _q_t30 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (ui.lookup s "kind") (dataValue.str "test"))
-          _q_t30 = (dataValue.str "Testing")
+        value26 = (num 0.0)
+      value26
+    remaining:
+      value28 = if truthy (gt (ui.lookup s "fraction") (num 0.01)) then (div (mul (get (ui.lookup s "snap") "elapsed") (sub (num 1.0) (ui.lookup s "fraction"))) (ui.lookup s "fraction")) else (neg (num 1.0))
+      value28
+    paused:
+      (seq (get (ui.lookup s "snap") "state") (str "paused"))
+    width:
+      (call_method (ui.lookup s "Math") "round" [(mul (num 470.0) (get (ui.lookup s "Theme") "pt"))])
+    height:
+      (add (get (ui.lookup s "content") "implicitHeight") (num 32.0))
+    minimumWidth: 380.0
+    color: get (ui.lookup s "Theme") "window"
+    title:
+      mut value29 = (get (ui.lookup s "snap") "title")
+      if not (truthy value29)
+        mut value30 = undefined
+        if truthy (seq (ui.lookup s "kind") (str "test"))
+          value30 = (str "Testing")
         else
-          mut _q_t31 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (ui.lookup s "kind") (dataValue.str "create"))
-            _q_t31 = (dataValue.str "Compressing")
+          mut value31 = undefined
+          if truthy (seq (ui.lookup s "kind") (str "create"))
+            value31 = (str "Compressing")
           else
-            mut _q_t32 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (ui.lookup s "kind") (dataValue.str "update"))
-              _q_t32 = (dataValue.str "Updating")
-            else
-              _q_t32 = (dataValue.str "Extracting")
-            _q_t31 = _q_t32
-          _q_t30 = _q_t31
-        _q_t29 = _q_t30
-      _q_t29
+            value32 = if truthy (seq (ui.lookup s "kind") (str "update")) then (str "Updating") else (str "Extracting")
+            value31 = value32
+          value30 = value31
+        value29 = value30
+      value29
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.invoke context scopeObject locals "start" [])
-      dataValue.undefined
+      locals = rootScope
+      invoke context scopeObject locals "start" []
+      undefined
     ui.on "closing" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "close" (dataValue.arg arguments 0)
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "poll") "stop" [])
-      if dataValue.truthy (dataValue.ge (dataValue.lookup context scopeObject locals "jobId") (dataValue.num 0.0))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "grove") "arcForget" [(dataValue.lookup context scopeObject locals "jobId")])
-      _ = (dataValue.assign context scopeObject locals "jobId" (dataValue.neg (dataValue.num 1.0)))
-      dataValue.undefined
-    ui.Widget "Timer"
-      ui.id "poll"
-      ui.num "interval" 150.0
-      ui.flag "repeat" true
-      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "tick" []))
-    ui.Widget "Shortcut"
-      ui.text "sequence" "Escape"
-      ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "cancel" []))
-    ui.Widget "Shortcut"
-      ui.live "sequences" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "Ctrl+W")])
+      locals = rootScope
+      obj_put locals "close" (arg arguments 0)
+      call_method (lookup context scopeObject locals "poll") "stop" []
+      if truthy (ge (lookup context scopeObject locals "jobId") (num 0.0))
+        call_method (lookup context scopeObject locals "grove") "arcForget" [(lookup context scopeObject locals "jobId")]
+      assign context scopeObject locals "jobId" (neg (num 1.0))
+      undefined
+    Timer
+      @id poll
+      interval: 150.0
+      repeat: true
+      ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "tick" []))
+    Shortcut
+      sequence: "Escape"
+      ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "cancel" []))
+    Shortcut
+      sequences: arr [(str "Ctrl+W")]
       ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t33 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "pw") "phase") (dataValue.str "running"))
-          _q_t33 = (dataValue.call_method (dataValue.lookup context scopeObject locals "pw") "cancel" [])
-        else
-          _q_t33 = (dataValue.call_method (dataValue.lookup context scopeObject locals "pw") "close" [])
-        _ = _q_t33
-        dataValue.undefined
+        locals = rootScope
+        value33 = if truthy (seq (get (lookup context scopeObject locals "pw") "phase") (str "running")) then (call_method (lookup context scopeObject locals "pw") "cancel" []) else (call_method (lookup context scopeObject locals "pw") "close" [])
+        undefined
     ui.Content "contentItem"
-      ui.Widget "Column"
-        ui.id "content"
-        ui.num "x" 16.0
-        ui.num "y" 16.0
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "pw") "width") (dataValue.num 32.0))
-        ui.num "spacing" 12.0
+      Column
+        @id content
+        x: 16.0
+        y: 16.0
+        width: sub (get (ui.lookup s "pw") "width") (num 32.0)
+        spacing: 12.0
         ui.reference "transform" 5
-        ui.Widget "Translate"
-          ui.num "x" 0.001
-          ui.num "y" 0.001
-        ui.Widget "Row"
-          ui.num "spacing" 12.0
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.Widget "GIcon"
-            ui.num "size" 40.0
-            ui.live "name" fn (s:ui.Scope) -> ui.Value
-              mut _q_t34 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "kind") (dataValue.str "create"))
-                _q_t34 = (dataValue.str "package-x-generic|archive-insert")
+        Translate
+          x: 0.001
+          y: 0.001
+        Row
+          spacing: 12.0
+          width: get (ui.lookup s "parent") "width"
+          GIcon
+            size: 40.0
+            name:
+              mut value34 = undefined
+              if truthy (seq (get (ui.lookup s "pw") "kind") (str "create"))
+                value34 = (str "package-x-generic|archive-insert")
               else
-                mut _q_t35 = dataValue.undefined
-                if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "kind") (dataValue.str "test"))
-                  _q_t35 = (dataValue.str "package-x-generic|dialog-ok")
+                value35 = if truthy (seq (get (ui.lookup s "pw") "kind") (str "test")) then (str "package-x-generic|dialog-ok") else (str "package-x-generic|archive-extract")
+                value34 = value35
+              value34
+          Column
+            width:
+              (sub (get (ui.lookup s "parent") "width") (num 52.0))
+            spacing: 2.0
+            GLabel
+              text: get (ui.lookup s "pw") "title"
+              ui.value "bold" (bool true) "font"
+              width: get (ui.lookup s "parent") "width"
+            GLabel
+              width: get (ui.lookup s "parent") "width"
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+              color: get (ui.lookup s "Theme") "fgSecondary"
+              elide: get (ui.lookup s "Text") "ElideMiddle"
+              text:
+                mut value36 = undefined
+                if truthy (seq (get (ui.lookup s "pw") "phase") (str "running"))
+                  value37 = if truthy (get (ui.lookup s "pw") "paused") then (str "Paused — ") else (str "")
+                  value38 = orDefault (get (get (ui.lookup s "pw") "snap") "current") (str "Starting…")
+                  value36 = (add value37 value38)
                 else
-                  _q_t35 = (dataValue.str "package-x-generic|archive-extract")
-                _q_t34 = _q_t35
-              _q_t34
-          ui.Widget "Column"
-            ui.explicit "width"
-            ui.live "width" fn (s:ui.Scope) -> ui.Value
-              (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 52.0))
-            ui.num "spacing" 2.0
-            ui.Widget "GLabel"
-              ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pw") "title")
-              ui.value "bold" (dataValue.bool true) "font"
-              ui.explicit "width"
-              ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.Widget "GLabel"
-              ui.explicit "width"
-              ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-              ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-              ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideMiddle")
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t36 = dataValue.undefined
-                if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-                  mut _q_t37 = dataValue.undefined
-                  if dataValue.truthy (dataValue.get (ui.lookup s "pw") "paused")
-                    _q_t37 = (dataValue.str "Paused — ")
+                  mut value39 = undefined
+                  if truthy (seq (get (ui.lookup s "pw") "phase") (str "done"))
+                    value39 = (str "Done")
                   else
-                    _q_t37 = (dataValue.str "")
-                  mut _q_t38 = (dataValue.get (dataValue.get (ui.lookup s "pw") "snap") "current")
-                  if not (dataValue.truthy _q_t38)
-                    _q_t38 = (dataValue.str "Starting…")
-                  _q_t36 = (dataValue.add _q_t37 _q_t38)
-                else
-                  mut _q_t39 = dataValue.undefined
-                  if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "done"))
-                    _q_t39 = (dataValue.str "Done")
-                  else
-                    mut _q_t40 = dataValue.undefined
-                    if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "asking"))
-                      _q_t40 = (dataValue.str "Waiting for you")
-                    else
-                      _q_t40 = (dataValue.str "")
-                    _q_t39 = _q_t40
-                  _q_t36 = _q_t39
-                _q_t36
-        ui.Widget "Rectangle"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t41 = (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-            if not (dataValue.truthy _q_t41)
-              _q_t41 = (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "asking"))
-            _q_t41
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.explicit "height"
-          ui.num "height" 6.0
-          ui.num "radius" 3.0
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-          ui.Widget "Rectangle"
-            ui.explicit "width"
-            ui.live "width" fn (s:ui.Scope) -> ui.Value
-              (dataValue.mul (dataValue.get (ui.lookup s "parent") "width") (dataValue.get (ui.lookup s "pw") "fraction"))
-            ui.explicit "height"
-            ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "height")
-            ui.num "radius" 3.0
-            ui.live "color" fn (s:ui.Scope) -> ui.Value
-              mut _q_t42 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pw") "paused")
-                _q_t42 = (dataValue.get (ui.lookup s "Theme") "fgTertiary")
-              else
-                _q_t42 = (dataValue.get (ui.lookup s "Theme") "accent")
-              _q_t42
-            ui.Widget "Behavior"
+                    value40 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "asking")) then (str "Waiting for you") else (str "")
+                    value39 = value40
+                  value36 = value39
+                value36
+        Rectangle
+          visible:
+            mut value41 = (seq (get (ui.lookup s "pw") "phase") (str "running"))
+            if not (truthy value41)
+              value41 = (seq (get (ui.lookup s "pw") "phase") (str "asking"))
+            value41
+          width: get (ui.lookup s "parent") "width"
+          height: 6.0
+          radius: 3.0
+          color: get (ui.lookup s "Theme") "field"
+          Rectangle
+            width:
+              (mul (get (ui.lookup s "parent") "width") (get (ui.lookup s "pw") "fraction"))
+            height: get (ui.lookup s "parent") "height"
+            radius: 3.0
+            color:
+              value42 = if truthy (get (ui.lookup s "pw") "paused") then (get (ui.lookup s "Theme") "fgTertiary") else (get (ui.lookup s "Theme") "accent")
+              value42
+            Behavior
               ui.reference "animation" 14
-              ui.Widget "NumberAnimation"
-                ui.num "duration" 140.0
+              NumberAnimation
+                duration: 140.0
                 ui.reference "target" 12
-                ui.text "property" "width"
-        ui.Widget "Grid"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-          ui.num "columns" 2.0
-          ui.num "columnSpacing" 16.0
-          ui.num "rowSpacing" 4.0
-          ui.Widget "ArcProgressWindow__Fact"
-            ui.text "k" "Elapsed"
-            ui.live "v" fn (s:ui.Scope) -> ui.Value
-              mut _q_t43 = (dataValue.get (dataValue.get (ui.lookup s "pw") "snap") "elapsed")
-              if not (dataValue.truthy _q_t43)
-                _q_t43 = (dataValue.num 0.0)
-              (dataValue.call_method (ui.lookup s "pw") "hms" [_q_t43])
-          ui.Widget "ArcProgressWindow__Fact"
-            ui.text "k" "Remaining"
-            ui.live "v" fn (s:ui.Scope) -> ui.Value
-              (dataValue.call_method (ui.lookup s "pw") "hms" [(dataValue.get (ui.lookup s "pw") "remaining")])
-            ui.text "tip" "Estimated from the speed so far"
-          ui.Widget "ArcProgressWindow__Fact"
-            ui.live "k" fn (s:ui.Scope) -> ui.Value
-              mut _q_t44 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "kind") (dataValue.str "create"))
-                _q_t44 = (dataValue.str "Read")
+                property: "width"
+        Grid
+          visible:
+            (seq (get (ui.lookup s "pw") "phase") (str "running"))
+          columns: 2.0
+          columnSpacing: 16.0
+          rowSpacing: 4.0
+          ArcProgressWindow.Fact
+            k: "Elapsed"
+            v:
+              value43 = orDefault (get (get (ui.lookup s "pw") "snap") "elapsed") (num 0.0)
+              (call_method (ui.lookup s "pw") "hms" [value43])
+          ArcProgressWindow.Fact
+            k: "Remaining"
+            v:
+              (call_method (ui.lookup s "pw") "hms" [(get (ui.lookup s "pw") "remaining")])
+            tip: "Estimated from the speed so far"
+          ArcProgressWindow.Fact
+            k:
+              mut value44 = undefined
+              if truthy (seq (get (ui.lookup s "pw") "kind") (str "create"))
+                value44 = (str "Read")
               else
-                mut _q_t45 = dataValue.undefined
-                if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "kind") (dataValue.str "test"))
-                  _q_t45 = (dataValue.str "Checked")
-                else
-                  _q_t45 = (dataValue.str "Written")
-                _q_t44 = _q_t45
-              _q_t44
-            ui.live "v" fn (s:ui.Scope) -> ui.Value
-              mut _q_t46 = (dataValue.get (dataValue.get (ui.lookup s "pw") "snap") "bytes")
-              if not (dataValue.truthy _q_t46)
-                _q_t46 = (dataValue.num 0.0)
-              (dataValue.call_method (dataValue.get (ui.lookup s "pw") "app") "size" [_q_t46])
-          ui.Widget "ArcProgressWindow__Fact"
-            ui.text "k" "Speed"
-            ui.live "v" fn (s:ui.Scope) -> ui.Value
-              mut _q_t47 = dataValue.undefined
-              if dataValue.truthy (dataValue.gt (dataValue.get (ui.lookup s "pw") "speed") (dataValue.num 0.0))
-                _q_t47 = (dataValue.add (dataValue.call_method (dataValue.get (ui.lookup s "pw") "app") "size" [(dataValue.get (ui.lookup s "pw") "speed")]) (dataValue.str "/s"))
-              else
-                _q_t47 = (dataValue.str "—")
-              _q_t47
-          ui.Widget "ArcProgressWindow__Fact"
-            ui.text "k" "Files"
+                value45 = if truthy (seq (get (ui.lookup s "pw") "kind") (str "test")) then (str "Checked") else (str "Written")
+                value44 = value45
+              value44
+            v:
+              value46 = orDefault (get (get (ui.lookup s "pw") "snap") "bytes") (num 0.0)
+              (call_method (get (ui.lookup s "pw") "app") "size" [value46])
+          ArcProgressWindow.Fact
+            k: "Speed"
+            v:
+              value47 = if truthy (gt (get (ui.lookup s "pw") "speed") (num 0.0)) then (add (call_method (get (ui.lookup s "pw") "app") "size" [(get (ui.lookup s "pw") "speed")]) (str "/s")) else (str "—")
+              value47
+          ArcProgressWindow.Fact
+            k: "Files"
             ui.bind "v" fn (context:i64, scopeObject:i64) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t48 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "pw") "snap") "files")
-              if not (dataValue.truthy _q_t48)
-                _q_t48 = (dataValue.num 0.0)
-              (dataValue.invoke context scopeObject locals "String" [_q_t48])
-          ui.Widget "ArcProgressWindow__Fact"
-            ui.text "k" "Done"
-            ui.live "v" fn (s:ui.Scope) -> ui.Value
-              (dataValue.add (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.get (ui.lookup s "pw") "fraction") (dataValue.num 100.0))]) (dataValue.str "%"))
-        ui.Widget "Column"
-          ui.readonly "q" "var" (dataValue.undefined)
-          ui.live "q" fn (s:ui.Scope) -> ui.Value
-            mut _q_t49 = (dataValue.get (dataValue.get (ui.lookup s "pw") "snap") "question")
-            if not (dataValue.truthy _q_t49)
-              _q_t50 = dataValue.new_obj
-              _q_t49 = (dataValue.object _q_t50)
-            _q_t49
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "asking"))
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.num "spacing" 8.0
-          ui.Widget "GLabel"
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-            ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t51 = (dataValue.get (dataValue.get (ui.lookup s "parent") "q") "name")
-              if not (dataValue.truthy _q_t51)
-                _q_t51 = (dataValue.str "")
-              (dataValue.add (dataValue.add (dataValue.str "“") _q_t51) (dataValue.str "” is already in this folder. Replace it with the one from the archive?"))
-          ui.Widget "Grid"
-            ui.num "columns" 3.0
-            ui.num "columnSpacing" 12.0
-            ui.num "rowSpacing" 2.0
-            ui.Widget "GLabel"
-              ui.text "text" ""
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-            ui.Widget "GLabel"
-              ui.text "text" "Size"
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-              ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            ui.Widget "GLabel"
-              ui.text "text" "Modified"
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-              ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            ui.Widget "GLabel"
-              ui.text "text" "Already there"
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-              ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            ui.Widget "GLabel"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t52 = (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "q") "existingSize")
-                if not (dataValue.truthy _q_t52)
-                  _q_t52 = (dataValue.num 0.0)
-                (dataValue.call_method (dataValue.get (ui.lookup s "pw") "app") "size" [_q_t52])
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-            ui.Widget "GLabel"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t53 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "q") "existingTime")
-                  _q_t53 = (dataValue.call_method (dataValue.construct (ui.lookup s "Date") [(dataValue.mul (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "q") "existingTime") (dataValue.num 1000.0))]) "toLocaleString" [(dataValue.call_method (ui.lookup s "Qt") "locale" []), (dataValue.get (ui.lookup s "Locale") "ShortFormat")])
-                else
-                  _q_t53 = (dataValue.str "—")
-                _q_t53
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-            ui.Widget "GLabel"
-              ui.text "text" "From the archive"
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-              ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            ui.Widget "GLabel"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t54 = (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "q") "newSize")
-                if not (dataValue.truthy _q_t54)
-                  _q_t54 = (dataValue.num 0.0)
-                (dataValue.call_method (dataValue.get (ui.lookup s "pw") "app") "size" [_q_t54])
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-            ui.Widget "GLabel"
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t55 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "q") "newTime")
-                  _q_t55 = (dataValue.call_method (dataValue.construct (ui.lookup s "Date") [(dataValue.mul (dataValue.get (dataValue.get (dataValue.get (ui.lookup s "parent") "parent") "q") "newTime") (dataValue.num 1000.0))]) "toLocaleString" [(dataValue.call_method (ui.lookup s "Qt") "locale" []), (dataValue.get (ui.lookup s "Locale") "ShortFormat")])
-                else
-                  _q_t55 = (dataValue.str "—")
-                _q_t55
-              ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-          ui.Widget "GCheck"
-            ui.id "allBox"
-            ui.text "text" "Do this for every file that's already there"
-            ui.text "tip" "Answer once for the rest of this archive (7-Zip's Yes to All / No to All)"
-          ui.Widget "Row"
-            ui.num "spacing" 8.0
-            ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-            ui.Widget "PushButton"
-              ui.text "text" "Stop"
-              ui.text "tip" "Stop extracting (what's already out stays)"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "answer" [(dataValue.str "cancel")]))
-            ui.Widget "PushButton"
-              ui.text "text" "Skip"
-              ui.text "tip" "Keep the file that's there; don't extract this one"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "answer" [(dataValue.str "skip")]))
-            ui.Widget "PushButton"
-              ui.text "text" "Keep Both"
-              ui.text "tip" "Extract it with a number added to its name (“file 2.txt”)"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "answer" [(dataValue.str "rename")]))
-            ui.Widget "PushButton"
-              ui.text "text" "Replace"
-              ui.flag "primary" true
-              ui.text "tip" "Overwrite the file that's there with the one from the archive"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "answer" [(dataValue.str "replace")]))
-        ui.Widget "Column"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "password"))
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.num "spacing" 8.0
-          ui.Widget "GLabel"
-            ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pw") "message")
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-            ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-          ui.Widget "GField"
-            ui.id "pwField"
-            ui.explicit "width"
-            ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-            ui.live "echoMode" fn (s:ui.Scope) -> ui.Value
-              mut _q_t56 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "showPw") "checked")
-                _q_t56 = (dataValue.get (ui.lookup s "TextInput") "Normal")
-              else
-                _q_t56 = (dataValue.get (ui.lookup s "TextInput") "Password")
-              _q_t56
-            ui.text "placeholderText" "Password"
-            ui.text "tip" "The password the archive was made with"
-            ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "retryWithPassword" []))
-          ui.Widget "GCheck"
-            ui.id "showPw"
-            ui.text "text" "Show password"
-            ui.text "tip" "Show the characters as you type"
-        ui.Widget "GLabel"
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            mut _q_t57 = (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "done"))
-            if not (dataValue.truthy _q_t57)
-              _q_t57 = (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "failed"))
-            _q_t57
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pw") "message")
-          ui.live "color" fn (s:ui.Scope) -> ui.Value
-            mut _q_t58 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "failed"))
-              _q_t58 = (dataValue.get (ui.lookup s "Theme") "danger")
-            else
-              _q_t58 = (dataValue.get (ui.lookup s "Theme") "fg")
-            _q_t58
-        ui.Widget "Row"
-          ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-          ui.num "spacing" 8.0
-          ui.live "visible" fn (s:ui.Scope) -> ui.Value
-            (dataValue.sne (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "asking"))
-          ui.Widget "PushButton"
-            ui.text "text" "Hide"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-            ui.text "tip" "Keep working in the background; this window comes back if it needs you"
+              locals = rootScope
+              value48 = orDefault (get (get (lookup context scopeObject locals "pw") "snap") "files") (num 0.0)
+              (invoke context scopeObject locals "String" [value48])
+          ArcProgressWindow.Fact
+            k: "Done"
+            v:
+              (add (call_method (ui.lookup s "Math") "round" [(mul (get (ui.lookup s "pw") "fraction") (num 100.0))]) (str "%"))
+        Column
+          @readonly q: var = (undefined)
+          q:
+            value49 = objectOrEmpty (get (get (ui.lookup s "pw") "snap") "question")
+            value49
+          visible:
+            (seq (get (ui.lookup s "pw") "phase") (str "asking"))
+          width: get (ui.lookup s "parent") "width"
+          spacing: 8.0
+          GLabel
+            width: get (ui.lookup s "parent") "width"
+            wrapMode: get (ui.lookup s "Text") "Wrap"
+            elide: get (ui.lookup s "Text") "ElideNone"
+            text:
+              value51 = orDefault (get (get (ui.lookup s "parent") "q") "name") (str "")
+              (add (add (str "“") value51) (str "” is already in this folder. Replace it with the one from the archive?"))
+          Grid
+            columns: 3.0
+            columnSpacing: 12.0
+            rowSpacing: 2.0
+            GLabel
+              text: ""
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+            GLabel
+              text: "Size"
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+              color: get (ui.lookup s "Theme") "fgSecondary"
+            GLabel
+              text: "Modified"
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+              color: get (ui.lookup s "Theme") "fgSecondary"
+            GLabel
+              text: "Already there"
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+              color: get (ui.lookup s "Theme") "fgSecondary"
+            GLabel
+              text:
+                value52 = orDefault (get (get (get (ui.lookup s "parent") "parent") "q") "existingSize") (num 0.0)
+                (call_method (get (ui.lookup s "pw") "app") "size" [value52])
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+            GLabel
+              text:
+                value53 = if truthy (get (get (get (ui.lookup s "parent") "parent") "q") "existingTime") then (call_method (construct (ui.lookup s "Date") [(mul (get (get (get (ui.lookup s "parent") "parent") "q") "existingTime") (num 1000.0))]) "toLocaleString" [(call_method (ui.lookup s "Qt") "locale" []), (get (ui.lookup s "Locale") "ShortFormat")]) else (str "—")
+                value53
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+            GLabel
+              text: "From the archive"
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+              color: get (ui.lookup s "Theme") "fgSecondary"
+            GLabel
+              text:
+                value54 = orDefault (get (get (get (ui.lookup s "parent") "parent") "q") "newSize") (num 0.0)
+                (call_method (get (ui.lookup s "pw") "app") "size" [value54])
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+            GLabel
+              text:
+                value55 = if truthy (get (get (get (ui.lookup s "parent") "parent") "q") "newTime") then (call_method (construct (ui.lookup s "Date") [(mul (get (get (get (ui.lookup s "parent") "parent") "q") "newTime") (num 1000.0))]) "toLocaleString" [(call_method (ui.lookup s "Qt") "locale" []), (get (ui.lookup s "Locale") "ShortFormat")]) else (str "—")
+                value55
+              font.pixelSize: get (ui.lookup s "Theme") "small"
+          GCheck
+            @id allBox
+            text: "Do this for every file that's already there"
+            tip: "Answer once for the rest of this archive (7-Zip's Yes to All / No to All)"
+          Row
+            spacing: 8.0
+            anchors.right: get (ui.lookup s "parent") "right"
+            PushButton
+              text: "Stop"
+              tip: "Stop extracting (what's already out stays)"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "answer" [(str "cancel")]))
+            PushButton
+              text: "Skip"
+              tip: "Keep the file that's there; don't extract this one"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "answer" [(str "skip")]))
+            PushButton
+              text: "Keep Both"
+              tip: "Extract it with a number added to its name (“file 2.txt”)"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "answer" [(str "rename")]))
+            PushButton
+              text: "Replace"
+              primary: true
+              tip: "Overwrite the file that's there with the one from the archive"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "answer" [(str "replace")]))
+        Column
+          visible:
+            (seq (get (ui.lookup s "pw") "phase") (str "password"))
+          width: get (ui.lookup s "parent") "width"
+          spacing: 8.0
+          GLabel
+            text: get (ui.lookup s "pw") "message"
+            width: get (ui.lookup s "parent") "width"
+            wrapMode: get (ui.lookup s "Text") "Wrap"
+            elide: get (ui.lookup s "Text") "ElideNone"
+          GField
+            @id pwField
+            width: get (ui.lookup s "parent") "width"
+            echoMode:
+              value56 = if truthy (get (ui.lookup s "showPw") "checked") then (get (ui.lookup s "TextInput") "Normal") else (get (ui.lookup s "TextInput") "Password")
+              value56
+            placeholderText: "Password"
+            tip: "The password the archive was made with"
+            ui.action "accepted" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "retryWithPassword" []))
+          GCheck
+            @id showPw
+            text: "Show password"
+            tip: "Show the characters as you type"
+        GLabel
+          visible:
+            mut value57 = (seq (get (ui.lookup s "pw") "phase") (str "done"))
+            if not (truthy value57)
+              value57 = (seq (get (ui.lookup s "pw") "phase") (str "failed"))
+            value57
+          width: get (ui.lookup s "parent") "width"
+          wrapMode: get (ui.lookup s "Text") "Wrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
+          text: get (ui.lookup s "pw") "message"
+          color:
+            value58 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "failed")) then (get (ui.lookup s "Theme") "danger") else (get (ui.lookup s "Theme") "fg")
+            value58
+        Row
+          anchors.right: get (ui.lookup s "parent") "right"
+          spacing: 8.0
+          visible:
+            (sne (get (ui.lookup s "pw") "phase") (str "asking"))
+          PushButton
+            text: "Hide"
+            visible:
+              (seq (get (ui.lookup s "pw") "phase") (str "running"))
+            tip: "Keep working in the background; this window comes back if it needs you"
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.set (dataValue.lookup context scopeObject locals "pw") "hiddenByUser" (dataValue.bool true))
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "pw") "hide" [])
-              dataValue.undefined
-          ui.Widget "PushButton"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t59 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pw") "paused")
-                _q_t59 = (dataValue.str "Resume")
-              else
-                _q_t59 = (dataValue.str "Pause")
-              _q_t59
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-            ui.live "tip" fn (s:ui.Scope) -> ui.Value
-              mut _q_t60 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "pw") "paused")
-                _q_t60 = (dataValue.str "Carry on")
-              else
-                _q_t60 = (dataValue.str "Pause for now (frees the disk and processor)")
-              _q_t60
+              locals = rootScope
+              set (lookup context scopeObject locals "pw") "hiddenByUser" (bool true)
+              call_method (lookup context scopeObject locals "pw") "hide" []
+              undefined
+          PushButton
+            text:
+              value59 = if truthy (get (ui.lookup s "pw") "paused") then (str "Resume") else (str "Pause")
+              value59
+            visible:
+              (seq (get (ui.lookup s "pw") "phase") (str "running"))
+            tip:
+              value60 = if truthy (get (ui.lookup s "pw") "paused") then (str "Carry on") else (str "Pause for now (frees the disk and processor)")
+              value60
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "pw") "grove") "arcPause" [(dataValue.get (dataValue.lookup context scopeObject locals "pw") "jobId"), (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "pw") "paused"))])
-              dataValue.undefined
-          ui.Widget "PushButton"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t61 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "password"))
-                _q_t61 = (dataValue.str "Cancel")
+              locals = rootScope
+              call_method (get (lookup context scopeObject locals "pw") "grove") "arcPause" [(get (lookup context scopeObject locals "pw") "jobId"), (lnot (get (lookup context scopeObject locals "pw") "paused"))]
+              undefined
+          PushButton
+            text:
+              mut value61 = undefined
+              if truthy (seq (get (ui.lookup s "pw") "phase") (str "password"))
+                value61 = (str "Cancel")
               else
-                mut _q_t62 = dataValue.undefined
-                if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-                  _q_t62 = (dataValue.str "Cancel")
-                else
-                  _q_t62 = (dataValue.str "Close")
-                _q_t61 = _q_t62
-              _q_t61
-            ui.live "tip" fn (s:ui.Scope) -> ui.Value
-              mut _q_t63 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "running"))
-                _q_t63 = (dataValue.str "Stop (nothing half-made is left behind)")
-              else
-                _q_t63 = (dataValue.str "Close this window")
-              _q_t63
+                value62 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "running")) then (str "Cancel") else (str "Close")
+                value61 = value62
+              value61
+            tip:
+              value63 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "running")) then (str "Stop (nothing half-made is left behind)") else (str "Close this window")
+              value63
             ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-              locals = dataValue.rootScope
-              mut _q_t64 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "pw") "phase") (dataValue.str "running"))
-                _q_t64 = (dataValue.call_method (dataValue.lookup context scopeObject locals "pw") "cancel" [])
-              else
-                _q_t64 = (dataValue.call_method (dataValue.lookup context scopeObject locals "pw") "close" [])
-              _ = _q_t64
-              dataValue.undefined
-          ui.Widget "PushButton"
-            ui.text "text" "OK"
-            ui.flag "primary" true
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.seq (dataValue.get (ui.lookup s "pw") "phase") (dataValue.str "password"))
-            ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-              (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "pwField") "text") "length") (dataValue.num 0.0))
-            ui.text "tip" "Try this password"
-            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pw") "retryWithPassword" []))
+              locals = rootScope
+              value64 = if truthy (seq (get (lookup context scopeObject locals "pw") "phase") (str "running")) then (call_method (lookup context scopeObject locals "pw") "cancel" []) else (call_method (lookup context scopeObject locals "pw") "close" [])
+              undefined
+          PushButton
+            text: "OK"
+            primary: true
+            visible:
+              (seq (get (ui.lookup s "pw") "phase") (str "password"))
+            enabled:
+              (gt (get (get (ui.lookup s "pwField") "text") "length") (num 0.0))
+            tip: "Try this password"
+            ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pw") "retryWithPassword" []))
 
 pub def register -> ()
   ui_items.init
-  ui_core.register_component "ArcProgressWindow__Fact" "Row" buildArcProgressWindow__Fact_Fact
+  ui_core.register_component "ArcProgressWindow.Fact" "Row" buildArcProgressWindowFact_Fact
   ui_core.register_component "ArcProgressWindow" "Window" build_ArcProgressWindow

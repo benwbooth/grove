@@ -1,362 +1,323 @@
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, new_obj, obj_put, lookup, get, invoke, truthy
+from ui_values import num, object, undefined, Object, childScope, arg, call_method, arr
+from ui_values import set, sub, div, add, str, sne, get_idx, bool
+from ui_values import assign, fun, Call, gt, seq, mul
 
 
-pub def rule context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t0 = dataValue.new_obj
-  dataValue.obj_put _q_t0 "mode" (dataValue.lookup context scopeObject locals "mode")
-  dataValue.obj_put _q_t0 "find" (dataValue.get (dataValue.lookup context scopeObject locals "findField") "text")
-  dataValue.obj_put _q_t0 "replace" (dataValue.get (dataValue.lookup context scopeObject locals "replField") "text")
-  dataValue.obj_put _q_t0 "regex" (dataValue.get (dataValue.lookup context scopeObject locals "regexBox") "checked")
-  dataValue.obj_put _q_t0 "case_sensitive" (dataValue.get (dataValue.lookup context scopeObject locals "caseBox") "checked")
-  dataValue.obj_put _q_t0 "base" (dataValue.get (dataValue.lookup context scopeObject locals "baseField") "text")
-  mut _q_t1 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.lookup context scopeObject locals "startField") "text")])
-  if not (dataValue.truthy _q_t1)
-    _q_t1 = (dataValue.num 1.0)
-  dataValue.obj_put _q_t0 "start" _q_t1
-  mut _q_t2 = (dataValue.invoke context scopeObject locals "Number" [(dataValue.get (dataValue.lookup context scopeObject locals "digitsField") "text")])
-  if not (dataValue.truthy _q_t2)
-    _q_t2 = (dataValue.num 1.0)
-  dataValue.obj_put _q_t0 "digits" _q_t2
-  dataValue.obj_put _q_t0 "case" (dataValue.get (dataValue.lookup context scopeObject locals "caseMode") "current")
-  dataValue.obj_put _q_t0 "text" (dataValue.get (dataValue.lookup context scopeObject locals "addField") "text")
-  dataValue.obj_put _q_t0 "keep_extension" (dataValue.get (dataValue.lookup context scopeObject locals "keepExt") "checked")
-  return (dataValue.object _q_t0)
-  dataValue.undefined
+pub def rule context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  value0 = new_obj
+  obj_put value0 "mode" (lookup context scopeObject locals "mode")
+  obj_put value0 "find" (get (lookup context scopeObject locals "findField") "text")
+  obj_put value0 "replace" (get (lookup context scopeObject locals "replField") "text")
+  obj_put value0 "regex" (get (lookup context scopeObject locals "regexBox") "checked")
+  obj_put value0 "case_sensitive" (get (lookup context scopeObject locals "caseBox") "checked")
+  obj_put value0 "base" (get (lookup context scopeObject locals "baseField") "text")
+  value1 = orDefault (invoke context scopeObject locals "Number" [(get (lookup context scopeObject locals "startField") "text")]) (num 1.0)
+  obj_put value0 "start" value1
+  value2 = orDefault (invoke context scopeObject locals "Number" [(get (lookup context scopeObject locals "digitsField") "text")]) (num 1.0)
+  obj_put value0 "digits" value2
+  obj_put value0 "case" (get (lookup context scopeObject locals "caseMode") "current")
+  obj_put value0 "text" (get (lookup context scopeObject locals "addField") "text")
+  obj_put value0 "keep_extension" (get (lookup context scopeObject locals "keepExt") "checked")
+  return (object value0)
+  undefined
 
-pub def br_refreshCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "grove") "renamePreview" [(dataValue.lookup context scopeObject locals "k"), (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.lookup context scopeObject locals "paths")]), (dataValue.lookup context scopeObject locals "r")])
+pub def br_refreshCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "k" (arg arguments 0)
+  (call_method (get (lookup context scopeObject locals "app") "grove") "renamePreview" [(lookup context scopeObject locals "k"), (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "paths")]), (lookup context scopeObject locals "r")])
 
-pub def br_refreshCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "res" (dataValue.arg arguments 0)
-  mut _q_t3 = (dataValue.lookup context scopeObject locals "res")
-  if not (dataValue.truthy _q_t3)
-    _q_t3 = (dataValue.arr [])
-  (dataValue.set (dataValue.lookup context scopeObject locals "br") "plan" _q_t3)
+pub def br_refreshCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "res" (arg arguments 0)
+  mut value3 = (lookup context scopeObject locals "res")
+  if not (truthy value3)
+    value3 = (arr [])
+  (set (lookup context scopeObject locals "br") "plan" value3)
 
 pub def buildItem_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Item"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "preview") "width")
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "rowHeight")
-    ui.Widget "GLabel"
-      ui.num "x" 6.0
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.div (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 2.0)) (dataValue.num 20.0))
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (dataValue.get (ui.lookup s "modelData") "from") "substring" [(dataValue.add (dataValue.call_method (dataValue.get (ui.lookup s "modelData") "from") "lastIndexOf" [(dataValue.str "/")]) (dataValue.num 1.0))])
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideMiddle")
-    ui.Widget "GLabel"
-      ui.live "x" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.div (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 2.0)) (dataValue.num 10.0))
-      ui.text "text" "→"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgTertiary")
-    ui.Widget "GLabel"
-      ui.live "x" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.div (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 2.0)) (dataValue.num 10.0))
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sub (dataValue.div (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 2.0)) (dataValue.num 16.0))
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t4 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "modelData") "problem") (dataValue.str ""))
-          _q_t4 = (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "modelData") "to") (dataValue.str " — ")) (dataValue.get (ui.lookup s "modelData") "problem"))
-        else
-          _q_t4 = (dataValue.get (ui.lookup s "modelData") "to")
-        _q_t4
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t5 = dataValue.undefined
-        if dataValue.truthy (dataValue.sne (dataValue.get (ui.lookup s "modelData") "problem") (dataValue.str ""))
-          _q_t5 = (dataValue.get (ui.lookup s "Theme") "danger")
-        else
-          _q_t5 = (dataValue.get (ui.lookup s "Theme") "fg")
-        _q_t5
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideMiddle")
+  Item
+    @property modelData: var = (undefined)
+    width: get (ui.lookup s "preview") "width"
+    height: get (ui.lookup s "Theme") "rowHeight"
+    GLabel
+      x: 6.0
+      width:
+        (sub (div (get (ui.lookup s "parent") "width") (num 2.0)) (num 20.0))
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      text:
+        (call_method (get (ui.lookup s "modelData") "from") "substring" [(add (call_method (get (ui.lookup s "modelData") "from") "lastIndexOf" [(str "/")]) (num 1.0))])
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      elide: get (ui.lookup s "Text") "ElideMiddle"
+    GLabel
+      x:
+        (sub (div (get (ui.lookup s "parent") "width") (num 2.0)) (num 10.0))
+      text: "→"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      color: get (ui.lookup s "Theme") "fgTertiary"
+    GLabel
+      x:
+        (add (div (get (ui.lookup s "parent") "width") (num 2.0)) (num 10.0))
+      width:
+        (sub (div (get (ui.lookup s "parent") "width") (num 2.0)) (num 16.0))
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      text:
+        value4 = if truthy (sne (get (ui.lookup s "modelData") "problem") (str "")) then (add (add (get (ui.lookup s "modelData") "to") (str " — ")) (get (ui.lookup s "modelData") "problem")) else (get (ui.lookup s "modelData") "to")
+        value4
+      color:
+        value5 = if truthy (sne (get (ui.lookup s "modelData") "problem") (str "")) then (get (ui.lookup s "Theme") "danger") else (get (ui.lookup s "Theme") "fg")
+        value5
+      elide: get (ui.lookup s "Text") "ElideMiddle"
 
-pub def PushButton_clickedCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "k" (dataValue.arg arguments 0)
-  (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "br") "app") "grove") "renameApply" [(dataValue.lookup context scopeObject locals "k"), (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.get (dataValue.lookup context scopeObject locals "br") "paths")]), (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.call_method (dataValue.lookup context scopeObject locals "br") "rule" [])])])
+pub def PushButton_clickedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "k" (arg arguments 0)
+  (call_method (get (get (lookup context scopeObject locals "br") "app") "grove") "renameApply" [(lookup context scopeObject locals "k"), (call_method (lookup context scopeObject locals "JSON") "stringify" [(get (lookup context scopeObject locals "br") "paths")]), (call_method (lookup context scopeObject locals "JSON") "stringify" [(call_method (lookup context scopeObject locals "br") "rule" [])])])
 
-pub def PushButton_clickedCallback2 context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "r" (dataValue.arg arguments 0)
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "r") "error")
-    _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "br") "win") "toast" [(dataValue.str "error"), (dataValue.get (dataValue.lookup context scopeObject locals "r") "error")])
+pub def PushButton_clickedCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "r" (arg arguments 0)
+  if truthy (get (lookup context scopeObject locals "r") "error")
+    call_method (get (lookup context scopeObject locals "br") "win") "toast" [(str "error"), (get (lookup context scopeObject locals "r") "error")]
   else
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "br") "close" [])
-    mut _q_t9 = (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "r") "paths") (dataValue.num 0.0))
-    if not (dataValue.truthy _q_t9)
-      _q_t9 = (dataValue.str "")
-    _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "br") "win") "activePane") "selectWhenThere" [_q_t9, (dataValue.bool false)])
-  dataValue.undefined
+    call_method (lookup context scopeObject locals "br") "close" []
+    value9 = orDefault (get_idx (get (lookup context scopeObject locals "r") "paths") (num 0.0)) (str "")
+    call_method (get (get (lookup context scopeObject locals "br") "win") "activePane") "selectWhenThere" [value9, (bool false)]
+  undefined
 
 pub def build_BatchRename buildRequest:ui_core.BuildReq -> i64
   ui.mount "BatchRename" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "br"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "paths" "var" (dataValue.undefined)
-    ui.property "plan" "var" (dataValue.undefined)
-    ui.property "mode" "string" (dataValue.str "")
-    ui.readonly "ok" "bool" (dataValue.bool false)
+  Sheet
+    @id br
+    @property app: var = (undefined)
+    @property win: var = (undefined)
+    @property paths: var = (undefined)
+    @property plan: var = (undefined)
+    @property mode: string = (str "")
+    @readonly ok: bool = (bool false)
     ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "p" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "paths" (dataValue.lookup context scopeObject locals "p"))
-      _ = (dataValue.assign context scopeObject locals "mode" (dataValue.str "replace"))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "findField") "text" (dataValue.str ""))
-      _ = (dataValue.set (dataValue.lookup context scopeObject locals "replField") "text" (dataValue.str ""))
-      _ = (dataValue.invoke context scopeObject locals "open" [])
-      _ = (dataValue.invoke context scopeObject locals "refresh" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "p" (arg arguments 0)
+      assign context scopeObject locals "paths" (lookup context scopeObject locals "p")
+      assign context scopeObject locals "mode" (str "replace")
+      set (lookup context scopeObject locals "findField") "text" (str "")
+      set (lookup context scopeObject locals "replField") "text" (str "")
+      invoke context scopeObject locals "open" []
+      invoke context scopeObject locals "refresh" []
+      undefined
     ui.method "rule" rule
     ui.method "refresh" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "r" (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.invoke context scopeObject locals "rule" [])])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.get (dataValue.lookup context scopeObject locals "app") "grove"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = br_refreshCallback context scopeObject locals invocation.args)), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = br_refreshCallback2 context scopeObject locals invocation.args))])
-      dataValue.undefined
-    ui.live "paths" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.live "plan" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [])
-    ui.text "mode" "replace"
+      locals = rootScope
+      obj_put locals "r" (call_method (lookup context scopeObject locals "JSON") "stringify" [(invoke context scopeObject locals "rule" [])])
+      call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" (fn (invocation:Call) -> Value = br_refreshCallback context scopeObject locals invocation.args)), (fun "" (fn (invocation:Call) -> Value = br_refreshCallback2 context scopeObject locals invocation.args))]
+      undefined
+    paths: arr []
+    plan: arr []
+    mode: "replace"
     ui.bind "ok" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t6 = (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "plan") "length") (dataValue.num 0.0))
-      if dataValue.truthy _q_t6
-        _q_t6 = (dataValue.call_method (dataValue.lookup context scopeObject locals "plan") "every" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.seq (dataValue.get (dataValue.arg invocation.args 0) "problem") (dataValue.str ""))))])
-      _q_t6
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.add (dataValue.str "Rename ") (dataValue.get (ui.lookup s "paths") "length")) (dataValue.str " Items"))
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t7 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "parent")
-        _q_t7 = (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 40.0))
-      else
-        _q_t7 = (dataValue.num 640.0)
-      (dataValue.call_method (ui.lookup s "Math") "min" [_q_t7, (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 600.0) (dataValue.get (ui.lookup s "Theme") "pt"))])])
+      locals = rootScope
+      mut value6 = (gt (get (lookup context scopeObject locals "plan") "length") (num 0.0))
+      if truthy value6
+        value6 = (call_method (lookup context scopeObject locals "plan") "every" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "problem") (str ""))))])
+      value6
+    title:
+      (add (add (str "Rename ") (get (ui.lookup s "paths") "length")) (str " Items"))
+    width:
+      value7 = if truthy (ui.lookup s "parent") then (sub (get (ui.lookup s "parent") "width") (num 40.0)) else (num 640.0)
+      (call_method (ui.lookup s "Math") "min" [value7, (call_method (ui.lookup s "Math") "round" [(mul (num 600.0) (get (ui.lookup s "Theme") "pt"))])])
     ui.references "buttons" [1, 2]
-    ui.Widget "PushButton"
-      ui.text "text" "Cancel"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "close" []))
-    ui.Widget "PushButton"
-      ui.text "text" "Rename"
-      ui.flag "primary" true
-      ui.live "enabled" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "br") "ok")
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        mut _q_t8 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "br") "ok")
-          _q_t8 = (dataValue.str "Rename the items (Ctrl+Z undoes it)")
-        else
-          _q_t8 = (dataValue.str "Fix the names shown in red first")
-        _q_t8
+    PushButton
+      text: "Cancel"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "close" []))
+    PushButton
+      text: "Rename"
+      primary: true
+      enabled: get (ui.lookup s "br") "ok"
+      tip:
+        value8 = if truthy (get (ui.lookup s "br") "ok") then (str "Rename the items (Ctrl+Z undoes it)") else (str "Fix the names shown in red first")
+        value8
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Async") "call" [(dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "br") "app") "grove"), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = PushButton_clickedCallback context scopeObject locals invocation.args)), (dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = PushButton_clickedCallback2 context scopeObject locals invocation.args))])
-        dataValue.undefined
-    ui.Widget "Segmented"
-      ui.live "items" fn (s:ui.Scope) -> ui.Value
-        _q_t10 = dataValue.new_obj
-        dataValue.obj_put _q_t10 "icon" (dataValue.str "edit-find-replace")
-        dataValue.obj_put _q_t10 "tip" (dataValue.str "Replace text in the names")
-        dataValue.obj_put _q_t10 "value" (dataValue.str "replace")
-        _q_t11 = dataValue.new_obj
-        dataValue.obj_put _q_t11 "icon" (dataValue.str "list-add")
-        dataValue.obj_put _q_t11 "tip" (dataValue.str "Add text before or after the names")
-        dataValue.obj_put _q_t11 "value" (dataValue.str "prefix")
-        _q_t12 = dataValue.new_obj
-        dataValue.obj_put _q_t12 "icon" (dataValue.str "format-list-ordered")
-        dataValue.obj_put _q_t12 "tip" (dataValue.str "Number the items: a name and a counter")
-        dataValue.obj_put _q_t12 "value" (dataValue.str "number")
-        _q_t13 = dataValue.new_obj
-        dataValue.obj_put _q_t13 "icon" (dataValue.str "format-text-capitalize|format-text-uppercase")
-        dataValue.obj_put _q_t13 "tip" (dataValue.str "Change upper/lower case")
-        dataValue.obj_put _q_t13 "value" (dataValue.str "case")
-        (dataValue.arr [(dataValue.object _q_t10), (dataValue.object _q_t11), (dataValue.object _q_t12), (dataValue.object _q_t13)])
-      ui.live "current" fn (s:ui.Scope) -> ui.Value
-        mut _q_t14 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "suffix"))
-          _q_t14 = (dataValue.str "prefix")
-        else
-          _q_t14 = (dataValue.get (ui.lookup s "br") "mode")
-        _q_t14
+        locals = rootScope
+        call_method (lookup context scopeObject locals "Async") "call" [(get (get (lookup context scopeObject locals "br") "app") "grove"), (fun "" (fn (invocation:Call) -> Value = PushButton_clickedCallback context scopeObject locals invocation.args)), (fun "" (fn (invocation:Call) -> Value = PushButton_clickedCallback2 context scopeObject locals invocation.args))]
+        undefined
+    Segmented
+      items:
+        value10 = new_obj
+        obj_put value10 "icon" (str "edit-find-replace")
+        obj_put value10 "tip" (str "Replace text in the names")
+        obj_put value10 "value" (str "replace")
+        value11 = new_obj
+        obj_put value11 "icon" (str "list-add")
+        obj_put value11 "tip" (str "Add text before or after the names")
+        obj_put value11 "value" (str "prefix")
+        value12 = new_obj
+        obj_put value12 "icon" (str "format-list-ordered")
+        obj_put value12 "tip" (str "Number the items: a name and a counter")
+        obj_put value12 "value" (str "number")
+        value13 = new_obj
+        obj_put value13 "icon" (str "format-text-capitalize|format-text-uppercase")
+        obj_put value13 "tip" (str "Change upper/lower case")
+        obj_put value13 "value" (str "case")
+        (arr [(object value10), (object value11), (object value12), (object value13)])
+      current:
+        value14 = if truthy (seq (get (ui.lookup s "br") "mode") (str "suffix")) then (str "prefix") else (get (ui.lookup s "br") "mode")
+        value14
       ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "br") "mode" (dataValue.lookup context scopeObject locals "v"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "br") "refresh" [])
-        dataValue.undefined
-    ui.Widget "GLabel"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        _q_t15 = dataValue.new_obj
-        dataValue.obj_put _q_t15 "replace" (dataValue.str "Replace text")
-        dataValue.obj_put _q_t15 "prefix" (dataValue.str "Add text")
-        dataValue.obj_put _q_t15 "number" (dataValue.str "Number them")
-        dataValue.obj_put _q_t15 "case" (dataValue.str "Change case")
-        (dataValue.get_idx (dataValue.object _q_t15) (dataValue.get (ui.lookup s "br") "mode"))
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-    ui.Widget "Row"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        (dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "replace"))
-      ui.num "spacing" 8.0
-      ui.Widget "GField"
-        ui.id "findField"
-        ui.explicit "width"
-        ui.num "width" 200.0
-        ui.text "placeholderText" "Find"
-        ui.text "tip" "Text to look for in each name"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-      ui.Widget "GField"
-        ui.id "replField"
-        ui.explicit "width"
-        ui.num "width" 200.0
-        ui.text "placeholderText" "Replace with"
-        ui.text "tip" "What to put instead (may be empty)"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-    ui.Widget "Row"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        (dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "replace"))
-      ui.num "spacing" 16.0
-      ui.Widget "GCheck"
-        ui.id "caseBox"
-        ui.text "text" "Match case"
-        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-      ui.Widget "GCheck"
-        ui.id "regexBox"
-        ui.text "text" "Regular expression"
-        ui.text "tip" "Treat Find as a regular expression (\$1 refers to groups)"
-        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-    ui.Widget "Row"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t16 = (dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "prefix"))
-        if not (dataValue.truthy _q_t16)
-          _q_t16 = (dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "suffix"))
-        _q_t16
-      ui.num "spacing" 8.0
-      ui.Widget "GField"
-        ui.id "addField"
-        ui.explicit "width"
-        ui.num "width" 200.0
-        ui.text "placeholderText" "Text to add"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-      ui.Widget "Segmented"
-        ui.id "where"
-        ui.live "items" fn (s:ui.Scope) -> ui.Value
-          _q_t17 = dataValue.new_obj
-          dataValue.obj_put _q_t17 "icon" (dataValue.str "go-first")
-          dataValue.obj_put _q_t17 "tip" (dataValue.str "Before the name")
-          dataValue.obj_put _q_t17 "value" (dataValue.str "prefix")
-          _q_t18 = dataValue.new_obj
-          dataValue.obj_put _q_t18 "icon" (dataValue.str "go-last")
-          dataValue.obj_put _q_t18 "tip" (dataValue.str "After the name")
-          dataValue.obj_put _q_t18 "value" (dataValue.str "suffix")
-          (dataValue.arr [(dataValue.object _q_t17), (dataValue.object _q_t18)])
-        ui.text "current" "prefix"
+        locals = rootScope
+        obj_put locals "v" (arg arguments 0)
+        set (lookup context scopeObject locals "br") "mode" (lookup context scopeObject locals "v")
+        call_method (lookup context scopeObject locals "br") "refresh" []
+        undefined
+    GLabel
+      text:
+        value15 = new_obj
+        obj_put value15 "replace" (str "Replace text")
+        obj_put value15 "prefix" (str "Add text")
+        obj_put value15 "number" (str "Number them")
+        obj_put value15 "case" (str "Change case")
+        (get_idx (object value15) (get (ui.lookup s "br") "mode"))
+      color: get (ui.lookup s "Theme") "fgSecondary"
+    Row
+      visible:
+        (seq (get (ui.lookup s "br") "mode") (str "replace"))
+      spacing: 8.0
+      GField
+        @id findField
+        width: 200.0
+        placeholderText: "Find"
+        tip: "Text to look for in each name"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+      GField
+        @id replField
+        width: 200.0
+        placeholderText: "Replace with"
+        tip: "What to put instead (may be empty)"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+    Row
+      visible:
+        (seq (get (ui.lookup s "br") "mode") (str "replace"))
+      spacing: 16.0
+      GCheck
+        @id caseBox
+        text: "Match case"
+        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+      GCheck
+        @id regexBox
+        text: "Regular expression"
+        tip: "Treat Find as a regular expression (\$1 refers to groups)"
+        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+    Row
+      visible:
+        mut value16 = (seq (get (ui.lookup s "br") "mode") (str "prefix"))
+        if not (truthy value16)
+          value16 = (seq (get (ui.lookup s "br") "mode") (str "suffix"))
+        value16
+      spacing: 8.0
+      GField
+        @id addField
+        width: 200.0
+        placeholderText: "Text to add"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+      Segmented
+        @id where
+        items:
+          value17 = new_obj
+          obj_put value17 "icon" (str "go-first")
+          obj_put value17 "tip" (str "Before the name")
+          obj_put value17 "value" (str "prefix")
+          value18 = new_obj
+          obj_put value18 "icon" (str "go-last")
+          obj_put value18 "tip" (str "After the name")
+          obj_put value18 "value" (str "suffix")
+          (arr [(object value17), (object value18)])
+        current: "prefix"
         ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-          _ = (dataValue.assign context scopeObject locals "current" (dataValue.lookup context scopeObject locals "v"))
-          mut _q_t19 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "v") (dataValue.str "suffix"))
-            _q_t19 = (dataValue.str "suffix")
-          else
-            _q_t19 = (dataValue.str "prefix")
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "br") "mode" _q_t19)
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "br") "refresh" [])
-          dataValue.undefined
-    ui.Widget "Row"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "number"))
-      ui.num "spacing" 8.0
-      ui.Widget "GField"
-        ui.id "baseField"
-        ui.explicit "width"
-        ui.num "width" 180.0
-        ui.text "placeholderText" "Name (e.g. Holiday)"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-      ui.Widget "GField"
-        ui.id "startField"
-        ui.explicit "width"
-        ui.num "width" 80.0
-        ui.text "text" "1"
-        ui.text "placeholderText" "Start"
-        ui.text "tip" "First number"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-      ui.Widget "GField"
-        ui.id "digitsField"
-        ui.explicit "width"
-        ui.num "width" 80.0
-        ui.text "text" "3"
-        ui.text "placeholderText" "Digits"
-        ui.text "tip" "At least this many digits (003)"
-        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-    ui.Widget "Segmented"
-      ui.id "caseMode"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "br") "mode") (dataValue.str "case"))
-      ui.live "items" fn (s:ui.Scope) -> ui.Value
-        _q_t20 = dataValue.new_obj
-        dataValue.obj_put _q_t20 "icon" (dataValue.str "format-text-lowercase")
-        dataValue.obj_put _q_t20 "tip" (dataValue.str "all lower case")
-        dataValue.obj_put _q_t20 "value" (dataValue.str "lower")
-        _q_t21 = dataValue.new_obj
-        dataValue.obj_put _q_t21 "icon" (dataValue.str "format-text-uppercase")
-        dataValue.obj_put _q_t21 "tip" (dataValue.str "ALL UPPER CASE")
-        dataValue.obj_put _q_t21 "value" (dataValue.str "upper")
-        _q_t22 = dataValue.new_obj
-        dataValue.obj_put _q_t22 "icon" (dataValue.str "format-text-capitalize")
-        dataValue.obj_put _q_t22 "tip" (dataValue.str "Title Case For Every Word")
-        dataValue.obj_put _q_t22 "value" (dataValue.str "title")
-        _q_t23 = dataValue.new_obj
-        dataValue.obj_put _q_t23 "icon" (dataValue.str "format-text-bold")
-        dataValue.obj_put _q_t23 "tip" (dataValue.str "Sentence case")
-        dataValue.obj_put _q_t23 "value" (dataValue.str "sentence")
-        (dataValue.arr [(dataValue.object _q_t20), (dataValue.object _q_t21), (dataValue.object _q_t22), (dataValue.object _q_t23)])
-      ui.text "current" "title"
+          locals = rootScope
+          obj_put locals "v" (arg arguments 0)
+          assign context scopeObject locals "current" (lookup context scopeObject locals "v")
+          value19 = if truthy (seq (lookup context scopeObject locals "v") (str "suffix")) then (str "suffix") else (str "prefix")
+          set (lookup context scopeObject locals "br") "mode" value19
+          call_method (lookup context scopeObject locals "br") "refresh" []
+          undefined
+    Row
+      visible: seq (get (ui.lookup s "br") "mode") (str "number")
+      spacing: 8.0
+      GField
+        @id baseField
+        width: 180.0
+        placeholderText: "Name (e.g. Holiday)"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+      GField
+        @id startField
+        width: 80.0
+        text: "1"
+        placeholderText: "Start"
+        tip: "First number"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+      GField
+        @id digitsField
+        width: 80.0
+        text: "3"
+        placeholderText: "Digits"
+        tip: "At least this many digits (003)"
+        ui.action "textChanged" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+    Segmented
+      @id caseMode
+      visible: seq (get (ui.lookup s "br") "mode") (str "case")
+      items:
+        value20 = new_obj
+        obj_put value20 "icon" (str "format-text-lowercase")
+        obj_put value20 "tip" (str "all lower case")
+        obj_put value20 "value" (str "lower")
+        value21 = new_obj
+        obj_put value21 "icon" (str "format-text-uppercase")
+        obj_put value21 "tip" (str "ALL UPPER CASE")
+        obj_put value21 "value" (str "upper")
+        value22 = new_obj
+        obj_put value22 "icon" (str "format-text-capitalize")
+        obj_put value22 "tip" (str "Title Case For Every Word")
+        obj_put value22 "value" (str "title")
+        value23 = new_obj
+        obj_put value23 "icon" (str "format-text-bold")
+        obj_put value23 "tip" (str "Sentence case")
+        obj_put value23 "value" (str "sentence")
+        (arr [(object value20), (object value21), (object value22), (object value23)])
+      current: "title"
       ui.on "picked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-        _ = (dataValue.assign context scopeObject locals "current" (dataValue.lookup context scopeObject locals "v"))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "br") "refresh" [])
-        dataValue.undefined
-    ui.Widget "GCheck"
-      ui.id "keepExt"
-      ui.text "text" "Leave file extensions unchanged"
-      ui.flag "checked" true
-      ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "br") "refresh" []))
-    ui.Widget "Rectangle"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.explicit "height"
-      ui.live "height" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 240.0), (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 60.0), (dataValue.add (dataValue.get (ui.lookup s "preview") "contentHeight") (dataValue.num 8.0))])])
-      ui.num "radius" 8.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-      ui.Widget "KineticWheel"
-        ui.live "flickable" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "preview")
-      ui.Widget "ListView"
-        ui.id "preview"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.value "margins" (dataValue.num 4.0) "anchors"
-        ui.flag "clip" true
-        ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "br") "plan")
+        locals = rootScope
+        obj_put locals "v" (arg arguments 0)
+        assign context scopeObject locals "current" (lookup context scopeObject locals "v")
+        call_method (lookup context scopeObject locals "br") "refresh" []
+        undefined
+    GCheck
+      @id keepExt
+      text: "Leave file extensions unchanged"
+      checked: true
+      ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
+    Rectangle
+      width: get (ui.lookup s "parent") "width"
+      height:
+        (call_method (ui.lookup s "Math") "min" [(num 240.0), (call_method (ui.lookup s "Math") "max" [(num 60.0), (add (get (ui.lookup s "preview") "contentHeight") (num 8.0))])])
+      radius: 8.0
+      color: get (ui.lookup s "Theme") "field"
+      KineticWheel
+        flickable: ui.lookup s "preview"
+      ListView
+        @id preview
+        anchors.fill: ui.lookup s "parent"
+        ui.value "margins" (num 4.0) "anchors"
+        clip: true
+        model: get (ui.lookup s "br") "plan"
         ui.delegate "delegate" "Item" buildItem_delegate
 
 pub def register -> ()

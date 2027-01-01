@@ -1,293 +1,246 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import num, str, bool, get, sub, seq, truthy, rootScope
+from ui_values import call_method, lookup, sne, undefined, mul, Object, Value, childScope
+from ui_values import obj_put, to_num, add, assign, lt, div, invoke, set
+from ui_values import neg, gt, color, lnot
 
 
 pub def buildColumn_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Column"
-    ui.property "jobId" "int" (dataValue.num 0.0)
-    ui.property "title" "string" (dataValue.str "")
-    ui.property "state" "string" (dataValue.str "")
-    ui.property "fraction" "real" (dataValue.num 0.0)
-    ui.property "detail" "string" (dataValue.str "")
-    ui.property "indeterminate" "bool" (dataValue.bool false)
-    ui.explicit "width"
-    ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pop") "availableWidth")
-    ui.num "spacing" 4.0
-    ui.Widget "Row"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 6.0
-      ui.Widget "GLabel"
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sub (dataValue.get (ui.lookup s "parent") "width") (dataValue.num 60.0))
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "title")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-      ui.Widget "GButton"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t0 = (dataValue.seq (ui.lookup s "state") (dataValue.str "running"))
-          if not (dataValue.truthy _q_t0)
-            _q_t0 = (dataValue.seq (ui.lookup s "state") (dataValue.str "paused"))
-          _q_t0
-        ui.explicit "width"
-        ui.num "width" 22.0
-        ui.explicit "height"
-        ui.num "height" 22.0
-        ui.live "iconName" fn (s:ui.Scope) -> ui.Value
-          mut _q_t1 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (ui.lookup s "state") (dataValue.str "paused"))
-            _q_t1 = (dataValue.str "media-playback-start")
-          else
-            _q_t1 = (dataValue.str "media-playback-pause")
-          _q_t1
-        ui.num "iconSize" 12.0
-        ui.live "tip" fn (s:ui.Scope) -> ui.Value
-          mut _q_t2 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (ui.lookup s "state") (dataValue.str "paused"))
-            _q_t2 = (dataValue.str "Resume")
-          else
-            _q_t2 = (dataValue.str "Pause")
-          _q_t2
+  Column
+    @property jobId: int = (num 0.0)
+    @property title: string = (str "")
+    @property state: string = (str "")
+    @property fraction: real = (num 0.0)
+    @property detail: string = (str "")
+    @property indeterminate: bool = (bool false)
+    width: get (ui.lookup s "pop") "availableWidth"
+    spacing: 4.0
+    Row
+      width: get (ui.lookup s "parent") "width"
+      spacing: 6.0
+      GLabel
+        width:
+          (sub (get (ui.lookup s "parent") "width") (num 60.0))
+        text: ui.lookup s "title"
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+      GButton
+        visible:
+          mut value0 = (seq (ui.lookup s "state") (str "running"))
+          if not (truthy value0)
+            value0 = (seq (ui.lookup s "state") (str "paused"))
+          value0
+        width: 22.0
+        height: 22.0
+        iconName:
+          value1 = if truthy (seq (ui.lookup s "state") (str "paused")) then (str "media-playback-start") else (str "media-playback-pause")
+          value1
+        iconSize: 12.0
+        tip:
+          value2 = if truthy (seq (ui.lookup s "state") (str "paused")) then (str "Resume") else (str "Pause")
+          value2
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.call_method (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "jb") "app") "grove") "pauseJob" [(dataValue.lookup context scopeObject locals "jobId"), (dataValue.sne (dataValue.lookup context scopeObject locals "state") (dataValue.str "paused"))])
-          dataValue.undefined
-      ui.Widget "GButton"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t3 = (dataValue.seq (ui.lookup s "state") (dataValue.str "running"))
-          if not (dataValue.truthy _q_t3)
-            _q_t3 = (dataValue.seq (ui.lookup s "state") (dataValue.str "paused"))
-          _q_t3
-        ui.explicit "width"
-        ui.num "width" 22.0
-        ui.explicit "height"
-        ui.num "height" 22.0
-        ui.text "iconName" "process-stop|dialog-cancel"
-        ui.num "iconSize" 12.0
-        ui.text "tip" "Stop (what's done so far stays; a half-copied file is removed)"
-        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (dataValue.get (dataValue.get (ui.lookup s "jb") "app") "grove") "cancelJob" [(ui.lookup s "jobId")]))
-    ui.Widget "Rectangle"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.explicit "height"
-      ui.num "height" 4.0
-      ui.num "radius" 2.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "separator")
-      ui.Widget "Rectangle"
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          mut _q_t4 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (ui.lookup s "state") (dataValue.str "done"))
-            _q_t4 = (dataValue.num 1.0)
+          locals = rootScope
+          call_method (get (get (lookup context scopeObject locals "jb") "app") "grove") "pauseJob" [(lookup context scopeObject locals "jobId"), (sne (lookup context scopeObject locals "state") (str "paused"))]
+          undefined
+      GButton
+        visible:
+          mut value3 = (seq (ui.lookup s "state") (str "running"))
+          if not (truthy value3)
+            value3 = (seq (ui.lookup s "state") (str "paused"))
+          value3
+        width: 22.0
+        height: 22.0
+        iconName: "process-stop|dialog-cancel"
+        iconSize: 12.0
+        tip: "Stop (what's done so far stays; a half-copied file is removed)"
+        ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (get (get (ui.lookup s "jb") "app") "grove") "cancelJob" [(ui.lookup s "jobId")]))
+    Rectangle
+      width: get (ui.lookup s "parent") "width"
+      height: 4.0
+      radius: 2.0
+      color: get (ui.lookup s "Theme") "separator"
+      Rectangle
+        width:
+          mut value4 = undefined
+          if truthy (seq (ui.lookup s "state") (str "done"))
+            value4 = (num 1.0)
           else
-            mut _q_t5 = dataValue.undefined
-            if dataValue.truthy (ui.lookup s "indeterminate")
-              _q_t5 = (dataValue.num 0.3)
-            else
-              _q_t5 = (ui.lookup s "fraction")
-            _q_t4 = _q_t5
-          (dataValue.mul (dataValue.get (ui.lookup s "parent") "width") _q_t4)
-        ui.explicit "height"
-        ui.num "height" 4.0
-        ui.num "radius" 2.0
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t6 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (ui.lookup s "state") (dataValue.str "failed"))
-            _q_t6 = (dataValue.get (ui.lookup s "Theme") "danger")
+            value5 = if truthy (ui.lookup s "indeterminate") then (num 0.3) else (ui.lookup s "fraction")
+            value4 = value5
+          (mul (get (ui.lookup s "parent") "width") value4)
+        height: 4.0
+        radius: 2.0
+        color:
+          mut value6 = undefined
+          if truthy (seq (ui.lookup s "state") (str "failed"))
+            value6 = (get (ui.lookup s "Theme") "danger")
           else
-            mut _q_t7 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (ui.lookup s "state") (dataValue.str "paused"))
-              _q_t7 = (dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            else
-              _q_t7 = (dataValue.get (ui.lookup s "Theme") "accent")
-            _q_t6 = _q_t7
-          _q_t6
-    ui.Widget "GLabel"
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "detail")
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "caption") "font"
-      ui.live "color" fn (s:ui.Scope) -> ui.Value
-        mut _q_t8 = dataValue.undefined
-        if dataValue.truthy (dataValue.seq (ui.lookup s "state") (dataValue.str "failed"))
-          _q_t8 = (dataValue.get (ui.lookup s "Theme") "danger")
-        else
-          _q_t8 = (dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        _q_t8
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "Wrap")
-      ui.num "maximumLineCount" 3.0
+            value7 = if truthy (seq (ui.lookup s "state") (str "paused")) then (get (ui.lookup s "Theme") "fgSecondary") else (get (ui.lookup s "Theme") "accent")
+            value6 = value7
+          value6
+    GLabel
+      width: get (ui.lookup s "parent") "width"
+      text: ui.lookup s "detail"
+      font.pixelSize: get (ui.lookup s "Theme") "caption"
+      color:
+        value8 = if truthy (seq (ui.lookup s "state") (str "failed")) then (get (ui.lookup s "Theme") "danger") else (get (ui.lookup s "Theme") "fgSecondary")
+        value8
+      wrapMode: get (ui.lookup s "Text") "Wrap"
+      maximumLineCount: 3.0
 
-pub def jb_runningCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "n" (dataValue.num 0.0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t9 = true
+pub def jb_runningCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "n" (num 0.0)
+  obj_put locals "i" (num 0.0)
+  mut value9 = true
   while true
-    if not _q_t9
-      _q_t10 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t11 = dataValue.add _q_t10 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t11
-      _ = _q_t10
-    _q_t9 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "app") "jobs") "count")))
+    if not value9
+      value10 = num (to_num (lookup context scopeObject locals "i"))
+      value11 = add value10 (num 1.0)
+      assign context scopeObject locals "i" value11
+      value10
+    value9 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (get (lookup context scopeObject locals "app") "jobs") "count")))
       break
-    dataValue.obj_put locals "s" (dataValue.get (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "jobs") "get" [(dataValue.lookup context scopeObject locals "i")]) "state")
-    mut _q_t12 = (dataValue.seq (dataValue.lookup context scopeObject locals "s") (dataValue.str "running"))
-    if not (dataValue.truthy _q_t12)
-      _q_t12 = (dataValue.seq (dataValue.lookup context scopeObject locals "s") (dataValue.str "paused"))
-    if dataValue.truthy _q_t12
-      _q_t13 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "n"))
-      _q_t14 = dataValue.add _q_t13 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "n" _q_t14
-      _ = _q_t13
-  return (dataValue.lookup context scopeObject locals "n")
-  dataValue.undefined
+    obj_put locals "s" (get (call_method (get (lookup context scopeObject locals "app") "jobs") "get" [(lookup context scopeObject locals "i")]) "state")
+    mut value12 = (seq (lookup context scopeObject locals "s") (str "running"))
+    if not (truthy value12)
+      value12 = (seq (lookup context scopeObject locals "s") (str "paused"))
+    if truthy value12
+      value13 = num (to_num (lookup context scopeObject locals "n"))
+      value14 = add value13 (num 1.0)
+      assign context scopeObject locals "n" value14
+      value13
+  return (lookup context scopeObject locals "n")
+  undefined
 
-pub def jb_overallCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "sum" (dataValue.num 0.0)
-  dataValue.obj_put locals "n" (dataValue.num 0.0)
-  dataValue.obj_put locals "i" (dataValue.num 0.0)
-  mut _q_t15 = true
+pub def jb_overallCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "sum" (num 0.0)
+  obj_put locals "n" (num 0.0)
+  obj_put locals "i" (num 0.0)
+  mut value15 = true
   while true
-    if not _q_t15
-      _q_t16 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "i"))
-      _q_t17 = dataValue.add _q_t16 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "i" _q_t17
-      _ = _q_t16
-    _q_t15 = false
-    if not (dataValue.truthy (dataValue.lt (dataValue.lookup context scopeObject locals "i") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "app") "jobs") "count")))
+    if not value15
+      value16 = num (to_num (lookup context scopeObject locals "i"))
+      value17 = add value16 (num 1.0)
+      assign context scopeObject locals "i" value17
+      value16
+    value15 = false
+    if not (truthy (lt (lookup context scopeObject locals "i") (get (get (lookup context scopeObject locals "app") "jobs") "count")))
       break
-    dataValue.obj_put locals "j" (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "app") "jobs") "get" [(dataValue.lookup context scopeObject locals "i")])
-    mut _q_t18 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "j") "state") (dataValue.str "running"))
-    if not (dataValue.truthy _q_t18)
-      _q_t18 = (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "j") "state") (dataValue.str "paused"))
-    if dataValue.truthy _q_t18
-      mut _q_t19 = dataValue.lookup context scopeObject locals "sum"
-      _q_t19 = dataValue.assign context scopeObject locals "sum" (dataValue.add _q_t19 (dataValue.get (dataValue.lookup context scopeObject locals "j") "fraction"))
-      _ = _q_t19
-      _q_t20 = dataValue.num (dataValue.to_num (dataValue.lookup context scopeObject locals "n"))
-      _q_t21 = dataValue.add _q_t20 (dataValue.num 1.0)
-      _ = dataValue.assign context scopeObject locals "n" _q_t21
-      _ = _q_t20
-  mut _q_t22 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "n")
-    _q_t22 = (dataValue.div (dataValue.lookup context scopeObject locals "sum") (dataValue.lookup context scopeObject locals "n"))
-  else
-    _q_t22 = (dataValue.num 0.0)
-  return _q_t22
-  dataValue.undefined
+    obj_put locals "j" (call_method (get (lookup context scopeObject locals "app") "jobs") "get" [(lookup context scopeObject locals "i")])
+    mut value18 = (seq (get (lookup context scopeObject locals "j") "state") (str "running"))
+    if not (truthy value18)
+      value18 = (seq (get (lookup context scopeObject locals "j") "state") (str "paused"))
+    if truthy value18
+      mut value19 = lookup context scopeObject locals "sum"
+      value19 = assign context scopeObject locals "sum" (add value19 (get (lookup context scopeObject locals "j") "fraction"))
+      value20 = num (to_num (lookup context scopeObject locals "n"))
+      value21 = add value20 (num 1.0)
+      assign context scopeObject locals "n" value21
+      value20
+  value22 = if truthy (lookup context scopeObject locals "n") then (div (lookup context scopeObject locals "sum") (lookup context scopeObject locals "n")) else (num 0.0)
+  return value22
+  undefined
 
-pub def ring_paint context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "ctx" (dataValue.invoke context scopeObject locals "getContext" [(dataValue.str "2d")])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "reset" [])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ctx") "lineWidth" (dataValue.num 3.0))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ctx") "strokeStyle" (dataValue.lookup context scopeObject locals "bg"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "beginPath" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "arc" [(dataValue.num 10.0), (dataValue.num 10.0), (dataValue.num 8.0), (dataValue.num 0.0), (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "Math") "PI") (dataValue.num 2.0))])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "stroke" [])
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "ctx") "strokeStyle" (dataValue.lookup context scopeObject locals "c"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "beginPath" [])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "arc" [(dataValue.num 10.0), (dataValue.num 10.0), (dataValue.num 8.0), (dataValue.div (dataValue.neg (dataValue.get (dataValue.lookup context scopeObject locals "Math") "PI")) (dataValue.num 2.0)), (dataValue.add (dataValue.div (dataValue.neg (dataValue.get (dataValue.lookup context scopeObject locals "Math") "PI")) (dataValue.num 2.0)) (dataValue.mul (dataValue.mul (dataValue.get (dataValue.lookup context scopeObject locals "Math") "PI") (dataValue.num 2.0)) (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.03), (dataValue.lookup context scopeObject locals "f")])))])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ctx") "stroke" [])
-  dataValue.undefined
+pub def ring_paint context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "ctx" (invoke context scopeObject locals "getContext" [(str "2d")])
+  call_method (lookup context scopeObject locals "ctx") "reset" []
+  set (lookup context scopeObject locals "ctx") "lineWidth" (num 3.0)
+  set (lookup context scopeObject locals "ctx") "strokeStyle" (lookup context scopeObject locals "bg")
+  call_method (lookup context scopeObject locals "ctx") "beginPath" []
+  call_method (lookup context scopeObject locals "ctx") "arc" [(num 10.0), (num 10.0), (num 8.0), (num 0.0), (mul (get (lookup context scopeObject locals "Math") "PI") (num 2.0))]
+  call_method (lookup context scopeObject locals "ctx") "stroke" []
+  set (lookup context scopeObject locals "ctx") "strokeStyle" (lookup context scopeObject locals "c")
+  call_method (lookup context scopeObject locals "ctx") "beginPath" []
+  call_method (lookup context scopeObject locals "ctx") "arc" [(num 10.0), (num 10.0), (num 8.0), (div (neg (get (lookup context scopeObject locals "Math") "PI")) (num 2.0)), (add (div (neg (get (lookup context scopeObject locals "Math") "PI")) (num 2.0)) (mul (mul (get (lookup context scopeObject locals "Math") "PI") (num 2.0)) (call_method (lookup context scopeObject locals "Math") "max" [(num 0.03), (lookup context scopeObject locals "f")])))]
+  call_method (lookup context scopeObject locals "ctx") "stroke" []
+  undefined
 
 pub def build_JobsButton buildRequest:ui_core.BuildReq -> i64
   ui.mount "JobsButton" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "jb"
-    ui.property "app" "var" (dataValue.undefined)
-    ui.property "win" "var" (dataValue.undefined)
-    ui.readonly "running" "int" (dataValue.num 0.0)
-    ui.readonly "overall" "real" (dataValue.num 0.0)
+  Item
+    @id jb
+    @property app: var = (undefined)
+    @property win: var = (undefined)
+    @readonly running: int = (num 0.0)
+    @readonly overall: real = (num 0.0)
     ui.bind "running" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (jb_runningCallback context scopeObject locals [])
     ui.bind "overall" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
+      locals = rootScope
       (jb_overallCallback context scopeObject locals [])
-    ui.live "visible" fn (s:ui.Scope) -> ui.Value
-      (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "app") "jobs") "count") (dataValue.num 0.0))
-    ui.explicit "width"
-    ui.live "width" fn (s:ui.Scope) -> ui.Value
-      mut _q_t23 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "visible")
-        _q_t23 = (dataValue.get (ui.lookup s "Theme") "controlHeight")
-      else
-        _q_t23 = (dataValue.num 0.0)
-      _q_t23
-    ui.explicit "height"
-    ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "controlHeight")
-    ui.Widget "Canvas"
-      ui.id "ring"
-      ui.property "f" "real" (dataValue.num 0.0)
-      ui.property "c" "color" (dataValue.color 0)
-      ui.property "bg" "color" (dataValue.color 0)
-      ui.live "f" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "jb") "overall")
-      ui.live "c" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
-      ui.live "bg" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "separator")
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.explicit "width"
-      ui.num "width" 20.0
-      ui.explicit "height"
-      ui.num "height" 20.0
+    visible:
+      (gt (get (get (ui.lookup s "app") "jobs") "count") (num 0.0))
+    width:
+      value23 = if truthy (ui.lookup s "visible") then (get (ui.lookup s "Theme") "controlHeight") else (num 0.0)
+      value23
+    height: get (ui.lookup s "Theme") "controlHeight"
+    Canvas
+      @id ring
+      @property f: real = (num 0.0)
+      @property c: color = (color 0)
+      @property bg: color = (color 0)
+      f: get (ui.lookup s "jb") "overall"
+      c: get (ui.lookup s "Theme") "accent"
+      bg: get (ui.lookup s "Theme") "separator"
+      anchors.centerIn: ui.lookup s "parent"
+      width: 20.0
+      height: 20.0
       ui.on "fChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.invoke context scopeObject locals "requestPaint" [])
-        dataValue.undefined
+        locals = rootScope
+        invoke context scopeObject locals "requestPaint" []
+        undefined
       ui.on "paint" ring_paint
-    ui.Widget "MouseArea"
-      ui.id "m"
-      ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.flag "hoverEnabled" true
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "pop") "open" []))
-    ui.Widget "GTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t24 = (dataValue.get (ui.lookup s "m") "containsMouse")
-        if dataValue.truthy _q_t24
-          _q_t24 = (dataValue.lnot (dataValue.get (ui.lookup s "pop") "opened"))
-        _q_t24
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t25 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "jb") "running")
-          mut _q_t26 = dataValue.undefined
-          if dataValue.truthy (dataValue.gt (dataValue.get (ui.lookup s "jb") "running") (dataValue.num 1.0))
-            _q_t26 = (dataValue.str "s")
-          else
-            _q_t26 = (dataValue.str "")
-          _q_t25 = (dataValue.add (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "jb") "running") (dataValue.str " operation")) _q_t26) (dataValue.str " in progress — click for details"))
+    MouseArea
+      @id m
+      anchors.fill: ui.lookup s "parent"
+      hoverEnabled: true
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pop") "open" []))
+    GTip
+      visible:
+        mut value24 = (get (ui.lookup s "m") "containsMouse")
+        if truthy value24
+          value24 = (lnot (get (ui.lookup s "pop") "opened"))
+        value24
+      text:
+        mut value25 = undefined
+        if truthy (get (ui.lookup s "jb") "running")
+          value26 = if truthy (gt (get (ui.lookup s "jb") "running") (num 1.0)) then (str "s") else (str "")
+          value25 = (add (add (add (get (ui.lookup s "jb") "running") (str " operation")) value26) (str " in progress — click for details"))
         else
-          _q_t25 = (dataValue.str "Recent file operations")
-        _q_t25
-    ui.Widget "Popup"
-      ui.id "pop"
-      ui.live "y" (fn (s:ui.Scope) -> ui.Value = dataValue.add (dataValue.get (ui.lookup s "jb") "height") (dataValue.num 6.0))
-      ui.live "x" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "jb") "width") (ui.lookup s "width"))
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 360.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-      ui.num "padding" 12.0
-      ui.num "topPadding" 12.001
-      ui.num "leftPadding" 12.001
+          value25 = (str "Recent file operations")
+        value25
+    Popup
+      @id pop
+      y: add (get (ui.lookup s "jb") "height") (num 6.0)
+      x: sub (get (ui.lookup s "jb") "width") (ui.lookup s "width")
+      width:
+        (call_method (ui.lookup s "Math") "round" [(mul (num 360.0) (get (ui.lookup s "Theme") "pt"))])
+      padding: 12.0
+      topPadding: 12.001
+      leftPadding: 12.001
       ui.reference "background" 5
       ui.reference "contentItem" 6
-      ui.Widget "GlassPanel"
-        ui.live "tint" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassMenu")
-      ui.Widget "Column"
-        ui.num "spacing" 10.0
-        ui.Widget "GLabel"
-          ui.text "text" "File Operations"
-          ui.value "bold" (dataValue.bool true) "font"
-        ui.Widget "Repeater"
-          ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (dataValue.get (ui.lookup s "jb") "app") "jobs")
+      GlassPanel
+        tint: get (ui.lookup s "Theme") "glassMenu"
+      Column
+        spacing: 10.0
+        GLabel
+          text: "File Operations"
+          ui.value "bold" (bool true) "font"
+        Repeater
+          model: get (get (ui.lookup s "jb") "app") "jobs"
           ui.delegate "delegate" "Column" buildColumn_delegate
 
 pub def register -> ()

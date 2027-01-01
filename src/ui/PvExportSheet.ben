@@ -1,293 +1,263 @@
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import Value, rootScope, obj_put, arg, assign, lookup, lnot, undefined
+from ui_values import truthy, str, seq, get, call_method, new_regexp, get_idx, num
+from ui_values import bool, set, invoke, nullValue, arr, new_obj, object, sne
+from ui_values import add, fun, Call, lt
 
 
-pub def open2 context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "d" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "onlyPdf" (dataValue.arg arguments 1)
-  _ = (dataValue.assign context scopeObject locals "doc" (dataValue.lookup context scopeObject locals "d"))
-  _ = (dataValue.assign context scopeObject locals "pdfOnly" (dataValue.lnot (dataValue.lnot (dataValue.lookup context scopeObject locals "onlyPdf"))))
-  mut _q_t0 = dataValue.undefined
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "onlyPdf")
-    _q_t0 = (dataValue.str "pdf")
+pub def open2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "d" (arg arguments 0)
+  obj_put locals "onlyPdf" (arg arguments 1)
+  assign context scopeObject locals "doc" (lookup context scopeObject locals "d")
+  assign context scopeObject locals "pdfOnly" (lnot (lnot (lookup context scopeObject locals "onlyPdf")))
+  mut value0 = undefined
+  if truthy (lookup context scopeObject locals "onlyPdf")
+    value0 = (str "pdf")
   else
-    mut _q_t1 = dataValue.undefined
-    if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "d") "kind") (dataValue.str "pdf"))
-      _q_t1 = (dataValue.str "pdf")
+    mut value1 = undefined
+    if truthy (seq (get (lookup context scopeObject locals "d") "kind") (str "pdf"))
+      value1 = (str "pdf")
     else
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(dataValue.new_regexp "\\.(jpe?g)\$" "")])
-        _q_t2 = (dataValue.str "jpeg")
+      mut value2 = undefined
+      if truthy (call_method (call_method (get (lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(new_regexp "\\.(jpe?g)\$" "")])
+        value2 = (str "jpeg")
       else
-        mut _q_t3 = dataValue.undefined
-        if dataValue.truthy (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(dataValue.new_regexp "\\.(png|webp|tiff?|bmp|gif)\$" "")])
-          _q_t3 = (dataValue.call_method (dataValue.call_method (dataValue.get_idx (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(dataValue.new_regexp "\\.(png|webp|tiff?|bmp|gif)\$" "")]) (dataValue.num 1.0)) "replace" [(dataValue.str "tif"), (dataValue.str "tiff")]) "replace" [(dataValue.str "tifff"), (dataValue.str "tiff")])
-        else
-          _q_t3 = (dataValue.str "png")
-        _q_t2 = _q_t3
-      _q_t1 = _q_t2
-    _q_t0 = _q_t1
-  _ = (dataValue.assign context scopeObject locals "format" _q_t0)
-  _ = (dataValue.assign context scopeObject locals "encrypt" (dataValue.bool false))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pw1") "text" (dataValue.str ""))
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "pw2") "text" (dataValue.str ""))
-  _ = (dataValue.invoke context scopeObject locals "open" [])
-  dataValue.undefined
+        value3 = if truthy (call_method (call_method (get (lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(new_regexp "\\.(png|webp|tiff?|bmp|gif)\$" "")]) then (call_method (call_method (get_idx (call_method (call_method (get (lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(new_regexp "\\.(png|webp|tiff?|bmp|gif)\$" "")]) (num 1.0)) "replace" [(str "tif"), (str "tiff")]) "replace" [(str "tifff"), (str "tiff")]) else (str "png")
+        value2 = value3
+      value1 = value2
+    value0 = value1
+  assign context scopeObject locals "format" value0
+  assign context scopeObject locals "encrypt" (bool false)
+  set (lookup context scopeObject locals "pw1") "text" (str "")
+  set (lookup context scopeObject locals "pw2") "text" (str "")
+  invoke context scopeObject locals "open" []
+  undefined
 
 pub def build_PvExportSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "PvExportSheet" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Sheet"
-    ui.id "ex"
-    ui.property "win" "var" (dataValue.undefined)
-    ui.property "doc" "var" (dataValue.undefined)
-    ui.property "pdfOnly" "bool" (dataValue.bool false)
-    ui.property "format" "string" (dataValue.str "")
-    ui.property "quality" "int" (dataValue.num 0.0)
-    ui.property "dpi" "int" (dataValue.num 0.0)
-    ui.property "encrypt" "bool" (dataValue.bool false)
-    ui.readonly "formats" "var" (dataValue.undefined)
-    ui.readonly "names" "var" (dataValue.undefined)
+  Sheet
+    @id ex
+    @property win: var = (undefined)
+    @property doc: var = (undefined)
+    @property pdfOnly: bool = (bool false)
+    @property format: string = (str "")
+    @property quality: int = (num 0.0)
+    @property dpi: int = (num 0.0)
+    @property encrypt: bool = (bool false)
+    @readonly formats: var = (undefined)
+    @readonly names: var = (undefined)
     ui.method "open2" open2
-    ui.value "doc" (dataValue.nullValue)
-    ui.flag "pdfOnly" false
-    ui.text "format" "pdf"
-    ui.num "quality" 85.0
-    ui.num "dpi" 150.0
-    ui.flag "encrypt" false
-    ui.live "formats" fn (s:ui.Scope) -> ui.Value
-      mut _q_t4 = (ui.lookup s "doc")
-      if dataValue.truthy _q_t4
-        _q_t4 = (dataValue.seq (dataValue.get (ui.lookup s "doc") "kind") (dataValue.str "pdf"))
-      mut _q_t5 = dataValue.undefined
-      if dataValue.truthy _q_t4
-        mut _q_t6 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "pdfOnly")
-          _q_t6 = (dataValue.arr [(dataValue.str "pdf")])
-        else
-          _q_t6 = (dataValue.arr [(dataValue.str "pdf"), (dataValue.str "png"), (dataValue.str "jpeg"), (dataValue.str "tiff"), (dataValue.str "webp")])
-        _q_t5 = _q_t6
+    ui.value "doc" (nullValue)
+    pdfOnly: false
+    format: "pdf"
+    quality: 85.0
+    dpi: 150.0
+    encrypt: false
+    formats:
+      mut value4 = (ui.lookup s "doc")
+      if truthy value4
+        value4 = (seq (get (ui.lookup s "doc") "kind") (str "pdf"))
+      mut value5 = undefined
+      if truthy value4
+        value6 = if truthy (ui.lookup s "pdfOnly") then (arr [(str "pdf")]) else (arr [(str "pdf"), (str "png"), (str "jpeg"), (str "tiff"), (str "webp")])
+        value5 = value6
       else
-        mut _q_t7 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "pdfOnly")
-          _q_t7 = (dataValue.arr [(dataValue.str "pdf")])
-        else
-          _q_t7 = (dataValue.arr [(dataValue.str "png"), (dataValue.str "jpeg"), (dataValue.str "webp"), (dataValue.str "tiff"), (dataValue.str "bmp"), (dataValue.str "gif"), (dataValue.str "pdf")])
-        _q_t5 = _q_t7
-      _q_t5
-    ui.live "names" fn (s:ui.Scope) -> ui.Value
-      _q_t8 = dataValue.new_obj
-      dataValue.obj_put _q_t8 "pdf" (dataValue.str "PDF")
-      dataValue.obj_put _q_t8 "png" (dataValue.str "PNG")
-      dataValue.obj_put _q_t8 "jpeg" (dataValue.str "JPEG")
-      dataValue.obj_put _q_t8 "tiff" (dataValue.str "TIFF")
-      dataValue.obj_put _q_t8 "webp" (dataValue.str "WebP")
-      dataValue.obj_put _q_t8 "bmp" (dataValue.str "BMP")
-      dataValue.obj_put _q_t8 "gif" (dataValue.str "GIF")
-      (dataValue.object _q_t8)
-    ui.live "title" fn (s:ui.Scope) -> ui.Value
-      mut _q_t9 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "pdfOnly")
-        _q_t9 = (dataValue.str "Export as PDF")
+        value7 = if truthy (ui.lookup s "pdfOnly") then (arr [(str "pdf")]) else (arr [(str "png"), (str "jpeg"), (str "webp"), (str "tiff"), (str "bmp"), (str "gif"), (str "pdf")])
+        value5 = value7
+      value5
+    names:
+      value8 = new_obj
+      obj_put value8 "pdf" (str "PDF")
+      obj_put value8 "png" (str "PNG")
+      obj_put value8 "jpeg" (str "JPEG")
+      obj_put value8 "tiff" (str "TIFF")
+      obj_put value8 "webp" (str "WebP")
+      obj_put value8 "bmp" (str "BMP")
+      obj_put value8 "gif" (str "GIF")
+      (object value8)
+    title:
+      value9 = if truthy (ui.lookup s "pdfOnly") then (str "Export as PDF") else (str "Export")
+      value9
+    message:
+      mut value10 = undefined
+      if truthy (ui.lookup s "doc")
+        mut value11 = (seq (get (ui.lookup s "doc") "kind") (str "pdf"))
+        if truthy value11
+          value11 = (sne (ui.lookup s "format") (str "pdf"))
+        value12 = if truthy value11 then (str "The page you're on is saved as a picture.") else (add (add (str "“") (get (ui.lookup s "doc") "name")) (str "” with your changes, as a new file."))
+        value10 = value12
       else
-        _q_t9 = (dataValue.str "Export")
-      _q_t9
-    ui.live "message" fn (s:ui.Scope) -> ui.Value
-      mut _q_t10 = dataValue.undefined
-      if dataValue.truthy (ui.lookup s "doc")
-        mut _q_t11 = (dataValue.seq (dataValue.get (ui.lookup s "doc") "kind") (dataValue.str "pdf"))
-        if dataValue.truthy _q_t11
-          _q_t11 = (dataValue.sne (ui.lookup s "format") (dataValue.str "pdf"))
-        mut _q_t12 = dataValue.undefined
-        if dataValue.truthy _q_t11
-          _q_t12 = (dataValue.str "The page you're on is saved as a picture.")
-        else
-          _q_t12 = (dataValue.add (dataValue.add (dataValue.str "“") (dataValue.get (ui.lookup s "doc") "name")) (dataValue.str "” with your changes, as a new file."))
-        _q_t10 = _q_t12
-      else
-        _q_t10 = (dataValue.str "")
-      _q_t10
+        value10 = (str "")
+      value10
     ui.references "buttons" [1, 2]
-    ui.Widget "PushButton"
-      ui.text "text" "Cancel"
-      ui.text "tip" "Don't export"
-      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "ex") "close" []))
-    ui.Widget "PushButton"
-      ui.text "text" "Save…"
-      ui.flag "primary" true
-      ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-        mut _q_t13 = (dataValue.lnot (dataValue.get (ui.lookup s "ex") "encrypt"))
-        if not (dataValue.truthy _q_t13)
-          mut _q_t14 = (dataValue.sne (dataValue.get (ui.lookup s "pw1") "text") (dataValue.str ""))
-          if dataValue.truthy _q_t14
-            _q_t14 = (dataValue.seq (dataValue.get (ui.lookup s "pw1") "text") (dataValue.get (ui.lookup s "pw2") "text"))
-          _q_t13 = _q_t14
-        _q_t13
-      ui.text "tip" "Choose the name and folder"
+    PushButton
+      text: "Cancel"
+      tip: "Don't export"
+      ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ex") "close" []))
+    PushButton
+      text: "Save…"
+      primary: true
+      enabled:
+        mut value13 = (lnot (get (ui.lookup s "ex") "encrypt"))
+        if not (truthy value13)
+          mut value14 = (sne (get (ui.lookup s "pw1") "text") (str ""))
+          if truthy value14
+            value14 = (seq (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))
+          value13 = value14
+        value13
+      tip: "Choose the name and folder"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        mut _q_t15 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "ex") "encrypt")
-          _q_t16 = dataValue.new_obj
-          dataValue.obj_put _q_t16 "user" (dataValue.get (dataValue.lookup context scopeObject locals "pw1") "text")
-          dataValue.obj_put _q_t16 "owner" (dataValue.get (dataValue.lookup context scopeObject locals "pw1") "text")
-          dataValue.obj_put _q_t16 "print" (dataValue.get (dataValue.lookup context scopeObject locals "allowPrint") "checked")
-          dataValue.obj_put _q_t16 "copy" (dataValue.get (dataValue.lookup context scopeObject locals "allowCopy") "checked")
-          _q_t15 = (dataValue.object _q_t16)
+        locals = rootScope
+        mut value15 = undefined
+        if truthy (get (lookup context scopeObject locals "ex") "encrypt")
+          value16 = new_obj
+          obj_put value16 "user" (get (lookup context scopeObject locals "pw1") "text")
+          obj_put value16 "owner" (get (lookup context scopeObject locals "pw1") "text")
+          obj_put value16 "print" (get (lookup context scopeObject locals "allowPrint") "checked")
+          obj_put value16 "copy" (get (lookup context scopeObject locals "allowCopy") "checked")
+          value15 = (object value16)
         else
-          _q_t15 = dataValue.nullValue
-        dataValue.obj_put locals "enc" _q_t15
-        _ = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ex") "win") "exportTo" [(dataValue.get (dataValue.lookup context scopeObject locals "ex") "doc"), (dataValue.get (dataValue.lookup context scopeObject locals "ex") "format"), (dataValue.get (dataValue.lookup context scopeObject locals "ex") "quality"), (dataValue.get (dataValue.lookup context scopeObject locals "ex") "dpi"), (dataValue.lookup context scopeObject locals "enc")])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "ex") "close" [])
-        dataValue.undefined
-    ui.Widget "Row"
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.text "text" "Format"
-        ui.explicit "width"
-        ui.num "width" 90.0
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "GCombo"
-        ui.explicit "width"
-        ui.num "width" 200.0
+          value15 = nullValue
+        obj_put locals "enc" value15
+        call_method (get (lookup context scopeObject locals "ex") "win") "exportTo" [(get (lookup context scopeObject locals "ex") "doc"), (get (lookup context scopeObject locals "ex") "format"), (get (lookup context scopeObject locals "ex") "quality"), (get (lookup context scopeObject locals "ex") "dpi"), (lookup context scopeObject locals "enc")]
+        call_method (lookup context scopeObject locals "ex") "close" []
+        undefined
+    Row
+      spacing: 8.0
+      GLabel
+        text: "Format"
+        width: 90.0
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      GCombo
+        width: 200.0
         ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "ex") "formats") "map" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "ex") "names") (dataValue.arg invocation.args 0))))])
-        ui.live "currentIndex" fn (s:ui.Scope) -> ui.Value
-          (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.0), (dataValue.call_method (dataValue.get (ui.lookup s "ex") "formats") "indexOf" [(dataValue.get (ui.lookup s "ex") "format")])])
-        ui.text "tip" "The kind of file to make"
+          locals = rootScope
+          (call_method (get (lookup context scopeObject locals "ex") "formats") "map" [(fun "" (fn (invocation:Call) -> Value = (get_idx (get (lookup context scopeObject locals "ex") "names") (arg invocation.args 0))))])
+        currentIndex:
+          (call_method (ui.lookup s "Math") "max" [(num 0.0), (call_method (get (ui.lookup s "ex") "formats") "indexOf" [(get (ui.lookup s "ex") "format")])])
+        tip: "The kind of file to make"
         ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-          (dataValue.set (dataValue.lookup context scopeObject locals "ex") "format" (dataValue.get_idx (dataValue.get (dataValue.lookup context scopeObject locals "ex") "formats") (dataValue.lookup context scopeObject locals "i")))
-    ui.Widget "Row"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "ex") "format") (dataValue.str "jpeg"))
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.text "text" "Quality"
-        ui.explicit "width"
-        ui.num "width" 90.0
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "Slider"
-        ui.id "q"
-        ui.explicit "width"
-        ui.num "width" 180.0
-        ui.num "from" 10.0
-        ui.num "to" 100.0
-        ui.num "stepSize" 1.0
-        ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ex") "quality")
-        ui.Attached "ToolTip"
-          ui.live "visible" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "hovered")
-        ui.Attached "ToolTip"
-          ui.live "delay" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "tooltipDelay")
-        ui.Attached "ToolTip"
-          ui.text "text" "Higher: better looking, bigger file"
-        ui.action "moved" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "ex") "quality" (ui.lookup s "value")))
-      ui.Widget "GLabel"
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t20 = dataValue.undefined
-          if dataValue.truthy (dataValue.lt (dataValue.get (ui.lookup s "ex") "quality") (dataValue.num 40.0))
-            _q_t20 = (dataValue.str "Least")
+          locals = rootScope
+          obj_put locals "i" (arg arguments 0)
+          (set (lookup context scopeObject locals "ex") "format" (get_idx (get (lookup context scopeObject locals "ex") "formats") (lookup context scopeObject locals "i")))
+    Row
+      visible: seq (get (ui.lookup s "ex") "format") (str "jpeg")
+      spacing: 8.0
+      GLabel
+        text: "Quality"
+        width: 90.0
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      Slider
+        @id q
+        width: 180.0
+        from: 10.0
+        to: 100.0
+        stepSize: 1.0
+        value: get (ui.lookup s "ex") "quality"
+        @attached ToolTip
+          visible: ui.lookup s "hovered"
+        @attached ToolTip
+          delay: get (ui.lookup s "Theme") "tooltipDelay"
+        @attached ToolTip
+          text: "Higher: better looking, bigger file"
+        ui.action "moved" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "ex") "quality" (ui.lookup s "value")))
+      GLabel
+        text:
+          mut value20 = undefined
+          if truthy (lt (get (ui.lookup s "ex") "quality") (num 40.0))
+            value20 = (str "Least")
           else
-            mut _q_t21 = dataValue.undefined
-            if dataValue.truthy (dataValue.lt (dataValue.get (ui.lookup s "ex") "quality") (dataValue.num 70.0))
-              _q_t21 = (dataValue.str "Low")
+            mut value21 = undefined
+            if truthy (lt (get (ui.lookup s "ex") "quality") (num 70.0))
+              value21 = (str "Low")
             else
-              mut _q_t22 = dataValue.undefined
-              if dataValue.truthy (dataValue.lt (dataValue.get (ui.lookup s "ex") "quality") (dataValue.num 90.0))
-                _q_t22 = (dataValue.str "High")
-              else
-                _q_t22 = (dataValue.str "Best")
-              _q_t21 = _q_t22
-            _q_t20 = _q_t21
-          _q_t20
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-    ui.Widget "Row"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t24 = (dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "ex") "doc")))
-        if dataValue.truthy _q_t24
-          _q_t24 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "ex") "doc") "kind") (dataValue.str "pdf"))
-        mut _q_t23 = _q_t24
-        if dataValue.truthy _q_t23
-          _q_t23 = (dataValue.sne (dataValue.get (ui.lookup s "ex") "format") (dataValue.str "pdf"))
-        _q_t23
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.text "text" "Resolution"
-        ui.explicit "width"
-        ui.num "width" 90.0
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.Widget "GCombo"
-        ui.explicit "width"
-        ui.num "width" 140.0
-        ui.live "model" fn (s:ui.Scope) -> ui.Value
-          (dataValue.arr [(dataValue.str "72"), (dataValue.str "150"), (dataValue.str "300"), (dataValue.str "600")])
+              value22 = if truthy (lt (get (ui.lookup s "ex") "quality") (num 90.0)) then (str "High") else (str "Best")
+              value21 = value22
+            value20 = value21
+          value20
+        color: get (ui.lookup s "Theme") "fgSecondary"
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+    Row
+      visible:
+        mut value24 = (lnot (lnot (get (ui.lookup s "ex") "doc")))
+        if truthy value24
+          value24 = (seq (get (get (ui.lookup s "ex") "doc") "kind") (str "pdf"))
+        mut value23 = value24
+        if truthy value23
+          value23 = (sne (get (ui.lookup s "ex") "format") (str "pdf"))
+        value23
+      spacing: 8.0
+      GLabel
+        text: "Resolution"
+        width: 90.0
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      GCombo
+        width: 140.0
+        model:
+          (arr [(str "72"), (str "150"), (str "300"), (str "600")])
         ui.bind "currentIndex" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          (dataValue.call_method (dataValue.lookup context scopeObject locals "model") "indexOf" [(dataValue.invoke context scopeObject locals "String" [(dataValue.get (dataValue.lookup context scopeObject locals "ex") "dpi")])])
-        ui.text "tip" "Pixels per inch of the picture made from the page"
+          locals = rootScope
+          (call_method (lookup context scopeObject locals "model") "indexOf" [(invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "ex") "dpi")])])
+        tip: "Pixels per inch of the picture made from the page"
         ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "i" (dataValue.arg arguments 0)
-          (dataValue.set (dataValue.lookup context scopeObject locals "ex") "dpi" (dataValue.invoke context scopeObject locals "Number" [(dataValue.get_idx (dataValue.lookup context scopeObject locals "model") (dataValue.lookup context scopeObject locals "i"))]))
-      ui.Widget "GLabel"
-        ui.text "text" "pixels/inch"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-    ui.Widget "Column"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "ex") "format") (dataValue.str "pdf"))
-      ui.explicit "width"
-      ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-      ui.num "spacing" 6.0
-      ui.Widget "GCheck"
-        ui.text "text" "Encrypt with a password"
-        ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ex") "encrypt")
-        ui.text "tip" "The PDF opens only with this password (AES-256)"
-        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "ex") "encrypt" (ui.lookup s "checked")))
-      ui.Widget "GField"
-        ui.id "pw1"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ex") "encrypt")
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.live "echoMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "Password")
-        ui.text "placeholderText" "Password"
-        ui.text "tip" "The password needed to open it"
-      ui.Widget "GField"
-        ui.id "pw2"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ex") "encrypt")
-        ui.explicit "width"
-        ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "width")
-        ui.live "echoMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextInput") "Password")
-        ui.text "placeholderText" "Verify password"
-        ui.text "tip" "The same password again"
-      ui.Widget "GCheck"
-        ui.id "allowPrint"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ex") "encrypt")
-        ui.text "text" "Allow printing"
-        ui.flag "checked" true
-        ui.text "tip" "Whoever opens it may print it"
-      ui.Widget "GCheck"
-        ui.id "allowCopy"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "ex") "encrypt")
-        ui.text "text" "Allow copying text and pictures"
-        ui.flag "checked" true
-        ui.text "tip" "Whoever opens it may copy from it"
-      ui.Widget "GLabel"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t26 = (dataValue.get (ui.lookup s "ex") "encrypt")
-          if dataValue.truthy _q_t26
-            _q_t26 = (dataValue.sne (dataValue.get (ui.lookup s "pw1") "text") (dataValue.get (ui.lookup s "pw2") "text"))
-          mut _q_t25 = _q_t26
-          if dataValue.truthy _q_t25
-            _q_t25 = (dataValue.sne (dataValue.get (ui.lookup s "pw2") "text") (dataValue.str ""))
-          _q_t25
-        ui.text "text" "The passwords don't match."
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "danger")
+          locals = rootScope
+          obj_put locals "i" (arg arguments 0)
+          (set (lookup context scopeObject locals "ex") "dpi" (invoke context scopeObject locals "Number" [(get_idx (lookup context scopeObject locals "model") (lookup context scopeObject locals "i"))]))
+      GLabel
+        text: "pixels/inch"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+        anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+    Column
+      visible: seq (get (ui.lookup s "ex") "format") (str "pdf")
+      width: get (ui.lookup s "parent") "width"
+      spacing: 6.0
+      GCheck
+        text: "Encrypt with a password"
+        checked: get (ui.lookup s "ex") "encrypt"
+        tip: "The PDF opens only with this password (AES-256)"
+        ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "ex") "encrypt" (ui.lookup s "checked")))
+      GField
+        @id pw1
+        visible: get (ui.lookup s "ex") "encrypt"
+        width: get (ui.lookup s "parent") "width"
+        echoMode: get (ui.lookup s "TextInput") "Password"
+        placeholderText: "Password"
+        tip: "The password needed to open it"
+      GField
+        @id pw2
+        visible: get (ui.lookup s "ex") "encrypt"
+        width: get (ui.lookup s "parent") "width"
+        echoMode: get (ui.lookup s "TextInput") "Password"
+        placeholderText: "Verify password"
+        tip: "The same password again"
+      GCheck
+        @id allowPrint
+        visible: get (ui.lookup s "ex") "encrypt"
+        text: "Allow printing"
+        checked: true
+        tip: "Whoever opens it may print it"
+      GCheck
+        @id allowCopy
+        visible: get (ui.lookup s "ex") "encrypt"
+        text: "Allow copying text and pictures"
+        checked: true
+        tip: "Whoever opens it may copy from it"
+      GLabel
+        visible:
+          mut value26 = (get (ui.lookup s "ex") "encrypt")
+          if truthy value26
+            value26 = (sne (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))
+          mut value25 = value26
+          if truthy value25
+            value25 = (sne (get (ui.lookup s "pw2") "text") (str ""))
+          value25
+        text: "The passwords don't match."
+        color: get (ui.lookup s "Theme") "danger"
 
 pub def register -> ()
   ui_items.init
