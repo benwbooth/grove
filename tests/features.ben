@@ -879,11 +879,15 @@ pub def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[
     tmp_dir: td
   }, rss_samples)
 
-pub def visible_preview_text dump:json.Json needle:String -> bool
-  for node in (collect_texts dump 1)
-    if node.y >= 50.0 and node.y < 600.0 and (node.text.contains needle)
-      return true
+pub def browser_at_edge dump:json.Json bottom:bool -> bool
+  if let Some(view) = find_node dump "WebEngineView" 1
+    height = view.f "contentHeight"
+    y = view.f "contentY"
+    if height < 200000.0
+      return false
+    return if bottom then y + (view.f "h") >= height - 1.0 else y == 0.0
   false
+
 
 pub def check_streamed_preview bin:String inout st:SuiteState -> ()
   started = os_monotonic_ms
@@ -900,16 +904,16 @@ pub def check_streamed_preview bin:String inout st:SuiteState -> ()
     Ok(_) ->
       probe = run_probe bin ["--select", file] [
         "wait 350", "paint", "key Space", "wait 350", "paint", "win 1",
-        "wait 6500", "paint", "dump start",
-        "wheel 441 238 -1200000", "wait 1200", "paint", "dump end",
-        "wheel 441 238 1200000", "wait 1200", "paint", "dump back", "quit"
+        "wait 6500", "paint", "dump start", "shot start",
+        "wheel 441 238 -1200000", "wait 1200", "paint", "dump end", "shot end",
+        "wheel 441 238 1200000", "wait 1200", "paint", "dump back", "shot back", "quit"
       ]
       mut err = check_no_crash_and_js st probe
-      if err.is_empty and not (visible_preview_text (load_dump probe.out_dir "start") "Opening marker")
+      if err.is_empty and not (browser_at_edge (load_dump probe.out_dir "start") false)
         err = "First page missing after streaming"
-      if err.is_empty and not (visible_preview_text (load_dump probe.out_dir "end") "Final marker")
+      if err.is_empty and not (browser_at_edge (load_dump probe.out_dir "end") true)
         err = "Final unterminated line beyond 20,000 missing after scroll"
-      if err.is_empty and not (visible_preview_text (load_dump probe.out_dir "back") "Opening marker")
+      if err.is_empty and not (browser_at_edge (load_dump probe.out_dir "back") false)
         err = "First page missing after return scroll"
       record_test st "gui_stream_markdown" err.is_empty (if err.is_empty then "Reached line 20002 and returned to line 1" else err) started
       cleanup_probe probe

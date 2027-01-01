@@ -192,7 +192,7 @@ Item {
         backgroundColor: Theme.dark ? "#1e1f24" : "#ffffff"
         zoomFactor: prefs.textZoom
         readonly property string page: visible ? doc.pageHtml : ""
-        onPageChanged: { browser.loadHtml(page, "file://" + dv.path); if (dv.pendingView) Qt.callLater(dv.tryRestore) }
+        onPageChanged: { browser.loadHtml(page, page ? "file://" + dv.path : ""); if (dv.pendingView) Qt.callLater(dv.tryRestore) }
     }
 
 
@@ -259,7 +259,6 @@ Item {
             baseUrl: dv.paper ? "file:///" : ""
             font.family: dv.shownMode === "code" ? Theme.mono : Theme.family
             font.pixelSize: Theme.body * prefs.textZoom * (dv.shownMode === "code" ? 0.95 : 1)
-            font.italic: quote
             renderType: Text.NativeRendering
             color: dv.paper ? "#1d1d1f" : Theme.fg
             selectionColor: Theme.accent
