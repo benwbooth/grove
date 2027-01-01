@@ -879,13 +879,23 @@ pub def run_probe_with_rss bin:String app_args:Array[String] script_lines:Array[
     tmp_dir: td
   }, rss_samples)
 
-pub def browser_at_edge dump:json.Json bottom:bool -> bool
-  if let Some(view) = find_node dump "WebEngineView" 1
+pub def browser_at_edge probe:ProbeResult label:String bottom:bool -> bool
+  if let Some(view) = find_node (load_dump probe.out_dir label) "WebEngineView" 1
     height = view.f "contentHeight"
     y = view.f "contentY"
-    if height < 200000.0
+    if height < 50.0 * (view.f "h")
       return false
-    return if bottom then y + (view.f "h") >= height - 1.0 else y == 0.0
+    if (if bottom then y + (view.f "h") < height - 1.0 else y != 0.0)
+      return false
+    # Only the opening and final headings have a colored rule. Sample both row parities.
+    x = round_i64 (view.f "x")
+    top = round_i64 (view.f "y")
+    band = if bottom then top + (round_i64 (view.f "h")) - 120 else top
+    shot = "${probe.out_dir}/$label.w1.png"
+    width = round_i64 (view.f "w")
+    even = count_vivid_and_light_pixels shot x band width 120
+    odd = count_vivid_and_light_pixels shot x (band + 1) width 120
+    return even.0 + odd.0 > width / 4
   false
 
 
@@ -909,11 +919,11 @@ pub def check_streamed_preview bin:String inout st:SuiteState -> ()
         "wheel 441 238 1200000", "wait 1200", "paint", "dump back", "shot back", "quit"
       ]
       mut err = check_no_crash_and_js st probe
-      if err.is_empty and not (browser_at_edge (load_dump probe.out_dir "start") false)
+      if err.is_empty and not (browser_at_edge probe "start" false)
         err = "First page missing after streaming"
-      if err.is_empty and not (browser_at_edge (load_dump probe.out_dir "end") true)
+      if err.is_empty and not (browser_at_edge probe "end" true)
         err = "Final unterminated line beyond 20,000 missing after scroll"
-      if err.is_empty and not (browser_at_edge (load_dump probe.out_dir "back") false)
+      if err.is_empty and not (browser_at_edge probe "back" false)
         err = "First page missing after return scroll"
       record_test st "gui_stream_markdown" err.is_empty (if err.is_empty then "Reached line 20002 and returned to line 1" else err) started
       cleanup_probe probe
