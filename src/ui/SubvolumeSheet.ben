@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -77,12 +78,8 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         onResult2 = fn (inputs2:Call) -> Value
           callbackScope2 = childScope replyScopeStage12
           obj_put callbackScope2 "q" (arg inputs2.args 0)
-          mut value6 = (seq (get (lookup context scopeObject callbackScope2 "q") "path") (lookup context scopeObject callbackScope2 "parent"))
-          if not (truthy value6)
-            value6 = (seq (get (lookup context scopeObject callbackScope2 "q") "path") (lookup context scopeObject callbackScope2 "target"))
-          mut value5 = value6
-          if not (truthy value5)
-            value5 = (seq (call_method (get (lookup context scopeObject callbackScope2 "q") "path") "indexOf" [(add (lookup context scopeObject callbackScope2 "target") (str "/"))]) (num 0.0))
+          value6 = orElse (seq (get (lookup context scopeObject callbackScope2 "q") "path") (lookup context scopeObject callbackScope2 "parent")) (fn () -> Value = (seq (get (lookup context scopeObject callbackScope2 "q") "path") (lookup context scopeObject callbackScope2 "target")))
+          value5 = orElse (value6) (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope2 "q") "path") "indexOf" [(add (lookup context scopeObject callbackScope2 "target") (str "/"))]) (num 0.0)))
           if truthy value5
             call_method (get (lookup context scopeObject callbackScope2 "q") "model") "reload" []
           undefined
@@ -106,9 +103,7 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         onResult3 = fn (inputs3:Call) -> Value
           callbackScope3 = childScope replyScopeStage13
           obj_put callbackScope3 "q" (arg inputs3.args 0)
-          mut value8 = (seq (get (lookup context scopeObject callbackScope3 "q") "path") (lookup context scopeObject callbackScope3 "p"))
-          if not (truthy value8)
-            value8 = (seq (call_method (get (lookup context scopeObject callbackScope3 "q") "path") "indexOf" [(add (lookup context scopeObject callbackScope3 "p") (str "/"))]) (num 0.0))
+          value8 = orElse (seq (get (lookup context scopeObject callbackScope3 "q") "path") (lookup context scopeObject callbackScope3 "p")) (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope3 "q") "path") "indexOf" [(add (lookup context scopeObject callbackScope3 "p") (str "/"))]) (num 0.0)))
           if truthy value8
             call_method (lookup context scopeObject callbackScope3 "q") "navigate" [(lookup context scopeObject callbackScope3 "parent")]
           else
@@ -123,9 +118,8 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def ss_value_title context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value12 = undefined
   if truthy (seq (lookup context scopeObject locals "mode") (str "snapshot"))
-    value12 = (add (add (str "Take a Snapshot of “") (lookup context scopeObject locals "name")) (str "”"))
+    (add (add (str "Take a Snapshot of “") (lookup context scopeObject locals "name")) (str "”"))
   else
     mut value13 = undefined
     if truthy (seq (lookup context scopeObject locals "mode") (str "restore"))
@@ -134,14 +128,12 @@ pub def ss_value_title context:i64 scopeObject:i64 -> Value
     else
       value15 = if truthy (get (lookup context scopeObject locals "facts") "snapper") then (add (add (str "“") (lookup context scopeObject locals "name")) (str "” is snapper's snapshot")) else (add (add (add (add (str "Delete the ") (lookup context scopeObject locals "kindText")) (str " “")) (lookup context scopeObject locals "name")) (str "” permanently?"))
       value13 = value15
-    value12 = value13
-  value12
+    value13
 
 pub def ss_value_message context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value16 = undefined
   if truthy (seq (lookup context scopeObject locals "mode") (str "snapshot"))
-    value16 = (str "A snapshot is an instant copy of the subvolume as it is now. It takes no extra room at first: only later changes use space.")
+    (str "A snapshot is an instant copy of the subvolume as it is now. It takes no extra room at first: only later changes use space.")
   else
     mut value17 = undefined
     if truthy (seq (lookup context scopeObject locals "mode") (str "restore"))
@@ -162,14 +154,11 @@ pub def ss_value_message context:i64 scopeObject:i64 -> Value
       if truthy (get (lookup context scopeObject locals "facts") "snapper")
         value21 = (str "Snapper made this snapshot and removes it on its own schedule. Grove leaves snapper's snapshots alone; use snapper to delete it.")
       else
-        mut value22 = (get (lookup context scopeObject locals "facts") "info")
-        if truthy value22
-          value22 = (lnot (get (get (lookup context scopeObject locals "facts") "info") "snapshot"))
+        value22 = andThen (get (lookup context scopeObject locals "facts") "info") (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "facts") "info") "snapshot")))
         value23 = if truthy value22 then (str " Snapshots taken of it are kept.") else (str "")
         value21 = (add (str "Everything inside it will be deleted at once. It won't go to the Trash, and this can't be undone.") value23)
       value17 = value21
-    value16 = value17
-  value16
+    value17
 
 pub def build_SubvolumeSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "SubvolumeSheet" buildRequest view1
@@ -233,17 +222,11 @@ def view1 -> ui.Entry
     ui.references "buttons" [1, 2]
     PushButton
       text:
-        mut value25 = (get (get (ui.lookup s "ss") "facts") "snapper")
-        if truthy value25
-          value25 = (seq (get (ui.lookup s "ss") "mode") (str "delete"))
+        value25 = andThen (get (get (ui.lookup s "ss") "facts") "snapper") (fn () -> Value = (seq (get (ui.lookup s "ss") "mode") (str "delete")))
         mut value24 = value25
         if not (truthy value24)
-          mut value27 = (seq (get (ui.lookup s "ss") "mode") (str "restore"))
-          if truthy value27
-            value27 = (lnot (get (ui.lookup s "ss") "busy"))
-          mut value26 = value27
-          if truthy value26
-            value26 = (lnot (get (get (ui.lookup s "ss") "facts") "source"))
+          value27 = andThen (seq (get (ui.lookup s "ss") "mode") (str "restore")) (fn () -> Value = (lnot (get (ui.lookup s "ss") "busy")))
+          value26 = andThen (value27) (fn () -> Value = (lnot (get (get (ui.lookup s "ss") "facts") "source")))
           value24 = value26
         value28 = if truthy value24 then (str "OK") else (str "Cancel")
         value28
@@ -251,48 +234,31 @@ def view1 -> ui.Entry
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ss") "close" []))
     PushButton
       visible:
-        mut value30 = (seq (get (ui.lookup s "ss") "mode") (str "delete"))
-        if truthy value30
-          value30 = (get (get (ui.lookup s "ss") "facts") "snapper")
+        value30 = andThen (seq (get (ui.lookup s "ss") "mode") (str "delete")) (fn () -> Value = (get (get (ui.lookup s "ss") "facts") "snapper"))
         mut value29 = (lnot value30)
         if truthy value29
-          mut value32 = (seq (get (ui.lookup s "ss") "mode") (str "restore"))
-          if truthy value32
-            value32 = (lnot (get (ui.lookup s "ss") "busy"))
-          mut value31 = value32
-          if truthy value31
-            value31 = (lnot (get (get (ui.lookup s "ss") "facts") "source"))
+          value32 = andThen (seq (get (ui.lookup s "ss") "mode") (str "restore")) (fn () -> Value = (lnot (get (ui.lookup s "ss") "busy")))
+          value31 = andThen (value32) (fn () -> Value = (lnot (get (get (ui.lookup s "ss") "facts") "source")))
           value29 = (lnot value31)
         value29
       text:
-        mut value33 = undefined
         if truthy (seq (get (ui.lookup s "ss") "mode") (str "snapshot"))
-          value33 = (str "Take Snapshot")
+          (str "Take Snapshot")
         else
           value34 = if truthy (seq (get (ui.lookup s "ss") "mode") (str "restore")) then (str "Restore") else (str "Delete")
-          value33 = value34
-        value33
+          value34
       primary: true
       destructive: seq (get (ui.lookup s "ss") "mode") (str "delete")
       enabled:
-        mut value36 = (lnot (get (ui.lookup s "ss") "busy"))
-        if truthy value36
-          value36 = (lnot (lnot (get (get (ui.lookup s "ss") "facts") "subvol")))
-        mut value35 = value36
-        if truthy value35
-          mut value37 = (sne (get (ui.lookup s "ss") "mode") (str "snapshot"))
-          if not (truthy value37)
-            value37 = (sne (call_method (get (ui.lookup s "nameField") "text") "trim" []) (str ""))
-          value35 = value37
-        value35
+        value36 = andThen (lnot (get (ui.lookup s "ss") "busy")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "ss") "facts") "subvol"))))
+        value35 = andThen (value36) (fn () -> Value = orElse (sne (get (ui.lookup s "ss") "mode") (str "snapshot")) (fn () -> Value = (sne (call_method (get (ui.lookup s "nameField") "text") "trim" []) (str ""))))
+        andThen (value36) (fn () -> Value = orElse (sne (get (ui.lookup s "ss") "mode") (str "snapshot")) (fn () -> Value = (sne (call_method (get (ui.lookup s "nameField") "text") "trim" []) (str ""))))
       tip:
-        mut value38 = undefined
         if truthy (seq (get (ui.lookup s "ss") "mode") (str "snapshot"))
-          value38 = (str "Make the snapshot now")
+          (str "Make the snapshot now")
         else
           value39 = if truthy (seq (get (ui.lookup s "ss") "mode") (str "restore")) then (str "Swap in the snapshot's contents (the current ones are kept aside)") else (add (add (str "Delete the ") (get (ui.lookup s "ss") "kindText")) (str " and everything in it"))
-          value38 = value39
-        value38
+          value39
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "ss") "go" []))
     Row
       visible:
@@ -334,13 +300,9 @@ def view1 -> ui.Entry
       tip: "A read-only snapshot can't be changed by accident, so it stays exactly as the subvolume is now. Untick it for a copy you can work in"
     GLabel
       visible:
-        mut value41 = (seq (get (ui.lookup s "ss") "mode") (str "delete"))
-        if truthy value41
-          value41 = (lnot (get (get (ui.lookup s "ss") "facts") "snapper"))
-        mut value40 = value41
-        if truthy value40
-          value40 = (lnot (lnot (get (get (ui.lookup s "ss") "facts") "needsRoot")))
-        value40
+        value41 = andThen (seq (get (ui.lookup s "ss") "mode") (str "delete")) (fn () -> Value = (lnot (get (get (ui.lookup s "ss") "facts") "snapper")))
+        value40 = andThen (value41) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "ss") "facts") "needsRoot"))))
+        andThen (value41) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "ss") "facts") "needsRoot"))))
       width: get (ui.lookup s "parent") "width"
       wrapMode: get (ui.lookup s "Text") "Wrap"
       elide: get (ui.lookup s "Text") "ElideNone"

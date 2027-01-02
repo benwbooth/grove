@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -13,14 +14,10 @@ from ui_values import ge, arr, mul
 pub def shortName context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "p" (arg arguments 0)
-  mut value0 = (get (lookup context scopeObject locals "p") "description")
-  if not (truthy value0)
-    value0 = (get (lookup context scopeObject locals "p") "name")
+  value0 = orElse (get (lookup context scopeObject locals "p") "description") (fn () -> Value = (get (lookup context scopeObject locals "p") "name"))
   obj_put locals "d" value0
   obj_put locals "m" (call_method (lookup context scopeObject locals "d") "match" [(new_regexp "^(.*?)(\\s+including\\b|\\s*\\(|,)" "")])
-  mut value1 = (lookup context scopeObject locals "m")
-  if truthy value1
-    value1 = (gt (get (get_idx (lookup context scopeObject locals "m") (num 1.0)) "length") (num 2.0))
+  value1 = andThen (lookup context scopeObject locals "m") (fn () -> Value = (gt (get (get_idx (lookup context scopeObject locals "m") (num 1.0)) "length") (num 2.0)))
   value2 = if truthy value1 then (get_idx (lookup context scopeObject locals "m") (num 1.0)) else (lookup context scopeObject locals "d")
   return value2
   undefined
@@ -67,12 +64,8 @@ pub def send context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   assign context scopeObject locals "error" (str "")
   assign context scopeObject locals "waitingLong" (bool false)
   call_method (lookup context scopeObject locals "longWait") "restart" []
-  mut value9 = (get (lookup context scopeObject locals "step") "option")
-  if truthy value9
-    value9 = (get (get (lookup context scopeObject locals "step") "option") "Name")
-  mut value8 = value9
-  if truthy value8
-    value8 = (sne (lookup context scopeObject locals "result") undefined)
+  value9 = andThen (get (lookup context scopeObject locals "step") "option") (fn () -> Value = (get (get (lookup context scopeObject locals "step") "option") "Name"))
+  value8 = andThen (value9) (fn () -> Value = (sne (lookup context scopeObject locals "result") undefined))
   if truthy value8
     value10 = new_obj
     obj_put locals "a" (call_method (lookup context scopeObject locals "Object") "assign" [(object value10), (lookup context scopeObject locals "answers")])
@@ -85,9 +78,7 @@ pub def send context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value11 "state" value12
   value13 = if truthy (seq (lookup context scopeObject locals "result") undefined) then (str "") else (invoke context scopeObject locals "String" [(lookup context scopeObject locals "result")])
   obj_put value11 "result" value13
-  mut value14 = (get (lookup context scopeObject locals "step") "option")
-  if truthy value14
-    value14 = (get (get (lookup context scopeObject locals "step") "option") "IsPassword")
+  value14 = andThen (get (lookup context scopeObject locals "step") "option") (fn () -> Value = (get (get (lookup context scopeObject locals "step") "option") "IsPassword"))
   obj_put value11 "password" (lnot (lnot value14))
   obj_put value11 "defaults" (lnot (lnot (get (lookup context scopeObject locals "opts") "defaults")))
   obj_put value11 "started" (lookup context scopeObject locals "created")
@@ -102,12 +93,8 @@ pub def send context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     set (lookup context scopeObject callbackScope4 "cd") "busy" (bool false)
     call_method (lookup context scopeObject callbackScope4 "longWait") "stop" []
     set (lookup context scopeObject callbackScope4 "cd") "waitingLong" (bool false)
-    mut value16 = (get (lookup context scopeObject callbackScope4 "r") "error")
-    if truthy value16
-      value16 = (lnot (get (lookup context scopeObject callbackScope4 "r") "state"))
-    mut value15 = value16
-    if truthy value15
-      value15 = (lnot (get (lookup context scopeObject callbackScope4 "r") "done"))
+    value16 = andThen (get (lookup context scopeObject callbackScope4 "r") "error") (fn () -> Value = (lnot (get (lookup context scopeObject callbackScope4 "r") "state")))
+    value15 = andThen (value16) (fn () -> Value = (lnot (get (lookup context scopeObject callbackScope4 "r") "done")))
     if truthy value15
       set (lookup context scopeObject callbackScope4 "cd") "error" (get (lookup context scopeObject callbackScope4 "r") "error")
       return undefined
@@ -166,22 +153,17 @@ pub def cd_openDriveCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] 
 
 pub def loadAnswer context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value23 = (sne (get (lookup context scopeObject locals "opt") "ValueStr") undefined)
-  if truthy value23
-    value23 = (sne (get (lookup context scopeObject locals "opt") "ValueStr") (str ""))
-  mut value24 = undefined
-  if truthy value23
-    value24 = (get (lookup context scopeObject locals "opt") "ValueStr")
+  value23 = andThen (sne (get (lookup context scopeObject locals "opt") "ValueStr") undefined) (fn () -> Value = (sne (get (lookup context scopeObject locals "opt") "ValueStr") (str "")))
+  value24 = if truthy value23
+    (get (lookup context scopeObject locals "opt") "ValueStr")
   else
     value25 = orDefault (get (lookup context scopeObject locals "opt") "DefaultStr") (str "")
-    value24 = value25
+    value25
   obj_put locals "v" value24
   value26 = if truthy (get (lookup context scopeObject locals "opt") "IsPassword") then (str "") else (lookup context scopeObject locals "v")
   assign context scopeObject locals "answer" value26
   set (lookup context scopeObject locals "answerField") "text" (lookup context scopeObject locals "answer")
-  mut value27 = (lnot (lookup context scopeObject locals "choiceOnly"))
-  if truthy value27
-    value27 = (lnot (lookup context scopeObject locals "isBool"))
+  value27 = andThen (lnot (lookup context scopeObject locals "choiceOnly")) (fn () -> Value = (lnot (lookup context scopeObject locals "isBool")))
   if truthy value27
     call_method (lookup context scopeObject locals "Qt") "callLater" [(fun "" (fn (invocation:Call) -> Value = (call_method (lookup context scopeObject locals "answerField") "forceActiveFocus" [])))]
   undefined
@@ -274,13 +256,11 @@ def view2 -> ui.Entry
       (call_method (ui.lookup s "Math") "max" [(add (get (ui.lookup s "Theme") "rowHeight") (num 6.0)), (add (get (ui.lookup s "chHelp") "implicitHeight") (num 10.0))])
     radius: 6.0
     color:
-      mut value35 = undefined
       if truthy (seq (get (ui.lookup s "cd") "answer") (get (ui.lookup s "modelData") "Value"))
-        value35 = (get (ui.lookup s "Theme") "accent")
+        (get (ui.lookup s "Theme") "accent")
       else
         value36 = if truthy (get (ui.lookup s "cm") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (get (ui.lookup s "Theme") "field")
-        value35 = value36
-      value35
+        value36
     GLabel
       @id chHelp
       x: 10.0
@@ -290,15 +270,9 @@ def view2 -> ui.Entry
       wrapMode: get (ui.lookup s "Text") "Wrap"
       elide: get (ui.lookup s "Text") "ElideNone"
       text:
-        mut value37 = (get (ui.lookup s "modelData") "Help")
-        if not (truthy value37)
-          value37 = (get (ui.lookup s "modelData") "Value")
-        mut value39 = (get (ui.lookup s "modelData") "Help")
-        if truthy value39
-          value39 = (get (ui.lookup s "modelData") "Value")
-        mut value38 = value39
-        if truthy value38
-          value38 = (lt (call_method (get (ui.lookup s "modelData") "Help") "indexOf" [(get (ui.lookup s "modelData") "Value")]) (num 0.0))
+        value37 = orElse (get (ui.lookup s "modelData") "Help") (fn () -> Value = (get (ui.lookup s "modelData") "Value"))
+        value39 = andThen (get (ui.lookup s "modelData") "Help") (fn () -> Value = (get (ui.lookup s "modelData") "Value"))
+        value38 = andThen (value39) (fn () -> Value = (lt (call_method (get (ui.lookup s "modelData") "Help") "indexOf" [(get (ui.lookup s "modelData") "Value")]) (num 0.0)))
         value40 = if truthy value38 then (add (str "  —  ") (get (ui.lookup s "modelData") "Value")) else (str "")
         (add (get_idx (call_method value37 "split" [(str "\n")]) (num 0.0)) value40)
       color:
@@ -325,10 +299,8 @@ def view3 -> ui.Entry
     capsule: true
     text: get (ui.lookup s "modelData") "Value"
     tip:
-      mut value42 = (get (ui.lookup s "modelData") "Help")
-      if not (truthy value42)
-        value42 = (get (ui.lookup s "modelData") "Value")
-      value42
+      value42 = orElse (get (ui.lookup s "modelData") "Help") (fn () -> Value = (get (ui.lookup s "modelData") "Value"))
+      orElse (get (ui.lookup s "modelData") "Help") (fn () -> Value = (get (ui.lookup s "modelData") "Value"))
     ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "answerField") "text" (get (ui.lookup s "modelData") "Value")))
 
 pub def BusyDots_anchors_verticalCenter context:i64 scopeObject:i64 -> Value
@@ -342,10 +314,8 @@ pub def plist_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
   onResult6 = fn (inputs6:Call) -> Value
     callbackScope6 = childScope locals
     obj_put callbackScope6 "p" (arg inputs6.args 0)
-    mut value83 = (lnot (lookup context scopeObject callbackScope6 "q"))
-    if not (truthy value83)
-      value83 = (ge (call_method (call_method (add (add (get (lookup context scopeObject callbackScope6 "p") "description") (str " ")) (get (lookup context scopeObject callbackScope6 "p") "name")) "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope6 "q")]) (num 0.0))
-    value83
+    value83 = orElse (lnot (lookup context scopeObject callbackScope6 "q")) (fn () -> Value = (ge (call_method (call_method (add (add (get (lookup context scopeObject callbackScope6 "p") "description") (str " ")) (get (lookup context scopeObject callbackScope6 "p") "name")) "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope6 "q")]) (num 0.0)))
+    orElse (lnot (lookup context scopeObject callbackScope6 "q")) (fn () -> Value = (ge (call_method (call_method (add (add (get (lookup context scopeObject callbackScope6 "p") "description") (str " ")) (get (lookup context scopeObject callbackScope6 "p") "name")) "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope6 "q")]) (num 0.0)))
   obj_put locals "m" (call_method (get (lookup context scopeObject locals "cd") "providers") "filter" [(fun "" onResult6)])
   onResult7 = fn (inputs7:Call) -> Value
     callbackScope7 = childScope locals
@@ -357,23 +327,19 @@ pub def plist_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
     obj_put callbackScope8 "p" (arg inputs8.args 0)
     (lnot (get (lookup context scopeObject callbackScope8 "p") "popular"))
   obj_put locals "rest" (call_method (lookup context scopeObject locals "m") "filter" [(fun "" onResult8)])
-  mut value84 = undefined
-  if truthy (get (lookup context scopeObject locals "pop") "length")
+  value84 = if truthy (get (lookup context scopeObject locals "pop") "length")
     value85 = new_obj
     obj_put value85 "header" (str "Popular")
-    value84 = (call_method (arr [(object value85)]) "concat" [(lookup context scopeObject locals "pop")])
+    (call_method (arr [(object value85)]) "concat" [(lookup context scopeObject locals "pop")])
   else
-    value84 = (arr [])
-  mut value86 = (get (lookup context scopeObject locals "rest") "length")
-  if truthy value86
-    value86 = (get (lookup context scopeObject locals "pop") "length")
-  mut value87 = undefined
-  if truthy value86
+    (arr [])
+  value86 = andThen (get (lookup context scopeObject locals "rest") "length") (fn () -> Value = (get (lookup context scopeObject locals "pop") "length"))
+  value87 = if truthy value86
     value88 = new_obj
     obj_put value88 "header" (str "Everything else")
-    value87 = (arr [(object value88)])
+    (arr [(object value88)])
   else
-    value87 = (arr [])
+    (arr [])
   return (call_method (call_method value84 "concat" [value87]) "concat" [(lookup context scopeObject locals "rest")])
   undefined
 
@@ -421,9 +387,7 @@ def view4 -> ui.Entry
       locals = rootScope
       if truthy (lookup context scopeObject locals "busy")
         call_method (get (lookup context scopeObject locals "app") "grove") "rcloneCancel" []
-      mut value20 = (lookup context scopeObject locals "created")
-      if truthy value20
-        value20 = (sne (lookup context scopeObject locals "page") (str "done"))
+      value20 = andThen (lookup context scopeObject locals "created") (fn () -> Value = (sne (lookup context scopeObject locals "page") (str "done")))
       if truthy value20
         call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" (fn (invocation:Call) -> Value = cd_abandonCallback context scopeObject locals invocation.args)), nullValue]
       assign context scopeObject locals "created" (bool false)
@@ -478,26 +442,16 @@ def view4 -> ui.Entry
       value44 = new_obj
       (object value44)
     guide:
-      mut value45 = (seq (ui.lookup s "page") (str "ask"))
-      if truthy value45
-        value45 = (ui.lookup s "provider")
-      mut value46 = undefined
+      value45 = andThen (seq (ui.lookup s "page") (str "ask")) (fn () -> Value = (ui.lookup s "provider"))
       if truthy value45
         value47 = objectOrEmpty (get (ui.lookup s "step") "option")
-        value46 = (call_method (ui.lookup s "guides") "guide" [(get (ui.lookup s "provider") "name"), (get value47 "Name"), (ui.lookup s "answers")])
+        (call_method (ui.lookup s "guides") "guide" [(get (ui.lookup s "provider") "name"), (get value47 "Name"), (ui.lookup s "answers")])
       else
-        value46 = nullValue
-      value46
+        nullValue
     signInGuide:
-      mut value51 = (ui.lookup s "busy")
-      if truthy value51
-        value51 = (ui.lookup s "waitingLong")
-      mut value50 = value51
-      if truthy value50
-        value50 = (ui.lookup s "provider")
-      mut value49 = value50
-      if truthy value49
-        value49 = (ge (call_method (get (ui.lookup s "guides") "oauth") "indexOf" [(get (ui.lookup s "provider") "name")]) (num 0.0))
+      value51 = andThen (ui.lookup s "busy") (fn () -> Value = (ui.lookup s "waitingLong"))
+      value50 = andThen (value51) (fn () -> Value = (ui.lookup s "provider"))
+      value49 = andThen (value50) (fn () -> Value = (ge (call_method (get (ui.lookup s "guides") "oauth") "indexOf" [(get (ui.lookup s "provider") "name")]) (num 0.0)))
       value52 = if truthy value49 then (call_method (ui.lookup s "guides") "signIn" [(get (ui.lookup s "provider") "name")]) else nullValue
       value52
     openedGuides:
@@ -507,38 +461,28 @@ def view4 -> ui.Entry
       value54 = objectOrEmpty (get (ui.lookup s "step") "option")
       value54
     examples:
-      mut value56 = (get (ui.lookup s "opt") "Examples")
-      if not (truthy value56)
-        value56 = (arr [])
-      value56
+      value56 = orElse (get (ui.lookup s "opt") "Examples") (fn () -> Value = (arr []))
+      orElse (get (ui.lookup s "opt") "Examples") (fn () -> Value = (arr []))
     isBool: seq (get (ui.lookup s "opt") "Type") (str "bool")
     choiceOnly:
-      mut value58 = (gt (get (ui.lookup s "examples") "length") (num 0.0))
-      if truthy value58
-        value58 = (lnot (lnot (get (ui.lookup s "opt") "Exclusive")))
-      mut value57 = value58
-      if truthy value57
-        value57 = (lnot (ui.lookup s "isBool"))
-      value57
+      value58 = andThen (gt (get (ui.lookup s "examples") "length") (num 0.0)) (fn () -> Value = (lnot (lnot (get (ui.lookup s "opt") "Exclusive"))))
+      value57 = andThen (value58) (fn () -> Value = (lnot (ui.lookup s "isBool")))
+      andThen (value58) (fn () -> Value = (lnot (ui.lookup s "isBool")))
     skippable:
       value60 = orDefault (get (ui.lookup s "step") "state") (str "")
-      mut value59 = (seq (call_method value60 "indexOf" [(str "*all")]) (num 0.0))
-      if truthy value59
-        value59 = (lnot (get (ui.lookup s "opt") "Required"))
-      value59
+      value59 = andThen (seq (call_method value60 "indexOf" [(str "*all")]) (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "opt") "Required")))
+      andThen (seq (call_method value60 "indexOf" [(str "*all")]) (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "opt") "Required")))
     helpLines:
       value61 = orDefault (get (ui.lookup s "opt") "Help") (str "")
       (call_method value61 "split" [(str "\n")])
     answer: ""
     ui.bind "title" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      mut value62 = undefined
       if truthy (seq (lookup context scopeObject locals "page") (str "pick"))
-        value62 = (str "Add Cloud Drive")
+        (str "Add Cloud Drive")
       else
         value63 = if truthy (lookup context scopeObject locals "provider") then (add (str "Add ") (invoke context scopeObject locals "shortName" [(lookup context scopeObject locals "provider")])) else (str "Add Cloud Drive")
-        value62 = value63
-      value62
+        value63
     width:
       value64 = if truthy (ui.lookup s "parent") then (sub (get (ui.lookup s "parent") "width") (num 40.0)) else (num 600.0)
       (call_method (ui.lookup s "Math") "min" [value64, (call_method (ui.lookup s "Math") "round" [(mul (num 600.0) (get (ui.lookup s "Theme") "pt"))])])
@@ -548,9 +492,7 @@ def view4 -> ui.Entry
     ui.references "buttons" [1, 2, 3, 4, 5, 6]
     ui.on "guideChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value78 = (lookup context scopeObject locals "guide")
-      if truthy value78
-        value78 = (get (lookup context scopeObject locals "guide") "url")
+      value78 = andThen (lookup context scopeObject locals "guide") (fn () -> Value = (get (lookup context scopeObject locals "guide") "url"))
       if truthy value78
         value79 = objectOrEmpty (get (lookup context scopeObject locals "step") "option")
         obj_put locals "k" (add (add (get (lookup context scopeObject locals "provider") "name") (str "/")) (get value79 "Name"))
@@ -560,18 +502,14 @@ def view4 -> ui.Entry
       undefined
     BusyDots
       running:
-        mut value66 = (get (ui.lookup s "cd") "busy")
-        if truthy value66
-          value66 = (lnot (get (ui.lookup s "cd") "waitingLong"))
-        value66
+        value66 = andThen (get (ui.lookup s "cd") "busy") (fn () -> Value = (lnot (get (ui.lookup s "cd") "waitingLong")))
+        andThen (get (ui.lookup s "cd") "busy") (fn () -> Value = (lnot (get (ui.lookup s "cd") "waitingLong")))
       ui.bind "verticalCenter" BusyDots_anchors_verticalCenter "anchors"
     PushButton
       text: "Start Over"
       visible:
-        mut value68 = (seq (get (ui.lookup s "cd") "page") (str "ask"))
-        if not (truthy value68)
-          value68 = (seq (get (ui.lookup s "cd") "page") (str "name"))
-        value68
+        value68 = orElse (seq (get (ui.lookup s "cd") "page") (str "ask")) (fn () -> Value = (seq (get (ui.lookup s "cd") "page") (str "name")))
+        orElse (seq (get (ui.lookup s "cd") "page") (str "ask")) (fn () -> Value = (seq (get (ui.lookup s "cd") "page") (str "name")))
       tip: "Pick a different kind of drive"
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "cd") "startOver" []))
     PushButton
@@ -588,10 +526,8 @@ def view4 -> ui.Entry
     PushButton
       text: "Use Defaults for the Rest"
       visible:
-        mut value72 = (seq (get (ui.lookup s "cd") "page") (str "ask"))
-        if truthy value72
-          value72 = (get (ui.lookup s "cd") "skippable")
-        value72
+        value72 = andThen (seq (get (ui.lookup s "cd") "page") (str "ask")) (fn () -> Value = (get (ui.lookup s "cd") "skippable"))
+        andThen (seq (get (ui.lookup s "cd") "page") (str "ask")) (fn () -> Value = (get (ui.lookup s "cd") "skippable"))
       enabled: lnot (get (ui.lookup s "cd") "busy")
       tip: "Answer every remaining optional question with its default (sign-in steps still ask)"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -606,12 +542,8 @@ def view4 -> ui.Entry
       visible:
         mut value74 = (seq (get (ui.lookup s "cd") "page") (str "name"))
         if not (truthy value74)
-          mut value76 = (seq (get (ui.lookup s "cd") "page") (str "ask"))
-          if truthy value76
-            value76 = (lnot (get (ui.lookup s "cd") "isBool"))
-          mut value75 = value76
-          if truthy value75
-            value75 = (lnot (get (ui.lookup s "cd") "choiceOnly"))
+          value76 = andThen (seq (get (ui.lookup s "cd") "page") (str "ask")) (fn () -> Value = (lnot (get (ui.lookup s "cd") "isBool")))
+          value75 = andThen (value76) (fn () -> Value = (lnot (get (ui.lookup s "cd") "choiceOnly")))
           value74 = value75
         value74
       enabled: lnot (get (ui.lookup s "cd") "busy")
@@ -679,10 +611,8 @@ def view4 -> ui.Entry
         BusyDots
           anchors.centerIn: ui.lookup s "parent"
           running:
-            mut value89 = (seq (get (get (ui.lookup s "cd") "providers") "length") (num 0.0))
-            if truthy value89
-              value89 = (seq (get (ui.lookup s "cd") "error") (str ""))
-            value89
+            value89 = andThen (seq (get (get (ui.lookup s "cd") "providers") "length") (num 0.0)) (fn () -> Value = (seq (get (ui.lookup s "cd") "error") (str "")))
+            andThen (seq (get (get (ui.lookup s "cd") "providers") "length") (num 0.0)) (fn () -> Value = (seq (get (ui.lookup s "cd") "error") (str "")))
     Column
       width: get (ui.lookup s "parent") "width"
       spacing: 8.0
@@ -727,9 +657,7 @@ def view4 -> ui.Entry
         textFormat: get (ui.lookup s "Text") "StyledText"
         linkColor: get (ui.lookup s "Theme") "accent"
         text:
-          mut value93 = (get_idx (get (ui.lookup s "cd") "helpLines") (num 0.0))
-          if not (truthy value93)
-            value93 = (call_method (ui.lookup s "cd") "prettyName" [(get (get (ui.lookup s "cd") "opt") "Name")])
+          value93 = orElse (get_idx (get (ui.lookup s "cd") "helpLines") (num 0.0)) (fn () -> Value = (call_method (ui.lookup s "cd") "prettyName" [(get (get (ui.lookup s "cd") "opt") "Name")]))
           (call_method (ui.lookup s "cd") "linkify" [value93])
         ui.on "linkActivated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
@@ -799,39 +727,27 @@ def view4 -> ui.Entry
         StepPicture
           width: get (ui.lookup s "parent") "width"
           visible:
-            mut value98 = (get (ui.lookup s "cd") "guide")
-            if truthy value98
-              value98 = (get (get (ui.lookup s "cd") "guide") "rows")
+            value98 = andThen (get (ui.lookup s "cd") "guide") (fn () -> Value = (get (get (ui.lookup s "cd") "guide") "rows"))
             (lnot (lnot value98))
           address:
-            mut value99 = (get (ui.lookup s "cd") "guide")
-            if truthy value99
-              value99 = (get (get (ui.lookup s "cd") "guide") "address")
+            value99 = andThen (get (ui.lookup s "cd") "guide") (fn () -> Value = (get (get (ui.lookup s "cd") "guide") "address"))
             value100 = if truthy value99 then (get (get (ui.lookup s "cd") "guide") "address") else (str "")
             value100
           heading:
-            mut value101 = (get (ui.lookup s "cd") "guide")
-            if truthy value101
-              value101 = (get (get (ui.lookup s "cd") "guide") "heading")
+            value101 = andThen (get (ui.lookup s "cd") "guide") (fn () -> Value = (get (get (ui.lookup s "cd") "guide") "heading"))
             value102 = if truthy value101 then (get (get (ui.lookup s "cd") "guide") "heading") else (str "")
             value102
           rows:
-            mut value103 = (get (ui.lookup s "cd") "guide")
-            if truthy value103
-              value103 = (get (get (ui.lookup s "cd") "guide") "rows")
+            value103 = andThen (get (ui.lookup s "cd") "guide") (fn () -> Value = (get (get (ui.lookup s "cd") "guide") "rows"))
             value104 = if truthy value103 then (get (get (ui.lookup s "cd") "guide") "rows") else (arr [])
             value104
         PushButton
           visible:
-            mut value105 = (get (ui.lookup s "cd") "guide")
-            if truthy value105
-              value105 = (get (get (ui.lookup s "cd") "guide") "url")
+            value105 = andThen (get (ui.lookup s "cd") "guide") (fn () -> Value = (get (get (ui.lookup s "cd") "guide") "url"))
             (lnot (lnot value105))
           text: "Open This Page Again"
           tip:
-            mut value106 = (get (ui.lookup s "cd") "guide")
-            if truthy value106
-              value106 = (get (get (ui.lookup s "cd") "guide") "url")
+            value106 = andThen (get (ui.lookup s "cd") "guide") (fn () -> Value = (get (get (ui.lookup s "cd") "guide") "url"))
             value107 = if truthy value106 then (get (get (ui.lookup s "cd") "guide") "url") else (str "")
             value107
           ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -874,17 +790,14 @@ def view4 -> ui.Entry
         @id answerField
         width: get (ui.lookup s "parent") "width"
         visible:
-          mut value109 = (lnot (get (ui.lookup s "cd") "isBool"))
-          if truthy value109
-            value109 = (lnot (get (ui.lookup s "cd") "choiceOnly"))
-          value109
+          value109 = andThen (lnot (get (ui.lookup s "cd") "isBool")) (fn () -> Value = (lnot (get (ui.lookup s "cd") "choiceOnly")))
+          andThen (lnot (get (ui.lookup s "cd") "isBool")) (fn () -> Value = (lnot (get (ui.lookup s "cd") "choiceOnly")))
         echoMode:
           value110 = if truthy (get (get (ui.lookup s "cd") "opt") "IsPassword") then (get (ui.lookup s "TextInput") "Password") else (get (ui.lookup s "TextInput") "Normal")
           value110
         placeholderText:
-          mut value111 = undefined
           if truthy (get (get (ui.lookup s "cd") "opt") "IsPassword")
-            value111 = (str "password")
+            (str "password")
           else
             mut value112 = undefined
             if truthy (get (get (ui.lookup s "cd") "opt") "DefaultStr")
@@ -892,8 +805,7 @@ def view4 -> ui.Entry
             else
               value113 = if truthy (get (get (ui.lookup s "cd") "opt") "Required") then (str "required") else (str "leave empty to skip")
               value112 = value113
-            value111 = value112
-          value111
+            value112
         tip:
           value114 = if truthy (get (get (ui.lookup s "cd") "opt") "IsPassword") then (str "Stored obscured in rclone's config") else (str "Your answer (Return for Next)")
           value114
@@ -908,28 +820,20 @@ def view4 -> ui.Entry
         width: get (ui.lookup s "parent") "width"
         spacing: 6.0
         visible:
-          mut value117 = (lnot (get (ui.lookup s "cd") "isBool"))
-          if truthy value117
-            value117 = (lnot (get (ui.lookup s "cd") "choiceOnly"))
-          mut value116 = value117
-          if truthy value116
-            value116 = (gt (get (get (ui.lookup s "cd") "examples") "length") (num 0.0))
-          value116
+          value117 = andThen (lnot (get (ui.lookup s "cd") "isBool")) (fn () -> Value = (lnot (get (ui.lookup s "cd") "choiceOnly")))
+          value116 = andThen (value117) (fn () -> Value = (gt (get (get (ui.lookup s "cd") "examples") "length") (num 0.0)))
+          andThen (value117) (fn () -> Value = (gt (get (get (ui.lookup s "cd") "examples") "length") (num 0.0)))
         Repeater
           model:
-            mut value118 = (lnot (get (ui.lookup s "cd") "choiceOnly"))
-            if truthy value118
-              value118 = (lnot (get (ui.lookup s "cd") "isBool"))
+            value118 = andThen (lnot (get (ui.lookup s "cd") "choiceOnly")) (fn () -> Value = (lnot (get (ui.lookup s "cd") "isBool")))
             value119 = if truthy value118 then (get (ui.lookup s "cd") "examples") else (arr [])
             value119
           ui.delegate "delegate" "GButton" buildGButton_delegate
       Row
         spacing: 8.0
         visible:
-          mut value120 = (get (ui.lookup s "cd") "busy")
-          if truthy value120
-            value120 = (get (ui.lookup s "cd") "waitingLong")
-          value120
+          value120 = andThen (get (ui.lookup s "cd") "busy") (fn () -> Value = (get (ui.lookup s "cd") "waitingLong"))
+          andThen (get (ui.lookup s "cd") "busy") (fn () -> Value = (get (ui.lookup s "cd") "waitingLong"))
         BusyDots
           running: get (ui.lookup s "parent") "visible"
           anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -24,24 +25,15 @@ def view1 -> ui.Entry
 pub def keys_pressed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "e" (arg arguments 0)
-  mut value13 = (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ControlModifier"))
-  if truthy value13
-    value13 = (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))
-  mut value12 = value13
-  if truthy value12
-    value12 = (seq (get (lookup context scopeObject locals "e") "key") (get (lookup context scopeObject locals "Qt") "Key_V"))
+  value13 = andThen (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ControlModifier")) (fn () -> Value = (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier")))
+  value12 = andThen (value13) (fn () -> Value = (seq (get (lookup context scopeObject locals "e") "key") (get (lookup context scopeObject locals "Qt") "Key_V")))
   if truthy value12
     set (lookup context scopeObject locals "clip") "text" (str "")
     call_method (lookup context scopeObject locals "clip") "paste" []
     call_method (lookup context scopeObject locals "session") "sendText" [(get (lookup context scopeObject locals "clip") "text")]
     set (lookup context scopeObject locals "e") "accepted" (bool true)
     return undefined
-  mut value14 = (seq (get (lookup context scopeObject locals "e") "key") (get (lookup context scopeObject locals "Qt") "Key_F4"))
-  if not (truthy value14)
-    mut value15 = (seq (get (lookup context scopeObject locals "e") "key") (get (lookup context scopeObject locals "Qt") "Key_Escape"))
-    if truthy value15
-      value15 = (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))
-    value14 = value15
+  value14 = orElse (seq (get (lookup context scopeObject locals "e") "key") (get (lookup context scopeObject locals "Qt") "Key_F4")) (fn () -> Value = andThen (seq (get (lookup context scopeObject locals "e") "key") (get (lookup context scopeObject locals "Qt") "Key_Escape")) (fn () -> Value = (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))))
   if truthy value14
     return undefined
   call_method (lookup context scopeObject locals "session") "key" [(get (lookup context scopeObject locals "e") "key"), (get (lookup context scopeObject locals "e") "text"), (get (lookup context scopeObject locals "e") "modifiers")]
@@ -61,9 +53,7 @@ pub def MouseArea_wheel context:i64 scopeObject:i64 arguments:Array[Value] -> Va
     mut value20 = lookup context scopeObject locals "wheelAccum"
     value20 = assign context scopeObject locals "wheelAccum" (sub value20 (lookup context scopeObject locals "lines"))
     call_method (lookup context scopeObject locals "session") "scroll" [(lookup context scopeObject locals "lines")]
-  mut value21 = (seq (get (lookup context scopeObject locals "w") "isEndEvent") (bool true))
-  if not (truthy value21)
-    value21 = (seq (get (lookup context scopeObject locals "w") "phase") (get (lookup context scopeObject locals "Qt") "ScrollEnd"))
+  value21 = orElse (seq (get (lookup context scopeObject locals "w") "isEndEvent") (bool true)) (fn () -> Value = (seq (get (lookup context scopeObject locals "w") "phase") (get (lookup context scopeObject locals "Qt") "ScrollEnd")))
   if truthy value21
     assign context scopeObject locals "wheelAccum" (num 0.0)
   undefined
@@ -83,25 +73,15 @@ def view2 -> ui.Entry
     @readonly rowsN: int = (num 0.0)
     ui.method "ensure" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value2 = (lnot (get (lookup context scopeObject locals "session") "alive"))
-      if truthy value2
-        value2 = (lookup context scopeObject locals "visible")
-      mut value1 = value2
-      if truthy value1
-        value1 = (gt (lookup context scopeObject locals "width") (num 50.0))
-      mut value0 = value1
+      value2 = andThen (lnot (get (lookup context scopeObject locals "session") "alive")) (fn () -> Value = (lookup context scopeObject locals "visible"))
+      value1 = andThen (value2) (fn () -> Value = (gt (lookup context scopeObject locals "width") (num 50.0)))
+      value0 = andThen (value1) (fn () -> Value = (gt (lookup context scopeObject locals "height") (num 30.0)))
       if truthy value0
-        value0 = (gt (lookup context scopeObject locals "height") (num 30.0))
-      if truthy value0
-        mut value3 = (lookup context scopeObject locals "folder")
-        if not (truthy value3)
-          value3 = (call_method (get (get (get (lookup context scopeObject locals "tp") "win") "app") "grove") "home" [])
+        value3 = orElse (lookup context scopeObject locals "folder") (fn () -> Value = (call_method (get (get (get (lookup context scopeObject locals "tp") "win") "app") "grove") "home" []))
         call_method (lookup context scopeObject locals "session") "start" [value3, (lookup context scopeObject locals "cols"), (lookup context scopeObject locals "rowsN"), (call_method (lookup context scopeObject locals "Math") "round" [(lookup context scopeObject locals "cellW")]), (call_method (lookup context scopeObject locals "Math") "round" [(lookup context scopeObject locals "cellH")]), (get (lookup context scopeObject locals "Theme") "dark")]
       undefined
     folder:
-      mut value4 = (get (ui.lookup s "win") "activePane")
-      if truthy value4
-        value4 = (seq (call_method (get (get (ui.lookup s "win") "activePane") "path") "indexOf" [(str "/")]) (num 0.0))
+      value4 = andThen (get (ui.lookup s "win") "activePane") (fn () -> Value = (seq (call_method (get (get (ui.lookup s "win") "activePane") "path") "indexOf" [(str "/")]) (num 0.0)))
       value5 = if truthy value4 then (get (get (ui.lookup s "win") "activePane") "path") else (str "")
       value5
     screen:
@@ -134,9 +114,7 @@ def view2 -> ui.Entry
       undefined
     ui.on "folderChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value7 = (get (lookup context scopeObject locals "session") "alive")
-      if truthy value7
-        value7 = (lookup context scopeObject locals "folder")
+      value7 = andThen (get (lookup context scopeObject locals "session") "alive") (fn () -> Value = (lookup context scopeObject locals "folder"))
       if truthy value7
         call_method (lookup context scopeObject locals "session") "follow" [(lookup context scopeObject locals "folder")]
       undefined
@@ -154,9 +132,7 @@ def view2 -> ui.Entry
         undefined
       ui.on "aliveChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value8 = (lnot (lookup context scopeObject locals "alive"))
-        if truthy value8
-          value8 = (get (lookup context scopeObject locals "tp") "visible")
+        value8 = andThen (lnot (lookup context scopeObject locals "alive")) (fn () -> Value = (get (lookup context scopeObject locals "tp") "visible"))
         if truthy value8
           call_method (lookup context scopeObject locals "restartTimer") "start" []
         undefined

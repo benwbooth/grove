@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -51,30 +52,20 @@ def view1 -> ui.Entry
     k: 1.0
     fieldKey: ""
     changed:
-      mut value2 = (ui.lookup s "doc")
-      if truthy value2
-        value2 = (get (ui.lookup s "doc") "fields")
-      mut value1 = value2
-      if truthy value1
-        value1 = (sne (get_idx (get (ui.lookup s "doc") "fields") (ui.lookup s "fieldKey")) undefined)
-      value1
+      value2 = andThen (ui.lookup s "doc") (fn () -> Value = (get (ui.lookup s "doc") "fields"))
+      value1 = andThen (value2) (fn () -> Value = (sne (get_idx (get (ui.lookup s "doc") "fields") (ui.lookup s "fieldKey")) undefined))
+      andThen (value2) (fn () -> Value = (sne (get_idx (get (ui.lookup s "doc") "fields") (ui.lookup s "fieldKey")) undefined))
     value:
-      mut value3 = undefined
       if truthy (ui.lookup s "changed")
-        value3 = (get_idx (get (ui.lookup s "doc") "fields") (ui.lookup s "fieldKey"))
+        (get_idx (get (ui.lookup s "doc") "fields") (ui.lookup s "fieldKey"))
       else
         value4 = orDefault (get (ui.lookup s "w") "value") (str "")
-        value3 = value4
-      value3
+        value4
     on:
-      mut value5 = (sne (ui.lookup s "value") (str ""))
-      if truthy value5
-        value5 = (sne (ui.lookup s "value") (str "Off"))
-      value5
+      value5 = andThen (sne (ui.lookup s "value") (str "")) (fn () -> Value = (sne (ui.lookup s "value") (str "Off")))
+      andThen (sne (ui.lookup s "value") (str "")) (fn () -> Value = (sne (ui.lookup s "value") (str "Off")))
     tint:
-      mut value6 = (get (ui.lookup s "hover") "hovered")
-      if not (truthy value6)
-        value6 = (get (ui.lookup s "field") "activeFocus")
+      value6 = orElse (get (ui.lookup s "hover") "hovered") (fn () -> Value = (get (ui.lookup s "field") "activeFocus"))
       value7 = if truthy value6 then (num 0.18) else (num 0.08)
       (call_method (ui.lookup s "Qt") "rgba" [(num 0.25), (num 0.45), (num 1.0), value7])
     x:
@@ -86,15 +77,11 @@ def view1 -> ui.Entry
     height:
       (mul (sub (get_idx (get (ui.lookup s "w") "r") (num 3.0)) (get_idx (get (ui.lookup s "w") "r") (num 1.0))) (ui.lookup s "k"))
     visible:
-      mut value8 = (sne (get (ui.lookup s "w") "kind") (str "button"))
-      if truthy value8
-        value8 = (sne (get (ui.lookup s "w") "kind") (str "signature"))
-      value8
+      value8 = andThen (sne (get (ui.lookup s "w") "kind") (str "button")) (fn () -> Value = (sne (get (ui.lookup s "w") "kind") (str "signature")))
+      andThen (sne (get (ui.lookup s "w") "kind") (str "button")) (fn () -> Value = (sne (get (ui.lookup s "w") "kind") (str "signature")))
     enabled:
-      mut value9 = (lnot (get (ui.lookup s "w") "readonly"))
-      if truthy value9
-        value9 = (seq (get (ui.lookup s "win") "tool") (str "textsel"))
-      value9
+      value9 = andThen (lnot (get (ui.lookup s "w") "readonly")) (fn () -> Value = (seq (get (ui.lookup s "win") "tool") (str "textsel")))
+      andThen (lnot (get (ui.lookup s "w") "readonly")) (fn () -> Value = (seq (get (ui.lookup s "win") "tool") (str "textsel")))
     HoverHandler
       @id hover
     Rectangle
@@ -102,9 +89,7 @@ def view1 -> ui.Entry
       visible:
         (seq (get (get (ui.lookup s "f") "w") "kind") (str "text"))
       color:
-        mut value10 = (get (ui.lookup s "f") "changed")
-        if not (truthy value10)
-          value10 = (get (ui.lookup s "field") "activeFocus")
+        value10 = orElse (get (ui.lookup s "f") "changed") (fn () -> Value = (get (ui.lookup s "field") "activeFocus"))
         value11 = if truthy value10 then (str "white") else (get (ui.lookup s "f") "tint")
         value11
       ui.bind "width" Rectangle_border_width "border"
@@ -124,9 +109,7 @@ def view1 -> ui.Entry
         ui.value "family" (str "Helvetica") "font"
         ui.bind "pixelSize" field_font_pixelSize "font"
         color:
-          mut value15 = (get (ui.lookup s "f") "changed")
-          if not (truthy value15)
-            value15 = (ui.lookup s "activeFocus")
+          value15 = orElse (get (ui.lookup s "f") "changed") (fn () -> Value = (ui.lookup s "activeFocus"))
           value16 = if truthy value15 then (str "black") else (str "transparent")
           value16
         selectByMouse: true
@@ -157,27 +140,21 @@ def view1 -> ui.Entry
             undefined
         ui.on "activeFocusChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
-          mut value21 = (lnot (lookup context scopeObject locals "activeFocus"))
-          if truthy value21
-            value21 = (sne (lookup context scopeObject locals "text") (get (lookup context scopeObject locals "f") "value"))
+          value21 = andThen (lnot (lookup context scopeObject locals "activeFocus")) (fn () -> Value = (sne (lookup context scopeObject locals "text") (get (lookup context scopeObject locals "f") "value")))
           if truthy value21
             call_method (lookup context scopeObject locals "f") "set" [(lookup context scopeObject locals "text")]
           undefined
         ui.on "textChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
-          mut value22 = (gt (get (get (lookup context scopeObject locals "f") "w") "maxLen") (num 0.0))
-          if truthy value22
-            value22 = (gt (get (lookup context scopeObject locals "text") "length") (get (get (lookup context scopeObject locals "f") "w") "maxLen"))
+          value22 = andThen (gt (get (get (lookup context scopeObject locals "f") "w") "maxLen") (num 0.0)) (fn () -> Value = (gt (get (lookup context scopeObject locals "text") "length") (get (get (lookup context scopeObject locals "f") "w") "maxLen")))
           if truthy value22
             assign context scopeObject locals "text" (call_method (lookup context scopeObject locals "text") "substring" [(num 0.0), (get (get (lookup context scopeObject locals "f") "w") "maxLen")])
           undefined
     Rectangle
       anchors.fill: ui.lookup s "parent"
       visible:
-        mut value23 = (seq (get (get (ui.lookup s "f") "w") "kind") (str "checkbox"))
-        if not (truthy value23)
-          value23 = (seq (get (get (ui.lookup s "f") "w") "kind") (str "radio"))
-        value23
+        value23 = orElse (seq (get (get (ui.lookup s "f") "w") "kind") (str "checkbox")) (fn () -> Value = (seq (get (get (ui.lookup s "f") "w") "kind") (str "radio")))
+        orElse (seq (get (get (ui.lookup s "f") "w") "kind") (str "checkbox")) (fn () -> Value = (seq (get (get (ui.lookup s "f") "w") "kind") (str "radio")))
       color:
         value24 = if truthy (get (ui.lookup s "f") "changed") then (str "white") else (get (ui.lookup s "f") "tint")
         value24
@@ -187,10 +164,8 @@ def view1 -> ui.Entry
       GLabel
         anchors.centerIn: ui.lookup s "parent"
         visible:
-          mut value26 = (get (ui.lookup s "f") "changed")
-          if truthy value26
-            value26 = (get (ui.lookup s "f") "on")
-          value26
+          value26 = andThen (get (ui.lookup s "f") "changed") (fn () -> Value = (get (ui.lookup s "f") "on"))
+          andThen (get (ui.lookup s "f") "changed") (fn () -> Value = (get (ui.lookup s "f") "on"))
         text:
           value27 = if truthy (seq (get (get (ui.lookup s "f") "w") "kind") (str "radio")) then (str "●") else (str "✓")
           value27
@@ -201,45 +176,32 @@ def view1 -> ui.Entry
         cursorShape: get (ui.lookup s "Qt") "PointingHandCursor"
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
-          mut value28 = (get (lookup context scopeObject locals "f") "on")
-          if truthy value28
-            value28 = (sne (get (get (lookup context scopeObject locals "f") "w") "kind") (str "radio"))
-          mut value29 = undefined
-          if truthy value28
-            value29 = (str "Off")
+          value28 = andThen (get (lookup context scopeObject locals "f") "on") (fn () -> Value = (sne (get (get (lookup context scopeObject locals "f") "w") "kind") (str "radio")))
+          value29 = if truthy value28
+            (str "Off")
           else
             value30 = orDefault (get (get (lookup context scopeObject locals "f") "w") "on") (str "Yes")
-            value29 = value30
+            value30
           call_method (lookup context scopeObject locals "f") "set" [value29]
           undefined
     GCombo
       anchors.fill: ui.lookup s "parent"
       visible:
-        mut value31 = (seq (get (get (ui.lookup s "f") "w") "kind") (str "combo"))
-        if not (truthy value31)
-          value31 = (seq (get (get (ui.lookup s "f") "w") "kind") (str "list"))
-        value31
+        value31 = orElse (seq (get (get (ui.lookup s "f") "w") "kind") (str "combo")) (fn () -> Value = (seq (get (get (ui.lookup s "f") "w") "kind") (str "list")))
+        orElse (seq (get (get (ui.lookup s "f") "w") "kind") (str "combo")) (fn () -> Value = (seq (get (get (ui.lookup s "f") "w") "kind") (str "list")))
       model:
-        mut value32 = (get (get (ui.lookup s "f") "w") "options")
-        if not (truthy value32)
-          value32 = (arr [])
-        value32
+        value32 = orElse (get (get (ui.lookup s "f") "w") "options") (fn () -> Value = (arr []))
+        orElse (get (get (ui.lookup s "f") "w") "options") (fn () -> Value = (arr []))
       currentIndex:
-        mut value33 = (get (get (ui.lookup s "f") "w") "options")
-        if not (truthy value33)
-          value33 = (arr [])
+        value33 = orElse (get (get (ui.lookup s "f") "w") "options") (fn () -> Value = (arr []))
         (call_method value33 "indexOf" [(get (ui.lookup s "f") "value")])
       tip:
         value34 = orDefault (get (get (ui.lookup s "f") "w") "name") (str "Choose one")
         value34
       ui.bind "pixelSize" GCombo_font_pixelSize "font"
       opacity:
-        mut value36 = (get (ui.lookup s "f") "changed")
-        if not (truthy value36)
-          value36 = (ui.lookup s "hovered")
-        mut value35 = value36
-        if not (truthy value35)
-          value35 = (get (ui.lookup s "popup") "visible")
+        value36 = orElse (get (ui.lookup s "f") "changed") (fn () -> Value = (ui.lookup s "hovered"))
+        value35 = orElse (value36) (fn () -> Value = (get (ui.lookup s "popup") "visible"))
         value37 = if truthy value35 then (num 1.0) else (num 0.35)
         value37
       ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -248,13 +210,9 @@ def view1 -> ui.Entry
         (call_method (lookup context scopeObject locals "f") "set" [(get_idx (get (get (lookup context scopeObject locals "f") "w") "options") (lookup context scopeObject locals "i"))])
     GTip
       visible:
-        mut value39 = (get (ui.lookup s "hover") "hovered")
-        if truthy value39
-          value39 = (sne (get (get (ui.lookup s "f") "w") "name") (str ""))
-        mut value38 = value39
-        if truthy value38
-          value38 = (lnot (get (ui.lookup s "field") "activeFocus"))
-        value38
+        value39 = andThen (get (ui.lookup s "hover") "hovered") (fn () -> Value = (sne (get (get (ui.lookup s "f") "w") "name") (str "")))
+        value38 = andThen (value39) (fn () -> Value = (lnot (get (ui.lookup s "field") "activeFocus")))
+        andThen (value39) (fn () -> Value = (lnot (get (ui.lookup s "field") "activeFocus")))
       text:
         value40 = if truthy (get (get (ui.lookup s "f") "w") "readonly") then (str " (can't be changed)") else (str "")
         (add (get (get (ui.lookup s "f") "w") "name") value40)

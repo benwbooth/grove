@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -79,9 +80,7 @@ pub def s3Keys context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value13 "value" (str "••••••")
     obj_put value10 "rows" (arr [(object value11), (object value12), (object value13)])
     return (object value10)
-  mut value14 = (seq (lookup context scopeObject locals "p") (str "b2"))
-  if not (truthy value14)
-    value14 = (seq (lookup context scopeObject locals "p") (str "backblaze"))
+  value14 = orElse (seq (lookup context scopeObject locals "p") (str "b2")) (fn () -> Value = (seq (lookup context scopeObject locals "p") (str "backblaze")))
   if truthy value14
     return (invoke context scopeObject locals "b2" [])
   value15 = new_obj
@@ -141,9 +140,7 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   value24 = orDefault (lookup context scopeObject locals "name") (str "")
   obj_put locals "n" (call_method value24 "toLowerCase" [])
   if truthy (ge (call_method (lookup context scopeObject locals "oauth") "indexOf" [(lookup context scopeObject locals "provider")]) (num 0.0))
-    mut value25 = (seq (lookup context scopeObject locals "n") (str "client_id"))
-    if not (truthy value25)
-      value25 = (seq (lookup context scopeObject locals "n") (str "client_secret"))
+    value25 = orElse (seq (lookup context scopeObject locals "n") (str "client_id")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "client_secret")))
     if truthy value25
       value26 = new_obj
       obj_put value26 "say" (str "Leave this empty: rclone's own sign-in is used (you only need your own if you've made one).")
@@ -152,36 +149,24 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       value27 = new_obj
       obj_put value27 "say" (str "Choose Yes: your web browser opens the sign-in page; sign in and allow access, then come back here.")
       return (object value27)
-  mut value28 = (seq (lookup context scopeObject locals "provider") (str "s3"))
+  value28 = andThen (seq (lookup context scopeObject locals "provider") (str "s3")) (fn () -> Value = orElse (seq (lookup context scopeObject locals "n") (str "access_key_id")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "secret_access_key"))))
   if truthy value28
-    mut value29 = (seq (lookup context scopeObject locals "n") (str "access_key_id"))
-    if not (truthy value29)
-      value29 = (seq (lookup context scopeObject locals "n") (str "secret_access_key"))
-    value28 = value29
-  if truthy value28
-    mut value30 = undefined
-    if truthy (seq (lookup context scopeObject locals "n") (str "access_key_id"))
-      value30 = (invoke context scopeObject locals "s3Keys" [(get (lookup context scopeObject locals "answers") "provider")])
+    value30 = if truthy (seq (lookup context scopeObject locals "n") (str "access_key_id"))
+      (invoke context scopeObject locals "s3Keys" [(get (lookup context scopeObject locals "answers") "provider")])
     else
       value31 = new_obj
       obj_put value31 "say" (str "Paste the secret that was shown next to the access key (it's shown only once; if it's gone, make a new key).")
-      value30 = (object value31)
+      (object value31)
     return value30
-  mut value32 = (seq (lookup context scopeObject locals "provider") (str "b2"))
-  if truthy value32
-    value32 = (seq (lookup context scopeObject locals "n") (str "account"))
+  value32 = andThen (seq (lookup context scopeObject locals "provider") (str "b2")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "account")))
   if truthy value32
     return (invoke context scopeObject locals "b2" [])
-  mut value33 = (seq (lookup context scopeObject locals "provider") (str "b2"))
-  if truthy value33
-    value33 = (seq (lookup context scopeObject locals "n") (str "key"))
+  value33 = andThen (seq (lookup context scopeObject locals "provider") (str "b2")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "key")))
   if truthy value33
     value34 = new_obj
     obj_put value34 "say" (str "Paste the applicationKey shown with the keyID (shown only once; if it's gone, add a new key).")
     return (object value34)
-  mut value35 = (seq (lookup context scopeObject locals "provider") (str "internetarchive"))
-  if truthy value35
-    value35 = (seq (lookup context scopeObject locals "n") (str "access_key_id"))
+  value35 = andThen (seq (lookup context scopeObject locals "provider") (str "internetarchive")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "access_key_id")))
   if truthy value35
     value36 = new_obj
     obj_put value36 "url" (str "https://archive.org/account/s3.php")
@@ -202,12 +187,7 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value39 "label" (str "Generate New Keys")
     obj_put value36 "rows" (arr [(object value37), (object value38), (object value39)])
     return (object value36)
-  mut value40 = (seq (lookup context scopeObject locals "provider") (str "jottacloud"))
-  if truthy value40
-    mut value41 = (ge (call_method (lookup context scopeObject locals "n") "indexOf" [(str "token")]) (num 0.0))
-    if not (truthy value41)
-      value41 = (seq (lookup context scopeObject locals "n") (str "config_login_token"))
-    value40 = value41
+  value40 = andThen (seq (lookup context scopeObject locals "provider") (str "jottacloud")) (fn () -> Value = orElse (ge (call_method (lookup context scopeObject locals "n") "indexOf" [(str "token")]) (num 0.0)) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "config_login_token"))))
   if truthy value40
     value42 = new_obj
     obj_put value42 "url" (str "https://www.jottacloud.com/web/secure")
@@ -228,9 +208,7 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value45 "hot" (bool true)
     obj_put value42 "rows" (arr [(object value43), (object value44), (object value45)])
     return (object value42)
-  mut value46 = (seq (lookup context scopeObject locals "provider") (str "koofr"))
-  if truthy value46
-    value46 = (seq (lookup context scopeObject locals "n") (str "password"))
+  value46 = andThen (seq (lookup context scopeObject locals "provider") (str "koofr")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "password")))
   if truthy value46
     value47 = new_obj
     obj_put value47 "url" (str "https://app.koofr.net/app/admin/preferences/password")
@@ -247,9 +225,7 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value49 "hot" (bool true)
     obj_put value47 "rows" (arr [(object value48), (object value49)])
     return (object value47)
-  mut value50 = (seq (lookup context scopeObject locals "provider") (str "mailru"))
-  if truthy value50
-    value50 = (seq (lookup context scopeObject locals "n") (str "pass"))
+  value50 = andThen (seq (lookup context scopeObject locals "provider") (str "mailru")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "pass")))
   if truthy value50
     value51 = new_obj
     obj_put value51 "url" (str "https://account.mail.ru/user/2-step-auth/passwords/")
@@ -266,9 +242,7 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value53 "value" (str "••••••")
     obj_put value51 "rows" (arr [(object value52), (object value53)])
     return (object value51)
-  mut value54 = (seq (lookup context scopeObject locals "provider") (str "gofile"))
-  if truthy value54
-    value54 = (seq (lookup context scopeObject locals "n") (str "access_token"))
+  value54 = andThen (seq (lookup context scopeObject locals "provider") (str "gofile")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "access_token")))
   if truthy value54
     value55 = new_obj
     obj_put value55 "url" (str "https://gofile.io/myProfile")
@@ -282,9 +256,7 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value56 "hot" (bool true)
     obj_put value55 "rows" (arr [(object value56)])
     return (object value55)
-  mut value57 = (seq (lookup context scopeObject locals "provider") (str "pixeldrain"))
-  if truthy value57
-    value57 = (seq (lookup context scopeObject locals "n") (str "api_key"))
+  value57 = andThen (seq (lookup context scopeObject locals "provider") (str "pixeldrain")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "api_key")))
   if truthy value57
     value58 = new_obj
     obj_put value58 "url" (str "https://pixeldrain.com/user/api_keys")
@@ -302,30 +274,22 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value60 "hot" (bool true)
     obj_put value58 "rows" (arr [(object value59), (object value60)])
     return (object value58)
-  mut value61 = (seq (lookup context scopeObject locals "provider") (str "iclouddrive"))
-  if truthy value61
-    value61 = (seq (lookup context scopeObject locals "n") (str "password"))
+  value61 = andThen (seq (lookup context scopeObject locals "provider") (str "iclouddrive")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "password")))
   if truthy value61
     value62 = new_obj
     obj_put value62 "say" (str "Your Apple ID password (an app-specific password won't work here). Apple will ask to approve the sign-in on your iPhone, iPad or Mac next.")
     return (object value62)
-  mut value63 = (seq (lookup context scopeObject locals "provider") (str "iclouddrive"))
-  if truthy value63
-    value63 = (ge (call_method (lookup context scopeObject locals "n") "indexOf" [(str "2fa")]) (num 0.0))
+  value63 = andThen (seq (lookup context scopeObject locals "provider") (str "iclouddrive")) (fn () -> Value = (ge (call_method (lookup context scopeObject locals "n") "indexOf" [(str "2fa")]) (num 0.0)))
   if truthy value63
     value64 = new_obj
     obj_put value64 "say" (str "Approve the sign-in on your iPhone, iPad or Mac (\"Allow\"), then type the 6-digit code it shows.")
     return (object value64)
-  mut value65 = (seq (lookup context scopeObject locals "provider") (str "protondrive"))
-  if truthy value65
-    value65 = (seq (lookup context scopeObject locals "n") (str "2fa"))
+  value65 = andThen (seq (lookup context scopeObject locals "provider") (str "protondrive")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "2fa")))
   if truthy value65
     value66 = new_obj
     obj_put value66 "say" (str "The 6-digit code from your authenticator app (leave empty if two-factor isn't on).")
     return (object value66)
-  mut value67 = (seq (lookup context scopeObject locals "provider") (str "webdav"))
-  if truthy value67
-    value67 = (seq (lookup context scopeObject locals "n") (str "url"))
+  value67 = andThen (seq (lookup context scopeObject locals "provider") (str "webdav")) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "url")))
   if truthy value67
     value68 = new_obj
     obj_put value68 "say" (str "Your WebDAV address. Nextcloud and ownCloud show it in Files › Files settings (bottom left) › WebDAV, like https://cloud.example.com/remote.php/dav/files/you/")
@@ -341,15 +305,9 @@ pub def guide context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put value70 "hot" (bool true)
     obj_put value68 "rows" (arr [(object value69), (object value70)])
     return (object value68)
-  mut value73 = (seq (lookup context scopeObject locals "provider") (str "sftp"))
-  if not (truthy value73)
-    value73 = (seq (lookup context scopeObject locals "provider") (str "ftp"))
-  mut value72 = value73
-  if not (truthy value72)
-    value72 = (seq (lookup context scopeObject locals "provider") (str "smb"))
-  mut value71 = value72
-  if truthy value71
-    value71 = (seq (lookup context scopeObject locals "n") (str "host"))
+  value73 = orElse (seq (lookup context scopeObject locals "provider") (str "sftp")) (fn () -> Value = (seq (lookup context scopeObject locals "provider") (str "ftp")))
+  value72 = orElse (value73) (fn () -> Value = (seq (lookup context scopeObject locals "provider") (str "smb")))
+  value71 = andThen (value72) (fn () -> Value = (seq (lookup context scopeObject locals "n") (str "host")))
   if truthy value71
     value74 = new_obj
     obj_put value74 "say" (str "The server's name or address, like nas.local or 192.168.1.10 (no ftp:// or smb:// in front).")

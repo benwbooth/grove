@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -11,9 +12,7 @@ pub def load context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   assign context scopeObject locals "base" (str "")
   assign context scopeObject locals "played" (str "")
-  mut value0 = (lnot (lookup context scopeObject locals "path"))
-  if not (truthy value0)
-    value0 = (lnot (lookup context scopeObject locals "app"))
+  value0 = orElse (lnot (lookup context scopeObject locals "path")) (fn () -> Value = (lnot (lookup context scopeObject locals "app")))
   if truthy value0
     return undefined
   obj_put locals "p" (lookup context scopeObject locals "path")
@@ -26,9 +25,7 @@ pub def load context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "r" (arg inputs2.args 0)
-    mut value1 = (sne (get (lookup context scopeObject callbackScope2 "wf") "path") (lookup context scopeObject callbackScope2 "p"))
-    if not (truthy value1)
-      value1 = (get (lookup context scopeObject callbackScope2 "r") "error")
+    value1 = orElse (sne (get (lookup context scopeObject callbackScope2 "wf") "path") (lookup context scopeObject callbackScope2 "p")) (fn () -> Value = (get (lookup context scopeObject callbackScope2 "r") "error"))
     if truthy value1
       return undefined
     set (lookup context scopeObject callbackScope2 "wf") "base" (add (str "file://") (call_method (invoke context scopeObject callbackScope2 "encodeURI" [(get (lookup context scopeObject callbackScope2 "r") "base")]) "replace" [(new_regexp "#" "g"), (str "%23")]))
@@ -40,9 +37,7 @@ pub def load context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def seek context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "x" (arg arguments 0)
-  mut value2 = (get (lookup context scopeObject locals "wf") "player")
-  if truthy value2
-    value2 = (gt (get (lookup context scopeObject locals "wf") "duration") (num 0.0))
+  value2 = andThen (get (lookup context scopeObject locals "wf") "player") (fn () -> Value = (gt (get (lookup context scopeObject locals "wf") "duration") (num 0.0)))
   if truthy value2
     set (get (lookup context scopeObject locals "wf") "player") "position" (mul (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 1.0), (div (lookup context scopeObject locals "x") (lookup context scopeObject locals "width"))])]) (get (lookup context scopeObject locals "wf") "duration"))
   undefined
@@ -54,9 +49,7 @@ pub def wf_value_duration context:i64 scopeObject:i64 -> Value
 
 pub def wf_value_fraction context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value4 = (gt (lookup context scopeObject locals "duration") (num 0.0))
-  if truthy value4
-    value4 = (lookup context scopeObject locals "player")
+  value4 = andThen (gt (lookup context scopeObject locals "duration") (num 0.0)) (fn () -> Value = (lookup context scopeObject locals "player"))
   value5 = if truthy value4 then (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 1.0), (div (get (lookup context scopeObject locals "player") "position") (lookup context scopeObject locals "duration"))])]) else (num 0.0)
   value5
 

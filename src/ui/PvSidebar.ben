@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -34,9 +35,7 @@ pub def MouseArea_pressed context:i64 scopeObject:i64 arguments:Array[Value] -> 
       call_method (get (lookup context scopeObject locals "sb") "win") "clickPage" [(get (get (lookup context scopeObject locals "row") "r") "doc"), (get (get (lookup context scopeObject locals "row") "r") "i"), (num 0.0)]
     call_method (lookup context scopeObject locals "pageMenu") "popup" []
     return undefined
-  mut value18 = (lnot (call_method (get (lookup context scopeObject locals "sb") "win") "isPageSelected" [(get (get (lookup context scopeObject locals "row") "r") "doc"), (get (get (lookup context scopeObject locals "row") "r") "i")]))
-  if not (truthy value18)
-    value18 = (band (get (lookup context scopeObject locals "m") "modifiers") (bor (get (lookup context scopeObject locals "Qt") "ControlModifier") (get (lookup context scopeObject locals "Qt") "ShiftModifier")))
+  value18 = orElse (lnot (call_method (get (lookup context scopeObject locals "sb") "win") "isPageSelected" [(get (get (lookup context scopeObject locals "row") "r") "doc"), (get (get (lookup context scopeObject locals "row") "r") "i")])) (fn () -> Value = (band (get (lookup context scopeObject locals "m") "modifiers") (bor (get (lookup context scopeObject locals "Qt") "ControlModifier") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))))
   if truthy value18
     call_method (get (lookup context scopeObject locals "sb") "win") "clickPage" [(get (get (lookup context scopeObject locals "row") "r") "doc"), (get (get (lookup context scopeObject locals "row") "r") "i"), (get (lookup context scopeObject locals "m") "modifiers")]
   else
@@ -46,14 +45,10 @@ pub def MouseArea_pressed context:i64 scopeObject:i64 arguments:Array[Value] -> 
 pub def MouseArea_positionChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "m" (arg arguments 0)
-  mut value19 = (lnot (lookup context scopeObject locals "pressed"))
-  if not (truthy value19)
-    value19 = (sne (get (get (lookup context scopeObject locals "row") "r") "t") (str "page"))
+  value19 = orElse (lnot (lookup context scopeObject locals "pressed")) (fn () -> Value = (sne (get (get (lookup context scopeObject locals "row") "r") "t") (str "page")))
   if truthy value19
     return undefined
-  mut value20 = (lnot (lookup context scopeObject locals "dragging"))
-  if truthy value20
-    value20 = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "m") "y") (lookup context scopeObject locals "sy"))]) (num 8.0))
+  value20 = andThen (lnot (lookup context scopeObject locals "dragging")) (fn () -> Value = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "m") "y") (lookup context scopeObject locals "sy"))]) (num 8.0)))
   if truthy value20
     assign context scopeObject locals "dragging" (bool true)
     value21 = new_obj
@@ -78,21 +73,15 @@ pub def MouseArea_positionChanged context:i64 scopeObject:i64 arguments:Array[Va
 
 pub def MouseArea_released context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value24 = (lookup context scopeObject locals "dragging")
-  if truthy value24
-    value24 = (get (lookup context scopeObject locals "sb") "drag")
-  mut value23 = value24
-  if truthy value23
-    value23 = (ge (get (lookup context scopeObject locals "sb") "dropRow") (num 0.0))
+  value24 = andThen (lookup context scopeObject locals "dragging") (fn () -> Value = (get (lookup context scopeObject locals "sb") "drag"))
+  value23 = andThen (value24) (fn () -> Value = (ge (get (lookup context scopeObject locals "sb") "dropRow") (num 0.0)))
   if truthy value23
     obj_put locals "tr" (get_idx (get (lookup context scopeObject locals "sb") "rows") (get (lookup context scopeObject locals "sb") "dropRow"))
     if truthy (seq (get (lookup context scopeObject locals "tr") "t") (str "page"))
       value25 = if truthy (get (lookup context scopeObject locals "sb") "dropAfter") then (num 1.0) else (num 0.0)
       call_method (get (lookup context scopeObject locals "sb") "win") "movePages" [(get (get (lookup context scopeObject locals "sb") "drag") "doc"), (get (get (lookup context scopeObject locals "sb") "drag") "from"), (get (lookup context scopeObject locals "tr") "doc"), (add (get (lookup context scopeObject locals "tr") "i") value25)]
     else
-      mut value26 = (seq (get (lookup context scopeObject locals "tr") "t") (str "doc"))
-      if truthy value26
-        value26 = (seq (get (get (lookup context scopeObject locals "tr") "doc") "kind") (str "pdf"))
+      value26 = andThen (seq (get (lookup context scopeObject locals "tr") "t") (str "doc")) (fn () -> Value = (seq (get (get (lookup context scopeObject locals "tr") "doc") "kind") (str "pdf")))
       if truthy value26
         call_method (get (lookup context scopeObject locals "sb") "win") "movePages" [(get (get (lookup context scopeObject locals "sb") "drag") "doc"), (get (get (lookup context scopeObject locals "sb") "drag") "from"), (get (lookup context scopeObject locals "tr") "doc"), (num 0.0)]
   assign context scopeObject locals "dragging" (bool false)
@@ -127,31 +116,25 @@ def view1 -> ui.Entry
       spacing: 6.0
       GLabel
         text:
-          mut value1 = (get (get (ui.lookup s "row") "r") "doc")
-          if truthy value1
-            value1 = (get (get (get (ui.lookup s "row") "r") "doc") "collapsed")
+          value1 = andThen (get (get (ui.lookup s "row") "r") "doc") (fn () -> Value = (get (get (get (ui.lookup s "row") "r") "doc") "collapsed"))
           value2 = if truthy value1 then (str "▸") else (str "▾")
           value2
         color: get (ui.lookup s "Theme") "fgSecondary"
         anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
       GIcon
         name:
-          mut value3 = (get (get (ui.lookup s "row") "r") "doc")
-          if truthy value3
-            value3 = (seq (get (get (get (ui.lookup s "row") "r") "doc") "kind") (str "pdf"))
+          value3 = andThen (get (get (ui.lookup s "row") "r") "doc") (fn () -> Value = (seq (get (get (get (ui.lookup s "row") "r") "doc") "kind") (str "pdf")))
           value4 = if truthy value3 then (str "application-pdf") else (str "image-x-generic")
           value4
         size: 16.0
         anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
       GLabel
         text:
-          mut value5 = undefined
           if truthy (get (get (ui.lookup s "row") "r") "doc")
             value6 = if truthy (get (get (get (ui.lookup s "row") "r") "doc") "dirty") then (str " — Edited") else (str "")
-            value5 = (add (get (get (get (ui.lookup s "row") "r") "doc") "name") value6)
+            (add (get (get (get (ui.lookup s "row") "r") "doc") "name") value6)
           else
-            value5 = (str "")
-          value5
+            (str "")
         ui.bind "bold" GLabel_font_bold "font"
         width:
           (sub (get (ui.lookup s "thumbs") "width") (num 60.0))
@@ -168,21 +151,14 @@ def view1 -> ui.Entry
       ui.on "clicked" headArea_clicked
       GTip
         visible:
-          mut value7 = (get (ui.lookup s "parent") "containsMouse")
-          if truthy value7
-            value7 = (lnot (get (ui.lookup s "closeBtn") "hovered"))
-          value7
+          value7 = andThen (get (ui.lookup s "parent") "containsMouse") (fn () -> Value = (lnot (get (ui.lookup s "closeBtn") "hovered")))
+          andThen (get (ui.lookup s "parent") "containsMouse") (fn () -> Value = (lnot (get (ui.lookup s "closeBtn") "hovered")))
         text: "Show or hide this document's pages (right-click to close it)"
     GButton
       @id closeBtn
       visible:
-        mut value8 = (seq (get (get (ui.lookup s "row") "r") "t") (str "doc"))
-        if truthy value8
-          mut value9 = (get (ui.lookup s "headArea") "containsMouse")
-          if not (truthy value9)
-            value9 = (ui.lookup s "hovered")
-          value8 = value9
-        value8
+        value8 = andThen (seq (get (get (ui.lookup s "row") "r") "t") (str "doc")) (fn () -> Value = orElse (get (ui.lookup s "headArea") "containsMouse") (fn () -> Value = (ui.lookup s "hovered")))
+        andThen (seq (get (get (ui.lookup s "row") "r") "t") (str "doc")) (fn () -> Value = orElse (get (ui.lookup s "headArea") "containsMouse") (fn () -> Value = (ui.lookup s "hovered")))
       anchors.right: get (ui.lookup s "parent") "right"
       ui.value "rightMargin" (num 8.0) "anchors"
       anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
@@ -234,9 +210,7 @@ def view1 -> ui.Entry
         visible:
           mut value15 = (seq (get (get (ui.lookup s "row") "r") "t") (str "page"))
           if truthy value15
-            mut value16 = (get (get (get (ui.lookup s "row") "r") "doc") "bookmarks")
-            if not (truthy value16)
-              value16 = (arr [])
+            value16 = orElse (get (get (get (ui.lookup s "row") "r") "doc") "bookmarks") (fn () -> Value = (arr []))
             value15 = (ge (call_method value16 "indexOf" [(get (get (ui.lookup s "row") "r") "i")]) (num 0.0))
           value15
         name: "bookmarks"
@@ -274,10 +248,8 @@ def view1 -> ui.Entry
         undefined
       GTip
         visible:
-          mut value27 = (get (ui.lookup s "parent") "containsMouse")
-          if truthy value27
-            value27 = (lnot (get (ui.lookup s "parent") "pressed"))
-          value27
+          value27 = andThen (get (ui.lookup s "parent") "containsMouse") (fn () -> Value = (lnot (get (ui.lookup s "parent") "pressed")))
+          andThen (get (ui.lookup s "parent") "containsMouse") (fn () -> Value = (lnot (get (ui.lookup s "parent") "pressed")))
         text:
           value28 = if truthy (seq (get (get (ui.lookup s "row") "r") "t") (str "page")) then (add (add (str "Page ") (add (get (get (ui.lookup s "row") "r") "i") (num 1.0))) (str ". Drag to move it; right-click for more")) else (get (get (get (ui.lookup s "row") "r") "doc") "name")
           value28
@@ -325,31 +297,25 @@ def view2 -> ui.Entry
       anchors.fill: ui.lookup s "parent"
       radius: 5.0
       color:
-        mut value29 = undefined
         if truthy (get (ui.lookup s "parent") "current")
           value30 = if truthy (get (get (ui.lookup s "sb") "win") "active") then (get (ui.lookup s "Theme") "accent") else (get (ui.lookup s "Theme") "selectedInactive")
-          value29 = value30
+          value30
         else
           value31 = if truthy (get (ui.lookup s "tm") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
-          value29 = value31
-        value29
+          value31
     GLabel
       x:
         (add (num 4.0) (mul (get (ui.lookup s "modelData") "depth") (num 14.0)))
       anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
       text:
-        mut value32 = undefined
         if truthy (get (ui.lookup s "modelData") "kids")
           value33 = if truthy (sne (get_idx (get (ui.lookup s "sb") "tocOpen") (get (ui.lookup s "modelData") "id")) undefined) then (get_idx (get (ui.lookup s "sb") "tocOpen") (get (ui.lookup s "modelData") "id")) else (lt (get (ui.lookup s "modelData") "depth") (num 1.0))
           value34 = if truthy value33 then (str "▾") else (str "▸")
-          value32 = value34
+          value34
         else
-          value32 = (str "")
-        value32
+          (str "")
       color:
-        mut value35 = (get (ui.lookup s "parent") "current")
-        if truthy value35
-          value35 = (get (get (ui.lookup s "sb") "win") "active")
+        value35 = andThen (get (ui.lookup s "parent") "current") (fn () -> Value = (get (get (ui.lookup s "sb") "win") "active"))
         value36 = if truthy value35 then (get (ui.lookup s "Theme") "accentText") else (get (ui.lookup s "Theme") "fgSecondary")
         value36
       MouseArea
@@ -374,9 +340,7 @@ def view2 -> ui.Entry
       elide: get (ui.lookup s "Text") "ElideRight"
       ui.bind "bold" GLabel_font_bold2 "font"
       color:
-        mut value39 = (get (ui.lookup s "parent") "current")
-        if truthy value39
-          value39 = (get (get (ui.lookup s "sb") "win") "active")
+        value39 = andThen (get (ui.lookup s "parent") "current") (fn () -> Value = (get (get (ui.lookup s "sb") "win") "active"))
         value40 = if truthy value39 then (get (ui.lookup s "Theme") "accentText") else (get (ui.lookup s "Theme") "fg")
         value40
     GLabel
@@ -388,9 +352,7 @@ def view2 -> ui.Entry
         value41 = if truthy (ge (get (get (lookup context scopeObject locals "modelData") "o") "page") (num 0.0)) then (invoke context scopeObject locals "String" [(add (get (get (lookup context scopeObject locals "modelData") "o") "page") (num 1.0))]) else (str "")
         value41
       color:
-        mut value42 = (get (ui.lookup s "parent") "current")
-        if truthy value42
-          value42 = (get (get (ui.lookup s "sb") "win") "active")
+        value42 = andThen (get (ui.lookup s "parent") "current") (fn () -> Value = (get (get (ui.lookup s "sb") "win") "active"))
         value43 = if truthy value42 then (get (ui.lookup s "Theme") "accentText") else (get (ui.lookup s "Theme") "fgSecondary")
         value43
       font.pixelSize: get (ui.lookup s "Theme") "small"
@@ -514,13 +476,11 @@ def view5 -> ui.Entry
       (add (get (ui.lookup s "rc") "implicitHeight") (num 10.0))
     radius: 5.0
     color:
-      mut value49 = undefined
       if truthy (seq (ui.lookup s "index") (get (get (ui.lookup s "sb") "win") "searchIndex"))
-        value49 = (get (ui.lookup s "Theme") "accent")
+        (get (ui.lookup s "Theme") "accent")
       else
         value50 = if truthy (get (ui.lookup s "rm") "containsMouse") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
-        value49 = value50
-      value49
+        value50
     Column
       @id rc
       x: 8.0
@@ -563,14 +523,10 @@ pub def sb_rowsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argume
       obj_put value56 "t" (str "doc")
       obj_put value56 "doc" (lookup context scopeObject locals "d")
       call_method (lookup context scopeObject locals "r") "push" [(object value56)]
-    mut value57 = (lookup context scopeObject locals "many")
-    if truthy value57
-      value57 = (get (lookup context scopeObject locals "d") "collapsed")
+    value57 = andThen (lookup context scopeObject locals "many") (fn () -> Value = (get (lookup context scopeObject locals "d") "collapsed"))
     if truthy value57
       continue
-    mut value58 = (seq (get (lookup context scopeObject locals "d") "kind") (str "image"))
-    if not (truthy value58)
-      value58 = (seq (get (lookup context scopeObject locals "d") "kind") (str "text"))
+    value58 = orElse (seq (get (lookup context scopeObject locals "d") "kind") (str "image")) (fn () -> Value = (seq (get (lookup context scopeObject locals "d") "kind") (str "text")))
     if truthy value58
       value59 = new_obj
       obj_put value59 "t" (str "image")
@@ -601,12 +557,8 @@ pub def sb_tocRowsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
   locals = childScope parentEnv
   obj_put locals "out" (arr [])
   obj_put locals "d" (get (lookup context scopeObject locals "win") "cur")
-  mut value66 = (lnot (lookup context scopeObject locals "d"))
-  if not (truthy value66)
-    value66 = (lnot (get (lookup context scopeObject locals "d") "info"))
-  mut value65 = value66
-  if not (truthy value65)
-    value65 = (lnot (get (get (lookup context scopeObject locals "d") "info") "outline"))
+  value66 = orElse (lnot (lookup context scopeObject locals "d")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "d") "info")))
+  value65 = orElse (value66) (fn () -> Value = (lnot (get (get (lookup context scopeObject locals "d") "info") "outline")))
   if truthy value65
     return (lookup context scopeObject locals "out")
   onResultStage11 = fn (replyStage11:Call) -> Value
@@ -623,18 +575,11 @@ pub def sb_tocRowsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
       obj_put value67 "o" (lookup context scopeObject callbackScope1 "o")
       obj_put value67 "depth" (lookup context scopeObject callbackScope1 "depth")
       obj_put value67 "id" (lookup context scopeObject callbackScope1 "id")
-      mut value68 = (get (lookup context scopeObject callbackScope1 "o") "kids")
-      if truthy value68
-        value68 = (gt (get (get (lookup context scopeObject callbackScope1 "o") "kids") "length") (num 0.0))
+      value68 = andThen (get (lookup context scopeObject callbackScope1 "o") "kids") (fn () -> Value = (gt (get (get (lookup context scopeObject callbackScope1 "o") "kids") "length") (num 0.0)))
       obj_put value67 "kids" value68
       call_method (lookup context scopeObject callbackScope1 "out") "push" [(object value67)]
-      mut value70 = (get (lookup context scopeObject callbackScope1 "o") "kids")
-      if truthy value70
-        value70 = (get (get (lookup context scopeObject callbackScope1 "o") "kids") "length")
-      mut value69 = value70
-      if truthy value69
-        value71 = if truthy (sne (get_idx (lookup context scopeObject callbackScope1 "tocOpen") (lookup context scopeObject callbackScope1 "id")) undefined) then (get_idx (lookup context scopeObject callbackScope1 "tocOpen") (lookup context scopeObject callbackScope1 "id")) else (lt (lookup context scopeObject callbackScope1 "depth") (num 1.0))
-        value69 = value71
+      value70 = andThen (get (lookup context scopeObject callbackScope1 "o") "kids") (fn () -> Value = (get (get (lookup context scopeObject callbackScope1 "o") "kids") "length"))
+      value69 = andThen (value70) (fn () -> Value = (if truthy (sne (get_idx (lookup context scopeObject callbackScope1 "tocOpen") (lookup context scopeObject callbackScope1 "id")) undefined) then (get_idx (lookup context scopeObject callbackScope1 "tocOpen") (lookup context scopeObject callbackScope1 "id")) else (lt (lookup context scopeObject callbackScope1 "depth") (num 1.0))))
       if truthy value69
         invoke context scopeObject callbackScope1 "walk" [(get (lookup context scopeObject callbackScope1 "o") "kids"), (add (lookup context scopeObject callbackScope1 "depth") (num 1.0)), (lookup context scopeObject callbackScope1 "id")]
       undefined
@@ -648,15 +593,11 @@ pub def sb_tocRowsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
 pub def sb_tocCurrentCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "d" (get (lookup context scopeObject locals "win") "cur")
-  mut value72 = (lnot (lookup context scopeObject locals "d"))
-  if not (truthy value72)
-    value72 = (lnot (get (lookup context scopeObject locals "d") "pages"))
+  value72 = orElse (lnot (lookup context scopeObject locals "d")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "d") "pages")))
   if truthy value72
     return (neg (num 1.0))
   obj_put locals "p" (get_idx (get (lookup context scopeObject locals "d") "pages") (get (lookup context scopeObject locals "win") "currentPage"))
-  mut value73 = (lookup context scopeObject locals "p")
-  if truthy value73
-    value73 = (seq (get (lookup context scopeObject locals "p") "src") (get (lookup context scopeObject locals "d") "path"))
+  value73 = andThen (lookup context scopeObject locals "p") (fn () -> Value = (seq (get (lookup context scopeObject locals "p") "src") (get (lookup context scopeObject locals "d") "path")))
   value74 = if truthy value73 then (get (lookup context scopeObject locals "p") "page") else (get (lookup context scopeObject locals "win") "currentPage")
   obj_put locals "at" value74
   obj_put locals "best" (neg (num 1.0))
@@ -664,9 +605,7 @@ pub def sb_tocCurrentCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] 
     callbackScope2 = childScope locals
     obj_put callbackScope2 "r" (arg inputs2.args 0)
     obj_put callbackScope2 "i" (arg inputs2.args 1)
-    mut value75 = (ge (get (get (lookup context scopeObject callbackScope2 "r") "o") "page") (num 0.0))
-    if truthy value75
-      value75 = (le (get (get (lookup context scopeObject callbackScope2 "r") "o") "page") (lookup context scopeObject callbackScope2 "at"))
+    value75 = andThen (ge (get (get (lookup context scopeObject callbackScope2 "r") "o") "page") (num 0.0)) (fn () -> Value = (le (get (get (lookup context scopeObject callbackScope2 "r") "o") "page") (lookup context scopeObject callbackScope2 "at")))
     if truthy value75
       assign context scopeObject callbackScope2 "best" (lookup context scopeObject callbackScope2 "i")
     undefined
@@ -791,37 +730,29 @@ def view6 -> ui.Entry
         text: "Insert Blank Page"
         iconName: "document-new"
         enabled:
-          mut value78 = (get (get (ui.lookup s "sb") "win") "cur")
-          if truthy value78
-            value78 = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf"))
-          value78
+          value78 = andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
+          andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "sb") "win") "insertBlank" []))
       GMenuItem
         text: "Insert Page from File…"
         iconName: "document-import"
         enabled:
-          mut value79 = (get (get (ui.lookup s "sb") "win") "cur")
-          if truthy value79
-            value79 = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf"))
-          value79
+          value79 = andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
+          andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "sb") "win") "insertFromFile" []))
       GMenuItem
         text: "Export Page as Picture…"
         iconName: "document-export"
         enabled:
-          mut value80 = (get (get (ui.lookup s "sb") "win") "cur")
-          if truthy value80
-            value80 = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf"))
-          value80
+          value80 = andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
+          andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "sb") "win") "exportPage" []))
       GMenuItem
         text: "Add Bookmark"
         iconName: "bookmark-new"
         enabled:
-          mut value81 = (get (get (ui.lookup s "sb") "win") "cur")
-          if truthy value81
-            value81 = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf"))
-          value81
+          value81 = andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
+          andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "sb") "win") "toggleBookmark" []))
       ui.leaf "GMenuSeparator"
       GMenuItem
@@ -829,10 +760,8 @@ def view6 -> ui.Entry
         iconName: "edit-delete"
         shortcutText: "Delete"
         enabled:
-          mut value82 = (get (get (ui.lookup s "sb") "win") "cur")
-          if truthy value82
-            value82 = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf"))
-          value82
+          value82 = andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
+          andThen (get (get (ui.lookup s "sb") "win") "cur") (fn () -> Value = (seq (get (get (get (ui.lookup s "sb") "win") "cur") "kind") (str "pdf")))
         ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "sb") "win") "deletePages" []))
     ListView
       @id toc
@@ -889,15 +818,11 @@ def view6 -> ui.Entry
         (seq (get (ui.lookup s "sb") "mode") (str "bookmarks"))
       clip: true
       model:
-        mut value86 = undefined
         if truthy (get (get (ui.lookup s "sb") "win") "cur")
-          mut value87 = (get (get (get (ui.lookup s "sb") "win") "cur") "bookmarks")
-          if not (truthy value87)
-            value87 = (arr [])
-          value86 = value87
+          value87 = orElse (get (get (get (ui.lookup s "sb") "win") "cur") "bookmarks") (fn () -> Value = (arr []))
+          value87
         else
-          value86 = (arr [])
-        value86
+          (arr [])
       @attached ScrollBar
         ui.reference "vertical" 29
       ui.delegate "delegate" "Item" buildItem_delegate3
@@ -923,27 +848,19 @@ def view6 -> ui.Entry
         (sub (get (ui.lookup s "parent") "width") (num 20.0))
       GLabel
         text:
-          mut value89 = undefined
           if truthy (get (get (ui.lookup s "sb") "win") "searching")
-            value89 = (str "Searching…")
+            (str "Searching…")
           else
-            mut value90 = (get (get (ui.lookup s "sb") "win") "searchHits")
-            if not (truthy value90)
-              value90 = (arr [])
+            value90 = orElse (get (get (ui.lookup s "sb") "win") "searchHits") (fn () -> Value = (arr []))
             mut value91 = undefined
             if truthy (seq (get value90 "length") (num 0.0))
               value91 = (str "Not found")
             else
-              mut value92 = (get (get (ui.lookup s "sb") "win") "searchHits")
-              if not (truthy value92)
-                value92 = (arr [])
-              mut value93 = (get (get (ui.lookup s "sb") "win") "searchHits")
-              if not (truthy value93)
-                value93 = (arr [])
+              value92 = orElse (get (get (ui.lookup s "sb") "win") "searchHits") (fn () -> Value = (arr []))
+              value93 = orElse (get (get (ui.lookup s "sb") "win") "searchHits") (fn () -> Value = (arr []))
               value94 = if truthy (seq (get value93 "length") (num 1.0)) then (str " match") else (str " matches")
               value91 = (add (get value92 "length") value94)
-            value89 = value91
-          value89
+            value91
         ui.value "bold" (bool true) "font"
     ListView
       @id results
@@ -953,10 +870,8 @@ def view6 -> ui.Entry
       visible: seq (get (ui.lookup s "sb") "mode") (str "search")
       clip: true
       model:
-        mut value95 = (get (get (ui.lookup s "sb") "win") "searchHits")
-        if not (truthy value95)
-          value95 = (arr [])
-        value95
+        value95 = orElse (get (get (ui.lookup s "sb") "win") "searchHits") (fn () -> Value = (arr []))
+        orElse (get (get (ui.lookup s "sb") "win") "searchHits") (fn () -> Value = (arr []))
       @attached ScrollBar
         ui.reference "vertical" 35
       currentIndex: get (get (ui.lookup s "sb") "win") "searchIndex"

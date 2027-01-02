@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -46,10 +47,8 @@ def view1 -> ui.Entry
       @id fh
     GTip
       visible:
-        mut value1 = (get (ui.lookup s "fh") "hovered")
-        if truthy value1
-          value1 = (sne (get (ui.lookup s "parent") "tip") (str ""))
-        value1
+        value1 = andThen (get (ui.lookup s "fh") "hovered") (fn () -> Value = (sne (get (ui.lookup s "parent") "tip") (str "")))
+        andThen (get (ui.lookup s "fh") "hovered") (fn () -> Value = (sne (get (ui.lookup s "parent") "tip") (str "")))
       text: get (ui.lookup s "parent") "tip"
 
 pub def tick context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -68,9 +67,7 @@ pub def tick context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     assign context scopeObject locals "phase" (str "running")
   if truthy (seq (get (lookup context scopeObject locals "s") "state") (str "done"))
     return (invoke context scopeObject locals "end" [(lookup context scopeObject locals "s")])
-  mut value3 = (seq (get (lookup context scopeObject locals "s") "state") (str "failed"))
-  if not (truthy value3)
-    value3 = (seq (get (lookup context scopeObject locals "s") "state") (str "cancelled"))
+  value3 = orElse (seq (get (lookup context scopeObject locals "s") "state") (str "failed")) (fn () -> Value = (seq (get (lookup context scopeObject locals "s") "state") (str "cancelled")))
   if truthy value3
     return (invoke context scopeObject locals "fail" [(lookup context scopeObject locals "s")])
   undefined
@@ -79,23 +76,18 @@ pub def end context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "s" (arg arguments 0)
   call_method (lookup context scopeObject locals "poll") "stop" []
-  mut value5 = (get (lookup context scopeObject locals "s") "report")
-  if truthy value5
-    value5 = (get (get (lookup context scopeObject locals "s") "report") "errors")
-  mut value4 = value5
-  if not (truthy value4)
-    value4 = (arr [])
+  value5 = andThen (get (lookup context scopeObject locals "s") "report") (fn () -> Value = (get (get (lookup context scopeObject locals "s") "report") "errors"))
+  value4 = orElse (value5) (fn () -> Value = (arr []))
   obj_put locals "errs" value4
   assign context scopeObject locals "phase" (str "done")
   if truthy (seq (lookup context scopeObject locals "kind") (str "test"))
-    mut value6 = undefined
-    if truthy (get (lookup context scopeObject locals "errs") "length")
+    value6 = if truthy (get (lookup context scopeObject locals "errs") "length")
       value7 = if truthy (seq (get (lookup context scopeObject locals "errs") "length") (num 1.0)) then (str " problem found:\n") else (str " problems found:\n")
-      value6 = (add (add (get (lookup context scopeObject locals "errs") "length") value7) (call_method (lookup context scopeObject locals "errs") "join" [(str "\n")]))
+      (add (add (get (lookup context scopeObject locals "errs") "length") value7) (call_method (lookup context scopeObject locals "errs") "join" [(str "\n")]))
     else
       value8 = if truthy (seq (get (get (lookup context scopeObject locals "s") "report") "files") (num 1.0)) then (str " file") else (str " files")
       value9 = orDefault (get (get (lookup context scopeObject locals "s") "report") "bytes") (num 0.0)
-      value6 = (add (add (add (add (add (str "No errors found. ") (get (get (lookup context scopeObject locals "s") "report") "files")) value8) (str ", ")) (call_method (lookup context scopeObject locals "app") "size" [value9])) (str " checked."))
+      (add (add (add (add (add (str "No errors found. ") (get (get (lookup context scopeObject locals "s") "report") "files")) value8) (str ", ")) (call_method (lookup context scopeObject locals "app") "size" [value9])) (str " checked."))
     assign context scopeObject locals "message" value6
     invoke context scopeObject locals "showAgain" []
   else
@@ -112,17 +104,14 @@ pub def reportFailure context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
   locals = rootScope
   obj_put locals "s" (arg arguments 0)
   call_method (lookup context scopeObject locals "poll") "stop" []
-  mut value11 = (seq (get (lookup context scopeObject locals "s") "code") (str "needPassword"))
-  if not (truthy value11)
-    value11 = (seq (get (lookup context scopeObject locals "s") "code") (str "badPassword"))
+  value11 = orElse (seq (get (lookup context scopeObject locals "s") "code") (str "needPassword")) (fn () -> Value = (seq (get (lookup context scopeObject locals "s") "code") (str "badPassword")))
   if truthy value11
     assign context scopeObject locals "phase" (str "password")
-    mut value12 = undefined
-    if truthy (seq (get (lookup context scopeObject locals "s") "code") (str "badPassword"))
-      value12 = (str "That password didn't work. Try again:")
+    value12 = if truthy (seq (get (lookup context scopeObject locals "s") "code") (str "badPassword"))
+      (str "That password didn't work. Try again:")
     else
       value13 = orDefault (get (lookup context scopeObject locals "args") "archive") (str "")
-      value12 = (add (add (str "“") (invoke context scopeObject locals "name" [value13])) (str "” is protected by a password."))
+      (add (add (str "“") (invoke context scopeObject locals "name" [value13])) (str "” is protected by a password."))
     assign context scopeObject locals "message" value12
     set (lookup context scopeObject locals "pwField") "text" (str "")
     invoke context scopeObject locals "showAgain" []
@@ -159,9 +148,7 @@ pub def retryWithPassword context:i64 scopeObject:i64 arguments:Array[Value] -> 
 pub def hms context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "sec" (arg arguments 0)
-  mut value20 = (lnot (invoke context scopeObject locals "isFinite" [(lookup context scopeObject locals "sec")]))
-  if not (truthy value20)
-    value20 = (lt (lookup context scopeObject locals "sec") (num 0.0))
+  value20 = orElse (lnot (invoke context scopeObject locals "isFinite" [(lookup context scopeObject locals "sec")])) (fn () -> Value = (lt (lookup context scopeObject locals "sec") (num 0.0)))
   if truthy value20
     return (str "—")
   assign context scopeObject locals "sec" (call_method (lookup context scopeObject locals "Math") "round" [(lookup context scopeObject locals "sec")])
@@ -219,21 +206,14 @@ def view2 -> ui.Entry
     ui.method "answer" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       obj_put locals "a" (arg arguments 0)
-      mut value16 = (get (lookup context scopeObject locals "allBox") "checked")
-      if truthy value16
-        value16 = (sne (lookup context scopeObject locals "a") (str "cancel"))
+      value16 = andThen (get (lookup context scopeObject locals "allBox") "checked") (fn () -> Value = (sne (lookup context scopeObject locals "a") (str "cancel")))
       value17 = if truthy value16 then (add (lookup context scopeObject locals "a") (str "All")) else (lookup context scopeObject locals "a")
       call_method (lookup context scopeObject locals "grove") "arcAnswer" [(lookup context scopeObject locals "jobId"), value17]
       assign context scopeObject locals "phase" (str "running")
       undefined
     ui.method "cancel" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value18 = (ge (lookup context scopeObject locals "jobId") (num 0.0))
-      if truthy value18
-        mut value19 = (seq (lookup context scopeObject locals "phase") (str "running"))
-        if not (truthy value19)
-          value19 = (seq (lookup context scopeObject locals "phase") (str "asking"))
-        value18 = value19
+      value18 = andThen (ge (lookup context scopeObject locals "jobId") (num 0.0)) (fn () -> Value = orElse (seq (lookup context scopeObject locals "phase") (str "running")) (fn () -> Value = (seq (lookup context scopeObject locals "phase") (str "asking"))))
       if truthy value18
         call_method (lookup context scopeObject locals "grove") "arcCancel" [(lookup context scopeObject locals "jobId")]
       else
@@ -256,13 +236,11 @@ def view2 -> ui.Entry
       value25 = if truthy (gt (get (ui.lookup s "snap") "total") (num 0.0)) then (call_method (ui.lookup s "Math") "min" [(num 1.0), (div (get (ui.lookup s "snap") "done") (get (ui.lookup s "snap") "total"))]) else (num 0.0)
       value25
     speed:
-      mut value26 = undefined
       if truthy (gt (get (ui.lookup s "snap") "elapsed") (num 0.2))
         value27 = orDefault (get (ui.lookup s "snap") "bytes") (num 0.0)
-        value26 = (div value27 (get (ui.lookup s "snap") "elapsed"))
+        (div value27 (get (ui.lookup s "snap") "elapsed"))
       else
-        value26 = (num 0.0)
-      value26
+        (num 0.0)
     remaining:
       value28 = if truthy (gt (ui.lookup s "fraction") (num 0.01)) then (div (mul (get (ui.lookup s "snap") "elapsed") (sub (num 1.0) (ui.lookup s "fraction"))) (ui.lookup s "fraction")) else (neg (num 1.0))
       value28
@@ -277,9 +255,8 @@ def view2 -> ui.Entry
     title:
       mut value29 = (get (ui.lookup s "snap") "title")
       if not (truthy value29)
-        mut value30 = undefined
-        if truthy (seq (ui.lookup s "kind") (str "test"))
-          value30 = (str "Testing")
+        value30 = if truthy (seq (ui.lookup s "kind") (str "test"))
+          (str "Testing")
         else
           mut value31 = undefined
           if truthy (seq (ui.lookup s "kind") (str "create"))
@@ -287,7 +264,7 @@ def view2 -> ui.Entry
           else
             value32 = if truthy (seq (ui.lookup s "kind") (str "update")) then (str "Updating") else (str "Extracting")
             value31 = value32
-          value30 = value31
+          value31
         value29 = value30
       value29
     ui.on "completed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -333,13 +310,11 @@ def view2 -> ui.Entry
           GIcon
             size: 40.0
             name:
-              mut value34 = undefined
               if truthy (seq (get (ui.lookup s "pw") "kind") (str "create"))
-                value34 = (str "package-x-generic|archive-insert")
+                (str "package-x-generic|archive-insert")
               else
                 value35 = if truthy (seq (get (ui.lookup s "pw") "kind") (str "test")) then (str "package-x-generic|dialog-ok") else (str "package-x-generic|archive-extract")
-                value34 = value35
-              value34
+                value35
           Column
             width:
               (sub (get (ui.lookup s "parent") "width") (num 52.0))
@@ -354,11 +329,10 @@ def view2 -> ui.Entry
               color: get (ui.lookup s "Theme") "fgSecondary"
               elide: get (ui.lookup s "Text") "ElideMiddle"
               text:
-                mut value36 = undefined
                 if truthy (seq (get (ui.lookup s "pw") "phase") (str "running"))
                   value37 = if truthy (get (ui.lookup s "pw") "paused") then (str "Paused — ") else (str "")
                   value38 = orDefault (get (get (ui.lookup s "pw") "snap") "current") (str "Starting…")
-                  value36 = (add value37 value38)
+                  (add value37 value38)
                 else
                   mut value39 = undefined
                   if truthy (seq (get (ui.lookup s "pw") "phase") (str "done"))
@@ -366,14 +340,11 @@ def view2 -> ui.Entry
                   else
                     value40 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "asking")) then (str "Waiting for you") else (str "")
                     value39 = value40
-                  value36 = value39
-                value36
+                  value39
         Rectangle
           visible:
-            mut value41 = (seq (get (ui.lookup s "pw") "phase") (str "running"))
-            if not (truthy value41)
-              value41 = (seq (get (ui.lookup s "pw") "phase") (str "asking"))
-            value41
+            value41 = orElse (seq (get (ui.lookup s "pw") "phase") (str "running")) (fn () -> Value = (seq (get (ui.lookup s "pw") "phase") (str "asking")))
+            orElse (seq (get (ui.lookup s "pw") "phase") (str "running")) (fn () -> Value = (seq (get (ui.lookup s "pw") "phase") (str "asking")))
           width: get (ui.lookup s "parent") "width"
           height: 6.0
           radius: 3.0
@@ -410,13 +381,11 @@ def view2 -> ui.Entry
             tip: "Estimated from the speed so far"
           ArcProgressWindow.Fact
             k:
-              mut value44 = undefined
               if truthy (seq (get (ui.lookup s "pw") "kind") (str "create"))
-                value44 = (str "Read")
+                (str "Read")
               else
                 value45 = if truthy (seq (get (ui.lookup s "pw") "kind") (str "test")) then (str "Checked") else (str "Written")
-                value44 = value45
-              value44
+                value45
             v:
               value46 = orDefault (get (get (ui.lookup s "pw") "snap") "bytes") (num 0.0)
               (call_method (get (ui.lookup s "pw") "app") "size" [value46])
@@ -543,10 +512,8 @@ def view2 -> ui.Entry
             tip: "Show the characters as you type"
         GLabel
           visible:
-            mut value57 = (seq (get (ui.lookup s "pw") "phase") (str "done"))
-            if not (truthy value57)
-              value57 = (seq (get (ui.lookup s "pw") "phase") (str "failed"))
-            value57
+            value57 = orElse (seq (get (ui.lookup s "pw") "phase") (str "done")) (fn () -> Value = (seq (get (ui.lookup s "pw") "phase") (str "failed")))
+            orElse (seq (get (ui.lookup s "pw") "phase") (str "done")) (fn () -> Value = (seq (get (ui.lookup s "pw") "phase") (str "failed")))
           width: get (ui.lookup s "parent") "width"
           wrapMode: get (ui.lookup s "Text") "Wrap"
           elide: get (ui.lookup s "Text") "ElideNone"
@@ -584,13 +551,11 @@ def view2 -> ui.Entry
               undefined
           PushButton
             text:
-              mut value61 = undefined
               if truthy (seq (get (ui.lookup s "pw") "phase") (str "password"))
-                value61 = (str "Cancel")
+                (str "Cancel")
               else
                 value62 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "running")) then (str "Cancel") else (str "Close")
-                value61 = value62
-              value61
+                value62
             tip:
               value63 = if truthy (seq (get (ui.lookup s "pw") "phase") (str "running")) then (str "Stop (nothing half-made is left behind)") else (str "Close this window")
               value63

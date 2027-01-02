@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -28,9 +29,7 @@ pub def m_driveCallCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
 pub def m_driveCallCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value3 = (lookup context scopeObject locals "r")
-  if truthy value3
-    value3 = (get (lookup context scopeObject locals "r") "error")
+  value3 = andThen (lookup context scopeObject locals "r") (fn () -> Value = (get (lookup context scopeObject locals "r") "error"))
   if truthy value3
     call_method (get (get (lookup context scopeObject locals "m") "pane") "win") "toast" [(str "error"), (get (lookup context scopeObject locals "r") "error")]
   else
@@ -44,9 +43,7 @@ pub def m_copyDriveLinkCallback context:i64 scopeObject:i64 parentEnv:Arc[Object
   obj_put locals "r" (arg arguments 0)
   if truthy (get (lookup context scopeObject locals "r") "url")
     call_method (get (get (lookup context scopeObject locals "m") "pane") "grove") "copyText" [(get (lookup context scopeObject locals "r") "url")]
-    mut value6 = (get (lookup context scopeObject locals "r") "name")
-    if not (truthy value6)
-      value6 = (get (get (lookup context scopeObject locals "m") "target") "name")
+    value6 = orElse (get (lookup context scopeObject locals "r") "name") (fn () -> Value = (get (get (lookup context scopeObject locals "m") "target") "name"))
     call_method (get (get (lookup context scopeObject locals "m") "pane") "win") "toast" [(str "info"), (add (add (str "Link to “") value6) (str "” copied."))]
   undefined
 
@@ -71,9 +68,7 @@ pub def m_unsyncCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "r" (arg inputs2.args 0)
-    mut value9 = (lookup context scopeObject callbackScope2 "r")
-    if truthy value9
-      value9 = (get (lookup context scopeObject callbackScope2 "r") "error")
+    value9 = andThen (lookup context scopeObject callbackScope2 "r") (fn () -> Value = (get (lookup context scopeObject callbackScope2 "r") "error"))
     if truthy value9
       call_method (get (lookup context scopeObject callbackScope2 "pane") "win") "toast" [(str "error"), (get (lookup context scopeObject callbackScope2 "r") "error")]
     else
@@ -191,9 +186,7 @@ pub def m_aboutToShow context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
     if not (truthy (lt (lookup context scopeObject locals "i") (lookup context scopeObject locals "count")))
       break
     obj_put locals "it" (invoke context scopeObject locals "itemAt" [(lookup context scopeObject locals "i")])
-    mut value31 = (lookup context scopeObject locals "it")
-    if truthy value31
-      value31 = (seq (get (lookup context scopeObject locals "it") "subMenu") (lookup context scopeObject locals "driveMenu"))
+    value31 = andThen (lookup context scopeObject locals "it") (fn () -> Value = (seq (get (lookup context scopeObject locals "it") "subMenu") (lookup context scopeObject locals "driveMenu")))
     if truthy value31
       set (lookup context scopeObject locals "it") "visible" (get (lookup context scopeObject locals "m") "inCloud")
       value32 = if truthy (get (lookup context scopeObject locals "m") "inCloud") then (get (lookup context scopeObject locals "it") "implicitHeight") else (num 0.0)
@@ -271,10 +264,8 @@ def view5 -> ui.Entry
       value19 = orDefault (get (ui.lookup s "target") "name") (str "")
       (call_method (new_regexp "\\.(iso|img|dmg)\$" "i") "test" [value19])
     split:
-      mut value20 = (get (get (ui.lookup s "pane") "win") "currentTab")
-      if truthy value20
-        value20 = (get (get (get (ui.lookup s "pane") "win") "currentTab") "split")
-      value20
+      value20 = andThen (get (get (ui.lookup s "pane") "win") "currentTab") (fn () -> Value = (get (get (get (ui.lookup s "pane") "win") "currentTab") "split"))
+      andThen (get (get (ui.lookup s "pane") "win") "currentTab") (fn () -> Value = (get (get (get (ui.lookup s "pane") "win") "currentTab") "split"))
     cloudRoot:
       mut value21 = (get (ui.lookup s "m") "one")
       if truthy value21
@@ -283,19 +274,15 @@ def view5 -> ui.Entry
       value23 = if truthy value21 then (call_method (ui.lookup s "pane") "cloudRootOf" [(get (ui.lookup s "target") "path")]) else (str "")
       value23
     inCloud:
-      mut value24 = (sne (ui.lookup s "cloudRoot") (str ""))
-      if truthy value24
-        value24 = (sne (get (ui.lookup s "target") "path") (ui.lookup s "cloudRoot"))
-      value24
+      value24 = andThen (sne (ui.lookup s "cloudRoot") (str "")) (fn () -> Value = (sne (get (ui.lookup s "target") "path") (ui.lookup s "cloudRoot")))
+      andThen (sne (ui.lookup s "cloudRoot") (str "")) (fn () -> Value = (sne (get (ui.lookup s "target") "path") (ui.lookup s "cloudRoot")))
     cloudCode:
       value25 = orDefault (get (ui.lookup s "target") "cloud") (str "")
       (get_idx (call_method value25 "split" [(str "/")]) (num 0.0))
     ui.value "cloudItem" (nullValue)
     canopyUp:
-      mut value26 = (lnot (lnot (get (ui.lookup s "pane") "grove")))
-      if truthy value26
-        value26 = (get (get (ui.lookup s "pane") "grove") "canopyAvailable")
-      value26
+      value26 = andThen (lnot (lnot (get (ui.lookup s "pane") "grove"))) (fn () -> Value = (get (get (ui.lookup s "pane") "grove") "canopyAvailable"))
+      andThen (lnot (lnot (get (ui.lookup s "pane") "grove"))) (fn () -> Value = (get (get (ui.lookup s "pane") "grove") "canopyAvailable"))
     ui.on "aboutToShow" m_aboutToShow
     GMenuItem
       text:
@@ -323,13 +310,9 @@ def view5 -> ui.Entry
       text: "Run in Terminal"
       iconName: "utilities-terminal"
       visible:
-        mut value38 = (get (ui.lookup s "m") "runnable")
-        if truthy value38
-          value38 = (get (ui.lookup s "m") "one")
-        mut value37 = value38
-        if truthy value37
-          value37 = (lnot (get (ui.lookup s "m") "trash"))
-        value37
+        value38 = andThen (get (ui.lookup s "m") "runnable") (fn () -> Value = (get (ui.lookup s "m") "one"))
+        value37 = andThen (value38) (fn () -> Value = (lnot (get (ui.lookup s "m") "trash")))
+        andThen (value38) (fn () -> Value = (lnot (get (ui.lookup s "m") "trash")))
       height:
         value39 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value39
@@ -355,13 +338,9 @@ def view5 -> ui.Entry
       @id openWith
       title: "Open With"
       enabled:
-        mut value43 = (get (ui.lookup s "m") "one")
-        if truthy value43
-          value43 = (lnot (get (get (ui.lookup s "m") "target") "isDir"))
-        mut value42 = value43
-        if truthy value42
-          value42 = (lnot (get (ui.lookup s "m") "trash"))
-        value42
+        value43 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (get (get (ui.lookup s "m") "target") "isDir")))
+        value42 = andThen (value43) (fn () -> Value = (lnot (get (ui.lookup s "m") "trash")))
+        andThen (value43) (fn () -> Value = (lnot (get (ui.lookup s "m") "trash")))
       Instantiator
         model: get (ui.lookup s "m") "apps"
         ui.delegate "delegate" "GMenuItem" buildGMenuItem_delegate
@@ -399,9 +378,7 @@ def view5 -> ui.Entry
       text: "Analyze Disk Usage"
       iconName: "filelight|baobab|drive-harddisk"
       visible:
-        mut value45 = (get (ui.lookup s "m") "one")
-        if truthy value45
-          value45 = (lnot (lnot (get (get (ui.lookup s "m") "target") "isDir")))
+        value45 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "target") "isDir"))))
         mut value44 = value45
         if truthy value44
           value46 = orDefault (get (get (ui.lookup s "m") "target") "path") (str "")
@@ -419,10 +396,8 @@ def view5 -> ui.Entry
       text: "Show Enclosing Folder"
       iconName: "folder-open"
       visible:
-        mut value48 = (get (get (ui.lookup s "m") "pane") "searching")
-        if not (truthy value48)
-          value48 = (seq (call_method (get (get (ui.lookup s "m") "pane") "path") "indexOf" [(str "recent:")]) (num 0.0))
-        value48
+        value48 = orElse (get (get (ui.lookup s "m") "pane") "searching") (fn () -> Value = (seq (call_method (get (get (ui.lookup s "m") "pane") "path") "indexOf" [(str "recent:")]) (num 0.0)))
+        orElse (get (get (ui.lookup s "m") "pane") "searching") (fn () -> Value = (seq (call_method (get (get (ui.lookup s "m") "pane") "path") "indexOf" [(str "recent:")]) (num 0.0)))
       height:
         value49 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value49
@@ -485,13 +460,11 @@ def view5 -> ui.Entry
       ar:
         (get (get (get (get (ui.lookup s "m") "pane") "win") "app") "archiver")
       stem:
-        mut value54 = undefined
         if truthy (get (ui.lookup s "m") "one")
           value55 = orDefault (get (get (ui.lookup s "m") "target") "name") (str "")
-          value54 = value55
+          value55
         else
-          value54 = (str "Archive")
-        value54
+          (str "Archive")
       title: "Archive"
       enabled:
         mut value56 = (lnot (get (get (ui.lookup s "m") "pane") "special"))
@@ -503,10 +476,8 @@ def view5 -> ui.Entry
         text: "Open in Grove Archiver"
         iconName: "package-x-generic"
         enabled:
-          mut value58 = (get (ui.lookup s "m") "isArchive")
-          if truthy value58
-            value58 = (get (ui.lookup s "m") "one")
-          value58
+          value58 = andThen (get (ui.lookup s "m") "isArchive") (fn () -> Value = (get (ui.lookup s "m") "one"))
+          andThen (get (ui.lookup s "m") "isArchive") (fn () -> Value = (get (ui.lookup s "m") "one"))
         tip: "See what's inside with 7-Zip's columns (packed size, CRC, method), add, delete, rename, test"
         ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
@@ -576,10 +547,8 @@ def view5 -> ui.Entry
       text: "Open Disk Image"
       iconName: "media-optical"
       visible:
-        mut value64 = (get (ui.lookup s "m") "isDiskImage")
-        if truthy value64
-          value64 = (get (ui.lookup s "m") "one")
-        value64
+        value64 = andThen (get (ui.lookup s "m") "isDiskImage") (fn () -> Value = (get (ui.lookup s "m") "one"))
+        andThen (get (ui.lookup s "m") "isDiskImage") (fn () -> Value = (get (ui.lookup s "m") "one"))
       height:
         value65 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value65
@@ -623,10 +592,8 @@ def view5 -> ui.Entry
       text: "Show All Subvolumes…"
       iconName: "drive-harddisk"
       visible:
-        mut value69 = (get (ui.lookup s "m") "one")
-        if truthy value69
-          value69 = (seq (get (get (ui.lookup s "m") "target") "key") (str "fs:btrfs"))
-        value69
+        value69 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (seq (get (get (ui.lookup s "m") "target") "key") (str "fs:btrfs")))
+        andThen (get (ui.lookup s "m") "one") (fn () -> Value = (seq (get (get (ui.lookup s "m") "target") "key") (str "fs:btrfs")))
       height:
         value70 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value70
@@ -639,10 +606,8 @@ def view5 -> ui.Entry
       text: "Take Snapshot…"
       iconName: "camera-photo"
       visible:
-        mut value71 = (get (ui.lookup s "m") "one")
-        if truthy value71
-          value71 = (lnot (lnot (get (get (ui.lookup s "m") "target") "subvol")))
-        value71
+        value71 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "target") "subvol"))))
+        andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "target") "subvol"))))
       height:
         value72 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value72
@@ -661,10 +626,8 @@ def view5 -> ui.Entry
         if truthy value75
           value76 = orDefault (get (get (ui.lookup s "m") "target") "subvol") (str "")
           value75 = (ge (call_method value76 "indexOf" [(str "Snapshot")]) (num 0.0))
-        mut value74 = value75
-        if truthy value74
-          value74 = (sne (get (get (ui.lookup s "m") "target") "subvol") (str "Snapper Snapshot"))
-        value74
+        value74 = andThen (value75) (fn () -> Value = (sne (get (get (ui.lookup s "m") "target") "subvol") (str "Snapper Snapshot")))
+        andThen (value75) (fn () -> Value = (sne (get (get (ui.lookup s "m") "target") "subvol") (str "Snapper Snapshot")))
       height:
         value77 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value77
@@ -677,10 +640,8 @@ def view5 -> ui.Entry
       text: "Browse Previous Versions…"
       iconName: "document-open-recent"
       enabled:
-        mut value78 = (get (ui.lookup s "m") "one")
-        if truthy value78
-          value78 = (lnot (get (get (ui.lookup s "m") "pane") "special"))
-        value78
+        value78 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (get (get (ui.lookup s "m") "pane") "special")))
+        andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (get (get (ui.lookup s "m") "pane") "special")))
       tip: "Earlier copies from the hourly snapshots; show or restore them"
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
@@ -694,10 +655,8 @@ def view5 -> ui.Entry
       enabled:
         (lnot (get (get (ui.lookup s "m") "pane") "special"))
       visible:
-        mut value80 = (lnot (lnot (get (get (ui.lookup s "m") "pane") "app")))
-        if truthy value80
-          value80 = (get (get (get (ui.lookup s "m") "pane") "app") "hasBurner")
-        value80
+        value80 = andThen (lnot (lnot (get (get (ui.lookup s "m") "pane") "app"))) (fn () -> Value = (get (get (get (ui.lookup s "m") "pane") "app") "hasBurner"))
+        andThen (lnot (lnot (get (get (ui.lookup s "m") "pane") "app"))) (fn () -> Value = (get (get (get (ui.lookup s "m") "pane") "app") "hasBurner"))
       height:
         value81 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value81
@@ -707,10 +666,8 @@ def view5 -> ui.Entry
       text: "Share with Nearby Device…"
       iconName: "document-share|send-to|network-wireless"
       enabled:
-        mut value82 = (lnot (get (get (ui.lookup s "m") "pane") "special"))
-        if truthy value82
-          value82 = (lnot (get (get (ui.lookup s "m") "target") "isDir"))
-        value82
+        value82 = andThen (lnot (get (get (ui.lookup s "m") "pane") "special")) (fn () -> Value = (lnot (get (get (ui.lookup s "m") "target") "isDir")))
+        andThen (lnot (get (get (ui.lookup s "m") "pane") "special")) (fn () -> Value = (lnot (get (get (ui.lookup s "m") "target") "isDir")))
       tip: "Send to a phone or computer running LocalSend (like AirDrop)"
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (get (ui.lookup s "m") "pane") "win") "share" [(get (ui.lookup s "m") "sel")]))
     ui.leaf "GMenuSeparator"
@@ -724,10 +681,8 @@ def view5 -> ui.Entry
       iconName: "edit-cut"
       shortcutText: call_method (ui.lookup s "Help") "shown" [(str "Ctrl+X")]
       enabled:
-        mut value83 = (lnot (get (get (ui.lookup s "m") "pane") "special"))
-        if not (truthy value83)
-          value83 = (get (ui.lookup s "m") "trash")
-        value83
+        value83 = orElse (lnot (get (get (ui.lookup s "m") "pane") "special")) (fn () -> Value = (get (ui.lookup s "m") "trash"))
+        orElse (lnot (get (get (ui.lookup s "m") "pane") "special")) (fn () -> Value = (get (ui.lookup s "m") "trash"))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "m") "pane") "copy" [(bool true)]))
     GMenuItem
       text: "Copy Path"
@@ -920,10 +875,8 @@ def view5 -> ui.Entry
       GMenuItem
         @readonly starred: bool = (bool false)
         starred:
-          mut value85 = (lnot (lnot (get (ui.lookup s "m") "cloudItem")))
-          if truthy value85
-            value85 = (lnot (lnot (get (get (ui.lookup s "m") "cloudItem") "starred")))
-          value85
+          value85 = andThen (lnot (lnot (get (ui.lookup s "m") "cloudItem"))) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "cloudItem") "starred"))))
+          andThen (lnot (lnot (get (ui.lookup s "m") "cloudItem"))) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "cloudItem") "starred"))))
         text:
           value86 = if truthy (ui.lookup s "starred") then (str "Unstar") else (str "Star")
           value86
@@ -948,23 +901,15 @@ def view5 -> ui.Entry
       text: "Sync with Google Drive…"
       iconName: "folder-cloud|folder-sync|folder-remote"
       visible:
-        mut value94 = (get (ui.lookup s "m") "one")
-        if truthy value94
-          value94 = (lnot (lnot (get (get (ui.lookup s "m") "target") "isDir")))
+        value94 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "target") "isDir"))))
         mut value93 = value94
         if truthy value93
           value95 = orDefault (get (get (ui.lookup s "m") "target") "path") (str "")
           value93 = (seq (call_method value95 "indexOf" [(str "/")]) (num 0.0))
-        mut value92 = value93
-        if truthy value92
-          value92 = (seq (get (ui.lookup s "m") "cloudRoot") (str ""))
-        mut value91 = value92
-        if truthy value91
-          value91 = (lnot (get (get (ui.lookup s "m") "target") "cloud"))
-        mut value90 = value91
-        if truthy value90
-          value90 = (get (ui.lookup s "m") "canopyUp")
-        value90
+        value92 = andThen (value93) (fn () -> Value = (seq (get (ui.lookup s "m") "cloudRoot") (str "")))
+        value91 = andThen (value92) (fn () -> Value = (lnot (get (get (ui.lookup s "m") "target") "cloud")))
+        value90 = andThen (value91) (fn () -> Value = (get (ui.lookup s "m") "canopyUp"))
+        andThen (value91) (fn () -> Value = (get (ui.lookup s "m") "canopyUp"))
       height:
         value96 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value96
@@ -1000,10 +945,8 @@ def view5 -> ui.Entry
         value99 = if truthy (get (ui.lookup s "m") "trash") then (str "Delete") else (str "Delete")
         value99
       enabled:
-        mut value100 = (lnot (get (get (ui.lookup s "m") "pane") "special"))
-        if not (truthy value100)
-          value100 = (get (ui.lookup s "m") "trash")
-        value100
+        value100 = orElse (lnot (get (get (ui.lookup s "m") "pane") "special")) (fn () -> Value = (get (ui.lookup s "m") "trash"))
+        orElse (lnot (get (get (ui.lookup s "m") "pane") "special")) (fn () -> Value = (get (ui.lookup s "m") "trash"))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (get (ui.lookup s "m") "pane") "trashSelected" []))
     GMenuItem
       text:
@@ -1011,26 +954,20 @@ def view5 -> ui.Entry
         (add (add (str "Delete ") (call_method value101 "replace" [(str "Read-only "), (str "")])) (str "…"))
       iconName: "edit-delete"
       visible:
-        mut value103 = (get (ui.lookup s "m") "one")
-        if truthy value103
-          value103 = (lnot (lnot (get (get (ui.lookup s "m") "target") "subvol")))
-        mut value102 = value103
-        if truthy value102
-          value102 = (lnot (get (ui.lookup s "m") "trash"))
-        value102
+        value103 = andThen (get (ui.lookup s "m") "one") (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "m") "target") "subvol"))))
+        value102 = andThen (value103) (fn () -> Value = (lnot (get (ui.lookup s "m") "trash")))
+        andThen (value103) (fn () -> Value = (lnot (get (ui.lookup s "m") "trash")))
       height:
         value104 = if truthy (ui.lookup s "visible") then (ui.lookup s "implicitHeight") else (num 0.0)
         value104
       enabled:
         (sne (get (get (ui.lookup s "m") "target") "subvol") (str "Snapper Snapshot"))
       tip:
-        mut value105 = undefined
         if truthy (seq (get (get (ui.lookup s "m") "target") "subvol") (str "Snapper Snapshot"))
-          value105 = (str "Snapper made this snapshot and removes it itself; Grove doesn't delete it")
+          (str "Snapper made this snapshot and removes it itself; Grove doesn't delete it")
         else
           value106 = orDefault (get (get (ui.lookup s "m") "target") "subvol") (str "")
-          value105 = (add (add (str "Delete this btrfs ") (call_method value106 "toLowerCase" [])) (str " and everything in it at once (asks first)"))
-        value105
+          (add (add (str "Delete this btrfs ") (call_method value106 "toLowerCase" [])) (str " and everything in it at once (asks first)"))
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         call_method (get (get (lookup context scopeObject locals "m") "pane") "win") "deleteSubvolume" [(get (get (lookup context scopeObject locals "m") "target") "path")]

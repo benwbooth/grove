@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -12,9 +13,7 @@ from ui_values import gt, mul, neg, bor, nullValue, sub, for_in_keys
 
 pub def answerExtra context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value1 = (get (lookup context scopeObject locals "request") "filters")
-  if not (truthy value1)
-    value1 = (arr [])
+  value1 = orElse (get (lookup context scopeObject locals "request") "filters") (fn () -> Value = (arr []))
   obj_put locals "f" (get_idx value1 (get (lookup context scopeObject locals "filterBox") "currentIndex"))
   value2 = new_obj
   obj_put value2 "choices" (lookup context scopeObject locals "choiceValues")
@@ -25,19 +24,13 @@ pub def answerExtra context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def rememberSize context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value4 = (lnot (get (lookup context scopeObject locals "fc") "sized"))
-  if not (truthy value4)
-    value4 = (lnot (lookup context scopeObject locals "app"))
+  value4 = orElse (lnot (get (lookup context scopeObject locals "fc") "sized")) (fn () -> Value = (lnot (lookup context scopeObject locals "app")))
   if truthy value4
     return undefined
   obj_put locals "s" (arr [(call_method (lookup context scopeObject locals "Math") "round" [(get (lookup context scopeObject locals "fc") "width")]), (call_method (lookup context scopeObject locals "Math") "round" [(get (lookup context scopeObject locals "fc") "height")])])
-  mut value5 = (get (get (lookup context scopeObject locals "app") "settings") "chooser_size")
-  if not (truthy value5)
-    value5 = (arr [])
+  value5 = orElse (get (get (lookup context scopeObject locals "app") "settings") "chooser_size") (fn () -> Value = (arr []))
   obj_put locals "old" value5
-  mut value6 = (sne (get_idx (lookup context scopeObject locals "old") (num 0.0)) (get_idx (lookup context scopeObject locals "s") (num 0.0)))
-  if not (truthy value6)
-    value6 = (sne (get_idx (lookup context scopeObject locals "old") (num 1.0)) (get_idx (lookup context scopeObject locals "s") (num 1.0)))
+  value6 = orElse (sne (get_idx (lookup context scopeObject locals "old") (num 0.0)) (get_idx (lookup context scopeObject locals "s") (num 0.0))) (fn () -> Value = (sne (get_idx (lookup context scopeObject locals "old") (num 1.0)) (get_idx (lookup context scopeObject locals "s") (num 1.0))))
   if truthy value6
     call_method (get (lookup context scopeObject locals "app") "grove") "setSetting" [(str "chooser_size"), (call_method (lookup context scopeObject locals "JSON") "stringify" [(lookup context scopeObject locals "s")])]
   undefined
@@ -58,9 +51,7 @@ pub def accept context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "paths" (arg arguments 0)
   obj_put locals "uris" (arr [])
-  mut value7 = (lookup context scopeObject locals "saving")
-  if truthy value7
-    value7 = (lnot (lookup context scopeObject locals "dirMode"))
+  value7 = andThen (lookup context scopeObject locals "saving") (fn () -> Value = (lnot (lookup context scopeObject locals "dirMode")))
   if truthy value7
     if truthy (lnot (get (lookup context scopeObject locals "nameField") "text"))
       invoke context scopeObject locals "toast" [(str "error"), (str "Type a name for the file.")]
@@ -68,9 +59,7 @@ pub def accept context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     assign context scopeObject locals "uris" (arr [(add (str "file://") (invoke context scopeObject locals "encodeURI" [(add (add (get (lookup context scopeObject locals "chooserPane") "path") (str "/")) (get (lookup context scopeObject locals "nameField") "text"))]))])
   else
     if truthy (lookup context scopeObject locals "dirMode")
-      mut value8 = (lookup context scopeObject locals "paths")
-      if not (truthy value8)
-        value8 = (call_method (lookup context scopeObject locals "chooserPane") "selectedPaths" [])
+      value8 = orElse (lookup context scopeObject locals "paths") (fn () -> Value = (call_method (lookup context scopeObject locals "chooserPane") "selectedPaths" []))
       obj_put locals "sel" value8
       value9 = if truthy (get (lookup context scopeObject locals "sel") "length") then (lookup context scopeObject locals "sel") else (arr [(get (lookup context scopeObject locals "chooserPane") "path")])
       onResult1 = fn (inputs1:Call) -> Value
@@ -79,9 +68,7 @@ pub def accept context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         (add (str "file://") (invoke context scopeObject callbackScope1 "encodeURI" [(lookup context scopeObject callbackScope1 "p")]))
       assign context scopeObject locals "uris" (call_method value9 "map" [(fun "" onResult1)])
     else
-      mut value10 = (lookup context scopeObject locals "paths")
-      if not (truthy value10)
-        value10 = (call_method (lookup context scopeObject locals "chooserPane") "selectedPaths" [])
+      value10 = orElse (lookup context scopeObject locals "paths") (fn () -> Value = (call_method (lookup context scopeObject locals "chooserPane") "selectedPaths" []))
       obj_put locals "sel" value10
       if truthy (lnot (get (lookup context scopeObject locals "sel") "length"))
         return undefined
@@ -116,9 +103,7 @@ def view1 -> ui.Entry
     @property modelData: var = (undefined)
     @readonly isCheck: bool = (bool false)
     isCheck:
-      mut value12 = (get (ui.lookup s "modelData") "options")
-      if not (truthy value12)
-        value12 = (arr [])
+      value12 = orElse (get (ui.lookup s "modelData") "options") (fn () -> Value = (arr []))
       (lnot (get value12 "length"))
     width:
       value13 = if truthy (ui.lookup s "isCheck") then (get (ui.lookup s "check") "implicitWidth") else (get (ui.lookup s "comboRow") "implicitWidth")
@@ -153,15 +138,11 @@ def view1 -> ui.Entry
         font.pixelSize: get (ui.lookup s "Theme") "body"
         ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
           locals = rootScope
-          mut value15 = (get (get (lookup context scopeObject locals "choice") "modelData") "options")
-          if not (truthy value15)
-            value15 = (arr [])
+          value15 = orElse (get (get (lookup context scopeObject locals "choice") "modelData") "options") (fn () -> Value = (arr []))
           (call_method value15 "map" [(fun "" (fn (invocation:Call) -> Value = (get (arg invocation.args 0) "label")))])
         ui.bind "currentIndex" fn (context:i64, scopeObject:i64) -> ui.Value
           locals = rootScope
-          mut value16 = (get (get (lookup context scopeObject locals "choice") "modelData") "options")
-          if not (truthy value16)
-            value16 = (arr [])
+          value16 = orElse (get (get (lookup context scopeObject locals "choice") "modelData") "options") (fn () -> Value = (arr []))
           (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (call_method value16 "findIndex" [(fun "" (fn (invocation:Call) -> Value = GCombo_currentIndexCallback context scopeObject locals invocation.args))])])
         ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
@@ -203,27 +184,19 @@ pub def fc_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     set (lookup context scopeObject locals "nameField") "text" (get (lookup context scopeObject locals "request") "currentName")
   value33 = new_obj
   obj_put locals "cv" (object value33)
-  mut value34 = (get (lookup context scopeObject locals "request") "choices")
-  if not (truthy value34)
-    value34 = (arr [])
+  value34 = orElse (get (lookup context scopeObject locals "request") "choices") (fn () -> Value = (arr []))
   for value35 in for_of_values value34
     obj_put locals "c" value35
     mut value36 = (get (lookup context scopeObject locals "c") "default")
     if not (truthy value36)
-      mut value37 = (get (lookup context scopeObject locals "c") "options")
-      if not (truthy value37)
-        value37 = (arr [])
+      value37 = orElse (get (lookup context scopeObject locals "c") "options") (fn () -> Value = (arr []))
       value38 = if truthy (get value37 "length") then (get (get_idx (get (lookup context scopeObject locals "c") "options") (num 0.0)) "id") else (str "false")
       value36 = value38
     set_idx (lookup context scopeObject locals "cv") (get (lookup context scopeObject locals "c") "id") value36
   assign context scopeObject locals "choiceValues" (lookup context scopeObject locals "cv")
-  mut value39 = (lookup context scopeObject locals "start")
-  if not (truthy value39)
-    value39 = (call_method (get (lookup context scopeObject locals "app") "grove") "home" [])
+  value39 = orElse (lookup context scopeObject locals "start") (fn () -> Value = (call_method (get (lookup context scopeObject locals "app") "grove") "home" []))
   call_method (lookup context scopeObject locals "chooserPane") "navigate" [value39]
-  mut value40 = (get (lookup context scopeObject locals "request") "filters")
-  if not (truthy value40)
-    value40 = (arr [])
+  value40 = orElse (get (lookup context scopeObject locals "request") "filters") (fn () -> Value = (arr []))
   onResult4 = fn (inputs4:Call) -> Value
     callbackScope4 = childScope locals
     obj_put callbackScope4 "f" (arg inputs4.args 0)
@@ -232,9 +205,7 @@ pub def fc_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (ge (lookup context scopeObject locals "fi") (num 0.0))
     set (lookup context scopeObject locals "filterBox") "currentIndex" (lookup context scopeObject locals "fi")
   else
-    mut value41 = (get (lookup context scopeObject locals "request") "filters")
-    if not (truthy value41)
-      value41 = (arr [])
+    value41 = orElse (get (lookup context scopeObject locals "request") "filters") (fn () -> Value = (arr []))
     if truthy (get value41 "length")
       call_method (get (lookup context scopeObject locals "chooserPane") "model") "applyPatterns" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (get_idx (get (lookup context scopeObject locals "request") "filters") (num 0.0)) "patterns")])]
   if truthy (get (lookup context scopeObject locals "nameField") "visible")
@@ -249,9 +220,7 @@ pub def sizeTimer_triggered context:i64 scopeObject:i64 arguments:Array[Value] -
   set (lookup context scopeObject locals "fc") "sized" (bool true)
   obj_put locals "w" (call_method (lookup context scopeObject locals "Math") "min" [(get_idx (get (lookup context scopeObject locals "fc") "wantSize") (num 0.0)), (call_method (lookup context scopeObject locals "Math") "round" [(mul (get (get (lookup context scopeObject locals "fc") "screen") "desktopAvailableWidth") (num 0.95))])])
   obj_put locals "h" (call_method (lookup context scopeObject locals "Math") "min" [(get_idx (get (lookup context scopeObject locals "fc") "wantSize") (num 1.0)), (call_method (lookup context scopeObject locals "Math") "round" [(mul (get (get (lookup context scopeObject locals "fc") "screen") "desktopAvailableHeight") (num 0.9))])])
-  mut value43 = (sne (get (lookup context scopeObject locals "fc") "width") (lookup context scopeObject locals "w"))
-  if not (truthy value43)
-    value43 = (sne (get (lookup context scopeObject locals "fc") "height") (lookup context scopeObject locals "h"))
+  value43 = orElse (sne (get (lookup context scopeObject locals "fc") "width") (lookup context scopeObject locals "w")) (fn () -> Value = (sne (get (lookup context scopeObject locals "fc") "height") (lookup context scopeObject locals "h")))
   if truthy value43
     set (lookup context scopeObject locals "fc") "width" (lookup context scopeObject locals "w")
     set (lookup context scopeObject locals "fc") "height" (lookup context scopeObject locals "h")
@@ -259,10 +228,7 @@ pub def sizeTimer_triggered context:i64 scopeObject:i64 arguments:Array[Value] -
 
 pub def Repeater_value_model context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value65 = (sne (get (lookup context scopeObject locals "fc") "visibility") (get (lookup context scopeObject locals "Window") "Maximized"))
-  if truthy value65
-    value65 = (sne (get (lookup context scopeObject locals "fc") "visibility") (get (lookup context scopeObject locals "Window") "FullScreen"))
-  mut value66 = undefined
+  value65 = andThen (sne (get (lookup context scopeObject locals "fc") "visibility") (get (lookup context scopeObject locals "Window") "Maximized")) (fn () -> Value = (sne (get (lookup context scopeObject locals "fc") "visibility") (get (lookup context scopeObject locals "Window") "FullScreen")))
   if truthy value65
     value67 = new_obj
     obj_put value67 "e" (get (lookup context scopeObject locals "Qt") "LeftEdge")
@@ -320,10 +286,9 @@ pub def Repeater_value_model context:i64 scopeObject:i64 -> Value
     obj_put value74 "w" (num 10.0)
     obj_put value74 "h" (num 10.0)
     obj_put value74 "c" (get (lookup context scopeObject locals "Qt") "SizeFDiagCursor")
-    value66 = (arr [(object value67), (object value68), (object value69), (object value70), (object value71), (object value72), (object value73), (object value74)])
+    (arr [(object value67), (object value68), (object value69), (object value70), (object value71), (object value72), (object value73), (object value74)])
   else
-    value66 = (arr [])
-  value66
+    (arr [])
 
 pub def build_FileChooser buildRequest:ui_core.BuildReq -> i64
   ui.mount "FileChooser" buildRequest view3
@@ -472,15 +437,11 @@ def view3 -> ui.Entry
       value21 = new_obj
       (object value21)
     saving:
-      mut value22 = (seq (get (ui.lookup s "request") "mode") (str "save"))
-      if not (truthy value22)
-        value22 = (seq (get (ui.lookup s "request") "mode") (str "savefiles"))
-      value22
+      value22 = orElse (seq (get (ui.lookup s "request") "mode") (str "save")) (fn () -> Value = (seq (get (ui.lookup s "request") "mode") (str "savefiles")))
+      orElse (seq (get (ui.lookup s "request") "mode") (str "save")) (fn () -> Value = (seq (get (ui.lookup s "request") "mode") (str "savefiles")))
     dirMode:
-      mut value23 = (lnot (lnot (get (ui.lookup s "request") "directory")))
-      if not (truthy value23)
-        value23 = (seq (get (ui.lookup s "request") "mode") (str "savefiles"))
-      value23
+      value23 = orElse (lnot (lnot (get (ui.lookup s "request") "directory"))) (fn () -> Value = (seq (get (ui.lookup s "request") "mode") (str "savefiles")))
+      orElse (lnot (lnot (get (ui.lookup s "request") "directory"))) (fn () -> Value = (seq (get (ui.lookup s "request") "mode") (str "savefiles")))
     clientDecorations: false
     chooserMode: true
     activePane: ui.lookup s "chooserPane"
@@ -492,12 +453,8 @@ def view3 -> ui.Entry
       (object value24)
     ui.value "onChosen" (nullValue)
     wantSize:
-      mut value26 = (ui.lookup s "app")
-      if truthy value26
-        value26 = (get (get (ui.lookup s "app") "settings") "chooser_size")
-      mut value25 = value26
-      if truthy value25
-        value25 = (seq (get (get (get (ui.lookup s "app") "settings") "chooser_size") "length") (num 2.0))
+      value26 = andThen (ui.lookup s "app") (fn () -> Value = (get (get (ui.lookup s "app") "settings") "chooser_size"))
+      value25 = andThen (value26) (fn () -> Value = (seq (get (get (get (ui.lookup s "app") "settings") "chooser_size") "length") (num 2.0)))
       value27 = if truthy value25 then (get (get (ui.lookup s "app") "settings") "chooser_size") else (arr [(num 960.0), (num 620.0)])
       value27
     sized: false
@@ -506,25 +463,18 @@ def view3 -> ui.Entry
     visible: false
     color: get (ui.lookup s "Theme") "window"
     title:
-      mut value28 = (get (ui.lookup s "request") "title")
-      if not (truthy value28)
-        value29 = if truthy (ui.lookup s "saving") then (str "Save") else (str "Open")
-        value28 = value29
-      value28
+      value28 = orElse (get (ui.lookup s "request") "title") (fn () -> Value = (if truthy (ui.lookup s "saving") then (str "Save") else (str "Open")))
+      orElse (get (ui.lookup s "request") "title") (fn () -> Value = (if truthy (ui.lookup s "saving") then (str "Save") else (str "Open")))
     ui.on "visibleChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value30 = (lookup context scopeObject locals "visible")
-      if truthy value30
-        value30 = (lnot (lookup context scopeObject locals "sized"))
+      value30 = andThen (lookup context scopeObject locals "visible") (fn () -> Value = (lnot (lookup context scopeObject locals "sized")))
       if truthy value30
         call_method (lookup context scopeObject locals "sizeTimer") "restart" []
       undefined
     ui.on "closing" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       invoke context scopeObject locals "rememberSize" []
-      mut value31 = (lnot (lookup context scopeObject locals "answered"))
-      if truthy value31
-        value31 = (lnot (lookup context scopeObject locals "onChosen"))
+      value31 = andThen (lnot (lookup context scopeObject locals "answered")) (fn () -> Value = (lnot (lookup context scopeObject locals "onChosen")))
       if truthy value31
         call_method (get (lookup context scopeObject locals "app") "grove") "chooserDone" [(get (lookup context scopeObject locals "request") "id"), (bool false), (str "[]"), (str "{}")]
       undefined
@@ -636,10 +586,8 @@ def view3 -> ui.Entry
             spacing: 8.0
             Row
               visible:
-                mut value47 = (get (ui.lookup s "fc") "saving")
-                if truthy value47
-                  value47 = (lnot (get (ui.lookup s "fc") "dirMode"))
-                value47
+                value47 = andThen (get (ui.lookup s "fc") "saving") (fn () -> Value = (lnot (get (ui.lookup s "fc") "dirMode")))
+                andThen (get (ui.lookup s "fc") "saving") (fn () -> Value = (lnot (get (ui.lookup s "fc") "dirMode")))
               spacing: 8.0
               GLabel
                 text: "Save as:"
@@ -651,19 +599,15 @@ def view3 -> ui.Entry
                   ui.action "returnPressed" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "fc") "accept" []))
             Flow
               visible:
-                mut value49 = (get (get (ui.lookup s "fc") "request") "choices")
-                if not (truthy value49)
-                  value49 = (arr [])
+                value49 = orElse (get (get (ui.lookup s "fc") "request") "choices") (fn () -> Value = (arr []))
                 (gt (get value49 "length") (num 0.0))
               width:
                 (sub (get (ui.lookup s "parent") "width") (num 20.0))
               spacing: 14.0
               Repeater
                 model:
-                  mut value50 = (get (get (ui.lookup s "fc") "request") "choices")
-                  if not (truthy value50)
-                    value50 = (arr [])
-                  value50
+                  value50 = orElse (get (get (ui.lookup s "fc") "request") "choices") (fn () -> Value = (arr []))
+                  orElse (get (get (ui.lookup s "fc") "request") "choices") (fn () -> Value = (arr []))
                 ui.delegate "delegate" "Item" buildItem_delegate
             Item
               width:
@@ -676,24 +620,18 @@ def view3 -> ui.Entry
                 GCombo
                   @id filterBox
                   visible:
-                    mut value51 = (get (get (ui.lookup s "fc") "request") "filters")
-                    if not (truthy value51)
-                      value51 = (arr [])
+                    value51 = orElse (get (get (ui.lookup s "fc") "request") "filters") (fn () -> Value = (arr []))
                     (gt (get value51 "length") (num 0.0))
                   width: 220.0
                   font.family: get (ui.lookup s "Theme") "family"
                   font.pixelSize: get (ui.lookup s "Theme") "body"
                   ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
                     locals = rootScope
-                    mut value52 = (get (get (lookup context scopeObject locals "fc") "request") "filters")
-                    if not (truthy value52)
-                      value52 = (arr [])
+                    value52 = orElse (get (get (lookup context scopeObject locals "fc") "request") "filters") (fn () -> Value = (arr []))
                     (call_method value52 "map" [(fun "" (fn (invocation:Call) -> Value = (get (arg invocation.args 0) "name")))])
                   ui.on "currentIndexChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                     locals = rootScope
-                    mut value53 = (get (get (lookup context scopeObject locals "fc") "request") "filters")
-                    if truthy value53
-                      value53 = (get_idx (get (get (lookup context scopeObject locals "fc") "request") "filters") (lookup context scopeObject locals "currentIndex"))
+                    value53 = andThen (get (get (lookup context scopeObject locals "fc") "request") "filters") (fn () -> Value = (get_idx (get (get (lookup context scopeObject locals "fc") "request") "filters") (lookup context scopeObject locals "currentIndex")))
                     if truthy value53
                       call_method (get (lookup context scopeObject locals "chooserPane") "model") "applyPatterns" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(get (get_idx (get (get (lookup context scopeObject locals "fc") "request") "filters") (lookup context scopeObject locals "currentIndex")) "patterns")])]
                     undefined
@@ -716,23 +654,18 @@ def view3 -> ui.Entry
                   text:
                     mut value54 = (get (get (ui.lookup s "fc") "request") "acceptLabel")
                     if not (truthy value54)
-                      mut value55 = undefined
-                      if truthy (get (ui.lookup s "fc") "saving")
-                        value55 = (str "Save")
+                      value55 = if truthy (get (ui.lookup s "fc") "saving")
+                        (str "Save")
                       else
                         value56 = if truthy (get (ui.lookup s "fc") "dirMode") then (str "Choose") else (str "Open")
-                        value55 = value56
+                        value56
                       value54 = value55
                     value54
                   primary: true
                   enabled:
-                    mut value58 = (get (ui.lookup s "fc") "saving")
-                    if not (truthy value58)
-                      value58 = (get (ui.lookup s "fc") "dirMode")
-                    mut value57 = value58
-                    if not (truthy value57)
-                      value57 = (gt (get (get (ui.lookup s "chooserPane") "model") "selectionCount") (num 0.0))
-                    value57
+                    value58 = orElse (get (ui.lookup s "fc") "saving") (fn () -> Value = (get (ui.lookup s "fc") "dirMode"))
+                    value57 = orElse (value58) (fn () -> Value = (gt (get (get (ui.lookup s "chooserPane") "model") "selectionCount") (num 0.0)))
+                    orElse (value58) (fn () -> Value = (gt (get (get (ui.lookup s "chooserPane") "model") "selectionCount") (num 0.0)))
                   ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "fc") "accept" []))
         Toast
           @id toastBox
@@ -745,10 +678,8 @@ def view3 -> ui.Entry
         value59 = if truthy (get (ui.lookup s "fc") "app") then (call_method (get (get (ui.lookup s "fc") "app") "grove") "env" [(str "GROVE_CHOOSER_TEST")]) else (str "")
         value59
       running:
-        mut value60 = (sne (ui.lookup s "spec") (str ""))
-        if truthy value60
-          value60 = (lnot (get (ui.lookup s "fc") "onChosen"))
-        value60
+        value60 = andThen (sne (ui.lookup s "spec") (str "")) (fn () -> Value = (lnot (get (ui.lookup s "fc") "onChosen")))
+        andThen (sne (ui.lookup s "spec") (str "")) (fn () -> Value = (lnot (get (ui.lookup s "fc") "onChosen")))
       interval: 1500.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
@@ -765,10 +696,8 @@ def view3 -> ui.Entry
         undefined
     Timer
       running:
-        mut value64 = (sne (get (get (ui.lookup s "fc") "app") "screenshot") (str ""))
-        if truthy value64
-          value64 = (lnot (get (ui.lookup s "fc") "onChosen"))
-        value64
+        value64 = andThen (sne (get (get (ui.lookup s "fc") "app") "screenshot") (str "")) (fn () -> Value = (lnot (get (ui.lookup s "fc") "onChosen")))
+        andThen (sne (get (get (ui.lookup s "fc") "app") "screenshot") (str "")) (fn () -> Value = (lnot (get (ui.lookup s "fc") "onChosen")))
       interval: 2500.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope

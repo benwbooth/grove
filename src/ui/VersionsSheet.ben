@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -12,9 +13,7 @@ from ui_values import Call
 
 pub def cell_border_width context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value3 = (gt (lookup context scopeObject locals "count") (num 0.0))
-  if truthy value3
-    value3 = (lnot (lookup context scopeObject locals "picked"))
+  value3 = andThen (gt (lookup context scopeObject locals "count") (num 0.0)) (fn () -> Value = (lnot (lookup context scopeObject locals "picked")))
   value4 = if truthy value3 then (num 1.0) else (num 0.0)
   value4
 
@@ -24,9 +23,7 @@ pub def cell_border_color context:i64 scopeObject:i64 -> Value
 
 pub def GLabel_anchors_verticalCenterOffset context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value5 = (gt (get (lookup context scopeObject locals "cell") "count") (num 0.0))
-  if truthy value5
-    value5 = (gt (get (lookup context scopeObject locals "cell") "height") (num 38.0))
+  value5 = andThen (gt (get (lookup context scopeObject locals "cell") "count") (num 0.0)) (fn () -> Value = (gt (get (lookup context scopeObject locals "cell") "height") (num 38.0)))
   value6 = if truthy value5 then (neg (num 6.0)) else (num 0.0)
   value6
 
@@ -49,9 +46,8 @@ def view1 -> ui.Entry
     tip: ""
     radius: get (ui.lookup s "Theme") "radius"
     color:
-      mut value0 = undefined
       if truthy (ui.lookup s "picked")
-        value0 = (get (ui.lookup s "Theme") "accent")
+        (get (ui.lookup s "Theme") "accent")
       else
         mut value1 = undefined
         if truthy (gt (ui.lookup s "count") (num 0.0))
@@ -59,8 +55,7 @@ def view1 -> ui.Entry
           value1 = (call_method (ui.lookup s "Qt") "rgba" [(get (get (ui.lookup s "Theme") "accent") "r"), (get (get (ui.lookup s "Theme") "accent") "g"), (get (get (ui.lookup s "Theme") "accent") "b"), value2])
         else
           value1 = (str "transparent")
-        value0 = value1
-      value0
+        value1
     ui.bind "width" cell_border_width "border"
     ui.bind "color" cell_border_color "border"
     GLabel
@@ -68,9 +63,8 @@ def view1 -> ui.Entry
       ui.bind "verticalCenterOffset" GLabel_anchors_verticalCenterOffset "anchors"
       text: get (ui.lookup s "cell") "label"
       color:
-        mut value7 = undefined
         if truthy (get (ui.lookup s "cell") "picked")
-          value7 = (get (ui.lookup s "Theme") "accentText")
+          (get (ui.lookup s "Theme") "accentText")
         else
           mut value8 = undefined
           if truthy (seq (get (ui.lookup s "cell") "count") (num 0.0))
@@ -78,15 +72,12 @@ def view1 -> ui.Entry
           else
             value9 = if truthy (get (ui.lookup s "cell") "dim") then (get (ui.lookup s "Theme") "fgSecondary") else (get (ui.lookup s "Theme") "fg")
             value8 = value9
-          value7 = value8
-        value7
+          value8
       font.bold: gt (get (ui.lookup s "cell") "count") (num 0.0)
     GLabel
       visible:
-        mut value10 = (gt (get (ui.lookup s "cell") "count") (num 0.0))
-        if truthy value10
-          value10 = (gt (get (ui.lookup s "cell") "height") (num 38.0))
-        value10
+        value10 = andThen (gt (get (ui.lookup s "cell") "count") (num 0.0)) (fn () -> Value = (gt (get (ui.lookup s "cell") "height") (num 38.0)))
+        andThen (gt (get (ui.lookup s "cell") "count") (num 0.0)) (fn () -> Value = (gt (get (ui.lookup s "cell") "height") (num 38.0)))
       anchors.horizontalCenter: get (ui.lookup s "parent") "horizontalCenter"
       anchors.bottom: get (ui.lookup s "parent") "bottom"
       ui.value "bottomMargin" (num 3.0) "anchors"
@@ -104,10 +95,8 @@ def view1 -> ui.Entry
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "cell") "clicked" []))
     GTip
       visible:
-        mut value12 = (get (ui.lookup s "ma") "containsMouse")
-        if truthy value12
-          value12 = (sne (get (ui.lookup s "cell") "tip") (str ""))
-        value12
+        value12 = andThen (get (ui.lookup s "ma") "containsMouse") (fn () -> Value = (sne (get (ui.lookup s "cell") "tip") (str "")))
+        andThen (get (ui.lookup s "ma") "containsMouse") (fn () -> Value = (sne (get (ui.lookup s "cell") "tip") (str "")))
       text: get (ui.lookup s "cell") "tip"
 
 pub def vs_startCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
@@ -118,9 +107,7 @@ pub def vs_startCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
 pub def vs_startCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value13 = (get (lookup context scopeObject locals "r") "list")
-  if not (truthy value13)
-    value13 = (arr [])
+  value13 = orElse (get (lookup context scopeObject locals "r") "list") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "vs") "list" value13
   set (lookup context scopeObject locals "vs") "hasSnapshots" (sne (get (lookup context scopeObject locals "r") "snapshots") (bool false))
   set (lookup context scopeObject locals "vs") "loading" (bool false)
@@ -150,9 +137,7 @@ pub def countIn context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   for value21 in for_of_values (lookup context scopeObject locals "list")
     obj_put locals "v" value21
     obj_put locals "t" (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0))
-    mut value22 = (ge (lookup context scopeObject locals "t") (lookup context scopeObject locals "a"))
-    if truthy value22
-      value22 = (lt (lookup context scopeObject locals "t") (lookup context scopeObject locals "b"))
+    value22 = andThen (ge (lookup context scopeObject locals "t") (lookup context scopeObject locals "a")) (fn () -> Value = (lt (lookup context scopeObject locals "t") (lookup context scopeObject locals "b")))
     if truthy value22
       value23 = num (to_num (lookup context scopeObject locals "n"))
       value24 = add value23 (num 1.0)
@@ -226,13 +211,9 @@ def view2 -> ui.Entry
       value27 = orDefault (get_idx (get (get (ui.lookup s "vs") "counts") "y") (ui.lookup s "yr")) (num 0.0)
       value27
     picked:
-      mut value29 = (lnot (lnot (get (ui.lookup s "vs") "sel")))
-      if truthy value29
-        value29 = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "year"))
-      mut value28 = value29
-      if truthy value28
-        value28 = (seq (get (ui.lookup s "vs") "year") (ui.lookup s "yr"))
-      value28
+      value29 = andThen (lnot (lnot (get (ui.lookup s "vs") "sel"))) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "year")))
+      value28 = andThen (value29) (fn () -> Value = (seq (get (ui.lookup s "vs") "year") (ui.lookup s "yr")))
+      andThen (value29) (fn () -> Value = (seq (get (ui.lookup s "vs") "year") (ui.lookup s "yr")))
     tip:
       value30 = if truthy (ui.lookup s "count") then (add (add (add (ui.lookup s "count") (str " versions in ")) (ui.lookup s "yr")) (str ". Click to see its months")) else (add (str "No snapshots in ") (ui.lookup s "yr"))
       value30
@@ -254,16 +235,10 @@ def view3 -> ui.Entry
       value31 = orDefault (get_idx (get (get (ui.lookup s "vs") "counts") "m") (add (add (get (ui.lookup s "vs") "year") (str "-")) (ui.lookup s "index"))) (num 0.0)
       value31
     picked:
-      mut value34 = (lnot (lnot (get (ui.lookup s "vs") "sel")))
-      if truthy value34
-        value34 = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "month"))
-      mut value33 = value34
-      if truthy value33
-        value33 = (seq (get (ui.lookup s "vs") "month") (ui.lookup s "index"))
-      mut value32 = value33
-      if truthy value32
-        value32 = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (construct (ui.lookup s "Date") [(get (ui.lookup s "vs") "year"), (ui.lookup s "index"), (num 1.0)]) "getTime" []))
-      value32
+      value34 = andThen (lnot (lnot (get (ui.lookup s "vs") "sel"))) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "month")))
+      value33 = andThen (value34) (fn () -> Value = (seq (get (ui.lookup s "vs") "month") (ui.lookup s "index")))
+      value32 = andThen (value33) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (construct (ui.lookup s "Date") [(get (ui.lookup s "vs") "year"), (ui.lookup s "index"), (num 1.0)]) "getTime" [])))
+      andThen (value33) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (construct (ui.lookup s "Date") [(get (ui.lookup s "vs") "year"), (ui.lookup s "index"), (num 1.0)]) "getTime" [])))
     tip:
       value35 = if truthy (ui.lookup s "count") then (add (add (add (ui.lookup s "count") (str " versions in ")) (call_method (call_method (ui.lookup s "Qt") "locale" []) "standaloneMonthName" [(ui.lookup s "index")])) (str ". Click to see its days")) else (add (str "No snapshots in ") (call_method (call_method (ui.lookup s "Qt") "locale" []) "standaloneMonthName" [(ui.lookup s "index")]))
       value35
@@ -303,21 +278,15 @@ def view5 -> ui.Entry
       value36 = orDefault (get_idx (get (get (ui.lookup s "vs") "counts") "d") (add (add (add (add (call_method (ui.lookup s "day") "getFullYear" []) (str "-")) (call_method (ui.lookup s "day") "getMonth" [])) (str "-")) (call_method (ui.lookup s "day") "getDate" []))) (num 0.0)
       value36
     picked:
-      mut value38 = (lnot (lnot (get (ui.lookup s "vs") "sel")))
-      if truthy value38
-        value38 = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "day"))
-      mut value37 = value38
-      if truthy value37
-        value37 = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (ui.lookup s "day") "getTime" []))
-      value37
+      value38 = andThen (lnot (lnot (get (ui.lookup s "vs") "sel"))) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "day")))
+      value37 = andThen (value38) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (ui.lookup s "day") "getTime" [])))
+      andThen (value38) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (ui.lookup s "day") "getTime" [])))
     tip:
-      mut value39 = undefined
       if truthy (ui.lookup s "count")
         value40 = if truthy (seq (ui.lookup s "count") (num 1.0)) then (str " version") else (str " versions")
-        value39 = (add (add (add (add (ui.lookup s "count") value40) (str " on ")) (call_method (ui.lookup s "day") "toLocaleDateString" [(call_method (ui.lookup s "Qt") "locale" []), (str "dddd d MMMM")])) (str ". Click to list them"))
+        (add (add (add (add (ui.lookup s "count") value40) (str " on ")) (call_method (ui.lookup s "day") "toLocaleDateString" [(call_method (ui.lookup s "Qt") "locale" []), (str "dddd d MMMM")])) (str ". Click to list them"))
       else
-        value39 = (add (str "No snapshots on ") (call_method (ui.lookup s "day") "toLocaleDateString" [(call_method (ui.lookup s "Qt") "locale" []), (str "dddd d MMMM")]))
-      value39
+        (add (str "No snapshots on ") (call_method (ui.lookup s "day") "toLocaleDateString" [(call_method (ui.lookup s "Qt") "locale" []), (str "dddd d MMMM")]))
     ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       if truthy (sne (call_method (lookup context scopeObject locals "day") "getMonth" []) (get (lookup context scopeObject locals "vs") "month"))
@@ -345,10 +314,8 @@ def view6 -> ui.Entry
       (weekRow_firstCallback context scopeObject locals [])
     spacing: 3.0
     visible:
-      mut value41 = (lt (ui.lookup s "index") (num 5.0))
-      if not (truthy value41)
-        value41 = (seq (call_method (ui.lookup s "first") "getMonth" []) (get (ui.lookup s "vs") "month"))
-      value41
+      value41 = orElse (lt (ui.lookup s "index") (num 5.0)) (fn () -> Value = (seq (call_method (ui.lookup s "first") "getMonth" []) (get (ui.lookup s "vs") "month")))
+      orElse (lt (ui.lookup s "index") (num 5.0)) (fn () -> Value = (seq (call_method (ui.lookup s "first") "getMonth" []) (get (ui.lookup s "vs") "month")))
     VersionsSheet.Cell
       width: get (get (ui.lookup s "parent") "parent") "cw"
       height:
@@ -360,13 +327,9 @@ def view6 -> ui.Entry
         (call_method (ui.lookup s "vs") "countIn" [(call_method (get (ui.lookup s "weekRow") "first") "getTime" []), (add (call_method (get (ui.lookup s "weekRow") "first") "getTime" []) (mul (num 7.0) (num 86400000.0)))])
       dim: true
       picked:
-        mut value43 = (lnot (lnot (get (ui.lookup s "vs") "sel")))
-        if truthy value43
-          value43 = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "week"))
-        mut value42 = value43
-        if truthy value42
-          value42 = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (get (ui.lookup s "weekRow") "first") "getTime" []))
-        value42
+        value43 = andThen (lnot (lnot (get (ui.lookup s "vs") "sel"))) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "week")))
+        value42 = andThen (value43) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (get (ui.lookup s "weekRow") "first") "getTime" [])))
+        andThen (value43) (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "start") (call_method (get (ui.lookup s "weekRow") "first") "getTime" [])))
       tip:
         value44 = if truthy (ui.lookup s "count") then (add (add (add (ui.lookup s "count") (str " versions in week ")) (ui.lookup s "label")) (str ". Click to list them")) else (add (str "No snapshots in week ") (ui.lookup s "label"))
         value44
@@ -390,9 +353,7 @@ def view7 -> ui.Entry
       width:
         (mul (get (ui.lookup s "parent") "width") (num 0.45))
       text:
-        mut value45 = (get (ui.lookup s "vs") "sel")
-        if truthy value45
-          value45 = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "day"))
+        value45 = andThen (get (ui.lookup s "vs") "sel") (fn () -> Value = (seq (get (get (ui.lookup s "vs") "sel") "kind") (str "day")))
         value46 = if truthy value45 then (str "h:mm AP") else (str "ddd d MMM yyyy, h:mm AP")
         (call_method (construct (ui.lookup s "Date") [(mul (get (ui.lookup s "modelData") "date") (num 1000.0))]) "toLocaleString" [(call_method (ui.lookup s "Qt") "locale" []), value46])
     GLabel
@@ -465,10 +426,8 @@ pub def vs_countsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argu
 pub def vs_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "v" (arg arguments 0)
-  mut value59 = (ge (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0)) (get (lookup context scopeObject locals "sel") "start"))
-  if truthy value59
-    value59 = (lt (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0)) (get (lookup context scopeObject locals "sel") "end"))
-  value59
+  value59 = andThen (ge (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0)) (get (lookup context scopeObject locals "sel") "start")) (fn () -> Value = (lt (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0)) (get (lookup context scopeObject locals "sel") "end")))
+  andThen (ge (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0)) (get (lookup context scopeObject locals "sel") "start")) (fn () -> Value = (lt (mul (get (lookup context scopeObject locals "v") "date") (num 1000.0)) (get (lookup context scopeObject locals "sel") "end")))
 
 pub def vs_monthNamesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
@@ -610,21 +569,17 @@ def view8 -> ui.Entry
     GLabel
       width: get (ui.lookup s "parent") "width"
       visible:
-        mut value63 = (get (ui.lookup s "vs") "loading")
-        if not (truthy value63)
-          value63 = (seq (get (get (ui.lookup s "vs") "list") "length") (num 0.0))
-        value63
+        value63 = orElse (get (ui.lookup s "vs") "loading") (fn () -> Value = (seq (get (get (ui.lookup s "vs") "list") "length") (num 0.0)))
+        orElse (get (ui.lookup s "vs") "loading") (fn () -> Value = (seq (get (get (ui.lookup s "vs") "list") "length") (num 0.0)))
       wrapMode: get (ui.lookup s "Text") "Wrap"
       elide: get (ui.lookup s "Text") "ElideNone"
       color: get (ui.lookup s "Theme") "fgSecondary"
       text:
-        mut value64 = undefined
         if truthy (get (ui.lookup s "vs") "loading")
-          value64 = (str "Looking through snapshots…")
+          (str "Looking through snapshots…")
         else
           value65 = if truthy (lnot (get (ui.lookup s "vs") "hasSnapshots")) then (str "This disk has no snapshots, so there are no earlier versions. Snapper takes hourly snapshots only of the disks it's set up for (here: /home).") else (str "No earlier versions: this item hasn't changed since the oldest snapshot, or it's newer than all of them.")
-          value64 = value65
-        value64
+          value65
     Column
       @id cal
       visible:
@@ -666,13 +621,11 @@ def view8 -> ui.Entry
           font.pixelSize: get (ui.lookup s "Theme") "title"
           ui.bind "text" fn (context:i64, scopeObject:i64) -> ui.Value
             locals = rootScope
-            mut value70 = undefined
             if truthy (seq (get (lookup context scopeObject locals "vs") "level") (str "years"))
-              value70 = (str "All Years")
+              (str "All Years")
             else
               value71 = if truthy (seq (get (lookup context scopeObject locals "vs") "level") (str "year")) then (invoke context scopeObject locals "String" [(get (lookup context scopeObject locals "vs") "year")]) else (add (add (call_method (call_method (lookup context scopeObject locals "Qt") "locale" []) "standaloneMonthName" [(get (lookup context scopeObject locals "vs") "month")]) (str " ")) (get (lookup context scopeObject locals "vs") "year"))
-              value70 = value71
-            value70
+              value71
         GButton
           @id newestBtn
           text: "Newest"
@@ -721,9 +674,8 @@ def view8 -> ui.Entry
         wrapMode: get (ui.lookup s "Text") "Wrap"
         elide: get (ui.lookup s "Text") "ElideNone"
         text:
-          mut value72 = undefined
           if truthy (lnot (get (ui.lookup s "vs") "sel"))
-            value72 = (str "Pick a day, week, month or year with a highlight.")
+            (str "Pick a day, week, month or year with a highlight.")
           else
             mut value73 = undefined
             if truthy (seq (get (get (ui.lookup s "vs") "shown") "length") (num 0.0))
@@ -732,8 +684,7 @@ def view8 -> ui.Entry
               value74 = if truthy (seq (get (get (ui.lookup s "vs") "shown") "length") (num 1.0)) then (str " version") else (str " versions")
               value75 = if truthy (get (get_idx (get (ui.lookup s "vs") "list") (num 0.0)) "is_dir") then (str " (the folder as it was; Show opens it)") else (str "")
               value73 = (add (add (get (get (ui.lookup s "vs") "shown") "length") value74) value75)
-            value72 = value73
-          value72
+            value73
     Rectangle
       visible:
         (gt (get (get (ui.lookup s "vs") "shown") "length") (num 0.0))

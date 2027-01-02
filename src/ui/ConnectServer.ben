@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -50,9 +51,7 @@ pub def cs_loadDrivesCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] 
 pub def cs_loadDrivesCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value4 = (get (lookup context scopeObject locals "r") "drives")
-  if not (truthy value4)
-    value4 = (arr [])
+  value4 = orElse (get (lookup context scopeObject locals "r") "drives") (fn () -> Value = (arr []))
   (set (lookup context scopeObject locals "cs") "drives" value4)
 
 pub def connect context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -157,12 +156,8 @@ def view2 -> ui.Entry
     ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       set (lookup context scopeObject locals "host") "text" (get (lookup context scopeObject locals "modelData") "host")
-      mut value9 = (get (lookup context scopeObject locals "modelData") "port")
-      if truthy value9
-        value9 = (sne (get (lookup context scopeObject locals "modelData") "port") (num 22.0))
-      mut value8 = value9
-      if truthy value8
-        value8 = (sne (get (lookup context scopeObject locals "modelData") "port") (num 445.0))
+      value9 = andThen (get (lookup context scopeObject locals "modelData") "port") (fn () -> Value = (sne (get (lookup context scopeObject locals "modelData") "port") (num 22.0)))
+      value8 = andThen (value9) (fn () -> Value = (sne (get (lookup context scopeObject locals "modelData") "port") (num 445.0)))
       if truthy value8
         set (lookup context scopeObject locals "port") "text" (get (lookup context scopeObject locals "modelData") "port")
       undefined
@@ -178,15 +173,12 @@ pub def GLabel_value_text context:i64 scopeObject:i64 -> Value
   obj_put value22 "sftp" (str "SFTP: files on another computer over SSH. If your SSH key works, leave the password empty.")
   obj_put value22 "smb" (str "A shared folder on a Windows PC or a NAS. The share name goes in Folder (for example “Public” or “Public/Photos”).")
   obj_put value22 "webdav" (str "A WebDAV address, such as https://cloud.example.com/remote.php/dav/files/you/")
-  mut value23 = (get (get (lookup context scopeObject locals "cs") "found") "remotes")
-  if not (truthy value23)
-    value23 = (arr [])
-  mut value24 = undefined
-  if truthy (get value23 "length")
-    value24 = (str "Cloud drives: Google Drive, OneDrive, Dropbox, iCloud, S3 and 70 more, through rclone. Pick one to open it, or add another with the button below.")
+  value23 = orElse (get (get (lookup context scopeObject locals "cs") "found") "remotes") (fn () -> Value = (arr []))
+  value24 = if truthy (get value23 "length")
+    (str "Cloud drives: Google Drive, OneDrive, Dropbox, iCloud, S3 and 70 more, through rclone. Pick one to open it, or add another with the button below.")
   else
     value25 = if truthy (get (get (lookup context scopeObject locals "cs") "app") "accountsService") then (str "No cloud drive set up yet. To add one (once, for all your apps): click Add a Cloud Drive below. Settings opens at Accounts › Cloud Drives: pick the service (Google Drive, Dropbox, OneDrive, S3…) and sign in. Then open Connect to Server again and pick it here.") else (str "No cloud drive set up yet. Click Add a Cloud Drive below: pick the service (Google Drive, Dropbox, OneDrive, S3…) and sign in, step by step. Then pick it here.")
-    value24 = value25
+    value25
   obj_put value22 "rclone" value24
   obj_put value22 "mtp" (str "Plug in the phone with USB, unlock it, and choose “File transfer” on its notification.")
   (get_idx (object value22) (get (lookup context scopeObject locals "cs") "kind"))
@@ -194,13 +186,8 @@ pub def GLabel_value_text context:i64 scopeObject:i64 -> Value
 pub def Repeater_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "h" (arg arguments 0)
-  mut value48 = (seq (get (lookup context scopeObject locals "h") "kind") (get (lookup context scopeObject locals "cs") "kind"))
-  if not (truthy value48)
-    mut value49 = (seq (get (lookup context scopeObject locals "cs") "kind") (str "sftp"))
-    if truthy value49
-      value49 = (seq (get (lookup context scopeObject locals "h") "kind") (str "sftp"))
-    value48 = value49
-  value48
+  value48 = orElse (seq (get (lookup context scopeObject locals "h") "kind") (get (lookup context scopeObject locals "cs") "kind")) (fn () -> Value = andThen (seq (get (lookup context scopeObject locals "cs") "kind") (str "sftp")) (fn () -> Value = (seq (get (lookup context scopeObject locals "h") "kind") (str "sftp"))))
+  orElse (seq (get (lookup context scopeObject locals "h") "kind") (get (lookup context scopeObject locals "cs") "kind")) (fn () -> Value = andThen (seq (get (lookup context scopeObject locals "cs") "kind") (str "sftp")) (fn () -> Value = (seq (get (lookup context scopeObject locals "h") "kind") (str "sftp"))))
 
 pub def build_ConnectServer buildRequest:ui_core.BuildReq -> i64
   ui.mount "ConnectServer" buildRequest view3
@@ -247,19 +234,16 @@ def view3 -> ui.Entry
       enabled:
         mut value13 = (lnot (get (ui.lookup s "cs") "busy"))
         if truthy value13
-          mut value14 = undefined
-          if truthy (seq (get (ui.lookup s "cs") "kind") (str "mtp"))
-            value14 = (bool true)
+          value14 = if truthy (seq (get (ui.lookup s "cs") "kind") (str "mtp"))
+            (bool true)
           else
             mut value15 = undefined
             if truthy (seq (get (ui.lookup s "cs") "kind") (str "rclone"))
-              mut value16 = (get (get (ui.lookup s "cs") "found") "remotes")
-              if not (truthy value16)
-                value16 = (arr [])
+              value16 = orElse (get (get (ui.lookup s "cs") "found") "remotes") (fn () -> Value = (arr []))
               value15 = (gt (get value16 "length") (num 0.0))
             else
               value15 = (sne (get (ui.lookup s "host") "text") (str ""))
-            value14 = value15
+            value15
           value13 = value14
         value13
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "cs") "connect" []))
@@ -307,13 +291,11 @@ def view3 -> ui.Entry
       visible: sne (get (ui.lookup s "cs") "kind") (str "mtp")
       GLabel
         text:
-          mut value26 = undefined
           if truthy (seq (get (ui.lookup s "cs") "kind") (str "webdav"))
-            value26 = (str "Address")
+            (str "Address")
           else
             value27 = if truthy (seq (get (ui.lookup s "cs") "kind") (str "rclone")) then (str "Drive") else (str "Server")
-            value26 = value27
-          value26
+            value27
         width: 80.0
         horizontalAlignment: get (ui.lookup s "Text") "AlignRight"
         height: get (ui.lookup s "Theme") "controlHeight"
@@ -334,10 +316,8 @@ def view3 -> ui.Entry
           anchors.fill: ui.lookup s "parent"
           visible: seq (get (ui.lookup s "cs") "kind") (str "rclone")
           model:
-            mut value29 = (get (get (ui.lookup s "cs") "found") "remotes")
-            if not (truthy value29)
-              value29 = (arr [])
-            value29
+            value29 = orElse (get (get (ui.lookup s "cs") "found") "remotes") (fn () -> Value = (arr []))
+            orElse (get (get (ui.lookup s "cs") "found") "remotes") (fn () -> Value = (arr []))
           enabled: gt (ui.lookup s "count") (num 0.0)
           font.family: get (ui.lookup s "Theme") "family"
           font.pixelSize: get (ui.lookup s "Theme") "body"
@@ -389,18 +369,14 @@ def view3 -> ui.Entry
         horizontalAlignment: get (ui.lookup s "Text") "AlignRight"
         height: get (ui.lookup s "Theme") "controlHeight"
         visible:
-          mut value33 = (seq (get (ui.lookup s "cs") "kind") (str "sftp"))
-          if not (truthy value33)
-            value33 = (seq (get (ui.lookup s "cs") "kind") (str "smb"))
-          value33
+          value33 = orElse (seq (get (ui.lookup s "cs") "kind") (str "sftp")) (fn () -> Value = (seq (get (ui.lookup s "cs") "kind") (str "smb")))
+          orElse (seq (get (ui.lookup s "cs") "kind") (str "sftp")) (fn () -> Value = (seq (get (ui.lookup s "cs") "kind") (str "smb")))
       GField
         @id port
         width: 90.0
         visible:
-          mut value34 = (seq (get (ui.lookup s "cs") "kind") (str "sftp"))
-          if not (truthy value34)
-            value34 = (seq (get (ui.lookup s "cs") "kind") (str "smb"))
-          value34
+          value34 = orElse (seq (get (ui.lookup s "cs") "kind") (str "sftp")) (fn () -> Value = (seq (get (ui.lookup s "cs") "kind") (str "smb")))
+          orElse (seq (get (ui.lookup s "cs") "kind") (str "sftp")) (fn () -> Value = (seq (get (ui.lookup s "cs") "kind") (str "smb")))
         placeholderText:
           value35 = if truthy (seq (get (ui.lookup s "cs") "kind") (str "sftp")) then (str "22") else (str "445")
           value35
@@ -420,9 +396,7 @@ def view3 -> ui.Entry
       visible: seq (get (ui.lookup s "cs") "kind") (str "rclone")
       PushButton
         primary:
-          mut value36 = (get (get (ui.lookup s "cs") "found") "remotes")
-          if not (truthy value36)
-            value36 = (arr [])
+          value36 = orElse (get (get (ui.lookup s "cs") "found") "remotes") (fn () -> Value = (arr []))
           (seq (get value36 "length") (num 0.0))
         text: "Add a Cloud Drive…"
         tip:
@@ -441,22 +415,16 @@ def view3 -> ui.Entry
         text: "Remember this server"
         checked: true
         tip:
-          mut value40 = (get (get (ui.lookup s "cs") "app") "accountsService")
-          if truthy value40
-            value40 = (sne (get (ui.lookup s "cs") "kind") (str "rclone"))
-          mut value39 = value40
-          if truthy value39
-            value39 = (sne (get (ui.lookup s "cs") "kind") (str "mtp"))
+          value40 = andThen (get (get (ui.lookup s "cs") "app") "accountsService") (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "rclone")))
+          value39 = andThen (value40) (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "mtp")))
           value41 = if truthy value39 then (str "Keep it in Settings › Accounts (for all your apps) and in the sidebar under Network") else (str "Keep it in the sidebar under Network")
           value41
       GCheck
         @id savePw
         text: "Save password in keyring"
         visible:
-          mut value42 = (sne (get (ui.lookup s "cs") "kind") (str "rclone"))
-          if truthy value42
-            value42 = (sne (get (ui.lookup s "cs") "kind") (str "mtp"))
-          value42
+          value42 = andThen (sne (get (ui.lookup s "cs") "kind") (str "rclone")) (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "mtp")))
+          andThen (sne (get (ui.lookup s "cs") "kind") (str "rclone")) (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "mtp")))
         tip:
           value43 = if truthy (get (get (ui.lookup s "cs") "app") "accountsService") then (str "Kept with the server in Settings › Accounts (in the desktop's keyring), not in a file") else (str "Stored with the desktop's Secret Service (KWallet), not in a file")
           value43
@@ -464,16 +432,10 @@ def view3 -> ui.Entry
       width: get (ui.lookup s "parent") "width"
       spacing: 4.0
       visible:
-        mut value46 = (get (get (ui.lookup s "cs") "found") "hosts")
-        if not (truthy value46)
-          value46 = (arr [])
-        mut value45 = (gt (get value46 "length") (num 0.0))
-        if truthy value45
-          value45 = (sne (get (ui.lookup s "cs") "kind") (str "rclone"))
-        mut value44 = value45
-        if truthy value44
-          value44 = (sne (get (ui.lookup s "cs") "kind") (str "mtp"))
-        value44
+        value46 = orElse (get (get (ui.lookup s "cs") "found") "hosts") (fn () -> Value = (arr []))
+        value45 = andThen (gt (get value46 "length") (num 0.0)) (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "rclone")))
+        value44 = andThen (value45) (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "mtp")))
+        andThen (value45) (fn () -> Value = (sne (get (ui.lookup s "cs") "kind") (str "mtp")))
       GLabel
         text: "Found on your network:"
         color: get (ui.lookup s "Theme") "fgSecondary"
@@ -484,9 +446,7 @@ def view3 -> ui.Entry
         Repeater
           ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
             locals = rootScope
-            mut value47 = (get (get (lookup context scopeObject locals "cs") "found") "hosts")
-            if not (truthy value47)
-              value47 = (arr [])
+            value47 = orElse (get (get (lookup context scopeObject locals "cs") "found") "hosts") (fn () -> Value = (arr []))
             (call_method value47 "filter" [(fun "" (fn (invocation:Call) -> Value = Repeater_modelCallback context scopeObject locals invocation.args))])
           ui.delegate "delegate" "GButton" buildGButton_delegate
     GLabel

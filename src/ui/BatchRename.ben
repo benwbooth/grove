@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -35,9 +36,7 @@ pub def br_refreshCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
 pub def br_refreshCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "res" (arg arguments 0)
-  mut value3 = (lookup context scopeObject locals "res")
-  if not (truthy value3)
-    value3 = (arr [])
+  value3 = orElse (lookup context scopeObject locals "res") (fn () -> Value = (arr []))
   (set (lookup context scopeObject locals "br") "plan" value3)
 
 pub def buildItem_delegate buildRequest:ui_core.BuildReq -> i64
@@ -126,10 +125,8 @@ def view2 -> ui.Entry
     mode: "replace"
     ui.bind "ok" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      mut value6 = (gt (get (lookup context scopeObject locals "plan") "length") (num 0.0))
-      if truthy value6
-        value6 = (call_method (lookup context scopeObject locals "plan") "every" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "problem") (str ""))))])
-      value6
+      value6 = andThen (gt (get (lookup context scopeObject locals "plan") "length") (num 0.0)) (fn () -> Value = (call_method (lookup context scopeObject locals "plan") "every" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "problem") (str ""))))]))
+      andThen (gt (get (lookup context scopeObject locals "plan") "length") (num 0.0)) (fn () -> Value = (call_method (lookup context scopeObject locals "plan") "every" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "problem") (str ""))))]))
     title:
       (add (add (str "Rename ") (get (ui.lookup s "paths") "length")) (str " Items"))
     width:
@@ -218,10 +215,8 @@ def view2 -> ui.Entry
         ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "br") "refresh" []))
     Row
       visible:
-        mut value16 = (seq (get (ui.lookup s "br") "mode") (str "prefix"))
-        if not (truthy value16)
-          value16 = (seq (get (ui.lookup s "br") "mode") (str "suffix"))
-        value16
+        value16 = orElse (seq (get (ui.lookup s "br") "mode") (str "prefix")) (fn () -> Value = (seq (get (ui.lookup s "br") "mode") (str "suffix")))
+        orElse (seq (get (ui.lookup s "br") "mode") (str "prefix")) (fn () -> Value = (seq (get (ui.lookup s "br") "mode") (str "suffix")))
       spacing: 8.0
       GField
         @id addField

@@ -1,3 +1,4 @@
+from ui_values import andThen
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -48,15 +49,14 @@ def view1 -> ui.Entry
 pub def sp_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "q" (call_method (call_method (get (lookup context scopeObject locals "search") "text") "trim" []) "toLowerCase" [])
-  mut value7 = undefined
-  if truthy (lookup context scopeObject locals "q")
+  value7 = if truthy (lookup context scopeObject locals "q")
     onResult1 = fn (inputs1:Call) -> Value
       callbackScope1 = childScope locals
       obj_put callbackScope1 "n" (arg inputs1.args 0)
       (ge (call_method (call_method (lookup context scopeObject callbackScope1 "n") "toLowerCase" []) "indexOf" [(lookup context scopeObject callbackScope1 "q")]) (num 0.0))
-    value7 = (call_method (lookup context scopeObject locals "all") "filter" [(fun "" onResult1)])
+    (call_method (lookup context scopeObject locals "all") "filter" [(fun "" onResult1)])
   else
-    value7 = (lookup context scopeObject locals "all")
+    (lookup context scopeObject locals "all")
   obj_put locals "l" value7
   if truthy (lookup context scopeObject locals "q")
     onResult2 = fn (inputs2:Call) -> Value
@@ -67,9 +67,7 @@ pub def sp_shownCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
       value9 = if truthy (call_method (call_method (lookup context scopeObject callbackScope2 "a") "toLowerCase" []) "startsWith" [(lookup context scopeObject callbackScope2 "q")]) then (num 1.0) else (num 0.0)
       (sub value8 value9)
     call_method (lookup context scopeObject locals "l") "sort" [(fun "" onResult2)]
-  mut value10 = (lookup context scopeObject locals "q")
-  if truthy value10
-    value10 = (lt (call_method (str "automatic") "indexOf" [(lookup context scopeObject locals "q")]) (num 0.0))
+  value10 = andThen (lookup context scopeObject locals "q") (fn () -> Value = (lt (call_method (str "automatic") "indexOf" [(lookup context scopeObject locals "q")]) (num 0.0)))
   value11 = if truthy value10 then (arr []) else (arr [(str "")])
   return (call_method value11 "concat" [(lookup context scopeObject locals "l")])
   undefined
@@ -115,25 +113,22 @@ def view2 -> ui.Entry
       locals = rootScope
       (sp_shownCallback context scopeObject locals [])
     text:
-      mut value12 = undefined
-      if truthy (sne (get (ui.lookup s "doc") "syntax") (str ""))
-        value12 = (get (ui.lookup s "doc") "syntax")
+      value12 = if truthy (sne (get (ui.lookup s "doc") "syntax") (str ""))
+        (get (ui.lookup s "doc") "syntax")
       else
         value13 = orDefault (get (ui.lookup s "doc") "detected") (str "Automatic")
-        value12 = value13
+        value13
       (add value12 (str "  ⌄"))
     implicitHeight:
       value14 = if truthy (ui.lookup s "slim") then (num 22.0) else (num 28.0)
       (call_method (ui.lookup s "Math") "round" [(mul value14 (get (ui.lookup s "Theme") "pt"))])
     tip:
-      mut value15 = undefined
       if truthy (sne (get (ui.lookup s "doc") "syntax") (str ""))
         value16 = orDefault (get (ui.lookup s "doc") "detected") (str "the guess")
-        value15 = (add (add (add (add (str "Colouring as ") (get (ui.lookup s "doc") "syntax")) (str ", chosen for this file (click to change; Automatic goes back to ")) value16) (str ")"))
+        (add (add (add (add (str "Colouring as ") (get (ui.lookup s "doc") "syntax")) (str ", chosen for this file (click to change; Automatic goes back to ")) value16) (str ")"))
       else
         value17 = orDefault (get (ui.lookup s "doc") "detected") (str "automatic")
-        value15 = (add (add (str "Syntax colouring: ") value17) (str ", picked from the name and content (click to choose another language for this file)"))
-      value15
+        (add (add (str "Syntax colouring: ") value17) (str ", picked from the name and content (click to choose another language for this file)"))
     checked: get (ui.lookup s "menu") "visible"
     ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
@@ -167,9 +162,7 @@ def view2 -> ui.Entry
           tip: "Type to find a language"
           ui.on "textChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
             locals = rootScope
-            mut value18 = (gt (get (get (lookup context scopeObject locals "sp") "shown") "length") (num 1.0))
-            if truthy value18
-              value18 = (lookup context scopeObject locals "text")
+            value18 = andThen (gt (get (get (lookup context scopeObject locals "sp") "shown") "length") (num 1.0)) (fn () -> Value = (lookup context scopeObject locals "text"))
             value19 = if truthy value18 then (num 1.0) else (num 0.0)
             set (lookup context scopeObject locals "list") "currentIndex" value19
             undefined
@@ -186,9 +179,7 @@ def view2 -> ui.Entry
           @attached Keys
             ui.on "returnPressed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
               locals = rootScope
-              mut value22 = (ge (get (lookup context scopeObject locals "list") "currentIndex") (num 0.0))
-              if truthy value22
-                value22 = (lt (get (lookup context scopeObject locals "list") "currentIndex") (get (get (lookup context scopeObject locals "sp") "shown") "length"))
+              value22 = andThen (ge (get (lookup context scopeObject locals "list") "currentIndex") (num 0.0)) (fn () -> Value = (lt (get (lookup context scopeObject locals "list") "currentIndex") (get (get (lookup context scopeObject locals "sp") "shown") "length")))
               if truthy value22
                 call_method (lookup context scopeObject locals "sp") "choose" [(get_idx (get (lookup context scopeObject locals "sp") "shown") (get (lookup context scopeObject locals "list") "currentIndex"))]
               undefined
@@ -219,9 +210,7 @@ def view2 -> ui.Entry
             ui.delegate "delegate" "ItemDelegate" buildItemDelegate_delegate
             ui.on "countChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
               locals = rootScope
-              mut value26 = (get (lookup context scopeObject locals "menu") "visible")
-              if truthy value26
-                value26 = (seq (get (lookup context scopeObject locals "search") "text") (str ""))
+              value26 = andThen (get (lookup context scopeObject locals "menu") "visible") (fn () -> Value = (seq (get (lookup context scopeObject locals "search") "text") (str "")))
               if truthy value26
                 invoke context scopeObject locals "showCurrent" []
               undefined

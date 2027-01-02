@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -30,10 +31,8 @@ def view1 -> ui.Entry
         font.pixelSize: get (ui.lookup s "Theme") "small"
       GButton
         visible:
-          mut value0 = (seq (ui.lookup s "state") (str "running"))
-          if not (truthy value0)
-            value0 = (seq (ui.lookup s "state") (str "paused"))
-          value0
+          value0 = orElse (seq (ui.lookup s "state") (str "running")) (fn () -> Value = (seq (ui.lookup s "state") (str "paused")))
+          orElse (seq (ui.lookup s "state") (str "running")) (fn () -> Value = (seq (ui.lookup s "state") (str "paused")))
         width: 22.0
         height: 22.0
         iconName:
@@ -49,10 +48,8 @@ def view1 -> ui.Entry
           undefined
       GButton
         visible:
-          mut value3 = (seq (ui.lookup s "state") (str "running"))
-          if not (truthy value3)
-            value3 = (seq (ui.lookup s "state") (str "paused"))
-          value3
+          value3 = orElse (seq (ui.lookup s "state") (str "running")) (fn () -> Value = (seq (ui.lookup s "state") (str "paused")))
+          orElse (seq (ui.lookup s "state") (str "running")) (fn () -> Value = (seq (ui.lookup s "state") (str "paused")))
         width: 22.0
         height: 22.0
         iconName: "process-stop|dialog-cancel"
@@ -66,23 +63,20 @@ def view1 -> ui.Entry
       color: get (ui.lookup s "Theme") "separator"
       Rectangle
         width:
-          mut value4 = undefined
-          if truthy (seq (ui.lookup s "state") (str "done"))
-            value4 = (num 1.0)
+          value4 = if truthy (seq (ui.lookup s "state") (str "done"))
+            (num 1.0)
           else
             value5 = if truthy (ui.lookup s "indeterminate") then (num 0.3) else (ui.lookup s "fraction")
-            value4 = value5
+            value5
           (mul (get (ui.lookup s "parent") "width") value4)
         height: 4.0
         radius: 2.0
         color:
-          mut value6 = undefined
           if truthy (seq (ui.lookup s "state") (str "failed"))
-            value6 = (get (ui.lookup s "Theme") "danger")
+            (get (ui.lookup s "Theme") "danger")
           else
             value7 = if truthy (seq (ui.lookup s "state") (str "paused")) then (get (ui.lookup s "Theme") "fgSecondary") else (get (ui.lookup s "Theme") "accent")
-            value6 = value7
-          value6
+            value7
     GLabel
       width: get (ui.lookup s "parent") "width"
       text: ui.lookup s "detail"
@@ -108,9 +102,7 @@ pub def jb_runningCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
     if not (truthy (lt (lookup context scopeObject locals "i") (get (get (lookup context scopeObject locals "app") "jobs") "count")))
       break
     obj_put locals "s" (get (call_method (get (lookup context scopeObject locals "app") "jobs") "get" [(lookup context scopeObject locals "i")]) "state")
-    mut value12 = (seq (lookup context scopeObject locals "s") (str "running"))
-    if not (truthy value12)
-      value12 = (seq (lookup context scopeObject locals "s") (str "paused"))
+    value12 = orElse (seq (lookup context scopeObject locals "s") (str "running")) (fn () -> Value = (seq (lookup context scopeObject locals "s") (str "paused")))
     if truthy value12
       value13 = num (to_num (lookup context scopeObject locals "n"))
       value14 = add value13 (num 1.0)
@@ -135,9 +127,7 @@ pub def jb_overallCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arg
     if not (truthy (lt (lookup context scopeObject locals "i") (get (get (lookup context scopeObject locals "app") "jobs") "count")))
       break
     obj_put locals "j" (call_method (get (lookup context scopeObject locals "app") "jobs") "get" [(lookup context scopeObject locals "i")])
-    mut value18 = (seq (get (lookup context scopeObject locals "j") "state") (str "running"))
-    if not (truthy value18)
-      value18 = (seq (get (lookup context scopeObject locals "j") "state") (str "paused"))
+    value18 = orElse (seq (get (lookup context scopeObject locals "j") "state") (str "running")) (fn () -> Value = (seq (get (lookup context scopeObject locals "j") "state") (str "paused")))
     if truthy value18
       mut value19 = lookup context scopeObject locals "sum"
       value19 = assign context scopeObject locals "sum" (add value19 (get (lookup context scopeObject locals "j") "fraction"))
@@ -209,18 +199,14 @@ def view2 -> ui.Entry
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "pop") "open" []))
     GTip
       visible:
-        mut value24 = (get (ui.lookup s "m") "containsMouse")
-        if truthy value24
-          value24 = (lnot (get (ui.lookup s "pop") "opened"))
-        value24
+        value24 = andThen (get (ui.lookup s "m") "containsMouse") (fn () -> Value = (lnot (get (ui.lookup s "pop") "opened")))
+        andThen (get (ui.lookup s "m") "containsMouse") (fn () -> Value = (lnot (get (ui.lookup s "pop") "opened")))
       text:
-        mut value25 = undefined
         if truthy (get (ui.lookup s "jb") "running")
           value26 = if truthy (gt (get (ui.lookup s "jb") "running") (num 1.0)) then (str "s") else (str "")
-          value25 = (add (add (add (get (ui.lookup s "jb") "running") (str " operation")) value26) (str " in progress — click for details"))
+          (add (add (add (get (ui.lookup s "jb") "running") (str " operation")) value26) (str " in progress — click for details"))
         else
-          value25 = (str "Recent file operations")
-        value25
+          (str "Recent file operations")
     Popup
       @id pop
       y: add (get (ui.lookup s "jb") "height") (num 6.0)

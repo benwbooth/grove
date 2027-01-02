@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -26,16 +27,12 @@ pub def zoomAt context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def PinchHandler_activeScaleChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value7 = (lnot (lookup context scopeObject locals "active"))
-  if not (truthy value7)
-    value7 = (le (lookup context scopeObject locals "last") (num 0.0))
+  value7 = orElse (lnot (lookup context scopeObject locals "active")) (fn () -> Value = (le (lookup context scopeObject locals "last") (num 0.0)))
   if truthy value7
     return undefined
   obj_put locals "f" (div (lookup context scopeObject locals "activeScale") (lookup context scopeObject locals "last"))
   assign context scopeObject locals "last" (lookup context scopeObject locals "activeScale")
-  mut value8 = (gt (lookup context scopeObject locals "f") (num 0.0))
-  if truthy value8
-    value8 = (lt (lookup context scopeObject locals "f") (num 100.0))
+  value8 = andThen (gt (lookup context scopeObject locals "f") (num 0.0)) (fn () -> Value = (lt (lookup context scopeObject locals "f") (num 100.0)))
   if truthy value8
     call_method (lookup context scopeObject locals "zv") "zoomAt" [(get (get (lookup context scopeObject locals "centroid") "position") "x"), (get (get (lookup context scopeObject locals "centroid") "position") "y"), (mul (get (lookup context scopeObject locals "zv") "zoom") (lookup context scopeObject locals "f"))]
   undefined
@@ -46,14 +43,10 @@ pub def WheelHandler_wheel context:i64 scopeObject:i64 arguments:Array[Value] ->
   if truthy (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ControlModifier"))
     set (lookup context scopeObject locals "e") "accepted" (bool false)
     return undefined
-  mut value10 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0))
-  if not (truthy value10)
-    value10 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0))
+  value10 = orElse (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0)) (fn () -> Value = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0)))
   value11 = if truthy value10 then (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") else (div (get (get (lookup context scopeObject locals "e") "angleDelta") "x") (num 2.0))
   obj_put locals "dx" value11
-  mut value12 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0))
-  if not (truthy value12)
-    value12 = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0))
+  value12 = orElse (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") (num 0.0)) (fn () -> Value = (sne (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0)))
   value13 = if truthy value12 then (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") else (div (get (get (lookup context scopeObject locals "e") "angleDelta") "y") (num 2.0))
   obj_put locals "dy" value13
   if truthy (band (get (lookup context scopeObject locals "e") "modifiers") (get (lookup context scopeObject locals "Qt") "ShiftModifier"))
@@ -135,9 +128,7 @@ def view1 -> ui.Entry
       ui.value "target" (nullValue)
       ui.on "activeChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value5 = (lookup context scopeObject locals "active")
-        if truthy value5
-          value5 = (gt (lookup context scopeObject locals "activeScale") (num 0.0))
+        value5 = andThen (lookup context scopeObject locals "active") (fn () -> Value = (gt (lookup context scopeObject locals "activeScale") (num 0.0)))
         value6 = if truthy value5 then (lookup context scopeObject locals "activeScale") else (num 1.0)
         assign context scopeObject locals "last" value6
         undefined

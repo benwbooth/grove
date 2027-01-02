@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -39,10 +40,7 @@ pub def mediaName context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value2 "iso_a3_297x420mm" (str "A3")
   obj_put value2 "na_index-4x6_4x6in" (str "4 × 6 in photo")
   obj_put locals "names" (object value2)
-  mut value3 = (get_idx (lookup context scopeObject locals "names") (get (lookup context scopeObject locals "m") "name"))
-  if not (truthy value3)
-    value3 = (get (lookup context scopeObject locals "m") "name")
-  return value3
+  return (orElse (get_idx (lookup context scopeObject locals "names") (get (lookup context scopeObject locals "m") "name")) (fn () -> Value = (get (lookup context scopeObject locals "m") "name")))
   undefined
 
 pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -54,9 +52,7 @@ pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[Value] ->
     if truthy (seq (get (lookup context scopeObject locals "which") "currentIndex") (num 1.0))
       set_idx (lookup context scopeObject locals "o") (str "page-ranges") (invoke context scopeObject locals "String" [(add (get (get (lookup context scopeObject locals "ps") "win") "currentPage") (num 1.0))])
     else
-      mut value10 = (seq (get (lookup context scopeObject locals "which") "currentIndex") (num 2.0))
-      if truthy value10
-        value10 = (call_method (get (lookup context scopeObject locals "range") "text") "trim" [])
+      value10 = andThen (seq (get (lookup context scopeObject locals "which") "currentIndex") (num 2.0)) (fn () -> Value = (call_method (get (lookup context scopeObject locals "range") "text") "trim" []))
       if truthy value10
         set_idx (lookup context scopeObject locals "o") (str "page-ranges") (call_method (get (lookup context scopeObject locals "range") "text") "replace" [(new_regexp "\\s+" "g"), (str "")])
   if truthy (get (get (lookup context scopeObject locals "media") "list") "length")
@@ -80,9 +76,7 @@ pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[Value] ->
 pub def printerBox_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "p" (arg arguments 0)
-  mut value15 = (get (lookup context scopeObject locals "p") "info")
-  if not (truthy value15)
-    value15 = (get (lookup context scopeObject locals "p") "name")
+  value15 = orElse (get (lookup context scopeObject locals "p") "info") (fn () -> Value = (get (lookup context scopeObject locals "p") "name"))
   value16 = if truthy (seq (get (lookup context scopeObject locals "p") "state") (num 5.0)) then (str " (stopped)") else (str "")
   (add value15 value16)
 
@@ -94,10 +88,8 @@ pub def media_modelCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
 pub def media_currentIndexCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "m" (arg arguments 0)
-  mut value22 = (get (lookup context scopeObject locals "ps") "printer")
-  if truthy value22
-    value22 = (seq (get (lookup context scopeObject locals "m") "name") (get (get (lookup context scopeObject locals "ps") "printer") "defaultMedia"))
-  value22
+  value22 = andThen (get (lookup context scopeObject locals "ps") "printer") (fn () -> Value = (seq (get (lookup context scopeObject locals "m") "name") (get (get (lookup context scopeObject locals "ps") "printer") "defaultMedia")))
+  andThen (get (lookup context scopeObject locals "ps") "printer") (fn () -> Value = (seq (get (lookup context scopeObject locals "m") "name") (get (get (lookup context scopeObject locals "ps") "printer") "defaultMedia")))
 
 pub def build_PvPrintSheet buildRequest:ui_core.BuildReq -> i64
   ui.mount "PvPrintSheet" buildRequest view1
@@ -127,7 +119,6 @@ def view1 -> ui.Entry
       value4
     title: "Print"
     message:
-      mut value5 = undefined
       if truthy (ui.lookup s "doc")
         mut value6 = undefined
         if truthy (seq (get (ui.lookup s "doc") "kind") (str "pdf"))
@@ -135,10 +126,9 @@ def view1 -> ui.Entry
           value6 = (add (add (str ", ") (get (get (ui.lookup s "doc") "pages") "length")) value7)
         else
           value6 = (str "")
-        value5 = (add (add (add (str "“") (get (ui.lookup s "doc") "name")) (str "”")) value6)
+        (add (add (add (str "“") (get (ui.lookup s "doc") "name")) (str "”")) value6)
       else
-        value5 = (str "")
-      value5
+        (str "")
     width:
       value8 = if truthy (ui.lookup s "parent") then (sub (get (ui.lookup s "parent") "width") (num 40.0)) else (num 560.0)
       (call_method (ui.lookup s "Math") "min" [value8, (call_method (ui.lookup s "Math") "round" [(mul (num 560.0) (get (ui.lookup s "Theme") "pt"))])])
@@ -166,17 +156,13 @@ def view1 -> ui.Entry
           win: get (ui.lookup s "ps") "win"
           doc: get (ui.lookup s "ps") "doc"
           pg:
-            mut value12 = (get (ui.lookup s "ps") "doc")
-            if truthy value12
-              value12 = (seq (get (get (ui.lookup s "ps") "doc") "kind") (str "pdf"))
+            value12 = andThen (get (ui.lookup s "ps") "doc") (fn () -> Value = (seq (get (get (ui.lookup s "ps") "doc") "kind") (str "pdf")))
             value13 = if truthy value12 then (get_idx (get (get (ui.lookup s "ps") "doc") "pages") (call_method (ui.lookup s "Math") "min" [(get (get (ui.lookup s "ps") "win") "currentPage"), (sub (get (get (get (ui.lookup s "ps") "doc") "pages") "length") (num 1.0))])) else nullValue
             value13
           box: 136.0
           visible:
-            mut value14 = (lnot (lnot (get (ui.lookup s "ps") "doc")))
-            if truthy value14
-              value14 = (get (ui.lookup s "ps") "visible")
-            value14
+            value14 = andThen (lnot (lnot (get (ui.lookup s "ps") "doc"))) (fn () -> Value = (get (ui.lookup s "ps") "visible"))
+            andThen (lnot (lnot (get (ui.lookup s "ps") "doc"))) (fn () -> Value = (get (ui.lookup s "ps") "visible"))
       Column
         @id opts
         width:
@@ -196,13 +182,11 @@ def view1 -> ui.Entry
               (call_method (get (lookup context scopeObject locals "ps") "printers") "map" [(fun "" (fn (invocation:Call) -> Value = printerBox_modelCallback context scopeObject locals invocation.args))])
             tip: "Where to print"
             displayText:
-              mut value17 = undefined
               if truthy (get (ui.lookup s "ps") "loading")
-                value17 = (str "Looking for printers…")
+                (str "Looking for printers…")
               else
                 value18 = if truthy (get (get (ui.lookup s "ps") "printers") "length") then (ui.lookup s "currentText") else (str "No printers")
-                value17 = value18
-              value17
+                value18
         Row
           spacing: 8.0
           GLabel
@@ -217,10 +201,8 @@ def view1 -> ui.Entry
             editable: true
         Row
           visible:
-            mut value19 = (lnot (lnot (get (ui.lookup s "ps") "doc")))
-            if truthy value19
-              value19 = (seq (get (get (ui.lookup s "ps") "doc") "kind") (str "pdf"))
-            value19
+            value19 = andThen (lnot (lnot (get (ui.lookup s "ps") "doc"))) (fn () -> Value = (seq (get (get (ui.lookup s "ps") "doc") "kind") (str "pdf")))
+            andThen (lnot (lnot (get (ui.lookup s "ps") "doc"))) (fn () -> Value = (seq (get (get (ui.lookup s "ps") "doc") "kind") (str "pdf")))
           spacing: 8.0
           GLabel
             text: "Pages"
@@ -249,15 +231,11 @@ def view1 -> ui.Entry
             @id media
             @readonly list: var = (undefined)
             list:
-              mut value20 = undefined
               if truthy (get (ui.lookup s "ps") "printer")
-                mut value21 = (get (get (ui.lookup s "ps") "printer") "media")
-                if not (truthy value21)
-                  value21 = (arr [])
-                value20 = value21
+                value21 = orElse (get (get (ui.lookup s "ps") "printer") "media") (fn () -> Value = (arr []))
+                value21
               else
-                value20 = (arr [])
-              value20
+                (arr [])
             width: sub (get (ui.lookup s "opts") "width") (num 88.0)
             ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
               locals = rootScope
@@ -288,19 +266,15 @@ def view1 -> ui.Entry
           @id duplex
           text: "Two-sided"
           enabled:
-            mut value23 = (lnot (lnot (get (ui.lookup s "ps") "printer")))
-            if truthy value23
-              value23 = (get (get (ui.lookup s "ps") "printer") "duplex")
-            value23
+            value23 = andThen (lnot (lnot (get (ui.lookup s "ps") "printer"))) (fn () -> Value = (get (get (ui.lookup s "ps") "printer") "duplex"))
+            andThen (lnot (lnot (get (ui.lookup s "ps") "printer"))) (fn () -> Value = (get (get (ui.lookup s "ps") "printer") "duplex"))
           tip: "Print on both sides of the paper (long-edge binding)"
         GCheck
           @id gray
           text: "Black and white"
           enabled:
-            mut value24 = (lnot (lnot (get (ui.lookup s "ps") "printer")))
-            if truthy value24
-              value24 = (get (get (ui.lookup s "ps") "printer") "color")
-            value24
+            value24 = andThen (lnot (lnot (get (ui.lookup s "ps") "printer"))) (fn () -> Value = (get (get (ui.lookup s "ps") "printer") "color"))
+            andThen (lnot (lnot (get (ui.lookup s "ps") "printer"))) (fn () -> Value = (get (get (ui.lookup s "ps") "printer") "color"))
           tip: "Print in shades of grey"
         GCheck
           @id fit

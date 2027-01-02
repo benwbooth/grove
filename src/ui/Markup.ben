@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -90,9 +91,7 @@ pub def cv_paint context:i64 scopeObject:i64 arguments:Array[Value] -> Value
           call_method (lookup context scopeObject locals "g") "ellipse" [(mul (call_method (lookup context scopeObject locals "Math") "min" [(get (lookup context scopeObject locals "o") "x1"), (get (lookup context scopeObject locals "o") "x2")]) (lookup context scopeObject locals "k")), (mul (call_method (lookup context scopeObject locals "Math") "min" [(get (lookup context scopeObject locals "o") "y1"), (get (lookup context scopeObject locals "o") "y2")]) (lookup context scopeObject locals "k")), (mul (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "o") "x2") (get (lookup context scopeObject locals "o") "x1"))]) (lookup context scopeObject locals "k")), (mul (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "o") "y2") (get (lookup context scopeObject locals "o") "y1"))]) (lookup context scopeObject locals "k"))]
           call_method (lookup context scopeObject locals "g") "stroke" []
         else
-          mut value9 = (seq (get (lookup context scopeObject locals "o") "t") (str "line"))
-          if not (truthy value9)
-            value9 = (seq (get (lookup context scopeObject locals "o") "t") (str "arrow"))
+          value9 = orElse (seq (get (lookup context scopeObject locals "o") "t") (str "line")) (fn () -> Value = (seq (get (lookup context scopeObject locals "o") "t") (str "arrow")))
           if truthy value9
             call_method (lookup context scopeObject locals "g") "moveTo" [(mul (get (lookup context scopeObject locals "o") "x1") (lookup context scopeObject locals "k")), (mul (get (lookup context scopeObject locals "o") "y1") (lookup context scopeObject locals "k"))]
             call_method (lookup context scopeObject locals "g") "lineTo" [(mul (get (lookup context scopeObject locals "o") "x2") (lookup context scopeObject locals "k")), (mul (get (lookup context scopeObject locals "o") "y2") (lookup context scopeObject locals "k"))]
@@ -192,20 +191,14 @@ pub def MouseArea_released context:i64 scopeObject:i64 arguments:Array[Value] ->
   if truthy (lnot (lookup context scopeObject locals "c"))
     return undefined
   if truthy (seq (get (lookup context scopeObject locals "c") "t") (str "crop"))
-    mut value21 = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "x2") (get (lookup context scopeObject locals "c") "x1"))]) (num 8.0))
-    if truthy value21
-      value21 = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "y2") (get (lookup context scopeObject locals "c") "y1"))]) (num 8.0))
+    value21 = andThen (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "x2") (get (lookup context scopeObject locals "c") "x1"))]) (num 8.0)) (fn () -> Value = (gt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "y2") (get (lookup context scopeObject locals "c") "y1"))]) (num 8.0)))
     obj_put locals "ok" value21
     value22 = if truthy (lookup context scopeObject locals "ok") then (arr [(call_method (lookup context scopeObject locals "Math") "min" [(get (lookup context scopeObject locals "c") "x1"), (get (lookup context scopeObject locals "c") "x2")]), (call_method (lookup context scopeObject locals "Math") "min" [(get (lookup context scopeObject locals "c") "y1"), (get (lookup context scopeObject locals "c") "y2")]), (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "x2") (get (lookup context scopeObject locals "c") "x1"))]), (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "y2") (get (lookup context scopeObject locals "c") "y1"))])]) else nullValue
     set (lookup context scopeObject locals "mk") "crop" value22
     call_method (lookup context scopeObject locals "mk") "push" [(str "crop"), (lookup context scopeObject locals "cropBefore")]
     return undefined
-  mut value24 = (sne (get (lookup context scopeObject locals "c") "t") (str "pen"))
-  if truthy value24
-    value24 = (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "x2") (get (lookup context scopeObject locals "c") "x1"))]) (num 2.0))
-  mut value23 = value24
-  if truthy value23
-    value23 = (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "y2") (get (lookup context scopeObject locals "c") "y1"))]) (num 2.0))
+  value24 = andThen (sne (get (lookup context scopeObject locals "c") "t") (str "pen")) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "x2") (get (lookup context scopeObject locals "c") "x1"))]) (num 2.0)))
+  value23 = andThen (value24) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (get (lookup context scopeObject locals "c") "y2") (get (lookup context scopeObject locals "c") "y1"))]) (num 2.0)))
   if truthy value23
     call_method (lookup context scopeObject locals "cv") "requestPaint" []
     return undefined
@@ -395,9 +388,7 @@ def view1 -> ui.Entry
         ui.on "released" MouseArea_released
         ui.on "pressedChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
-          mut value25 = (lookup context scopeObject locals "pressed")
-          if truthy value25
-            value25 = (seq (get (lookup context scopeObject locals "mk") "tool") (str "crop"))
+          value25 = andThen (lookup context scopeObject locals "pressed") (fn () -> Value = (seq (get (lookup context scopeObject locals "mk") "tool") (str "crop")))
           if truthy value25
             assign context scopeObject locals "cropBefore" (get (lookup context scopeObject locals "mk") "crop")
           undefined

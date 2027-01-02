@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -28,9 +29,7 @@ pub def stem context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "n" (arg arguments 0)
   assign context scopeObject locals "n" (call_method (call_method (lookup context scopeObject locals "n") "replace" [(new_regexp "\\.\\d{3}\$" ""), (str "")]) "replace" [(new_regexp "\\.part\\d+(?=\\.rar\$)" "i"), (str "")])
-  mut value0 = (call_method (lookup context scopeObject locals "n") "match" [(new_regexp "^(.+?)(\\.tar\\.(gz|xz|bz2|zst|zstd|lz4|lz|lzma|z))\$" "i")])
-  if not (truthy value0)
-    value0 = (call_method (lookup context scopeObject locals "n") "match" [(new_regexp "^(.+)\\.[^.]+\$" "")])
+  value0 = orElse (call_method (lookup context scopeObject locals "n") "match" [(new_regexp "^(.+?)(\\.tar\\.(gz|xz|bz2|zst|zstd|lz4|lz|lzma|z))\$" "i")]) (fn () -> Value = (call_method (lookup context scopeObject locals "n") "match" [(new_regexp "^(.+)\\.[^.]+\$" "")]))
   obj_put locals "m" value0
   value1 = if truthy (lookup context scopeObject locals "m") then (get_idx (lookup context scopeObject locals "m") (num 1.0)) else (add (lookup context scopeObject locals "n") (str " contents"))
   return value1
@@ -55,18 +54,14 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value3 "keepPaths" (seq (get (lookup context scopeObject locals "pathsBox") "currentIndex") (num 0.0))
   obj_put value3 "overwrite" (get (get_idx (lookup context scopeObject locals "overwriteModes") (get (lookup context scopeObject locals "overBox") "currentIndex")) "v")
   obj_put value3 "password" (get (lookup context scopeObject locals "pwField") "text")
-  mut value4 = (get (lookup context scopeObject locals "extra") "only")
-  if not (truthy value4)
-    value4 = (arr [])
+  value4 = orElse (get (lookup context scopeObject locals "extra") "only") (fn () -> Value = (arr []))
   obj_put value3 "only" value4
   value5 = orDefault (get (lookup context scopeObject locals "extra") "strip") (str "")
   obj_put value3 "strip" value5
   obj_put locals "a" (object value3)
   value6 = new_obj
   obj_put value6 "reveal" (get (lookup context scopeObject locals "revealBox") "checked")
-  mut value7 = (get (lookup context scopeObject locals "trashBox") "checked")
-  if truthy value7
-    value7 = (lnot (lookup context scopeObject locals "selection"))
+  value7 = andThen (get (lookup context scopeObject locals "trashBox") "checked") (fn () -> Value = (lnot (lookup context scopeObject locals "selection")))
   obj_put value6 "trash" value7
   obj_put value6 "force" (bool true)
   call_method (lookup context scopeObject locals "archiver") "extract" [(lookup context scopeObject locals "a"), (bool true), (object value6)]
@@ -76,9 +71,7 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def PushButton_clickedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "ps" (arg arguments 0)
-  mut value23 = (lookup context scopeObject locals "ps")
-  if truthy value23
-    value23 = (get (lookup context scopeObject locals "ps") "length")
+  value23 = andThen (lookup context scopeObject locals "ps") (fn () -> Value = (get (lookup context scopeObject locals "ps") "length"))
   if truthy value23
     set (lookup context scopeObject locals "dest") "text" (get_idx (lookup context scopeObject locals "ps") (num 0.0))
   undefined
@@ -114,9 +107,7 @@ def view2 -> ui.Entry
       (object value9)
     s: get (ui.lookup s "app") "settings"
     selection:
-      mut value10 = (get (ui.lookup s "extra") "only")
-      if truthy value10
-        value10 = (get (get (ui.lookup s "extra") "only") "length")
+      value10 = andThen (get (ui.lookup s "extra") "only") (fn () -> Value = (get (get (ui.lookup s "extra") "only") "length"))
       (lnot (lnot value10))
     folderModes:
       value11 = new_obj
@@ -189,13 +180,11 @@ def view2 -> ui.Entry
               elide: get (ui.lookup s "Text") "ElideMiddle"
             GLabel
               text:
-                mut value19 = undefined
                 if truthy (get (ui.lookup s "ed") "selection")
                   value20 = if truthy (seq (get (get (get (ui.lookup s "ed") "extra") "only") "length") (num 1.0)) then (str " selected item") else (str " selected items")
-                  value19 = (add (get (get (get (ui.lookup s "ed") "extra") "only") "length") value20)
+                  (add (get (get (get (ui.lookup s "ed") "extra") "only") "length") value20)
                 else
-                  value19 = (str "Everything in it")
-                value19
+                  (str "Everything in it")
               font.pixelSize: get (ui.lookup s "Theme") "small"
               color: get (ui.lookup s "Theme") "fgSecondary"
         Row
@@ -207,10 +196,8 @@ def view2 -> ui.Entry
             width:
               (sub (sub (get (ui.lookup s "col") "width") (num 138.0)) (num 98.0))
             text:
-              mut value21 = (get (get (ui.lookup s "ed") "extra") "dest")
-              if not (truthy value21)
-                value21 = (call_method (ui.lookup s "ed") "dirOf" [(get (ui.lookup s "ed") "archive")])
-              value21
+              value21 = orElse (get (get (ui.lookup s "ed") "extra") "dest") (fn () -> Value = (call_method (ui.lookup s "ed") "dirOf" [(get (ui.lookup s "ed") "archive")]))
+              orElse (get (get (ui.lookup s "ed") "extra") "dest") (fn () -> Value = (call_method (ui.lookup s "ed") "dirOf" [(get (ui.lookup s "ed") "archive")]))
             tip: "The folder to extract into"
           PushButton
             text: "Choose…"

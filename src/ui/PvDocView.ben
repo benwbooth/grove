@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -39,18 +40,9 @@ pub def zoomBy context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "at" (arg arguments 1)
   obj_put locals "one" (div (num 96.0) (num 72.0))
   obj_put locals "to" (mul (get (lookup context scopeObject locals "dv") "k") (lookup context scopeObject locals "f"))
-  mut value4 = (lt (get (lookup context scopeObject locals "dv") "k") (mul (lookup context scopeObject locals "one") (num 0.995)))
-  if truthy value4
-    value4 = (gt (lookup context scopeObject locals "to") (mul (lookup context scopeObject locals "one") (num 1.005)))
-  mut value3 = value4
-  if not (truthy value3)
-    mut value5 = (gt (get (lookup context scopeObject locals "dv") "k") (mul (lookup context scopeObject locals "one") (num 1.005)))
-    if truthy value5
-      value5 = (lt (lookup context scopeObject locals "to") (mul (lookup context scopeObject locals "one") (num 0.995)))
-    value3 = value5
-  mut value2 = value3
-  if not (truthy value2)
-    value2 = (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (lookup context scopeObject locals "to") (lookup context scopeObject locals "one"))]) (mul (lookup context scopeObject locals "one") (num 0.03)))
+  value4 = andThen (lt (get (lookup context scopeObject locals "dv") "k") (mul (lookup context scopeObject locals "one") (num 0.995))) (fn () -> Value = (gt (lookup context scopeObject locals "to") (mul (lookup context scopeObject locals "one") (num 1.005))))
+  value3 = orElse (value4) (fn () -> Value = andThen (gt (get (lookup context scopeObject locals "dv") "k") (mul (lookup context scopeObject locals "one") (num 1.005))) (fn () -> Value = (lt (lookup context scopeObject locals "to") (mul (lookup context scopeObject locals "one") (num 0.995)))))
+  value2 = orElse (value3) (fn () -> Value = (lt (call_method (lookup context scopeObject locals "Math") "abs" [(sub (lookup context scopeObject locals "to") (lookup context scopeObject locals "one"))]) (mul (lookup context scopeObject locals "one") (num 0.03))))
   if truthy value2
     obj_put locals "a" (invoke context scopeObject locals "anchorOf" [(lookup context scopeObject locals "at")])
     set (lookup context scopeObject locals "dv") "fit" (str "actual")
@@ -97,12 +89,8 @@ pub def restore context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "a" (arg arguments 0)
   obj_put locals "at" (arg arguments 1)
-  mut value13 = (lnot (lookup context scopeObject locals "a"))
-  if not (truthy value13)
-    value13 = (lt (get (lookup context scopeObject locals "a") "r") (num 0.0))
-  mut value12 = value13
-  if not (truthy value12)
-    value12 = (seq (lookup context scopeObject locals "display") (str "contact"))
+  value13 = orElse (lnot (lookup context scopeObject locals "a")) (fn () -> Value = (lt (get (lookup context scopeObject locals "a") "r") (num 0.0)))
+  value12 = orElse (value13) (fn () -> Value = (seq (lookup context scopeObject locals "display") (str "contact")))
   if truthy value12
     return undefined
   obj_put locals "s" (div (lookup context scopeObject locals "k") (get (lookup context scopeObject locals "a") "k"))
@@ -167,9 +155,7 @@ pub def pageUp context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   if truthy (lookup context scopeObject locals "paged")
     obj_put locals "it" (call_method (lookup context scopeObject locals "list") "itemAtIndex" [(invoke context scopeObject locals "curRow" [])])
-    mut value18 = (lookup context scopeObject locals "it")
-    if truthy value18
-      value18 = (lt (get (lookup context scopeObject locals "it") "y") (sub (get (lookup context scopeObject locals "list") "contentY") (num 1.0)))
+    value18 = andThen (lookup context scopeObject locals "it") (fn () -> Value = (lt (get (lookup context scopeObject locals "it") "y") (sub (get (lookup context scopeObject locals "list") "contentY") (num 1.0))))
     if truthy value18
       set (lookup context scopeObject locals "list") "contentY" (call_method (lookup context scopeObject locals "Math") "max" [(get (lookup context scopeObject locals "it") "y"), (sub (get (lookup context scopeObject locals "list") "contentY") (mul (get (lookup context scopeObject locals "list") "height") (num 0.9)))])
     else
@@ -188,9 +174,7 @@ pub def pageDown context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     obj_put locals "it" (call_method (lookup context scopeObject locals "list") "itemAtIndex" [(invoke context scopeObject locals "curRow" [])])
     value20 = if truthy (lookup context scopeObject locals "it") then (add (get (lookup context scopeObject locals "it") "y") (get (lookup context scopeObject locals "it") "height")) else (num 0.0)
     obj_put locals "bottom" value20
-    mut value21 = (lookup context scopeObject locals "it")
-    if truthy value21
-      value21 = (gt (lookup context scopeObject locals "bottom") (add (add (get (lookup context scopeObject locals "list") "contentY") (get (lookup context scopeObject locals "list") "height")) (num 1.0)))
+    value21 = andThen (lookup context scopeObject locals "it") (fn () -> Value = (gt (lookup context scopeObject locals "bottom") (add (add (get (lookup context scopeObject locals "list") "contentY") (get (lookup context scopeObject locals "list") "height")) (num 1.0))))
     if truthy value21
       set (lookup context scopeObject locals "list") "contentY" (call_method (lookup context scopeObject locals "Math") "min" [(sub (lookup context scopeObject locals "bottom") (get (lookup context scopeObject locals "list") "height")), (add (get (lookup context scopeObject locals "list") "contentY") (mul (get (lookup context scopeObject locals "list") "height") (num 0.9)))])
     else
@@ -213,9 +197,7 @@ pub def viewState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def updateCurrent context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value24 = (seq (lookup context scopeObject locals "display") (str "contact"))
-  if not (truthy value24)
-    value24 = (lnot (get (lookup context scopeObject locals "pages") "length"))
+  value24 = orElse (seq (lookup context scopeObject locals "display") (str "contact")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "pages") "length")))
   if truthy value24
     return undefined
   value25 = if truthy (lookup context scopeObject locals "paged") then (num 1.0) else (div (get (lookup context scopeObject locals "list") "height") (num 3.0))
@@ -305,13 +287,11 @@ pub def row_value_height context:i64 scopeObject:i64 -> Value
 
 pub def Repeater_value_model context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value36 = undefined
   if truthy (seq (get (lookup context scopeObject locals "dv") "display") (str "two"))
     value37 = if truthy (lt (add (mul (get (lookup context scopeObject locals "row") "index") (num 2.0)) (num 1.0)) (get (get (lookup context scopeObject locals "dv") "pages") "length")) then (num 2.0) else (num 1.0)
-    value36 = value37
+    value37
   else
-    value36 = (num 1.0)
-  value36
+    (num 1.0)
 
 pub def buildItem_delegate2 buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
@@ -425,9 +405,7 @@ pub def bind_k_62Callback context:i64 scopeObject:i64 parentEnv:Arc[Object] argu
   obj_put locals "h" (call_method (lookup context scopeObject locals "Math") "max" [(num 100.0), (sub (get (lookup context scopeObject locals "list") "height") (num 32.0))])
   if truthy (seq (lookup context scopeObject locals "fit") (str "width"))
     return (div (lookup context scopeObject locals "w") (lookup context scopeObject locals "maxW"))
-  mut value43 = (seq (lookup context scopeObject locals "fit") (str "page"))
-  if truthy value43
-    value43 = (lookup context scopeObject locals "curPage")
+  value43 = andThen (seq (lookup context scopeObject locals "fit") (str "page")) (fn () -> Value = (lookup context scopeObject locals "curPage"))
   if truthy value43
     value44 = if truthy (seq (lookup context scopeObject locals "display") (str "two")) then (num 2.05) else (num 1.0)
     return (call_method (lookup context scopeObject locals "Math") "min" [(div (lookup context scopeObject locals "w") (mul (invoke context scopeObject locals "dispW" [(lookup context scopeObject locals "curPage")]) value44)), (div (lookup context scopeObject locals "h") (invoke context scopeObject locals "dispH" [(lookup context scopeObject locals "curPage")]))])
@@ -446,20 +424,13 @@ pub def dv_value_percent context:i64 scopeObject:i64 -> Value
 
 pub def dv_value_paged context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value45 = (lookup context scopeObject locals "pageAtATime")
-  if truthy value45
-    value45 = (sne (lookup context scopeObject locals "display") (str "contact"))
-  value45
+  value45 = andThen (lookup context scopeObject locals "pageAtATime") (fn () -> Value = (sne (lookup context scopeObject locals "display") (str "contact")))
+  andThen (lookup context scopeObject locals "pageAtATime") (fn () -> Value = (sne (lookup context scopeObject locals "display") (str "contact")))
 
 pub def dv_value_fill context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value46 = (lookup context scopeObject locals "pageAtATime")
-  if truthy value46
-    mut value47 = (seq (lookup context scopeObject locals "display") (str "single"))
-    if not (truthy value47)
-      value47 = (seq (lookup context scopeObject locals "display") (str "two"))
-    value46 = value47
-  value46
+  value46 = andThen (lookup context scopeObject locals "pageAtATime") (fn () -> Value = orElse (seq (lookup context scopeObject locals "display") (str "single")) (fn () -> Value = (seq (lookup context scopeObject locals "display") (str "two"))))
+  andThen (lookup context scopeObject locals "pageAtATime") (fn () -> Value = orElse (seq (lookup context scopeObject locals "display") (str "single")) (fn () -> Value = (seq (lookup context scopeObject locals "display") (str "two"))))
 
 pub def dv_kChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
@@ -498,9 +469,7 @@ pub def PanWheel_value_enabled context:i64 scopeObject:i64 -> Value
 pub def WheelHandler_wheel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "e" (arg arguments 0)
-  mut value48 = (gt (get (get (lookup context scopeObject locals "e") "angleDelta") "y") (num 0.0))
-  if not (truthy value48)
-    value48 = (gt (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0))
+  value48 = orElse (gt (get (get (lookup context scopeObject locals "e") "angleDelta") "y") (num 0.0)) (fn () -> Value = (gt (get (get (lookup context scopeObject locals "e") "pixelDelta") "y") (num 0.0)))
   value49 = if truthy value48 then (num 1.12) else (div (num 1.0) (num 1.12))
   (call_method (lookup context scopeObject locals "dv") "zoomBy" [value49, (get (lookup context scopeObject locals "point") "position")])
 

@@ -1,3 +1,4 @@
+from ui_values import andThen
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -68,10 +69,8 @@ def view1 -> ui.Entry
       value4 = if truthy (get (ui.lookup s "info") "target") then (call_method (get (ui.lookup s "info") "target") "substring" [(num 0.0), (call_method (get (ui.lookup s "info") "target") "lastIndexOf" [(str "/")])]) else (str "")
       value4
     bothDirs:
-      mut value5 = (lnot (lnot (get (ui.lookup s "info") "source_is_dir")))
-      if truthy value5
-        value5 = (lnot (lnot (get (ui.lookup s "info") "target_is_dir")))
-      value5
+      value5 = andThen (lnot (lnot (get (ui.lookup s "info") "source_is_dir"))) (fn () -> Value = (lnot (lnot (get (ui.lookup s "info") "target_is_dir"))))
+      andThen (lnot (lnot (get (ui.lookup s "info") "source_is_dir"))) (fn () -> Value = (lnot (lnot (get (ui.lookup s "info") "target_is_dir"))))
     title:
       (add (add (str "“") (ui.lookup s "name")) (str "” already exists"))
     message:
@@ -113,12 +112,11 @@ def view1 -> ui.Entry
         ui.value "bold" (bool true) "font"
       GLabel
         text:
-          mut value7 = undefined
-          if truthy (get (get (ui.lookup s "c") "info") "target_is_dir")
-            value7 = (str "Folder")
+          value7 = if truthy (get (get (ui.lookup s "c") "info") "target_is_dir")
+            (str "Folder")
           else
             value8 = orDefault (get (get (ui.lookup s "c") "info") "target_size") (num 0.0)
-            value7 = (call_method (get (ui.lookup s "c") "app") "size" [value8])
+            (call_method (get (ui.lookup s "c") "app") "size" [value8])
           (add (add value7 (str ", modified ")) (call_method (ui.lookup s "c") "fmt" [(get (get (ui.lookup s "c") "info") "target_mtime")]))
       GLabel
         text: "New:"
@@ -126,18 +124,16 @@ def view1 -> ui.Entry
         ui.value "bold" (bool true) "font"
       GLabel
         text:
-          mut value9 = undefined
-          if truthy (get (get (ui.lookup s "c") "info") "source_is_dir")
-            value9 = (str "Folder")
+          value9 = if truthy (get (get (ui.lookup s "c") "info") "source_is_dir")
+            (str "Folder")
           else
             value10 = orDefault (get (get (ui.lookup s "c") "info") "source_size") (num 0.0)
-            value9 = (call_method (get (ui.lookup s "c") "app") "size" [value10])
-          mut value11 = undefined
-          if truthy (gt (get (get (ui.lookup s "c") "info") "source_mtime") (get (get (ui.lookup s "c") "info") "target_mtime"))
-            value11 = (str "  (newer)")
+            (call_method (get (ui.lookup s "c") "app") "size" [value10])
+          value11 = if truthy (gt (get (get (ui.lookup s "c") "info") "source_mtime") (get (get (ui.lookup s "c") "info") "target_mtime"))
+            (str "  (newer)")
           else
             value12 = if truthy (lt (get (get (ui.lookup s "c") "info") "source_mtime") (get (get (ui.lookup s "c") "info") "target_mtime")) then (str "  (older)") else (str "")
-            value11 = value12
+            value12
           (add (add (add value9 (str ", modified ")) (call_method (ui.lookup s "c") "fmt" [(get (get (ui.lookup s "c") "info") "source_mtime")])) value11)
     GCheck
       @id all

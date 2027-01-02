@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -47,38 +48,23 @@ pub def wheel context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "ang" value7
   value8 = if truthy (lookup context scopeObject locals "horizontal") then (get (get (lookup context scopeObject locals "e") "pixelDelta") "x") else (get (get (lookup context scopeObject locals "e") "pixelDelta") "y")
   obj_put locals "pix" value8
-  mut value9 = (get (lookup context scopeObject locals "e") "device")
-  if truthy value9
-    value9 = (seq (get (get (lookup context scopeObject locals "e") "device") "type") (get (lookup context scopeObject locals "PointerDevice") "TouchPad"))
+  value9 = andThen (get (lookup context scopeObject locals "e") "device") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "e") "device") "type") (get (lookup context scopeObject locals "PointerDevice") "TouchPad")))
   obj_put locals "isDeviceTouchpad" (lnot (lnot value9))
-  mut value10 = (get (lookup context scopeObject locals "e") "device")
-  if truthy value10
-    value10 = (seq (get (get (lookup context scopeObject locals "e") "device") "type") (get (lookup context scopeObject locals "PointerDevice") "Mouse"))
+  value10 = andThen (get (lookup context scopeObject locals "e") "device") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "e") "device") "type") (get (lookup context scopeObject locals "PointerDevice") "Mouse")))
   obj_put locals "isDeviceMouse" (lnot (lnot value10))
-  mut value11 = (lookup context scopeObject locals "isDeviceTouchpad")
-  if not (truthy value11)
-    mut value12 = (lnot (lookup context scopeObject locals "isDeviceMouse"))
-    if truthy value12
-      value12 = (sne (lookup context scopeObject locals "pix") (num 0.0))
-    value11 = value12
+  value11 = orElse (lookup context scopeObject locals "isDeviceTouchpad") (fn () -> Value = andThen (lnot (lookup context scopeObject locals "isDeviceMouse")) (fn () -> Value = (sne (lookup context scopeObject locals "pix") (num 0.0))))
   obj_put locals "touchpad" value11
   if truthy (lookup context scopeObject locals "touchpad")
-    mut value13 = (seq (lookup context scopeObject locals "pix") (num 0.0))
+    value13 = andThen (seq (lookup context scopeObject locals "pix") (num 0.0)) (fn () -> Value = (seq (lookup context scopeObject locals "ang") (num 0.0)))
     if truthy value13
-      value13 = (seq (lookup context scopeObject locals "ang") (num 0.0))
-    if truthy value13
-      mut value14 = (seq (get (lookup context scopeObject locals "e") "isEndEvent") (bool true))
-      if not (truthy value14)
-        value14 = (seq (get (lookup context scopeObject locals "e") "phase") (get (lookup context scopeObject locals "Qt") "ScrollEnd"))
+      value14 = orElse (seq (get (lookup context scopeObject locals "e") "isEndEvent") (bool true)) (fn () -> Value = (seq (get (lookup context scopeObject locals "e") "phase") (get (lookup context scopeObject locals "Qt") "ScrollEnd")))
       if truthy value14
         call_method (lookup context scopeObject locals "release") "stop" []
         invoke context scopeObject locals "finishPixels" []
       return undefined
     value15 = if truthy (sne (lookup context scopeObject locals "pix") (num 0.0)) then (lookup context scopeObject locals "pix") else (div (lookup context scopeObject locals "ang") (num 8.0))
     invoke context scopeObject locals "applyPixels" [value15, (sne (get (lookup context scopeObject locals "e") "phase") (get (lookup context scopeObject locals "Qt") "ScrollMomentum"))]
-    mut value16 = (seq (get (lookup context scopeObject locals "e") "isEndEvent") (bool true))
-    if not (truthy value16)
-      value16 = (seq (get (lookup context scopeObject locals "e") "phase") (get (lookup context scopeObject locals "Qt") "ScrollEnd"))
+    value16 = orElse (seq (get (lookup context scopeObject locals "e") "isEndEvent") (bool true)) (fn () -> Value = (seq (get (lookup context scopeObject locals "e") "phase") (get (lookup context scopeObject locals "Qt") "ScrollEnd")))
     if truthy value16
       call_method (lookup context scopeObject locals "release") "stop" []
       invoke context scopeObject locals "finishPixels" []
@@ -103,17 +89,13 @@ pub def applyPixels context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   assign context scopeObject locals "wheelAnimating" (bool false)
   assign context scopeObject locals "velocity" (num 0.0)
   invoke context scopeObject locals "moveTo" [(add (invoke context scopeObject locals "pos" []) (lookup context scopeObject locals "delta"))]
-  mut value19 = (lnot (lookup context scopeObject locals "synthesize"))
-  if not (truthy value19)
-    value19 = (lnot (lookup context scopeObject locals "enabled"))
+  value19 = orElse (lnot (lookup context scopeObject locals "synthesize")) (fn () -> Value = (lnot (lookup context scopeObject locals "enabled")))
   if truthy value19
     call_method (lookup context scopeObject locals "release") "stop" []
     assign context scopeObject locals "lastPixelTime" (num 0.0)
     assign context scopeObject locals "pixelVelocity" (num 0.0)
     return undefined
-  mut value20 = (ge (lookup context scopeObject locals "dt") (num 0.004))
-  if truthy value20
-    value20 = (le (lookup context scopeObject locals "dt") (num 0.08))
+  value20 = andThen (ge (lookup context scopeObject locals "dt") (num 0.004)) (fn () -> Value = (le (lookup context scopeObject locals "dt") (num 0.08)))
   if truthy value20
     obj_put locals "inst" (div (lookup context scopeObject locals "delta") (lookup context scopeObject locals "dt"))
     value21 = if truthy (seq (lookup context scopeObject locals "pixelVelocity") (num 0.0)) then (lookup context scopeObject locals "inst") else (add (mul (lookup context scopeObject locals "pixelVelocity") (num 0.65)) (mul (lookup context scopeObject locals "inst") (num 0.35)))
@@ -163,9 +145,7 @@ pub def start context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     return undefined
   obj_put locals "dist" (call_method (lookup context scopeObject locals "Math") "abs" [(sub (lookup context scopeObject locals "wheelTarget") (lookup context scopeObject locals "cur"))])
   assign context scopeObject locals "wheelDuration" (div (call_method (lookup context scopeObject locals "Math") "max" [(num 6.0), (call_method (lookup context scopeObject locals "Math") "min" [(num 12.0), (sub (num 14.0) (div (lookup context scopeObject locals "dist") (num 60.0)))])]) (num 60.0))
-  mut value24 = (lookup context scopeObject locals "wheelAnimating")
-  if truthy value24
-    value24 = (gt (mul (lookup context scopeObject locals "velocity") (sub (lookup context scopeObject locals "wheelTarget") (lookup context scopeObject locals "cur"))) (num 0.0))
+  value24 = andThen (lookup context scopeObject locals "wheelAnimating") (fn () -> Value = (gt (mul (lookup context scopeObject locals "velocity") (sub (lookup context scopeObject locals "wheelTarget") (lookup context scopeObject locals "cur"))) (num 0.0)))
   value25 = if truthy value24 then (lookup context scopeObject locals "velocity") else (num 0.0)
   assign context scopeObject locals "wheelStartVelocity" value25
   assign context scopeObject locals "wheelStart" (lookup context scopeObject locals "cur")
@@ -201,18 +181,8 @@ pub def advance context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     invoke context scopeObject locals "moveTo" [(get (lookup context scopeObject locals "c") "position")]
     value28 = if truthy (seq (lookup context scopeObject locals "t") (num 1.0)) then (num 0.0) else (get (lookup context scopeObject locals "c") "velocity")
     assign context scopeObject locals "velocity" value28
-    mut value30 = (seq (lookup context scopeObject locals "t") (num 1.0))
-    if not (truthy value30)
-      mut value31 = (lt (lookup context scopeObject locals "velocity") (num 0.0))
-      if truthy value31
-        value31 = (le (invoke context scopeObject locals "pos" []) (invoke context scopeObject locals "minPos" []))
-      value30 = value31
-    mut value29 = value30
-    if not (truthy value29)
-      mut value32 = (gt (lookup context scopeObject locals "velocity") (num 0.0))
-      if truthy value32
-        value32 = (ge (invoke context scopeObject locals "pos" []) (invoke context scopeObject locals "maxPos" []))
-      value29 = value32
+    value30 = orElse (seq (lookup context scopeObject locals "t") (num 1.0)) (fn () -> Value = andThen (lt (lookup context scopeObject locals "velocity") (num 0.0)) (fn () -> Value = (le (invoke context scopeObject locals "pos" []) (invoke context scopeObject locals "minPos" []))))
+    value29 = orElse (value30) (fn () -> Value = andThen (gt (lookup context scopeObject locals "velocity") (num 0.0)) (fn () -> Value = (ge (invoke context scopeObject locals "pos" []) (invoke context scopeObject locals "maxPos" []))))
     if truthy value29
       invoke context scopeObject locals "stop" []
     return undefined
@@ -222,24 +192,15 @@ pub def advance context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "next" (call_method (lookup context scopeObject locals "Math") "max" [(invoke context scopeObject locals "minPos" []), (call_method (lookup context scopeObject locals "Math") "min" [(invoke context scopeObject locals "maxPos" []), (add (invoke context scopeObject locals "pos" []) (mul (lookup context scopeObject locals "velocity") (lookup context scopeObject locals "dt")))])])
   mut value33 = (seq (lookup context scopeObject locals "next") (invoke context scopeObject locals "pos" []))
   if truthy value33
-    mut value35 = (lt (lookup context scopeObject locals "velocity") (num 0.0))
-    if truthy value35
-      value35 = (le (lookup context scopeObject locals "next") (invoke context scopeObject locals "minPos" []))
-    mut value34 = value35
-    if not (truthy value34)
-      mut value36 = (gt (lookup context scopeObject locals "velocity") (num 0.0))
-      if truthy value36
-        value36 = (ge (lookup context scopeObject locals "next") (invoke context scopeObject locals "maxPos" []))
-      value34 = value36
+    value35 = andThen (lt (lookup context scopeObject locals "velocity") (num 0.0)) (fn () -> Value = (le (lookup context scopeObject locals "next") (invoke context scopeObject locals "minPos" [])))
+    value34 = orElse (value35) (fn () -> Value = andThen (gt (lookup context scopeObject locals "velocity") (num 0.0)) (fn () -> Value = (ge (lookup context scopeObject locals "next") (invoke context scopeObject locals "maxPos" []))))
     value33 = value34
   obj_put locals "hit" value33
   invoke context scopeObject locals "moveTo" [(lookup context scopeObject locals "next")]
   obj_put locals "effDecel" (div (lookup context scopeObject locals "deceleration") (invoke context scopeObject locals "contentScale" []))
   obj_put locals "speed" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (sub (call_method (lookup context scopeObject locals "Math") "abs" [(lookup context scopeObject locals "velocity")]) (mul (lookup context scopeObject locals "effDecel") (lookup context scopeObject locals "dt")))])
   assign context scopeObject locals "velocity" (mul (call_method (lookup context scopeObject locals "Math") "sign" [(lookup context scopeObject locals "velocity")]) (lookup context scopeObject locals "speed"))
-  mut value37 = (lookup context scopeObject locals "hit")
-  if not (truthy value37)
-    value37 = (lt (lookup context scopeObject locals "speed") (num 1.0))
+  value37 = orElse (lookup context scopeObject locals "hit") (fn () -> Value = (lt (lookup context scopeObject locals "speed") (num 1.0)))
   if truthy value37
     invoke context scopeObject locals "stop" []
   undefined

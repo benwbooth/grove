@@ -1,3 +1,4 @@
+from ui_values import andThen
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -19,9 +20,7 @@ pub def ts_askCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] argume
   set (lookup context scopeObject locals "ts") "busy" (bool false)
   value1 = objectOrEmpty (lookup context scopeObject locals "r")
   set (lookup context scopeObject locals "ts") "facts" value1
-  mut value3 = (lookup context scopeObject locals "r")
-  if truthy value3
-    value3 = (get (lookup context scopeObject locals "r") "existing")
+  value3 = andThen (lookup context scopeObject locals "r") (fn () -> Value = (get (lookup context scopeObject locals "r") "existing"))
   if truthy value3
     call_method (lookup context scopeObject locals "ts") "close" []
     call_method (get (lookup context scopeObject locals "ts") "win") "go" [(get (lookup context scopeObject locals "r") "existing")]
@@ -84,13 +83,11 @@ def view1 -> ui.Entry
       value5 = if truthy (get (ui.lookup s "facts") "name") then (add (add (str "Show All Subvolumes of “") (get (ui.lookup s "facts") "name")) (str "”?")) else (str "Show All Subvolumes")
       value5
     message:
-      mut value6 = undefined
       if truthy (ui.lookup s "busy")
-        value6 = (str "")
+        (str "")
       else
         value7 = if truthy (get (ui.lookup s "facts") "error") then (get (ui.lookup s "facts") "error") else (add (str "This opens the top of the btrfs disk, above the folders you normally see, where subvolumes like @ (the system), @home and the snapshots live. ") (str "It opens read-only, so nothing there can change by accident."))
-        value6 = value7
-      value6
+        value7
     ui.references "buttons" [1, 2]
     PushButton
       text:
@@ -106,13 +103,9 @@ def view1 -> ui.Entry
         value9
       primary: true
       enabled:
-        mut value11 = (lnot (get (ui.lookup s "ts") "busy"))
-        if truthy value11
-          value11 = (lnot (get (ui.lookup s "ts") "working"))
-        mut value10 = value11
-        if truthy value10
-          value10 = (lnot (lnot (get (get (ui.lookup s "ts") "facts") "device")))
-        value10
+        value11 = andThen (lnot (get (ui.lookup s "ts") "busy")) (fn () -> Value = (lnot (get (ui.lookup s "ts") "working")))
+        value10 = andThen (value11) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "ts") "facts") "device"))))
+        andThen (value11) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "ts") "facts") "device"))))
       tip:
         value12 = if truthy (get (get (ui.lookup s "ts") "facts") "needsRoot") then (str "Ask for the administrator password and open the disk's top") else (str "Open the disk's top")
         value12
@@ -120,10 +113,8 @@ def view1 -> ui.Entry
     GCheck
       @id rwBox
       visible:
-        mut value13 = (lnot (get (ui.lookup s "ts") "busy"))
-        if truthy value13
-          value13 = (lnot (get (get (ui.lookup s "ts") "facts") "error"))
-        value13
+        value13 = andThen (lnot (get (ui.lookup s "ts") "busy")) (fn () -> Value = (lnot (get (get (ui.lookup s "ts") "facts") "error")))
+        andThen (lnot (get (ui.lookup s "ts") "busy")) (fn () -> Value = (lnot (get (get (ui.lookup s "ts") "facts") "error")))
       text: "Allow changes (writable)"
       tip: "Open it so files and subvolumes there can be changed, renamed or deleted. Be careful: @ is the running system"
     GLabel
@@ -135,22 +126,18 @@ def view1 -> ui.Entry
       text: "Changes made there are real: deleting or renaming @ or @home can stop the system from starting."
     GLabel
       visible:
-        mut value14 = (lnot (get (ui.lookup s "ts") "busy"))
-        if truthy value14
-          value14 = (lnot (get (get (ui.lookup s "ts") "facts") "error"))
-        value14
+        value14 = andThen (lnot (get (ui.lookup s "ts") "busy")) (fn () -> Value = (lnot (get (get (ui.lookup s "ts") "facts") "error")))
+        andThen (lnot (get (ui.lookup s "ts") "busy")) (fn () -> Value = (lnot (get (get (ui.lookup s "ts") "facts") "error")))
       width: get (ui.lookup s "parent") "width"
       wrapMode: get (ui.lookup s "Text") "Wrap"
       elide: get (ui.lookup s "Text") "ElideNone"
       color: get (ui.lookup s "Theme") "fgSecondary"
       text:
-        mut value15 = undefined
         if truthy (get (get (ui.lookup s "ts") "facts") "needsRoot")
           value16 = orDefault (get (get (ui.lookup s "ts") "facts") "device") (str "")
-          value15 = (add (add (str "Your password will be asked for. This disk is in use (") value16) (str "), and only an administrator can open it a second time at its top, so Grove asks the system for permission to mount just that, in a private folder of yours. It's closed again when you eject it in the sidebar or quit Grove."))
+          (add (add (str "Your password will be asked for. This disk is in use (") value16) (str "), and only an administrator can open it a second time at its top, so Grove asks the system for permission to mount just that, in a private folder of yours. It's closed again when you eject it in the sidebar or quit Grove."))
         else
-          value15 = (str "No password needed: the disk isn't open yet, so Grove opens it at its top instead. Eject it in the sidebar when you're done; quitting Grove closes it too.")
-        value15
+          (str "No password needed: the disk isn't open yet, so Grove opens it at its top instead. Eject it in the sidebar when you're done; quitting Grove closes it too.")
 
 pub def register -> ()
   ui_items.init

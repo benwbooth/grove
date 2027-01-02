@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -13,9 +14,8 @@ pub def open2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "onlyPdf" (arg arguments 1)
   assign context scopeObject locals "doc" (lookup context scopeObject locals "d")
   assign context scopeObject locals "pdfOnly" (lnot (lnot (lookup context scopeObject locals "onlyPdf")))
-  mut value0 = undefined
-  if truthy (lookup context scopeObject locals "onlyPdf")
-    value0 = (str "pdf")
+  value0 = if truthy (lookup context scopeObject locals "onlyPdf")
+    (str "pdf")
   else
     mut value1 = undefined
     if truthy (seq (get (lookup context scopeObject locals "d") "kind") (str "pdf"))
@@ -28,7 +28,7 @@ pub def open2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         value3 = if truthy (call_method (call_method (get (lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(new_regexp "\\.(png|webp|tiff?|bmp|gif)\$" "")]) then (call_method (call_method (get_idx (call_method (call_method (get (lookup context scopeObject locals "d") "path") "toLowerCase" []) "match" [(new_regexp "\\.(png|webp|tiff?|bmp|gif)\$" "")]) (num 1.0)) "replace" [(str "tif"), (str "tiff")]) "replace" [(str "tifff"), (str "tiff")]) else (str "png")
         value2 = value3
       value1 = value2
-    value0 = value1
+    value1
   assign context scopeObject locals "format" value0
   assign context scopeObject locals "encrypt" (bool false)
   set (lookup context scopeObject locals "pw1") "text" (str "")
@@ -59,17 +59,13 @@ def view1 -> ui.Entry
     dpi: 150.0
     encrypt: false
     formats:
-      mut value4 = (ui.lookup s "doc")
-      if truthy value4
-        value4 = (seq (get (ui.lookup s "doc") "kind") (str "pdf"))
-      mut value5 = undefined
+      value4 = andThen (ui.lookup s "doc") (fn () -> Value = (seq (get (ui.lookup s "doc") "kind") (str "pdf")))
       if truthy value4
         value6 = if truthy (ui.lookup s "pdfOnly") then (arr [(str "pdf")]) else (arr [(str "pdf"), (str "png"), (str "jpeg"), (str "tiff"), (str "webp")])
-        value5 = value6
+        value6
       else
         value7 = if truthy (ui.lookup s "pdfOnly") then (arr [(str "pdf")]) else (arr [(str "png"), (str "jpeg"), (str "webp"), (str "tiff"), (str "bmp"), (str "gif"), (str "pdf")])
-        value5 = value7
-      value5
+        value7
     names:
       value8 = new_obj
       obj_put value8 "pdf" (str "PDF")
@@ -84,16 +80,12 @@ def view1 -> ui.Entry
       value9 = if truthy (ui.lookup s "pdfOnly") then (str "Export as PDF") else (str "Export")
       value9
     message:
-      mut value10 = undefined
       if truthy (ui.lookup s "doc")
-        mut value11 = (seq (get (ui.lookup s "doc") "kind") (str "pdf"))
-        if truthy value11
-          value11 = (sne (ui.lookup s "format") (str "pdf"))
+        value11 = andThen (seq (get (ui.lookup s "doc") "kind") (str "pdf")) (fn () -> Value = (sne (ui.lookup s "format") (str "pdf")))
         value12 = if truthy value11 then (str "The page you're on is saved as a picture.") else (add (add (str "“") (get (ui.lookup s "doc") "name")) (str "” with your changes, as a new file."))
-        value10 = value12
+        value12
       else
-        value10 = (str "")
-      value10
+        (str "")
     ui.references "buttons" [1, 2]
     PushButton
       text: "Cancel"
@@ -103,26 +95,20 @@ def view1 -> ui.Entry
       text: "Save…"
       primary: true
       enabled:
-        mut value13 = (lnot (get (ui.lookup s "ex") "encrypt"))
-        if not (truthy value13)
-          mut value14 = (sne (get (ui.lookup s "pw1") "text") (str ""))
-          if truthy value14
-            value14 = (seq (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))
-          value13 = value14
-        value13
+        value13 = orElse (lnot (get (ui.lookup s "ex") "encrypt")) (fn () -> Value = andThen (sne (get (ui.lookup s "pw1") "text") (str "")) (fn () -> Value = (seq (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))))
+        orElse (lnot (get (ui.lookup s "ex") "encrypt")) (fn () -> Value = andThen (sne (get (ui.lookup s "pw1") "text") (str "")) (fn () -> Value = (seq (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))))
       tip: "Choose the name and folder"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value15 = undefined
-        if truthy (get (lookup context scopeObject locals "ex") "encrypt")
+        value15 = if truthy (get (lookup context scopeObject locals "ex") "encrypt")
           value16 = new_obj
           obj_put value16 "user" (get (lookup context scopeObject locals "pw1") "text")
           obj_put value16 "owner" (get (lookup context scopeObject locals "pw1") "text")
           obj_put value16 "print" (get (lookup context scopeObject locals "allowPrint") "checked")
           obj_put value16 "copy" (get (lookup context scopeObject locals "allowCopy") "checked")
-          value15 = (object value16)
+          (object value16)
         else
-          value15 = nullValue
+          nullValue
         obj_put locals "enc" value15
         call_method (get (lookup context scopeObject locals "ex") "win") "exportTo" [(get (lookup context scopeObject locals "ex") "doc"), (get (lookup context scopeObject locals "ex") "format"), (get (lookup context scopeObject locals "ex") "quality"), (get (lookup context scopeObject locals "ex") "dpi"), (lookup context scopeObject locals "enc")]
         call_method (lookup context scopeObject locals "ex") "close" []
@@ -168,9 +154,8 @@ def view1 -> ui.Entry
         ui.action "moved" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "ex") "quality" (ui.lookup s "value")))
       GLabel
         text:
-          mut value20 = undefined
           if truthy (lt (get (ui.lookup s "ex") "quality") (num 40.0))
-            value20 = (str "Least")
+            (str "Least")
           else
             mut value21 = undefined
             if truthy (lt (get (ui.lookup s "ex") "quality") (num 70.0))
@@ -178,19 +163,14 @@ def view1 -> ui.Entry
             else
               value22 = if truthy (lt (get (ui.lookup s "ex") "quality") (num 90.0)) then (str "High") else (str "Best")
               value21 = value22
-            value20 = value21
-          value20
+            value21
         color: get (ui.lookup s "Theme") "fgSecondary"
         anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
     Row
       visible:
-        mut value24 = (lnot (lnot (get (ui.lookup s "ex") "doc")))
-        if truthy value24
-          value24 = (seq (get (get (ui.lookup s "ex") "doc") "kind") (str "pdf"))
-        mut value23 = value24
-        if truthy value23
-          value23 = (sne (get (ui.lookup s "ex") "format") (str "pdf"))
-        value23
+        value24 = andThen (lnot (lnot (get (ui.lookup s "ex") "doc"))) (fn () -> Value = (seq (get (get (ui.lookup s "ex") "doc") "kind") (str "pdf")))
+        value23 = andThen (value24) (fn () -> Value = (sne (get (ui.lookup s "ex") "format") (str "pdf")))
+        andThen (value24) (fn () -> Value = (sne (get (ui.lookup s "ex") "format") (str "pdf")))
       spacing: 8.0
       GLabel
         text: "Resolution"
@@ -249,13 +229,9 @@ def view1 -> ui.Entry
         tip: "Whoever opens it may copy from it"
       GLabel
         visible:
-          mut value26 = (get (ui.lookup s "ex") "encrypt")
-          if truthy value26
-            value26 = (sne (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))
-          mut value25 = value26
-          if truthy value25
-            value25 = (sne (get (ui.lookup s "pw2") "text") (str ""))
-          value25
+          value26 = andThen (get (ui.lookup s "ex") "encrypt") (fn () -> Value = (sne (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text")))
+          value25 = andThen (value26) (fn () -> Value = (sne (get (ui.lookup s "pw2") "text") (str "")))
+          andThen (value26) (fn () -> Value = (sne (get (ui.lookup s "pw2") "text") (str "")))
         text: "The passwords don't match."
         color: get (ui.lookup s "Theme") "danger"
 

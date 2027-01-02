@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -15,9 +16,7 @@ pub def ensureSecond context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def switchPane context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value0 = (lnot (lookup context scopeObject locals "split"))
-  if not (truthy value0)
-    value0 = (lnot (lookup context scopeObject locals "second"))
+  value0 = orElse (lnot (lookup context scopeObject locals "split")) (fn () -> Value = (lnot (lookup context scopeObject locals "second")))
   if truthy value0
     return undefined
   value1 = if truthy (seq (lookup context scopeObject locals "activePane") (lookup context scopeObject locals "first")) then (lookup context scopeObject locals "second") else (lookup context scopeObject locals "first")
@@ -27,32 +26,23 @@ pub def switchPane context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def otherPane context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value2 = (lookup context scopeObject locals "split")
-  if truthy value2
-    value2 = (lookup context scopeObject locals "second")
-  mut value3 = undefined
-  if truthy value2
+  value2 = andThen (lookup context scopeObject locals "split") (fn () -> Value = (lookup context scopeObject locals "second"))
+  value3 = if truthy value2
     value4 = if truthy (seq (lookup context scopeObject locals "activePane") (lookup context scopeObject locals "first")) then (lookup context scopeObject locals "second") else (lookup context scopeObject locals "first")
-    value3 = value4
+    value4
   else
-    value3 = nullValue
+    nullValue
   return value3
   undefined
 
 pub def tabState context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "t" (call_method (lookup context scopeObject locals "first") "tabState" [])
-  mut value5 = (lookup context scopeObject locals "split")
-  if truthy value5
-    value5 = (lookup context scopeObject locals "second")
+  value5 = andThen (lookup context scopeObject locals "split") (fn () -> Value = (lookup context scopeObject locals "second"))
   if truthy value5
     set (lookup context scopeObject locals "t") "split" (call_method (lookup context scopeObject locals "second") "tabState" [])
-  mut value7 = (lookup context scopeObject locals "split")
-  if truthy value7
-    value7 = (lnot (lnot (lookup context scopeObject locals "second")))
-  mut value6 = value7
-  if truthy value6
-    value6 = (seq (lookup context scopeObject locals "activePane") (lookup context scopeObject locals "second"))
+  value7 = andThen (lookup context scopeObject locals "split") (fn () -> Value = (lnot (lnot (lookup context scopeObject locals "second"))))
+  value6 = andThen (value7) (fn () -> Value = (seq (lookup context scopeObject locals "activePane") (lookup context scopeObject locals "second")))
   set (lookup context scopeObject locals "t") "activeSecond" value6
   return (lookup context scopeObject locals "t")
   undefined
@@ -70,11 +60,8 @@ def view1 -> ui.Entry
     @attached SplitView
       minimumWidth: 200.0
     active:
-      mut value10 = (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "sp"))
-      if truthy value10
-        value11 = if truthy (get (ui.lookup s "tp") "win") then (get (get (ui.lookup s "tp") "win") "active") else (bool true)
-        value10 = value11
-      value10
+      value10 = andThen (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "sp")) (fn () -> Value = (if truthy (get (ui.lookup s "tp") "win") then (get (get (ui.lookup s "tp") "win") "active") else (bool true)))
+      andThen (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "sp")) (fn () -> Value = (if truthy (get (ui.lookup s "tp") "win") then (get (get (ui.lookup s "tp") "win") "active") else (bool true)))
     ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "tp") "activePane" (ui.lookup s "sp")))
 
 pub def buildRectangle_handle buildRequest:ui_core.BuildReq -> i64
@@ -92,9 +79,7 @@ def view2 -> ui.Entry
 
 pub def tp_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value13 = (lookup context scopeObject locals "initialState")
-  if truthy value13
-    value13 = (get (lookup context scopeObject locals "initialState") "path")
+  value13 = andThen (lookup context scopeObject locals "initialState") (fn () -> Value = (get (lookup context scopeObject locals "initialState") "path"))
   if truthy value13
     call_method (lookup context scopeObject locals "first") "restoreTabState" [(lookup context scopeObject locals "initialState")]
     if truthy (get (lookup context scopeObject locals "initialState") "split")
@@ -104,9 +89,7 @@ pub def tp_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
       if truthy (get (lookup context scopeObject locals "initialState") "activeSecond")
         assign context scopeObject locals "activePane" (lookup context scopeObject locals "s")
   else
-    mut value14 = (lookup context scopeObject locals "initialPath")
-    if not (truthy value14)
-      value14 = (call_method (get (get (lookup context scopeObject locals "win") "app") "grove") "home" [])
+    value14 = orElse (lookup context scopeObject locals "initialPath") (fn () -> Value = (call_method (get (get (lookup context scopeObject locals "win") "app") "grove") "home" []))
     value15 = new_obj
     obj_put value15 "select" (lookup context scopeObject locals "initialSelect")
     call_method (lookup context scopeObject locals "first") "navigate" [value14, (object value15)]
@@ -166,29 +149,20 @@ def view3 -> ui.Entry
         @attached SplitView
           minimumWidth: 200.0
         active:
-          mut value18 = (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first"))
-          if truthy value18
-            value19 = if truthy (get (ui.lookup s "tp") "win") then (get (get (ui.lookup s "tp") "win") "active") else (bool true)
-            value18 = value19
-          value18
+          value18 = andThen (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first")) (fn () -> Value = (if truthy (get (ui.lookup s "tp") "win") then (get (get (ui.lookup s "tp") "win") "active") else (bool true)))
+          andThen (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first")) (fn () -> Value = (if truthy (get (ui.lookup s "tp") "win") then (get (get (ui.lookup s "tp") "win") "active") else (bool true)))
         focus: true
         ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "tp") "activePane" (ui.lookup s "first")))
     Rectangle
       visible:
-        mut value20 = (get (ui.lookup s "tp") "split")
-        if truthy value20
-          value20 = (lnot (lnot (get (ui.lookup s "tp") "second")))
-        value20
+        value20 = andThen (get (ui.lookup s "tp") "split") (fn () -> Value = (lnot (lnot (get (ui.lookup s "tp") "second"))))
+        andThen (get (ui.lookup s "tp") "split") (fn () -> Value = (lnot (lnot (get (ui.lookup s "tp") "second"))))
       x:
-        mut value21 = (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first"))
-        if truthy value21
-          value21 = (get (ui.lookup s "tp") "second")
+        value21 = andThen (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first")) (fn () -> Value = (get (ui.lookup s "tp") "second"))
         value22 = if truthy value21 then (get (get (ui.lookup s "tp") "second") "x") else (get (ui.lookup s "first") "x")
         value22
       width:
-        mut value23 = (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first"))
-        if truthy value23
-          value23 = (get (ui.lookup s "tp") "second")
+        value23 = andThen (seq (get (ui.lookup s "tp") "activePane") (ui.lookup s "first")) (fn () -> Value = (get (ui.lookup s "tp") "second"))
         value24 = if truthy value23 then (get (get (ui.lookup s "tp") "second") "width") else (get (ui.lookup s "first") "width")
         value24
       height: 2.0

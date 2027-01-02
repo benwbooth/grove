@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -17,9 +18,8 @@ pub def Scale_origin_y context:i64 scopeObject:i64 -> Value
 
 pub def PvCanvas_value_request context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value32 = undefined
   if truthy (lnot (get (lookup context scopeObject locals "t") "doc"))
-    value32 = (str "")
+    (str "")
   else
     mut value33 = undefined
     if truthy (get (lookup context scopeObject locals "t") "isText")
@@ -59,9 +59,7 @@ pub def PvCanvas_value_request context:i64 scopeObject:i64 -> Value
             obj_put value42 "path" (get (get (lookup context scopeObject locals "t") "pg") "src")
             obj_put value42 "page" (get (get (lookup context scopeObject locals "t") "pg") "page")
             obj_put value42 "password" (call_method (get (lookup context scopeObject locals "t") "win") "passwordFor" [(get (get (lookup context scopeObject locals "t") "pg") "src")])
-            mut value43 = (get (get (lookup context scopeObject locals "t") "pg") "delAnnots")
-            if not (truthy value43)
-              value43 = (arr [])
+            value43 = orElse (get (get (lookup context scopeObject locals "t") "pg") "delAnnots") (fn () -> Value = (arr []))
             obj_put value42 "hide" value43
             obj_put value42 "px" (lookup context scopeObject locals "px")
             value44 = orDefault (get (get (lookup context scopeObject locals "t") "doc") "rev") (num 0.0)
@@ -70,8 +68,7 @@ pub def PvCanvas_value_request context:i64 scopeObject:i64 -> Value
           value39 = value40
         value34 = value39
       value33 = value34
-    value32 = value33
-  value32
+    value33
 
 pub def build_PvThumb buildRequest:ui_core.BuildReq -> i64
   ui.mount "PvThumb" buildRequest view1
@@ -93,69 +90,50 @@ def view1 -> ui.Entry
     ui.value "pg" (nullValue)
     box: 120.0
     isText:
-      mut value1 = (lnot (ui.lookup s "pg"))
-      if truthy value1
-        value1 = (lnot (lnot (ui.lookup s "doc")))
-      mut value0 = value1
-      if truthy value0
-        value0 = (seq (get (ui.lookup s "doc") "kind") (str "text"))
-      value0
+      value1 = andThen (lnot (ui.lookup s "pg")) (fn () -> Value = (lnot (lnot (ui.lookup s "doc"))))
+      value0 = andThen (value1) (fn () -> Value = (seq (get (ui.lookup s "doc") "kind") (str "text")))
+      andThen (value1) (fn () -> Value = (seq (get (ui.lookup s "doc") "kind") (str "text")))
     isImage:
-      mut value2 = (lnot (ui.lookup s "pg"))
-      if truthy value2
-        value2 = (lnot (ui.lookup s "isText"))
-      value2
+      value2 = andThen (lnot (ui.lookup s "pg")) (fn () -> Value = (lnot (ui.lookup s "isText")))
+      andThen (lnot (ui.lookup s "pg")) (fn () -> Value = (lnot (ui.lookup s "isText")))
     w0:
-      mut value3 = undefined
       if truthy (ui.lookup s "pg")
-        value3 = (get (ui.lookup s "pg") "w")
+        (get (ui.lookup s "pg") "w")
       else
         mut value4 = undefined
         if truthy (ui.lookup s "isText")
           value4 = (num 85.0)
         else
-          mut value5 = (ui.lookup s "doc")
-          if truthy value5
-            value5 = (get (ui.lookup s "doc") "img")
+          value5 = andThen (ui.lookup s "doc") (fn () -> Value = (get (ui.lookup s "doc") "img"))
           value6 = if truthy value5 then (get (get (ui.lookup s "doc") "img") "w") else (num 100.0)
           value4 = value6
-        value3 = value4
-      value3
+        value4
     h0:
-      mut value7 = undefined
       if truthy (ui.lookup s "pg")
-        value7 = (get (ui.lookup s "pg") "h")
+        (get (ui.lookup s "pg") "h")
       else
         mut value8 = undefined
         if truthy (ui.lookup s "isText")
           value8 = (num 110.0)
         else
-          mut value9 = (ui.lookup s "doc")
-          if truthy value9
-            value9 = (get (ui.lookup s "doc") "img")
+          value9 = andThen (ui.lookup s "doc") (fn () -> Value = (get (ui.lookup s "doc") "img"))
           value10 = if truthy value9 then (get (get (ui.lookup s "doc") "img") "h") else (num 100.0)
           value8 = value10
-        value7 = value8
-      value7
+        value8
     rot:
-      mut value11 = undefined
       if truthy (ui.lookup s "pg")
-        value11 = (get (ui.lookup s "pg") "rot")
+        (get (ui.lookup s "pg") "rot")
       else
-        mut value12 = (ui.lookup s "doc")
-        if truthy value12
-          value12 = (get (ui.lookup s "doc") "img")
+        value12 = andThen (ui.lookup s "doc") (fn () -> Value = (get (ui.lookup s "doc") "img"))
         value13 = if truthy value12 then (get (get (ui.lookup s "doc") "img") "rotate") else (num 0.0)
-        value11 = value13
-      value11
+        value13
     sideways:
       (sne (mod (ui.lookup s "rot") (num 180.0)) (num 0.0))
     k:
-      mut value14 = undefined
-      if truthy (ui.lookup s "sideways")
-        value14 = (call_method (ui.lookup s "Math") "max" [(ui.lookup s "h0"), (ui.lookup s "w0")])
+      value14 = if truthy (ui.lookup s "sideways")
+        (call_method (ui.lookup s "Math") "max" [(ui.lookup s "h0"), (ui.lookup s "w0")])
       else
-        value14 = (call_method (ui.lookup s "Math") "max" [(ui.lookup s "w0"), (ui.lookup s "h0")])
+        (call_method (ui.lookup s "Math") "max" [(ui.lookup s "w0"), (ui.lookup s "h0")])
       (div (ui.lookup s "box") (call_method (ui.lookup s "Math") "max" [(num 1.0), value14]))
     width:
       value15 = if truthy (ui.lookup s "sideways") then (ui.lookup s "h0") else (ui.lookup s "w0")
@@ -186,27 +164,15 @@ def view1 -> ui.Entry
         ui.bind "x" Scale_origin_x "origin"
         ui.bind "y" Scale_origin_y "origin"
         xScale:
-          mut value19 = (lnot (get (ui.lookup s "t") "pg"))
-          if truthy value19
-            value19 = (get (ui.lookup s "t") "doc")
-          mut value18 = value19
-          if truthy value18
-            value18 = (get (get (ui.lookup s "t") "doc") "img")
-          mut value17 = value18
-          if truthy value17
-            value17 = (get (get (get (ui.lookup s "t") "doc") "img") "flipH")
+          value19 = andThen (lnot (get (ui.lookup s "t") "pg")) (fn () -> Value = (get (ui.lookup s "t") "doc"))
+          value18 = andThen (value19) (fn () -> Value = (get (get (ui.lookup s "t") "doc") "img"))
+          value17 = andThen (value18) (fn () -> Value = (get (get (get (ui.lookup s "t") "doc") "img") "flipH"))
           value20 = if truthy value17 then (neg (num 1.0)) else (num 1.0)
           if truthy value17 then (neg (num 1.0)) else (num 1.0)
         yScale:
-          mut value23 = (lnot (get (ui.lookup s "t") "pg"))
-          if truthy value23
-            value23 = (get (ui.lookup s "t") "doc")
-          mut value22 = value23
-          if truthy value22
-            value22 = (get (get (ui.lookup s "t") "doc") "img")
-          mut value21 = value22
-          if truthy value21
-            value21 = (get (get (get (ui.lookup s "t") "doc") "img") "flipV")
+          value23 = andThen (lnot (get (ui.lookup s "t") "pg")) (fn () -> Value = (get (ui.lookup s "t") "doc"))
+          value22 = andThen (value23) (fn () -> Value = (get (get (ui.lookup s "t") "doc") "img"))
+          value21 = andThen (value22) (fn () -> Value = (get (get (get (ui.lookup s "t") "doc") "img") "flipV"))
           value24 = if truthy value21 then (neg (num 1.0)) else (num 1.0)
           if truthy value21 then (neg (num 1.0)) else (num 1.0)
       Rectangle
@@ -220,25 +186,15 @@ def view1 -> ui.Entry
         size:
           (call_method (ui.lookup s "Math") "round" [(mul (get (ui.lookup s "parent") "width") (num 0.5))])
         name:
-          mut value27 = (get (ui.lookup s "t") "doc")
-          if truthy value27
-            value27 = (get (get (ui.lookup s "t") "doc") "info")
-          mut value26 = value27
+          value27 = andThen (get (ui.lookup s "t") "doc") (fn () -> Value = (get (get (ui.lookup s "t") "doc") "info"))
+          value26 = andThen (value27) (fn () -> Value = (seq (get (get (get (ui.lookup s "t") "doc") "info") "mode") (str "markdown")))
           if truthy value26
-            value26 = (seq (get (get (get (ui.lookup s "t") "doc") "info") "mode") (str "markdown"))
-          mut value28 = undefined
-          if truthy value26
-            value28 = (str "text-markdown|text-x-generic")
+            (str "text-markdown|text-x-generic")
           else
-            mut value30 = (get (ui.lookup s "t") "doc")
-            if truthy value30
-              value30 = (get (get (ui.lookup s "t") "doc") "info")
-            mut value29 = value30
-            if truthy value29
-              value29 = (seq (get (get (get (ui.lookup s "t") "doc") "info") "mode") (str "html"))
+            value30 = andThen (get (ui.lookup s "t") "doc") (fn () -> Value = (get (get (ui.lookup s "t") "doc") "info"))
+            value29 = andThen (value30) (fn () -> Value = (seq (get (get (get (ui.lookup s "t") "doc") "info") "mode") (str "html")))
             value31 = if truthy value29 then (str "text-html|text-x-generic") else (str "text-x-script|text-x-generic")
-            value28 = value31
-          value28
+            value31
       PvCanvas
         @readonly px: int = (num 0.0)
         px:

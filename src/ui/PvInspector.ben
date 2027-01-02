@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -50,21 +51,17 @@ def view2 -> ui.Entry
     GField
       width: sub (get (ui.lookup s "ins") "width") (num 140.0)
       text:
-        mut value0 = undefined
         if truthy (get (ui.lookup s "ins") "doc")
-          mut value1 = (get (get (ui.lookup s "ins") "doc") "meta")
-          if truthy value1
-            value1 = (sne (get_idx (get (get (ui.lookup s "ins") "doc") "meta") (get (ui.lookup s "parent") "key")) undefined)
+          value1 = andThen (get (get (ui.lookup s "ins") "doc") "meta") (fn () -> Value = (sne (get_idx (get (get (ui.lookup s "ins") "doc") "meta") (get (ui.lookup s "parent") "key")) undefined))
           mut value2 = undefined
           if truthy value1
             value2 = (get_idx (get (get (ui.lookup s "ins") "doc") "meta") (get (ui.lookup s "parent") "key"))
           else
             value3 = orDefault (get_idx (get (ui.lookup s "ins") "i") (call_method (get (ui.lookup s "parent") "key") "toLowerCase" [])) (str "")
             value2 = value3
-          value0 = value2
+          value2
         else
-          value0 = (str "")
-        value0
+          (str "")
       tip:
         (add (add (str "The document's ") (call_method (get (ui.lookup s "parent") "k") "toLowerCase" [])) (str " (saved with the PDF)"))
       ui.on "editingFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -86,9 +83,7 @@ pub def load context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "r" (arg inputs2.args 0)
-    mut value5 = (get (lookup context scopeObject callbackScope2 "ins") "doc")
-    if truthy value5
-      value5 = (seq (get (get (lookup context scopeObject callbackScope2 "ins") "doc") "path") (lookup context scopeObject callbackScope2 "p"))
+    value5 = andThen (get (lookup context scopeObject callbackScope2 "ins") "doc") (fn () -> Value = (seq (get (get (lookup context scopeObject callbackScope2 "ins") "doc") "path") (lookup context scopeObject callbackScope2 "p")))
     if truthy value5
       value6 = objectOrEmpty (lookup context scopeObject callbackScope2 "r")
       set (lookup context scopeObject callbackScope2 "ins") "file" value6
@@ -104,9 +99,7 @@ pub def size context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "u" (arr [(str "bytes"), (str "KB"), (str "MB"), (str "GB")])
   obj_put locals "i" (num 0.0)
   while true
-    mut value8 = (ge (lookup context scopeObject locals "n") (num 1000.0))
-    if truthy value8
-      value8 = (lt (lookup context scopeObject locals "i") (num 3.0))
+    value8 = andThen (ge (lookup context scopeObject locals "n") (num 1000.0)) (fn () -> Value = (lt (lookup context scopeObject locals "i") (num 3.0)))
     if not (truthy value8)
       break
     mut value9 = lookup context scopeObject locals "n"
@@ -121,12 +114,8 @@ pub def size context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def PvInspector_Line_value_v context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value28 = (get (lookup context scopeObject locals "ins") "doc")
-  if truthy value28
-    value28 = (seq (get (get (lookup context scopeObject locals "ins") "doc") "kind") (str "pdf"))
-  mut value27 = value28
-  if truthy value27
-    value27 = (get (get (get (lookup context scopeObject locals "ins") "doc") "pages") "length")
+  value28 = andThen (get (lookup context scopeObject locals "ins") "doc") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "ins") "doc") "kind") (str "pdf")))
+  value27 = andThen (value28) (fn () -> Value = (get (get (get (lookup context scopeObject locals "ins") "doc") "pages") "length"))
   value29 = if truthy value27 then (add (add (add (add (add (add (add (call_method (div (get (get_idx (get (get (lookup context scopeObject locals "ins") "doc") "pages") (num 0.0)) "w") (num 72.0)) "toFixed" [(num 2.0)]) (str " × ")) (call_method (div (get (get_idx (get (get (lookup context scopeObject locals "ins") "doc") "pages") (num 0.0)) "h") (num 72.0)) "toFixed" [(num 2.0)])) (str " in (")) (call_method (lookup context scopeObject locals "Math") "round" [(mul (div (get (get_idx (get (get (lookup context scopeObject locals "ins") "doc") "pages") (num 0.0)) "w") (num 72.0)) (num 25.4))])) (str " × ")) (call_method (lookup context scopeObject locals "Math") "round" [(mul (div (get (get_idx (get (get (lookup context scopeObject locals "ins") "doc") "pages") (num 0.0)) "h") (num 72.0)) (num 25.4))])) (str " mm)")) else (str "")
   value29
 
@@ -146,16 +135,12 @@ def view3 -> ui.Entry
     ui.method "size" size
     doc: get (ui.lookup s "win") "cur"
     i:
-      mut value13 = (ui.lookup s "doc")
+      value13 = andThen (ui.lookup s "doc") (fn () -> Value = (get (ui.lookup s "doc") "info"))
       if truthy value13
-        value13 = (get (ui.lookup s "doc") "info")
-      mut value14 = undefined
-      if truthy value13
-        value14 = (get (ui.lookup s "doc") "info")
+        (get (ui.lookup s "doc") "info")
       else
         value15 = new_obj
-        value14 = (object value15)
-      value14
+        (object value15)
     file:
       value16 = new_obj
       (object value16)
@@ -209,7 +194,6 @@ def view3 -> ui.Entry
       PvInspector.Line
         k: "Kind"
         v:
-          mut value19 = undefined
           if truthy (get (ui.lookup s "ins") "doc")
             mut value20 = undefined
             if truthy (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "pdf"))
@@ -218,25 +202,20 @@ def view3 -> ui.Entry
             else
               value22 = orDefault (get (get (ui.lookup s "ins") "i") "format") (str "Picture")
               value20 = (add value22 (str " picture"))
-            value19 = value20
+            value20
           else
-            value19 = (str "")
-          value19
+            (str "")
       PvInspector.Line
         k: "Size"
         v:
-          mut value24 = (get (get (ui.lookup s "ins") "file") "size")
-          if not (truthy value24)
-            value24 = (get (get (ui.lookup s "ins") "i") "bytes")
+          value24 = orElse (get (get (ui.lookup s "ins") "file") "size") (fn () -> Value = (get (get (ui.lookup s "ins") "i") "bytes"))
           value23 = orDefault value24 (num 0.0)
           (call_method (ui.lookup s "ins") "size" [value23])
       PvInspector.Line
         k: "Pages"
         ui.bind "v" fn (context:i64, scopeObject:i64) -> ui.Value
           locals = rootScope
-          mut value25 = (get (lookup context scopeObject locals "ins") "doc")
-          if truthy value25
-            value25 = (seq (get (get (lookup context scopeObject locals "ins") "doc") "kind") (str "pdf"))
+          value25 = andThen (get (lookup context scopeObject locals "ins") "doc") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "ins") "doc") "kind") (str "pdf")))
           value26 = if truthy value25 then (invoke context scopeObject locals "String" [(get (get (get (lookup context scopeObject locals "ins") "doc") "pages") "length")]) else (str "")
           value26
       PvInspector.Line
@@ -245,39 +224,28 @@ def view3 -> ui.Entry
       PvInspector.Line
         k: "Dimensions"
         v:
-          mut value30 = (get (ui.lookup s "ins") "doc")
-          if truthy value30
-            value30 = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "image"))
+          value30 = andThen (get (ui.lookup s "ins") "doc") (fn () -> Value = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "image")))
           value31 = if truthy value30 then (add (add (add (get (get (ui.lookup s "ins") "i") "w") (str " × ")) (get (get (ui.lookup s "ins") "i") "h")) (str " pixels")) else (str "")
           value31
       PvInspector.Line
         k: "Transparency"
         v:
-          mut value32 = (get (ui.lookup s "ins") "doc")
-          if truthy value32
-            value32 = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "image"))
-          mut value33 = undefined
+          value32 = andThen (get (ui.lookup s "ins") "doc") (fn () -> Value = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "image")))
           if truthy value32
             value34 = if truthy (get (get (ui.lookup s "ins") "i") "alpha") then (str "Yes") else (str "No")
-            value33 = value34
+            value34
           else
-            value33 = (str "")
-          value33
+            (str "")
       PvInspector.Line
         k: "Modified"
         v:
-          mut value36 = (get (get (ui.lookup s "ins") "file") "modifiedText")
-          if not (truthy value36)
-            value36 = (get (get (ui.lookup s "ins") "file") "modified")
+          value36 = orElse (get (get (ui.lookup s "ins") "file") "modifiedText") (fn () -> Value = (get (get (ui.lookup s "ins") "file") "modified"))
           value35 = orDefault value36 (str "")
           value35
       PvInspector.Line
         k: "Encrypted"
         v:
-          mut value37 = (get (ui.lookup s "ins") "doc")
-          if truthy value37
-            value37 = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "pdf"))
-          mut value38 = undefined
+          value37 = andThen (get (ui.lookup s "ins") "doc") (fn () -> Value = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "pdf")))
           if truthy value37
             mut value39 = undefined
             if truthy (get (get (ui.lookup s "ins") "i") "encrypted")
@@ -285,10 +253,9 @@ def view3 -> ui.Entry
               value39 = value40
             else
               value39 = (str "No")
-            value38 = value39
+            value39
           else
-            value38 = (str "")
-          value38
+            (str "")
       PvInspector.Line
         k: "Producer"
         v:
@@ -301,10 +268,8 @@ def view3 -> ui.Entry
           value42
       Column
         visible:
-          mut value43 = (lnot (lnot (get (ui.lookup s "ins") "doc")))
-          if truthy value43
-            value43 = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "pdf"))
-          value43
+          value43 = andThen (lnot (lnot (get (ui.lookup s "ins") "doc"))) (fn () -> Value = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "pdf")))
+          andThen (lnot (lnot (get (ui.lookup s "ins") "doc"))) (fn () -> Value = (seq (get (get (ui.lookup s "ins") "doc") "kind") (str "pdf")))
         spacing: 6.0
         PvInspector.Meta
           k: "Title"

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -16,12 +17,8 @@ pub def ss_startCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
 pub def ss_startCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "r" (arg arguments 0)
-  mut value1 = (lookup context scopeObject locals "r")
-  if truthy value1
-    value1 = (get (lookup context scopeObject locals "r") "list")
-  mut value0 = value1
-  if not (truthy value0)
-    value0 = (arr [])
+  value1 = andThen (lookup context scopeObject locals "r") (fn () -> Value = (get (lookup context scopeObject locals "r") "list"))
+  value0 = orElse (value1) (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "ss") "list" value0
   set (lookup context scopeObject locals "ss") "loading" (bool false)
   undefined
@@ -47,13 +44,11 @@ def view1 -> ui.Entry
         (sub (sub (mul (get (ui.lookup s "parent") "width") (num 0.5)) (get (ui.lookup s "openBtn") "width")) (num 16.0))
       anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
       text:
-        mut value2 = undefined
         if truthy (lnot (get (ui.lookup s "modelData") "exists"))
-          value2 = (str "(this folder didn't exist yet)")
+          (str "(this folder didn't exist yet)")
         else
           value3 = orDefault (get (ui.lookup s "modelData") "description") (str "")
-          value2 = value3
-        value2
+          value3
       color: get (ui.lookup s "Theme") "fgSecondary"
       elide: get (ui.lookup s "Text") "ElideRight"
     GButton
@@ -115,13 +110,11 @@ def view2 -> ui.Entry
       elide: get (ui.lookup s "Text") "ElideNone"
       color: get (ui.lookup s "Theme") "fgSecondary"
       text:
-        mut value7 = undefined
         if truthy (get (ui.lookup s "ss") "loading")
-          value7 = (str "Looking for snapshots…")
+          (str "Looking for snapshots…")
         else
           value8 = if truthy (get (get (ui.lookup s "ss") "list") "length") then (add (add (add (add (str "“") (get (ui.lookup s "ss") "folderName")) (str "” as it was in each of this disk's ")) (get (get (ui.lookup s "ss") "list") "length")) (str " snapshots. They open read-only: copy things out, or drag them back, to restore them.")) else (str "This disk has no snapshots grove can read (btrfs snapshots made by snapper, in .snapshots).")
-          value7 = value8
-        value7
+          value8
     Rectangle
       width: get (ui.lookup s "parent") "width"
       height:

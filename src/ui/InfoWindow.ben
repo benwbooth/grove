@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -89,22 +90,16 @@ pub def iw_loadCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
   set (lookup context scopeObject locals "iw") "info" (lookup context scopeObject locals "r")
   value4 = orDefault (get (lookup context scopeObject locals "r") "comment") (str "")
   set (lookup context scopeObject locals "comment") "text" value4
-  mut value5 = (get (lookup context scopeObject locals "r") "tags")
-  if not (truthy value5)
-    value5 = (arr [])
+  value5 = orElse (get (lookup context scopeObject locals "r") "tags") (fn () -> Value = (arr []))
   set (lookup context scopeObject locals "tagsField") "text" (call_method value5 "join" [(str ", ")])
-  mut value6 = (get (lookup context scopeObject locals "r") "inArchive")
-  if truthy value6
-    value6 = (get (lookup context scopeObject locals "r") "isDir")
+  value6 = andThen (get (lookup context scopeObject locals "r") "inArchive") (fn () -> Value = (get (lookup context scopeObject locals "r") "isDir"))
   if truthy value6
     value7 = orDefault (get (lookup context scopeObject locals "r") "size") (num 0.0)
     set (lookup context scopeObject locals "iw") "folderBytes" value7
     value8 = orDefault (get (lookup context scopeObject locals "r") "items") (num 0.0)
     set (lookup context scopeObject locals "iw") "folderItems" value8
   else
-    mut value9 = (get (lookup context scopeObject locals "r") "isDir")
-    if truthy value9
-      value9 = (lnot (get (lookup context scopeObject locals "iw") "counting"))
+    value9 = andThen (get (lookup context scopeObject locals "r") "isDir") (fn () -> Value = (lnot (get (lookup context scopeObject locals "iw") "counting")))
     if truthy value9
       set (lookup context scopeObject locals "iw") "counting" (bool true)
       onResult1 = fn (inputs1:Call) -> Value
@@ -122,14 +117,10 @@ pub def iw_loadCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] argum
     onResult3 = fn (inputs3:Call) -> Value
       callbackScope3 = childScope locals
       obj_put callbackScope3 "a" (arg inputs3.args 0)
-      mut value10 = (get (lookup context scopeObject callbackScope3 "a") "apps")
-      if not (truthy value10)
-        value10 = (arr [])
+      value10 = orElse (get (lookup context scopeObject callbackScope3 "a") "apps") (fn () -> Value = (arr []))
       (set (lookup context scopeObject callbackScope3 "iw") "apps" value10)
     call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" onResult2), (fun "" onResult3)]
-  mut value11 = (lnot (get (lookup context scopeObject locals "r") "isDir"))
-  if truthy value11
-    value11 = (get (lookup context scopeObject locals "r") "isArchive")
+  value11 = andThen (lnot (get (lookup context scopeObject locals "r") "isDir")) (fn () -> Value = (get (lookup context scopeObject locals "r") "isArchive"))
   if truthy value11
     onResult4 = fn (inputs4:Call) -> Value
       callbackScope4 = childScope locals
@@ -176,9 +167,8 @@ pub def verify context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (lnot (lookup context scopeObject locals "t"))
     set (lookup context scopeObject locals "verdict") "text" (str "")
     return undefined
-  mut value16 = undefined
-  if truthy (seq (get (lookup context scopeObject locals "t") "length") (num 32.0))
-    value16 = (str "md5")
+  value16 = if truthy (seq (get (lookup context scopeObject locals "t") "length") (num 32.0))
+    (str "md5")
   else
     mut value17 = undefined
     if truthy (seq (get (lookup context scopeObject locals "t") "length") (num 40.0))
@@ -191,7 +181,7 @@ pub def verify context:i64 scopeObject:i64 arguments:Array[Value] -> Value
         value19 = if truthy (seq (get (lookup context scopeObject locals "t") "length") (num 128.0)) then (str "sha512") else (str "")
         value18 = value19
       value17 = value18
-    value16 = value17
+    value17
   obj_put locals "a" value16
   if truthy (lnot (lookup context scopeObject locals "a"))
     set (lookup context scopeObject locals "verdict") "text" (str "That doesn't look like an MD5, SHA-1, SHA-256 or SHA-512 checksum.")
@@ -206,9 +196,7 @@ pub def verify context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     set (lookup context scopeObject callbackScope6 "verdict") "color" value21
     undefined
   obj_put locals "check" (fun "" onResult6)
-  mut value22 = (get_idx (lookup context scopeObject locals "sums") (lookup context scopeObject locals "a"))
-  if truthy value22
-    value22 = (sne (get_idx (lookup context scopeObject locals "sums") (lookup context scopeObject locals "a")) (str "…"))
+  value22 = andThen (get_idx (lookup context scopeObject locals "sums") (lookup context scopeObject locals "a")) (fn () -> Value = (sne (get_idx (lookup context scopeObject locals "sums") (lookup context scopeObject locals "a")) (str "…")))
   if truthy value22
     invoke context scopeObject locals "check" []
   else
@@ -231,9 +219,7 @@ pub def iw_setModeCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] ar
 
 pub def Rectangle_border_width context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value25 = (get (get (lookup context scopeObject locals "iw") "info") "tags")
-  if not (truthy value25)
-    value25 = (arr [])
+  value25 = orElse (get (get (lookup context scopeObject locals "iw") "info") "tags") (fn () -> Value = (arr []))
   value26 = if truthy (ge (call_method value25 "indexOf" [(lookup context scopeObject locals "modelData")]) (num 0.0)) then (num 2.0) else (num 0.0)
   value26
 
@@ -269,9 +255,7 @@ def view3 -> ui.Entry
       hoverEnabled: true
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
-        mut value27 = (get (get (lookup context scopeObject locals "iw") "info") "tags")
-        if not (truthy value27)
-          value27 = (arr [])
+        value27 = orElse (get (get (lookup context scopeObject locals "iw") "info") "tags") (fn () -> Value = (arr []))
         obj_put locals "cur" (call_method value27 "slice" [])
         obj_put locals "i" (call_method (lookup context scopeObject locals "cur") "indexOf" [(get (lookup context scopeObject locals "parent") "modelData")])
         if truthy (ge (lookup context scopeObject locals "i") (num 0.0))
@@ -426,7 +410,6 @@ pub def tagsField_editingFinishedCallback4 context:i64 scopeObject:i64 parentEnv
 
 pub def InfoWindow_Fact_value_v context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value49 = undefined
   if truthy (get (get (lookup context scopeObject locals "iw") "info") "isDir")
     mut value50 = undefined
     if truthy (ge (get (lookup context scopeObject locals "iw") "folderBytes") (num 0.0))
@@ -434,12 +417,11 @@ pub def InfoWindow_Fact_value_v context:i64 scopeObject:i64 -> Value
       value50 = (add (add (add (add (call_method (get (lookup context scopeObject locals "iw") "app") "size" [(get (lookup context scopeObject locals "iw") "folderBytes")]) (str " on disk, ")) (get (lookup context scopeObject locals "iw") "folderItems")) (str " items")) value51)
     else
       value50 = (str "Counting…")
-    value49 = value50
+    value50
   else
     value52 = orDefault (get (get (lookup context scopeObject locals "iw") "info") "size") (num 0.0)
     value53 = orDefault (get (get (lookup context scopeObject locals "iw") "info") "sizeText") (str "")
-    value49 = (add (add (add (call_method value52 "toLocaleString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (str "f"), (num 0.0)]) (str " bytes (")) value53) (str ")"))
-  value49
+    (add (add (add (call_method value52 "toLocaleString" [(call_method (lookup context scopeObject locals "Qt") "locale" []), (str "f"), (num 0.0)]) (str " bytes (")) value53) (str ")"))
 
 pub def comment_editingFinishedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
@@ -477,9 +459,7 @@ pub def PushButton_clickedCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Ob
     onResult8 = fn (inputs8:Call) -> Value
       callbackScope8 = childScope locals
       obj_put callbackScope8 "x" (arg inputs8.args 0)
-      mut value74 = (get (lookup context scopeObject callbackScope8 "x") "apps")
-      if not (truthy value74)
-        value74 = (arr [])
+      value74 = orElse (get (lookup context scopeObject callbackScope8 "x") "apps") (fn () -> Value = (arr []))
       (set (lookup context scopeObject callbackScope8 "iw") "apps" value74)
     call_method (lookup context scopeObject locals "Async") "call" [(get (get (lookup context scopeObject locals "iw") "app") "grove"), (fun "" onResult7), (fun "" onResult8)]
   undefined
@@ -523,12 +503,8 @@ pub def PushButton_clickedCallback6 context:i64 scopeObject:i64 parentEnv:Arc[Ob
 pub def PushButton_clickedCallback7 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "k" (arg arguments 0)
-  mut value93 = (get (lookup context scopeObject locals "ownerField") "text")
-  if not (truthy value93)
-    value93 = (get (get (lookup context scopeObject locals "iw") "info") "owner")
-  mut value94 = (get (lookup context scopeObject locals "groupField") "text")
-  if not (truthy value94)
-    value94 = (get (get (lookup context scopeObject locals "iw") "info") "group")
+  value93 = orElse (get (lookup context scopeObject locals "ownerField") "text") (fn () -> Value = (get (get (lookup context scopeObject locals "iw") "info") "owner"))
+  value94 = orElse (get (lookup context scopeObject locals "groupField") "text") (fn () -> Value = (get (get (lookup context scopeObject locals "iw") "info") "group"))
   (call_method (get (get (lookup context scopeObject locals "iw") "app") "grove") "setOwner" [(lookup context scopeObject locals "k"), (get (lookup context scopeObject locals "iw") "path"), value93, value94, (bool false)])
 
 pub def PushButton_clickedCallback8 context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
@@ -681,7 +657,6 @@ def view8 -> ui.Entry
                 elide: get (ui.lookup s "Text") "ElideNone"
               GLabel
                 text:
-                  mut value44 = undefined
                   if truthy (get (get (ui.lookup s "iw") "info") "isDir")
                     mut value45 = undefined
                     if truthy (ge (get (ui.lookup s "iw") "folderBytes") (num 0.0))
@@ -689,11 +664,10 @@ def view8 -> ui.Entry
                       value45 = (add (call_method (get (ui.lookup s "iw") "app") "size" [(get (ui.lookup s "iw") "folderBytes")]) value46)
                     else
                       value45 = (str "Counting…")
-                    value44 = value45
+                    value45
                   else
                     value47 = orDefault (get (get (ui.lookup s "iw") "info") "sizeText") (str "")
-                    value44 = value47
-                  value44
+                    value47
                 color: get (ui.lookup s "Theme") "fgSecondary"
               GLabel
                 text:
@@ -742,17 +716,13 @@ def view8 -> ui.Entry
               k: "Uncompressed"
               visible: lnot (lnot (get (ui.lookup s "iw") "arch"))
               v:
-                mut value54 = undefined
                 if truthy (lnot (get (ui.lookup s "iw") "arch"))
-                  value54 = (str "")
+                  (str "")
                 else
-                  mut value55 = (get (get (ui.lookup s "iw") "arch") "ratio")
-                  if truthy value55
-                    value55 = (lt (get (get (ui.lookup s "iw") "arch") "ratio") (num 1.0))
+                  value55 = andThen (get (get (ui.lookup s "iw") "arch") "ratio") (fn () -> Value = (lt (get (get (ui.lookup s "iw") "arch") "ratio") (num 1.0)))
                   value56 = if truthy value55 then (add (add (str " — packed to ") (call_method (ui.lookup s "Math") "round" [(mul (get (get (ui.lookup s "iw") "arch") "ratio") (num 100.0))])) (str "%")) else (str "")
                   value57 = if truthy (gt (get (get (ui.lookup s "iw") "arch") "files") (num 1.0)) then (add (add (str ", ") (get (get (ui.lookup s "iw") "arch") "files")) (str " files")) else (str "")
-                  value54 = (add (add (get (get (ui.lookup s "iw") "arch") "uncompressedText") value56) value57)
-                value54
+                  (add (add (get (get (ui.lookup s "iw") "arch") "uncompressedText") value56) value57)
             InfoWindow.Fact
               k: "Where"
               v:
@@ -767,13 +737,11 @@ def view8 -> ui.Entry
             InfoWindow.Fact
               k: "Modified"
               v:
-                mut value59 = undefined
                 if truthy (get (get (ui.lookup s "iw") "info") "inArchive")
                   value60 = orDefault (get (get (ui.lookup s "iw") "info") "modifiedText") (str "--")
-                  value59 = value60
+                  value60
                 else
-                  value59 = (call_method (ui.lookup s "iw") "fmt" [(get (get (ui.lookup s "iw") "info") "mtime")])
-                value59
+                  (call_method (ui.lookup s "iw") "fmt" [(get (get (ui.lookup s "iw") "info") "mtime")])
             InfoWindow.Fact
               k: "Opened"
               v:
@@ -799,42 +767,34 @@ def view8 -> ui.Entry
               visible:
                 (lnot (lnot (get (get (ui.lookup s "iw") "info") "subvol")))
               v:
-                mut value63 = undefined
                 if truthy (get (get (ui.lookup s "iw") "info") "subvol")
                   value64 = if truthy (get (get (get (ui.lookup s "iw") "info") "subvol") "read_only") then (str ", read-only") else (str "")
                   value65 = if truthy (get (get (get (ui.lookup s "iw") "info") "subvol") "created") then (add (str ", made ") (call_method (ui.lookup s "iw") "fmt" [(get (get (get (ui.lookup s "iw") "info") "subvol") "created")])) else (str "")
-                  value63 = (add (add (add (str "ID ") (get (get (get (ui.lookup s "iw") "info") "subvol") "id")) value64) value65)
+                  (add (add (add (str "ID ") (get (get (get (ui.lookup s "iw") "info") "subvol") "id")) value64) value65)
                 else
-                  value63 = (str "")
-                value63
+                  (str "")
             InfoWindow.Fact
               k: "Snapshot of"
               visible:
-                mut value66 = (lnot (lnot (get (get (ui.lookup s "iw") "info") "subvol")))
-                if truthy value66
-                  value66 = (lnot (lnot (get (get (get (ui.lookup s "iw") "info") "subvol") "parent_uuid")))
-                value66
+                value66 = andThen (lnot (lnot (get (get (ui.lookup s "iw") "info") "subvol"))) (fn () -> Value = (lnot (lnot (get (get (get (ui.lookup s "iw") "info") "subvol") "parent_uuid"))))
+                andThen (lnot (lnot (get (get (ui.lookup s "iw") "info") "subvol"))) (fn () -> Value = (lnot (lnot (get (get (get (ui.lookup s "iw") "info") "subvol") "parent_uuid"))))
               v:
-                mut value67 = undefined
                 if truthy (get (get (ui.lookup s "iw") "info") "subvol")
                   value68 = orDefault (get (get (get (ui.lookup s "iw") "info") "subvol") "parent_uuid") (str "")
-                  value67 = value68
+                  value68
                 else
-                  value67 = (str "")
-                value67
+                  (str "")
             InfoWindow.Fact
               k: "Disk"
               visible:
                 (lnot (get (get (ui.lookup s "iw") "info") "inArchive"))
               v:
-                mut value69 = undefined
                 if truthy (get (get (ui.lookup s "iw") "info") "mount")
                   value70 = orDefault (get (get (ui.lookup s "iw") "info") "diskFree") (num 0.0)
                   value71 = orDefault (get (get (ui.lookup s "iw") "info") "diskTotal") (num 0.0)
-                  value69 = (add (add (add (add (get (get (ui.lookup s "iw") "info") "mount") (str " — ")) (call_method (get (ui.lookup s "iw") "app") "size" [value70])) (str " free of ")) (call_method (get (ui.lookup s "iw") "app") "size" [value71]))
+                  (add (add (add (add (get (get (ui.lookup s "iw") "info") "mount") (str " — ")) (call_method (get (ui.lookup s "iw") "app") "size" [value70])) (str " free of ")) (call_method (get (ui.lookup s "iw") "app") "size" [value71]))
                 else
-                  value69 = (str "")
-                value69
+                  (str "")
           InfoWindow.Section
             title: "Comments"
             visible:
@@ -916,10 +876,8 @@ def view8 -> ui.Entry
               width:
                 (sub (get (ui.lookup s "parent") "width") (num 14.0))
               checked:
-                mut value76 = (sne (get (get (ui.lookup s "iw") "info") "mode") undefined)
-                if truthy value76
-                  value76 = (seq (band (get (get (ui.lookup s "iw") "info") "mode") (num 146.0)) (num 0.0))
-                value76
+                value76 = andThen (sne (get (get (ui.lookup s "iw") "info") "mode") undefined) (fn () -> Value = (seq (band (get (get (ui.lookup s "iw") "info") "mode") (num 146.0)) (num 0.0)))
+                andThen (sne (get (get (ui.lookup s "iw") "info") "mode") undefined) (fn () -> Value = (seq (band (get (get (ui.lookup s "iw") "info") "mode") (num 146.0)) (num 0.0)))
               tip: "Finder's Locked: removes write permission for everyone. Untick to allow changes again."
               ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                 locals = rootScope
@@ -930,10 +888,8 @@ def view8 -> ui.Entry
           InfoWindow.Section
             title: "Folder Icon"
             visible:
-              mut value78 = (lnot (get (get (ui.lookup s "iw") "info") "inArchive"))
-              if truthy value78
-                value78 = (lnot (lnot (get (get (ui.lookup s "iw") "info") "isDir")))
-              value78
+              value78 = andThen (lnot (get (get (ui.lookup s "iw") "info") "inArchive")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "iw") "info") "isDir"))))
+              andThen (lnot (get (get (ui.lookup s "iw") "info") "inArchive")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "iw") "info") "isDir"))))
             open: false
             GLabel
               width:
@@ -968,10 +924,8 @@ def view8 -> ui.Entry
           InfoWindow.Section
             title: "Checksums"
             visible:
-              mut value80 = (lnot (get (get (ui.lookup s "iw") "info") "inArchive"))
-              if truthy value80
-                value80 = (lnot (get (get (ui.lookup s "iw") "info") "isDir"))
-              value80
+              value80 = andThen (lnot (get (get (ui.lookup s "iw") "info") "inArchive")) (fn () -> Value = (lnot (get (get (ui.lookup s "iw") "info") "isDir")))
+              andThen (lnot (get (get (ui.lookup s "iw") "info") "inArchive")) (fn () -> Value = (lnot (get (get (ui.lookup s "iw") "info") "isDir")))
             open: false
             GLabel
               width:
@@ -1010,13 +964,11 @@ def view8 -> ui.Entry
               font.pixelSize: get (ui.lookup s "Theme") "small"
               color: get (ui.lookup s "Theme") "fgSecondary"
               text:
-                mut value81 = undefined
                 if truthy (get (get (ui.lookup s "iw") "info") "mine")
-                  value81 = (str "You own this item and can change what others may do with it.")
+                  (str "You own this item and can change what others may do with it.")
                 else
                   value82 = orDefault (get (get (ui.lookup s "iw") "info") "owner") (str "")
-                  value81 = (add (add (str "This item belongs to “") value82) (str "”. Changing it asks for the administrator password."))
-                value81
+                  (add (add (str "This item belongs to “") value82) (str "”. Changing it asks for the administrator password."))
             Column
               spacing: 4.0
               Row

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -208,9 +209,7 @@ def view2 -> ui.Entry
       locals = rootScope
       obj_put locals "s" (call_method (lookup context scopeObject locals "JSON") "parse" [(call_method (get (lookup context scopeObject locals "app") "grove") "googleStatus" [])])
       assign context scopeObject locals "configured" (get (lookup context scopeObject locals "s") "configured")
-      mut value0 = (get (lookup context scopeObject locals "s") "accounts")
-      if not (truthy value0)
-        value0 = (arr [])
+      value0 = orElse (get (lookup context scopeObject locals "s") "accounts") (fn () -> Value = (arr []))
       assign context scopeObject locals "accounts" value0
       undefined
     ui.method "start" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -257,9 +256,7 @@ def view2 -> ui.Entry
       locals = rootScope
       assign context scopeObject locals "error" (str "")
       obj_put locals "s" (get_idx (lookup context scopeObject locals "steps") (lookup context scopeObject locals "step"))
-      mut value42 = (lookup context scopeObject locals "s")
-      if truthy value42
-        value42 = (lnot (get_idx (lookup context scopeObject locals "openedSteps") (lookup context scopeObject locals "step")))
+      value42 = andThen (lookup context scopeObject locals "s") (fn () -> Value = (lnot (get_idx (lookup context scopeObject locals "openedSteps") (lookup context scopeObject locals "step"))))
       if truthy value42
         set_idx (lookup context scopeObject locals "openedSteps") (lookup context scopeObject locals "step") (bool true)
         call_method (get (lookup context scopeObject locals "app") "grove") "openUrl" [(get (lookup context scopeObject locals "s") "url")]
@@ -274,19 +271,15 @@ def view2 -> ui.Entry
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "gs") "step" (sub (get (ui.lookup s "gs") "step") (num 1.0))))
     PushButton
       visible:
-        mut value37 = (seq (get (ui.lookup s "gs") "step") (num 0.0))
-        if truthy value37
-          value37 = (lnot (get (ui.lookup s "gs") "configured"))
-        value37
+        value37 = andThen (seq (get (ui.lookup s "gs") "step") (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "gs") "configured")))
+        andThen (seq (get (ui.lookup s "gs") "step") (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "gs") "configured")))
       text: "Start Setup"
       primary: true
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "gs") "step" (num 1.0)))
     PushButton
       visible:
-        mut value38 = (seq (get (ui.lookup s "gs") "step") (num 0.0))
-        if truthy value38
-          value38 = (get (ui.lookup s "gs") "configured")
-        value38
+        value38 = andThen (seq (get (ui.lookup s "gs") "step") (num 0.0)) (fn () -> Value = (get (ui.lookup s "gs") "configured"))
+        andThen (seq (get (ui.lookup s "gs") "step") (num 0.0)) (fn () -> Value = (get (ui.lookup s "gs") "configured"))
       text:
         value39 = if truthy (get (get (ui.lookup s "gs") "accounts") "length") then (str "Sign In Another Account") else (str "Sign In with Google")
         value39
@@ -295,10 +288,8 @@ def view2 -> ui.Entry
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "gs") "signIn" []))
     PushButton
       visible:
-        mut value40 = (gt (get (ui.lookup s "gs") "step") (num 0.0))
-        if truthy value40
-          value40 = (lt (get (ui.lookup s "gs") "step") (num 6.0))
-        value40
+        value40 = andThen (gt (get (ui.lookup s "gs") "step") (num 0.0)) (fn () -> Value = (lt (get (ui.lookup s "gs") "step") (num 6.0)))
+        andThen (gt (get (ui.lookup s "gs") "step") (num 0.0)) (fn () -> Value = (lt (get (ui.lookup s "gs") "step") (num 6.0)))
       text: "Next"
       primary: true
       ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "gs") "step" (add (get (ui.lookup s "gs") "step") (num 1.0))))
@@ -307,10 +298,8 @@ def view2 -> ui.Entry
       text: "Save and Sign In"
       primary: true
       enabled:
-        mut value41 = (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0))
-        if truthy value41
-          value41 = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str ""))
-        value41
+        value41 = andThen (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0)) (fn () -> Value = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str "")))
+        andThen (gt (call_method (call_method (get (ui.lookup s "idField") "text") "trim" []) "indexOf" [(str ".apps.googleusercontent.com")]) (num 0.0)) (fn () -> Value = (sne (call_method (get (ui.lookup s "secretField") "text") "trim" []) (str "")))
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         call_method (get (lookup context scopeObject locals "gs") "win") "setSetting" [(str "google_client_id"), (call_method (get (lookup context scopeObject locals "idField") "text") "trim" [])]
@@ -351,17 +340,13 @@ def view2 -> ui.Entry
           wrapMode: get (ui.lookup s "Text") "Wrap"
           color: get (ui.lookup s "Theme") "danger"
           text:
-            mut value44 = (ge (call_method (get (ui.lookup s "gs") "error") "indexOf" [(str "unverified")]) (num 0.0))
-            if not (truthy value44)
-              value44 = (ge (call_method (get (ui.lookup s "gs") "error") "indexOf" [(str "access_denied")]) (num 0.0))
+            value44 = orElse (ge (call_method (get (ui.lookup s "gs") "error") "indexOf" [(str "unverified")]) (num 0.0)) (fn () -> Value = (ge (call_method (get (ui.lookup s "gs") "error") "indexOf" [(str "access_denied")]) (num 0.0)))
             value45 = if truthy value44 then (str "") else (str "")
             (add (get (ui.lookup s "gs") "error") value45)
         GLabel
           visible:
-            mut value46 = (get (ui.lookup s "gs") "configured")
-            if truthy value46
-              value46 = (lnot (get (ui.lookup s "gs") "busy"))
-            value46
+            value46 = andThen (get (ui.lookup s "gs") "configured") (fn () -> Value = (lnot (get (ui.lookup s "gs") "busy")))
+            andThen (get (ui.lookup s "gs") "configured") (fn () -> Value = (lnot (get (ui.lookup s "gs") "busy")))
           width: get (ui.lookup s "parent") "width"
           wrapMode: get (ui.lookup s "Text") "Wrap"
           color: get (ui.lookup s "Theme") "fgTertiary"
@@ -419,10 +404,8 @@ def view2 -> ui.Entry
             placeholderText: "GOCSPX-…"
         GLabel
           visible:
-            mut value52 = (sne (get (ui.lookup s "gs") "error") (str ""))
-            if truthy value52
-              value52 = (gt (get (ui.lookup s "gs") "step") (num 0.0))
-            value52
+            value52 = andThen (sne (get (ui.lookup s "gs") "error") (str "")) (fn () -> Value = (gt (get (ui.lookup s "gs") "step") (num 0.0)))
+            andThen (sne (get (ui.lookup s "gs") "error") (str "")) (fn () -> Value = (gt (get (ui.lookup s "gs") "step") (num 0.0)))
           text: get (ui.lookup s "gs") "error"
           color: get (ui.lookup s "Theme") "danger"
           wrapMode: get (ui.lookup s "Text") "Wrap"

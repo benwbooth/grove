@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -32,9 +33,7 @@ pub def seqs context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "id" (arg arguments 0)
   value3 = if truthy (lookup context scopeObject locals "custom") then (get_idx (lookup context scopeObject locals "custom") (lookup context scopeObject locals "id")) else undefined
   obj_put locals "c" value3
-  mut value4 = (sne (lookup context scopeObject locals "c") undefined)
-  if truthy value4
-    value4 = (sne (lookup context scopeObject locals "c") nullValue)
+  value4 = andThen (sne (lookup context scopeObject locals "c") undefined) (fn () -> Value = (sne (lookup context scopeObject locals "c") nullValue))
   if truthy value4
     return (lookup context scopeObject locals "c")
   obj_put locals "e" (invoke context scopeObject locals "entry" [(lookup context scopeObject locals "id")])
@@ -45,13 +44,8 @@ pub def seqs context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def changed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "id" (arg arguments 0)
-  mut value7 = (lnot (lnot (lookup context scopeObject locals "custom")))
-  if truthy value7
-    value7 = (sne (get_idx (lookup context scopeObject locals "custom") (lookup context scopeObject locals "id")) undefined)
-  mut value6 = value7
-  if truthy value6
-    value6 = (sne (get_idx (lookup context scopeObject locals "custom") (lookup context scopeObject locals "id")) nullValue)
-  return value6
+  value7 = andThen (lnot (lnot (lookup context scopeObject locals "custom"))) (fn () -> Value = (sne (get_idx (lookup context scopeObject locals "custom") (lookup context scopeObject locals "id")) undefined))
+  return (andThen (value7) (fn () -> Value = (sne (get_idx (lookup context scopeObject locals "custom") (lookup context scopeObject locals "id")) nullValue)))
   undefined
 
 pub def display context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -76,9 +70,7 @@ pub def keysFor context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     value8 = false
     if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "shortcuts") "length")))
       break
-    mut value11 = (seq (get (get_idx (lookup context scopeObject locals "shortcuts") (lookup context scopeObject locals "i")) "action") (lookup context scopeObject locals "action"))
-    if not (truthy value11)
-      value11 = (seq (get (get_idx (lookup context scopeObject locals "shortcuts") (lookup context scopeObject locals "i")) "id") (lookup context scopeObject locals "action"))
+    value11 = orElse (seq (get (get_idx (lookup context scopeObject locals "shortcuts") (lookup context scopeObject locals "i")) "action") (lookup context scopeObject locals "action")) (fn () -> Value = (seq (get (get_idx (lookup context scopeObject locals "shortcuts") (lookup context scopeObject locals "i")) "id") (lookup context scopeObject locals "action")))
     if truthy value11
       value12 = orDefault (get_idx (invoke context scopeObject locals "display" [(get_idx (lookup context scopeObject locals "shortcuts") (lookup context scopeObject locals "i"))]) (num 0.0)) (str "")
       return value12
@@ -122,9 +114,7 @@ pub def owner context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     if not (truthy (lt (lookup context scopeObject locals "i") (get (lookup context scopeObject locals "shortcuts") "length")))
       break
     obj_put locals "e" (get_idx (lookup context scopeObject locals "shortcuts") (lookup context scopeObject locals "i"))
-    mut value20 = (seq (get (lookup context scopeObject locals "e") "id") (lookup context scopeObject locals "exceptId"))
-    if not (truthy value20)
-      value20 = (get (lookup context scopeObject locals "e") "fixed")
+    value20 = orElse (seq (get (lookup context scopeObject locals "e") "id") (lookup context scopeObject locals "exceptId")) (fn () -> Value = (get (lookup context scopeObject locals "e") "fixed"))
     if truthy value20
       continue
     onResult1 = fn (inputs1:Call) -> Value
@@ -147,9 +137,7 @@ pub def tip context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "text" (arg arguments 0)
   obj_put locals "action" (arg arguments 1)
-  mut value22 = (lookup context scopeObject locals "action")
-  if not (truthy value22)
-    value22 = (lookup context scopeObject locals "text")
+  value22 = orElse (lookup context scopeObject locals "action") (fn () -> Value = (lookup context scopeObject locals "text"))
   obj_put locals "k" (invoke context scopeObject locals "keysFor" [value22])
   value23 = if truthy (lookup context scopeObject locals "k") then (add (add (add (lookup context scopeObject locals "text") (str "  (")) (lookup context scopeObject locals "k")) (str ")")) else (lookup context scopeObject locals "text")
   return value23

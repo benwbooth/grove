@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -25,9 +26,7 @@ pub def start context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult2 = fn (inputs2:Call) -> Value
     callbackScope2 = childScope locals
     obj_put callbackScope2 "r" (arg inputs2.args 0)
-    mut value1 = (lookup context scopeObject callbackScope2 "r")
-    if not (truthy value1)
-      value1 = (arr [])
+    value1 = orElse (lookup context scopeObject callbackScope2 "r") (fn () -> Value = (arr []))
     set (lookup context scopeObject callbackScope2 "bs") "drives" value1
     set (lookup context scopeObject callbackScope2 "bs") "looked" (bool true)
     set (lookup context scopeObject callbackScope2 "picker") "currentIndex" (num 0.0)
@@ -89,9 +88,7 @@ def view1 -> ui.Entry
     title:
       (add (add (str "Burn ") (ui.lookup s "what")) (str " to Disc"))
     message:
-      mut value6 = (ui.lookup s "looked")
-      if truthy value6
-        value6 = (seq (get (ui.lookup s "drives") "length") (num 0.0))
+      value6 = andThen (ui.lookup s "looked") (fn () -> Value = (seq (get (ui.lookup s "drives") "length") (num 0.0)))
       value7 = if truthy value6 then (str "There's no disc burner connected to this computer. Grove can save a disc image (.iso) instead: burn it later on another computer, or open it in a virtual machine.") else (str "Insert a blank or rewritable disc. A folder's contents go at the top of the disc.")
       value7
     ui.references "buttons" [1, 2]
@@ -104,19 +101,14 @@ def view1 -> ui.Entry
         value8
       primary: true
       enabled:
-        mut value10 = (get (ui.lookup s "bs") "looked")
-        if truthy value10
-          value10 = (gt (get (get (ui.lookup s "bs") "paths") "length") (num 0.0))
+        value10 = andThen (get (ui.lookup s "bs") "looked") (fn () -> Value = (gt (get (get (ui.lookup s "bs") "paths") "length") (num 0.0)))
         mut value9 = value10
         if truthy value9
-          mut value11 = undefined
-          if truthy (get (ui.lookup s "bs") "isoChoice")
-            value11 = (sne (get (ui.lookup s "isoField") "text") (str ""))
+          value11 = if truthy (get (ui.lookup s "bs") "isoChoice")
+            (sne (get (ui.lookup s "isoField") "text") (str ""))
           else
-            mut value12 = (get_idx (get (ui.lookup s "bs") "drives") (get (ui.lookup s "picker") "currentIndex"))
-            if truthy value12
-              value12 = (get (get_idx (get (ui.lookup s "bs") "drives") (get (ui.lookup s "picker") "currentIndex")) "canWrite")
-            value11 = value12
+            value12 = andThen (get_idx (get (ui.lookup s "bs") "drives") (get (ui.lookup s "picker") "currentIndex")) (fn () -> Value = (get (get_idx (get (ui.lookup s "bs") "drives") (get (ui.lookup s "picker") "currentIndex")) "canWrite"))
+            value12
           value9 = value11
         value9
       tip:

@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -12,9 +13,7 @@ from ui_values import neg, mul, sub, bor, div, gt
 
 pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value0 = (lnot (lookup context scopeObject locals "dir"))
-  if not (truthy value0)
-    value0 = (lookup context scopeObject locals "loading")
+  value0 = orElse (lnot (lookup context scopeObject locals "dir")) (fn () -> Value = (lookup context scopeObject locals "loading"))
   if truthy value0
     return undefined
   assign context scopeObject locals "loading" (bool true)
@@ -66,10 +65,7 @@ pub def refresh context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def listOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "w" (arg arguments 0)
-  mut value4 = (get_idx (lookup context scopeObject locals "ov") (lookup context scopeObject locals "w"))
-  if not (truthy value4)
-    value4 = (arr [])
-  return value4
+  return (orElse (get_idx (lookup context scopeObject locals "ov") (lookup context scopeObject locals "w")) (fn () -> Value = (arr [])))
   undefined
 
 pub def firstFile context:i64 scopeObject:i64 arguments:Array[Value] -> Value
@@ -87,9 +83,7 @@ pub def firstFile context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def loadDiff context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value7 = (lnot (lookup context scopeObject locals "selRel"))
-  if not (truthy value7)
-    value7 = (seq (lookup context scopeObject locals "selWhich") (str "ignored"))
+  value7 = orElse (lnot (lookup context scopeObject locals "selRel")) (fn () -> Value = (seq (lookup context scopeObject locals "selWhich") (str "ignored")))
   if truthy value7
     assign context scopeObject locals "diffPath" (str "")
     value8 = if truthy (seq (lookup context scopeObject locals "selWhich") (str "ignored")) then (str "Ignored by .gitignore: git doesn't track it.") else (str "")
@@ -100,24 +94,19 @@ pub def loadDiff context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult4 = fn (inputs4:Call) -> Value
     callbackScope4 = childScope locals
     obj_put callbackScope4 "k" (arg inputs4.args 0)
-    mut value9 = (lookup context scopeObject callbackScope4 "root")
-    if not (truthy value9)
-      value9 = (lookup context scopeObject callbackScope4 "dir")
+    value9 = orElse (lookup context scopeObject callbackScope4 "root") (fn () -> Value = (lookup context scopeObject callbackScope4 "dir"))
     (call_method (get (lookup context scopeObject callbackScope4 "app") "grove") "gitFileDiff" [(lookup context scopeObject callbackScope4 "k"), value9, (lookup context scopeObject callbackScope4 "rel"), (lookup context scopeObject callbackScope4 "w")])
   onResult5 = fn (inputs5:Call) -> Value
     callbackScope5 = childScope locals
     obj_put callbackScope5 "r" (arg inputs5.args 0)
-    mut value10 = (sne (lookup context scopeObject callbackScope5 "rel") (get (lookup context scopeObject callbackScope5 "gw") "selRel"))
-    if not (truthy value10)
-      value10 = (sne (lookup context scopeObject callbackScope5 "w") (get (lookup context scopeObject callbackScope5 "gw") "selWhich"))
+    value10 = orElse (sne (lookup context scopeObject callbackScope5 "rel") (get (lookup context scopeObject callbackScope5 "gw") "selRel")) (fn () -> Value = (sne (lookup context scopeObject callbackScope5 "w") (get (lookup context scopeObject callbackScope5 "gw") "selWhich")))
     if truthy value10
       return undefined
-    mut value11 = undefined
-    if truthy (get (lookup context scopeObject callbackScope5 "r") "error")
-      value11 = (get (lookup context scopeObject callbackScope5 "r") "error")
+    value11 = if truthy (get (lookup context scopeObject callbackScope5 "r") "error")
+      (get (lookup context scopeObject callbackScope5 "r") "error")
     else
       value12 = if truthy (get (lookup context scopeObject callbackScope5 "r") "empty") then (str "No changes to show (a binary file, or only its mode changed).") else (str "")
-      value11 = value12
+      value12
     assign context scopeObject callbackScope5 "diffNote" value11
     value13 = orDefault (get (lookup context scopeObject callbackScope5 "r") "path") (str "")
     assign context scopeObject callbackScope5 "diffPath" value13
@@ -128,12 +117,8 @@ pub def loadDiff context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def gw_actCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "k" (arg arguments 0)
-  mut value14 = (lookup context scopeObject locals "root")
-  if not (truthy value14)
-    value14 = (lookup context scopeObject locals "dir")
-  mut value15 = (lookup context scopeObject locals "rels")
-  if not (truthy value15)
-    value15 = (arr [])
+  value14 = orElse (lookup context scopeObject locals "root") (fn () -> Value = (lookup context scopeObject locals "dir"))
+  value15 = orElse (lookup context scopeObject locals "rels") (fn () -> Value = (arr []))
   value16 = orDefault (lookup context scopeObject locals "arg") (str "")
   (call_method (get (lookup context scopeObject locals "app") "grove") "gitChange" [(lookup context scopeObject locals "k"), value14, (lookup context scopeObject locals "action"), (call_method (lookup context scopeObject locals "JSON") "stringify" [value15]), value16])
 
@@ -144,12 +129,8 @@ pub def gw_actCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] argume
   if truthy (get (lookup context scopeObject locals "r") "error")
     call_method (lookup context scopeObject locals "toast") "show" [(str "error"), (get (lookup context scopeObject locals "r") "error")]
   else
-    mut value18 = (get (lookup context scopeObject locals "r") "output")
-    if truthy value18
-      value18 = (sne (lookup context scopeObject locals "action") (str "stage"))
-    mut value17 = value18
-    if truthy value17
-      value17 = (sne (lookup context scopeObject locals "action") (str "unstage"))
+    value18 = andThen (get (lookup context scopeObject locals "r") "output") (fn () -> Value = (sne (lookup context scopeObject locals "action") (str "stage")))
+    value17 = andThen (value18) (fn () -> Value = (sne (lookup context scopeObject locals "action") (str "unstage")))
     if truthy value17
       call_method (lookup context scopeObject locals "toast") "show" [(str "info"), (get (lookup context scopeObject locals "r") "output")]
   if truthy (lookup context scopeObject locals "done")
@@ -159,9 +140,7 @@ pub def gw_actCallback2 context:i64 scopeObject:i64 parentEnv:Arc[Object] argume
     onResult6 = fn (inputs6:Call) -> Value
       callbackScope6 = childScope locals
       obj_put callbackScope6 "p" (arg inputs6.args 0)
-      mut value19 = (lookup context scopeObject callbackScope6 "root")
-      if truthy value19
-        value19 = (seq (call_method (get (lookup context scopeObject callbackScope6 "p") "path") "indexOf" [(lookup context scopeObject callbackScope6 "root")]) (num 0.0))
+      value19 = andThen (lookup context scopeObject callbackScope6 "root") (fn () -> Value = (seq (call_method (get (lookup context scopeObject callbackScope6 "p") "path") "indexOf" [(lookup context scopeObject callbackScope6 "root")]) (num 0.0)))
       if truthy value19
         call_method (lookup context scopeObject callbackScope6 "p") "reload" []
       undefined
@@ -264,9 +243,8 @@ def view1 -> ui.Entry
 
 pub def badge_value_status context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value35 = undefined
   if truthy (get (get (lookup context scopeObject locals "fr") "d") "header")
-    value35 = (str "")
+    (str "")
   else
     mut value36 = undefined
     if truthy (seq (get (get (lookup context scopeObject locals "fr") "d") "code") (str "?"))
@@ -294,8 +272,7 @@ pub def badge_value_status context:i64 scopeObject:i64 -> Value
           value38 = value39
         value37 = value38
       value36 = value37
-    value35 = value36
-  value35
+    value36
 
 pub def nameT_font_strikeout context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -315,21 +292,15 @@ def view2 -> ui.Entry
     @readonly folder: string = (str "")
     d: ui.lookup s "modelData"
     selected:
-      mut value25 = (lnot (get (ui.lookup s "d") "header"))
-      if truthy value25
-        value25 = (seq (get (ui.lookup s "d") "path") (get (ui.lookup s "gw") "selRel"))
-      mut value24 = value25
-      if truthy value24
-        value24 = (seq (get (ui.lookup s "d") "which") (get (ui.lookup s "gw") "selWhich"))
-      value24
+      value25 = andThen (lnot (get (ui.lookup s "d") "header")) (fn () -> Value = (seq (get (ui.lookup s "d") "path") (get (ui.lookup s "gw") "selRel")))
+      value24 = andThen (value25) (fn () -> Value = (seq (get (ui.lookup s "d") "which") (get (ui.lookup s "gw") "selWhich")))
+      andThen (value25) (fn () -> Value = (seq (get (ui.lookup s "d") "which") (get (ui.lookup s "gw") "selWhich")))
     name:
-      mut value26 = undefined
       if truthy (get (ui.lookup s "d") "header")
-        value26 = (str "")
+        (str "")
       else
         value27 = if truthy (call_method (get (ui.lookup s "d") "path") "endsWith" [(str "/")]) then (str "/") else (str "")
-        value26 = (add (call_method (call_method (call_method (get (ui.lookup s "d") "path") "replace" [(new_regexp "\\/\$" ""), (str "")]) "split" [(str "/")]) "pop" []) value27)
-      value26
+        (add (call_method (call_method (call_method (get (ui.lookup s "d") "path") "replace" [(new_regexp "\\/\$" ""), (str "")]) "split" [(str "/")]) "pop" []) value27)
     folder:
       value28 = if truthy (get (ui.lookup s "d") "header") then (str "") else (call_method (call_method (call_method (call_method (get (ui.lookup s "d") "path") "replace" [(new_regexp "\\/\$" ""), (str "")]) "split" [(str "/")]) "slice" [(num 0.0), (neg (num 1.0))]) "join" [(str "/")])
       value28
@@ -373,13 +344,9 @@ def view2 -> ui.Entry
             undefined
         GButton
           visible:
-            mut value32 = (seq (get (get (ui.lookup s "fr") "d") "which") (str "changed"))
-            if not (truthy value32)
-              value32 = (seq (get (get (ui.lookup s "fr") "d") "which") (str "untracked"))
-            mut value31 = value32
-            if not (truthy value31)
-              value31 = (seq (get (get (ui.lookup s "fr") "d") "which") (str "conflicts"))
-            value31
+            value32 = orElse (seq (get (get (ui.lookup s "fr") "d") "which") (str "changed")) (fn () -> Value = (seq (get (get (ui.lookup s "fr") "d") "which") (str "untracked")))
+            value31 = orElse (value32) (fn () -> Value = (seq (get (get (ui.lookup s "fr") "d") "which") (str "conflicts")))
+            orElse (value32) (fn () -> Value = (seq (get (get (ui.lookup s "fr") "d") "which") (str "conflicts")))
           iconName: "list-add"
           iconSize: 14.0
           tip: "Stage all of these"
@@ -394,13 +361,11 @@ def view2 -> ui.Entry
       ui.value "rightMargin" (num 6.0) "anchors"
       radius: 5.0
       color:
-        mut value33 = undefined
         if truthy (get (ui.lookup s "fr") "selected")
-          value33 = (get (ui.lookup s "Theme") "accent")
+          (get (ui.lookup s "Theme") "accent")
         else
           value34 = if truthy (get (ui.lookup s "rowHover") "hovered") then (get (ui.lookup s "Theme") "hover") else (str "transparent")
-          value33 = value34
-        value33
+          value34
       HoverHandler
         @id rowHover
       GitBadge
@@ -439,19 +404,15 @@ def view2 -> ui.Entry
       Row
         @id rowButtons
         visible:
-          mut value47 = (get (ui.lookup s "rowHover") "hovered")
-          if not (truthy value47)
-            value47 = (get (ui.lookup s "fr") "selected")
-          value47
+          value47 = orElse (get (ui.lookup s "rowHover") "hovered") (fn () -> Value = (get (ui.lookup s "fr") "selected"))
+          orElse (get (ui.lookup s "rowHover") "hovered") (fn () -> Value = (get (ui.lookup s "fr") "selected"))
         anchors.right: get (ui.lookup s "parent") "right"
         ui.value "rightMargin" (num 2.0) "anchors"
         anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
         GButton
           visible:
-            mut value48 = (seq (get (get (ui.lookup s "fr") "d") "which") (str "changed"))
-            if not (truthy value48)
-              value48 = (seq (get (get (ui.lookup s "fr") "d") "which") (str "untracked"))
-            value48
+            value48 = orElse (seq (get (get (ui.lookup s "fr") "d") "which") (str "changed")) (fn () -> Value = (seq (get (get (ui.lookup s "fr") "d") "which") (str "untracked")))
+            orElse (seq (get (get (ui.lookup s "fr") "d") "which") (str "changed")) (fn () -> Value = (seq (get (get (ui.lookup s "fr") "d") "which") (str "untracked")))
           iconName: "edit-undo"
           iconSize: 14.0
           tint:
@@ -476,10 +437,8 @@ def view2 -> ui.Entry
             undefined
         GButton
           visible:
-            mut value52 = (sne (get (get (ui.lookup s "fr") "d") "which") (str "staged"))
-            if truthy value52
-              value52 = (sne (get (get (ui.lookup s "fr") "d") "which") (str "ignored"))
-            value52
+            value52 = andThen (sne (get (get (ui.lookup s "fr") "d") "which") (str "staged")) (fn () -> Value = (sne (get (get (ui.lookup s "fr") "d") "which") (str "ignored")))
+            andThen (sne (get (get (ui.lookup s "fr") "d") "which") (str "staged")) (fn () -> Value = (sne (get (get (ui.lookup s "fr") "d") "which") (str "ignored")))
           iconName: "list-add"
           iconSize: 14.0
           tint:
@@ -521,10 +480,8 @@ def view3 -> ui.Entry
       value54 = if truthy (get (ui.lookup s "modelData") "summary") then (add (str "Last commit: ") (get (ui.lookup s "modelData") "summary")) else (str "")
       value54
     enabled:
-      mut value55 = (lnot (get (ui.lookup s "modelData") "current"))
-      if truthy value55
-        value55 = (lnot (get (ui.lookup s "gw") "busy"))
-      value55
+      value55 = andThen (lnot (get (ui.lookup s "modelData") "current")) (fn () -> Value = (lnot (get (ui.lookup s "gw") "busy")))
+      andThen (lnot (get (ui.lookup s "modelData") "current")) (fn () -> Value = (lnot (get (ui.lookup s "gw") "busy")))
     ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       call_method (lookup context scopeObject locals "gw") "act" [(str "switch"), (arr []), (get (lookup context scopeObject locals "modelData") "name")]
@@ -666,9 +623,7 @@ def view5 -> ui.Entry
     repoName:
       (call_method (ui.lookup s "root") "substring" [(add (call_method (ui.lookup s "root") "lastIndexOf" [(str "/")]) (num 1.0))])
     stagedCount:
-      mut value59 = (get (ui.lookup s "ov") "staged")
-      if not (truthy value59)
-        value59 = (arr [])
+      value59 = orElse (get (ui.lookup s "ov") "staged") (fn () -> Value = (arr []))
       (get value59 "length")
     groveAppId: "grove-git"
     width:
@@ -699,13 +654,9 @@ def view5 -> ui.Entry
       interval: 4000.0
       repeat: true
       running:
-        mut value63 = (get (ui.lookup s "gw") "active")
-        if truthy value63
-          value63 = (get (ui.lookup s "gw") "visible")
-        mut value62 = value63
-        if truthy value62
-          value62 = (lnot (get (ui.lookup s "gw") "busy"))
-        value62
+        value63 = andThen (get (ui.lookup s "gw") "active") (fn () -> Value = (get (ui.lookup s "gw") "visible"))
+        value62 = andThen (value63) (fn () -> Value = (lnot (get (ui.lookup s "gw") "busy")))
+        andThen (value63) (fn () -> Value = (lnot (get (ui.lookup s "gw") "busy")))
       ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "gw") "refresh" []))
     Shortcut
       sequence: "Ctrl+Return"
@@ -757,9 +708,7 @@ def view5 -> ui.Entry
               text:
                 value66 = if truthy (get (get (ui.lookup s "gw") "ov") "ahead") then (add (add (str "↑") (get (get (ui.lookup s "gw") "ov") "ahead")) (str "  ")) else (str "")
                 value67 = if truthy (get (get (ui.lookup s "gw") "ov") "behind") then (add (add (str "↓") (get (get (ui.lookup s "gw") "ov") "behind")) (str "  ")) else (str "")
-                mut value68 = (get (get (ui.lookup s "gw") "ov") "ahead")
-                if not (truthy value68)
-                  value68 = (get (get (ui.lookup s "gw") "ov") "behind")
+                value68 = orElse (get (get (ui.lookup s "gw") "ov") "ahead") (fn () -> Value = (get (get (ui.lookup s "gw") "ov") "behind"))
                 value69 = if truthy value68 then (str "") else (str "Up to date with ")
                 value70 = orDefault (get (get (ui.lookup s "gw") "ov") "upstream") (str "")
                 (add (add (add value66 value67) value69) value70)
@@ -774,13 +723,9 @@ def view5 -> ui.Entry
             GLabel
               anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
               visible:
-                mut value72 = (lnot (get (get (ui.lookup s "gw") "ov") "upstream"))
-                if truthy value72
-                  value72 = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "branch")))
-                mut value71 = value72
-                if truthy value71
-                  value71 = (lnot (get (get (ui.lookup s "gw") "ov") "detached"))
-                value71
+                value72 = andThen (lnot (get (get (ui.lookup s "gw") "ov") "upstream")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "branch"))))
+                value71 = andThen (value72) (fn () -> Value = (lnot (get (get (ui.lookup s "gw") "ov") "detached")))
+                andThen (value72) (fn () -> Value = (lnot (get (get (ui.lookup s "gw") "ov") "detached")))
               text: "Not on any remote yet"
               color: get (ui.lookup s "Theme") "fgSecondary"
               font.pixelSize: get (ui.lookup s "Theme") "small"
@@ -814,10 +759,8 @@ def view5 -> ui.Entry
                 value73 = if truthy (get (get (ui.lookup s "gw") "ov") "behind") then (add (str " ↓") (get (get (ui.lookup s "gw") "ov") "behind")) else (str "")
                 (add (str "Pull") value73)
               enabled:
-                mut value74 = (lnot (get (ui.lookup s "gw") "busy"))
-                if truthy value74
-                  value74 = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "upstream")))
-                value74
+                value74 = andThen (lnot (get (ui.lookup s "gw") "busy")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "upstream"))))
+                andThen (lnot (get (ui.lookup s "gw") "busy")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "upstream"))))
               tip:
                 value75 = orDefault (get (get (ui.lookup s "gw") "ov") "upstream") (str "the remote")
                 (add (add (str "Bring in the commits from ") value75) (str " (fast-forward only)"))
@@ -828,13 +771,9 @@ def view5 -> ui.Entry
                 value76 = if truthy (get (get (ui.lookup s "gw") "ov") "ahead") then (add (str " ↑") (get (get (ui.lookup s "gw") "ov") "ahead")) else (str "")
                 (add (str "Push") value76)
               enabled:
-                mut value78 = (lnot (get (ui.lookup s "gw") "busy"))
-                if truthy value78
-                  value78 = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "branch")))
-                mut value77 = value78
-                if truthy value77
-                  value77 = (lnot (get (get (ui.lookup s "gw") "ov") "detached"))
-                value77
+                value78 = andThen (lnot (get (ui.lookup s "gw") "busy")) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "branch"))))
+                value77 = andThen (value78) (fn () -> Value = (lnot (get (get (ui.lookup s "gw") "ov") "detached")))
+                andThen (value78) (fn () -> Value = (lnot (get (get (ui.lookup s "gw") "ov") "detached")))
               tip:
                 value79 = orDefault (get (get (ui.lookup s "gw") "ov") "upstream") (str "the remote")
                 (add (str "Send your commits to ") value79)
@@ -848,10 +787,8 @@ def view5 -> ui.Entry
             value80 = if truthy (ui.lookup s "visible") then (num 30.0) else (num 0.0)
             value80
           visible:
-            mut value81 = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "state")))
-            if not (truthy value81)
-              value81 = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "error")))
-            value81
+            value81 = orElse (lnot (lnot (get (get (ui.lookup s "gw") "ov") "state"))) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "error"))))
+            orElse (lnot (lnot (get (get (ui.lookup s "gw") "ov") "state"))) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "error"))))
           color:
             value82 = if truthy (get (ui.lookup s "Theme") "dark") then (num 0.16) else (num 0.14)
             (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 0.62), (num 0.04), value82])
@@ -859,10 +796,8 @@ def view5 -> ui.Entry
             x: 12.0
             anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
             text:
-              mut value83 = (get (get (ui.lookup s "gw") "ov") "error")
-              if not (truthy value83)
-                value83 = (add (get (get (ui.lookup s "gw") "ov") "state") (str " Finish or abort it in a terminal; resolve conflicts, then stage the files."))
-              value83
+              value83 = orElse (get (get (ui.lookup s "gw") "ov") "error") (fn () -> Value = (add (get (get (ui.lookup s "gw") "ov") "state") (str " Finish or abort it in a terminal; resolve conflicts, then stage the files.")))
+              orElse (get (get (ui.lookup s "gw") "ov") "error") (fn () -> Value = (add (get (get (ui.lookup s "gw") "ov") "state") (str " Finish or abort it in a terminal; resolve conflicts, then stage the files.")))
         SplitView
           anchors.top: get (ui.lookup s "stateBar") "bottom"
           anchors.bottom: get (ui.lookup s "parent") "bottom"
@@ -920,16 +855,10 @@ def view5 -> ui.Entry
             GLabel
               anchors.centerIn: ui.lookup s "files"
               visible:
-                mut value99 = (seq (get (ui.lookup s "files") "count") (num 0.0))
-                if truthy value99
-                  value99 = (lnot (get (ui.lookup s "gw") "loading"))
-                mut value98 = value99
-                if truthy value98
-                  value98 = (lnot (get (get (ui.lookup s "gw") "ov") "error"))
-                mut value97 = value98
-                if truthy value97
-                  value97 = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "root")))
-                value97
+                value99 = andThen (seq (get (ui.lookup s "files") "count") (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "gw") "loading")))
+                value98 = andThen (value99) (fn () -> Value = (lnot (get (get (ui.lookup s "gw") "ov") "error")))
+                value97 = andThen (value98) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "root"))))
+                andThen (value98) (fn () -> Value = (lnot (lnot (get (get (ui.lookup s "gw") "ov") "root"))))
               text: "No changes: everything's committed."
               color: get (ui.lookup s "Theme") "fgSecondary"
             Rectangle
@@ -988,9 +917,7 @@ def view5 -> ui.Entry
                     tip: "Replace the last commit with this one (what's staged added to it, and this message)"
                     ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                       locals = rootScope
-                      mut value102 = (lookup context scopeObject locals "checked")
-                      if truthy value102
-                        value102 = (seq (get (lookup context scopeObject locals "msg") "text") (str ""))
+                      value102 = andThen (lookup context scopeObject locals "checked") (fn () -> Value = (seq (get (lookup context scopeObject locals "msg") "text") (str "")))
                       if truthy value102
                         call_method (lookup context scopeObject locals "gw") "act" [(str "lastmessage"), (arr []), (str ""), (fun "" (fn (invocation:Call) -> Value = amend_toggledCallback context scopeObject locals invocation.args))]
                       undefined
@@ -999,25 +926,16 @@ def view5 -> ui.Entry
                     anchors.right: get (ui.lookup s "parent") "right"
                     primary: true
                     enabled:
-                      mut value103 = (lnot (get (ui.lookup s "gw") "busy"))
-                      if truthy value103
-                        mut value104 = (gt (get (ui.lookup s "gw") "stagedCount") (num 0.0))
-                        if not (truthy value104)
-                          value104 = (get (ui.lookup s "amend") "checked")
-                        value103 = value104
-                      value103
+                      value103 = andThen (lnot (get (ui.lookup s "gw") "busy")) (fn () -> Value = orElse (gt (get (ui.lookup s "gw") "stagedCount") (num 0.0)) (fn () -> Value = (get (ui.lookup s "amend") "checked")))
+                      andThen (lnot (get (ui.lookup s "gw") "busy")) (fn () -> Value = orElse (gt (get (ui.lookup s "gw") "stagedCount") (num 0.0)) (fn () -> Value = (get (ui.lookup s "amend") "checked")))
                     text:
-                      mut value105 = undefined
                       if truthy (get (ui.lookup s "amend") "checked")
-                        value105 = (str "Amend")
+                        (str "Amend")
                       else
                         value106 = if truthy (seq (get (ui.lookup s "gw") "stagedCount") (num 1.0)) then (str " File") else (str " Files")
-                        value105 = (add (add (str "Commit ") (get (ui.lookup s "gw") "stagedCount")) value106)
-                      value105
+                        (add (add (str "Commit ") (get (ui.lookup s "gw") "stagedCount")) value106)
                     tip:
-                      mut value107 = (seq (get (ui.lookup s "gw") "stagedCount") (num 0.0))
-                      if truthy value107
-                        value107 = (lnot (get (ui.lookup s "amend") "checked"))
+                      value107 = andThen (seq (get (ui.lookup s "gw") "stagedCount") (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "amend") "checked")))
                       value108 = if truthy value107 then (str "Stage the changes to commit first (the + on a file)") else (str "Commit what's staged, with this message (Ctrl+Enter)")
                       value108
                     ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "gw") "commit" []))
@@ -1039,20 +957,15 @@ def view5 -> ui.Entry
               wrapMode: get (ui.lookup s "Text") "Wrap"
               horizontalAlignment: get (ui.lookup s "Text") "AlignHCenter"
               text:
-                mut value110 = (get (ui.lookup s "gw") "diffNote")
-                if not (truthy value110)
-                  value111 = if truthy (get (ui.lookup s "gw") "selRel") then (str "") else (str "Pick a file to see its changes.")
-                  value110 = value111
-                value110
+                value110 = orElse (get (ui.lookup s "gw") "diffNote") (fn () -> Value = (if truthy (get (ui.lookup s "gw") "selRel") then (str "") else (str "Pick a file to see its changes.")))
+                orElse (get (ui.lookup s "gw") "diffNote") (fn () -> Value = (if truthy (get (ui.lookup s "gw") "selRel") then (str "") else (str "Pick a file to see its changes.")))
               color: get (ui.lookup s "Theme") "fgSecondary"
       GMenu
         @id branchMenu
         Instantiator
           model:
-            mut value112 = (get (get (ui.lookup s "gw") "ov") "branches")
-            if not (truthy value112)
-              value112 = (arr [])
-            value112
+            value112 = orElse (get (get (ui.lookup s "gw") "ov") "branches") (fn () -> Value = (arr []))
+            orElse (get (get (ui.lookup s "gw") "ov") "branches") (fn () -> Value = (arr []))
           ui.delegate "delegate" "GMenuItem" buildGMenuItem_delegate
           ui.on "objectAdded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
             locals = rootScope
@@ -1069,15 +982,11 @@ def view5 -> ui.Entry
           @id remoteMenu
           title: "Remote Branches"
           enabled:
-            mut value113 = (get (get (ui.lookup s "gw") "ov") "remotes")
-            if not (truthy value113)
-              value113 = (arr [])
+            value113 = orElse (get (get (ui.lookup s "gw") "ov") "remotes") (fn () -> Value = (arr []))
             (gt (get value113 "length") (num 0.0))
           Instantiator
             model:
-              mut value114 = (get (get (ui.lookup s "gw") "ov") "remotes")
-              if not (truthy value114)
-                value114 = (arr [])
+              value114 = orElse (get (get (ui.lookup s "gw") "ov") "remotes") (fn () -> Value = (arr []))
               (call_method value114 "slice" [(num 0.0), (num 60.0)])
             ui.delegate "delegate" "GMenuItem" buildGMenuItem_delegate2
             ui.on "objectAdded" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -1107,10 +1016,8 @@ def view5 -> ui.Entry
           (object value115)
         GMenuItem
           visible:
-            mut value116 = (sne (get (get (ui.lookup s "fileMenu") "d") "which") (str "staged"))
-            if truthy value116
-              value116 = (sne (get (get (ui.lookup s "fileMenu") "d") "which") (str "ignored"))
-            value116
+            value116 = andThen (sne (get (get (ui.lookup s "fileMenu") "d") "which") (str "staged")) (fn () -> Value = (sne (get (get (ui.lookup s "fileMenu") "d") "which") (str "ignored")))
+            andThen (sne (get (get (ui.lookup s "fileMenu") "d") "which") (str "staged")) (fn () -> Value = (sne (get (get (ui.lookup s "fileMenu") "d") "which") (str "ignored")))
           text: "Stage"
           iconName: "list-add"
           ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
@@ -1128,10 +1035,8 @@ def view5 -> ui.Entry
             undefined
         GMenuItem
           visible:
-            mut value117 = (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "changed"))
-            if not (truthy value117)
-              value117 = (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "untracked"))
-            value117
+            value117 = orElse (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "changed")) (fn () -> Value = (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "untracked")))
+            orElse (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "changed")) (fn () -> Value = (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "untracked")))
           text:
             value118 = if truthy (seq (get (get (ui.lookup s "fileMenu") "d") "which") (str "untracked")) then (str "Move to Trash…") else (str "Discard Changes…")
             value118
@@ -1175,19 +1080,15 @@ def view5 -> ui.Entry
         rels: arr []
         ui.bind "untracked" fn (context:i64, scopeObject:i64) -> ui.Value
           locals = rootScope
-          mut value121 = (gt (get (lookup context scopeObject locals "rels") "length") (num 0.0))
-          if truthy value121
-            value121 = (call_method (lookup context scopeObject locals "rels") "every" [(fun "" (fn (invocation:Call) -> Value = discardSheet_untrackedCallback context scopeObject locals invocation.args))])
-          value121
+          value121 = andThen (gt (get (lookup context scopeObject locals "rels") "length") (num 0.0)) (fn () -> Value = (call_method (lookup context scopeObject locals "rels") "every" [(fun "" (fn (invocation:Call) -> Value = discardSheet_untrackedCallback context scopeObject locals invocation.args))]))
+          andThen (gt (get (lookup context scopeObject locals "rels") "length") (num 0.0)) (fn () -> Value = (call_method (lookup context scopeObject locals "rels") "every" [(fun "" (fn (invocation:Call) -> Value = discardSheet_untrackedCallback context scopeObject locals invocation.args))]))
         title:
-          mut value122 = undefined
           if truthy (ui.lookup s "untracked")
             value123 = orDefault (get_idx (ui.lookup s "rels") (num 0.0)) (str "")
-            value122 = (add (add (str "Move “") value123) (str "” to the Trash?"))
+            (add (add (str "Move “") value123) (str "” to the Trash?"))
           else
             value124 = orDefault (get_idx (ui.lookup s "rels") (num 0.0)) (str "")
-            value122 = (add (add (str "Discard your changes to “") value124) (str "”?"))
-          value122
+            (add (add (str "Discard your changes to “") value124) (str "”?"))
         message:
           value125 = if truthy (ui.lookup s "untracked") then (str "It's a new file git doesn't track; it goes to the Trash, so you can get it back from there.") else (str "The file goes back to how it's staged (or last committed). Changes that aren't staged are lost; this can't be undone.")
           value125

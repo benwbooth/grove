@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -17,12 +18,8 @@ pub def focusSearch context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def reload context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   assign context scopeObject locals "widest" (num 0.0)
-  mut value1 = (lookup context scopeObject locals "active")
-  if truthy value1
-    value1 = (lnot (lookup context scopeObject locals "treeShown"))
-  mut value0 = value1
-  if truthy value0
-    value0 = (lnot (lookup context scopeObject locals "diffShown"))
+  value1 = andThen (lookup context scopeObject locals "active") (fn () -> Value = (lnot (lookup context scopeObject locals "treeShown")))
+  value0 = andThen (value1) (fn () -> Value = (lnot (lookup context scopeObject locals "diffShown")))
   value2 = if truthy value0 then (lookup context scopeObject locals "path") else (str "")
   call_method (lookup context scopeObject locals "doc") "load" [value2, (lookup context scopeObject locals "shownMode"), (get (lookup context scopeObject locals "Theme") "dark")]
   undefined
@@ -53,9 +50,7 @@ pub def tryRestore context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (lnot (lookup context scopeObject locals "s"))
     return undefined
   if truthy (lookup context scopeObject locals "rendered")
-    mut value5 = (get (lookup context scopeObject locals "doc") "loading")
-    if not (truthy value5)
-      value5 = (le (get (lookup context scopeObject locals "browser") "contentHeight") (num 0.0))
+    value5 = orElse (get (lookup context scopeObject locals "doc") "loading") (fn () -> Value = (le (get (lookup context scopeObject locals "browser") "contentHeight") (num 0.0)))
     if truthy value5
       return undefined
     value6 = orDefault (get (lookup context scopeObject locals "s") "y") (num 0.0)
@@ -65,12 +60,8 @@ pub def tryRestore context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put locals "maxY" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (sub (get (lookup context scopeObject locals "list") "contentHeight") (get (lookup context scopeObject locals "list") "height"))])
   mut value7 = (gt (get (lookup context scopeObject locals "s") "y") (lookup context scopeObject locals "maxY"))
   if truthy value7
-    mut value9 = (get (lookup context scopeObject locals "doc") "loading")
-    if not (truthy value9)
-      value9 = (seq (get (lookup context scopeObject locals "list") "count") (num 0.0))
-    mut value8 = value9
-    if not (truthy value8)
-      value8 = (le (lookup context scopeObject locals "maxY") (num 0.0))
+    value9 = orElse (get (lookup context scopeObject locals "doc") "loading") (fn () -> Value = (seq (get (lookup context scopeObject locals "list") "count") (num 0.0)))
+    value8 = orElse (value9) (fn () -> Value = (le (lookup context scopeObject locals "maxY") (num 0.0)))
     value7 = value8
   if truthy value7
     return undefined
@@ -93,12 +84,8 @@ pub def showLine context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 pub def testAction context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
   obj_put locals "a" (arg arguments 0)
-  mut value13 = (seq (lookup context scopeObject locals "a") (str "view:unified"))
-  if not (truthy value13)
-    value13 = (seq (lookup context scopeObject locals "a") (str "view:split"))
-  mut value12 = value13
-  if not (truthy value12)
-    value12 = (seq (lookup context scopeObject locals "a") (str "view:diffsource"))
+  value13 = orElse (seq (lookup context scopeObject locals "a") (str "view:unified")) (fn () -> Value = (seq (lookup context scopeObject locals "a") (str "view:split")))
+  value12 = orElse (value13) (fn () -> Value = (seq (lookup context scopeObject locals "a") (str "view:diffsource")))
   if truthy value12
     value14 = if truthy (seq (lookup context scopeObject locals "a") (str "view:diffsource")) then (str "source") else (call_method (lookup context scopeObject locals "a") "substring" [(num 5.0)])
     set (lookup context scopeObject locals "prefs") "diffView" value14
@@ -107,9 +94,7 @@ pub def testAction context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   if truthy (call_method (lookup context scopeObject locals "a") "startsWith" [(str "diff:")])
     call_method (lookup context scopeObject locals "dview") "testAction" [(lookup context scopeObject locals "a")]
     return undefined
-  mut value15 = (seq (lookup context scopeObject locals "a") (str "view:tree"))
-  if not (truthy value15)
-    value15 = (seq (lookup context scopeObject locals "a") (str "view:source"))
+  value15 = orElse (seq (lookup context scopeObject locals "a") (str "view:tree")) (fn () -> Value = (seq (lookup context scopeObject locals "a") (str "view:source")))
   if truthy value15
     set (lookup context scopeObject locals "prefs") "treeSource" (seq (lookup context scopeObject locals "a") (str "view:source"))
     call_method (lookup context scopeObject locals "console") "warn" [(str "grove test doc"), (lookup context scopeObject locals "a"), (str "treeable"), (get (lookup context scopeObject locals "dv") "treeable"), (get (lookup context scopeObject locals "dv") "treeFormat")]
@@ -138,43 +123,31 @@ pub def testAction context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def fetchVisible context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value17 = (lookup context scopeObject locals "wanted")
-  if truthy value17
-    value17 = (lookup context scopeObject locals "pending")
-  mut value16 = value17
-  if truthy value16
-    value16 = (lookup context scopeObject locals "hasRow")
+  value17 = andThen (lookup context scopeObject locals "wanted") (fn () -> Value = (lookup context scopeObject locals "pending"))
+  value16 = andThen (value17) (fn () -> Value = (lookup context scopeObject locals "hasRow"))
   if truthy value16
     call_method (lookup context scopeObject locals "doc") "request" [(lookup context scopeObject locals "index")]
   undefined
 
 pub def block_value_wanted context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value18 = (gt (add (lookup context scopeObject locals "y") (lookup context scopeObject locals "height")) (sub (get (lookup context scopeObject locals "list") "contentY") (num 800.0)))
-  if truthy value18
-    value18 = (lt (lookup context scopeObject locals "y") (add (add (get (lookup context scopeObject locals "list") "contentY") (get (lookup context scopeObject locals "list") "height")) (num 800.0)))
-  value18
+  value18 = andThen (gt (add (lookup context scopeObject locals "y") (lookup context scopeObject locals "height")) (sub (get (lookup context scopeObject locals "list") "contentY") (num 800.0))) (fn () -> Value = (lt (lookup context scopeObject locals "y") (add (add (get (lookup context scopeObject locals "list") "contentY") (get (lookup context scopeObject locals "list") "height")) (num 800.0))))
+  andThen (gt (add (lookup context scopeObject locals "y") (lookup context scopeObject locals "height")) (sub (get (lookup context scopeObject locals "list") "contentY") (num 800.0))) (fn () -> Value = (lt (lookup context scopeObject locals "y") (add (add (get (lookup context scopeObject locals "list") "contentY") (get (lookup context scopeObject locals "list") "height")) (num 800.0))))
 
 pub def block_value_hasRow context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value19 = (ge (lookup context scopeObject locals "index") (num 0.0))
-  if truthy value19
-    value19 = (lt (lookup context scopeObject locals "index") (get (lookup context scopeObject locals "doc") "count"))
-  value19
+  value19 = andThen (ge (lookup context scopeObject locals "index") (num 0.0)) (fn () -> Value = (lt (lookup context scopeObject locals "index") (get (lookup context scopeObject locals "doc") "count")))
+  andThen (ge (lookup context scopeObject locals "index") (num 0.0)) (fn () -> Value = (lt (lookup context scopeObject locals "index") (get (lookup context scopeObject locals "doc") "count")))
 
 pub def block_value_pageText context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value20 = (ge (get (lookup context scopeObject locals "doc") "revision") (num 0.0))
-  if truthy value20
-    value20 = (lookup context scopeObject locals "hasRow")
+  value20 = andThen (ge (get (lookup context scopeObject locals "doc") "revision") (num 0.0)) (fn () -> Value = (lookup context scopeObject locals "hasRow"))
   value21 = if truthy value20 then (get (call_method (lookup context scopeObject locals "doc") "get" [(lookup context scopeObject locals "index")]) "text") else (get (lookup context scopeObject locals "model") "text")
   value21
 
 pub def block_value_pending context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value22 = (ge (get (lookup context scopeObject locals "doc") "revision") (num 0.0))
-  if truthy value22
-    value22 = (lookup context scopeObject locals "hasRow")
+  value22 = andThen (ge (get (lookup context scopeObject locals "doc") "revision") (num 0.0)) (fn () -> Value = (lookup context scopeObject locals "hasRow"))
   value23 = if truthy value22 then (lnot (lnot (get (call_method (lookup context scopeObject locals "doc") "get" [(lookup context scopeObject locals "index")]) "pending"))) else (lnot (lnot (get (lookup context scopeObject locals "model") "pending")))
   value23
 
@@ -185,10 +158,8 @@ pub def block_value_inset context:i64 scopeObject:i64 -> Value
 
 pub def block_value_lastBlock context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value25 = (seq (lookup context scopeObject locals "index") (sub (get (lookup context scopeObject locals "list") "count") (num 1.0)))
-  if truthy value25
-    value25 = (lnot (get (lookup context scopeObject locals "doc") "loading"))
-  value25
+  value25 = andThen (seq (lookup context scopeObject locals "index") (sub (get (lookup context scopeObject locals "list") "count") (num 1.0))) (fn () -> Value = (lnot (get (lookup context scopeObject locals "doc") "loading")))
+  andThen (seq (lookup context scopeObject locals "index") (sub (get (lookup context scopeObject locals "list") "count") (num 1.0))) (fn () -> Value = (lnot (get (lookup context scopeObject locals "doc") "loading")))
 
 pub def block_value_height context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -197,12 +168,8 @@ pub def block_value_height context:i64 scopeObject:i64 -> Value
 
 pub def block_value_text context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value28 = (get (lookup context scopeObject locals "dv") "wrap")
-  if truthy value28
-    value28 = (get (lookup context scopeObject locals "model") "rich")
-  mut value27 = value28
-  if truthy value27
-    value27 = (seq (get (lookup context scopeObject locals "dv") "shownMode") (str "code"))
+  value28 = andThen (get (lookup context scopeObject locals "dv") "wrap") (fn () -> Value = (get (lookup context scopeObject locals "model") "rich"))
+  value27 = andThen (value28) (fn () -> Value = (seq (get (lookup context scopeObject locals "dv") "shownMode") (str "code")))
   value29 = if truthy value27 then (call_method (lookup context scopeObject locals "pageText") "replace" [(str "<pre style=\"margin:0\">"), (str "<pre style=\"margin:0; white-space:pre-wrap\">")]) else (lookup context scopeObject locals "pageText")
   value29
 
@@ -253,17 +220,13 @@ pub def block_value_rightPadding context:i64 scopeObject:i64 -> Value
 
 pub def block_value_topPadding context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value39 = (get (lookup context scopeObject locals "dv") "paper")
-  if truthy value39
-    value39 = (lookup context scopeObject locals "firstBlock")
+  value39 = andThen (get (lookup context scopeObject locals "dv") "paper") (fn () -> Value = (lookup context scopeObject locals "firstBlock"))
   value40 = if truthy value39 then (add (num 16.0) (get (lookup context scopeObject locals "dv") "paperPad")) else (num 0.0)
   value40
 
 pub def block_value_bottomPadding context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value41 = (get (lookup context scopeObject locals "dv") "paper")
-  if truthy value41
-    value41 = (lookup context scopeObject locals "lastBlock")
+  value41 = andThen (get (lookup context scopeObject locals "dv") "paper") (fn () -> Value = (lookup context scopeObject locals "lastBlock"))
   value42 = if truthy value41 then (add (num 24.0) (get (lookup context scopeObject locals "dv") "paperPad")) else (num 0.0)
   value42
 
@@ -275,9 +238,7 @@ pub def block_wantedChanged context:i64 scopeObject:i64 arguments:Array[Value] -
 
 pub def block_pendingChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value43 = (lookup context scopeObject locals "pending")
-  if truthy value43
-    value43 = (lookup context scopeObject locals "wanted")
+  value43 = andThen (lookup context scopeObject locals "pending") (fn () -> Value = (lookup context scopeObject locals "wanted"))
   if truthy value43
     call_method (lookup context scopeObject locals "Qt") "callLater" [(lookup context scopeObject locals "fetchVisible")]
   undefined
@@ -296,9 +257,7 @@ pub def block_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Va
 
 pub def block_implicitWidthChanged context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value44 = (lnot (get (lookup context scopeObject locals "dv") "wrap"))
-  if truthy value44
-    value44 = (gt (lookup context scopeObject locals "implicitWidth") (get (lookup context scopeObject locals "dv") "widest"))
+  value44 = andThen (lnot (get (lookup context scopeObject locals "dv") "wrap")) (fn () -> Value = (gt (lookup context scopeObject locals "implicitWidth") (get (lookup context scopeObject locals "dv") "widest")))
   if truthy value44
     set (lookup context scopeObject locals "dv") "widest" (lookup context scopeObject locals "implicitWidth")
   undefined
@@ -421,10 +380,8 @@ def view1 -> ui.Entry
 
 pub def dv_value_renderable context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value51 = (seq (lookup context scopeObject locals "mode") (str "markdown"))
-  if not (truthy value51)
-    value51 = (seq (lookup context scopeObject locals "mode") (str "html"))
-  value51
+  value51 = orElse (seq (lookup context scopeObject locals "mode") (str "markdown")) (fn () -> Value = (seq (lookup context scopeObject locals "mode") (str "html")))
+  orElse (seq (lookup context scopeObject locals "mode") (str "markdown")) (fn () -> Value = (seq (lookup context scopeObject locals "mode") (str "html")))
 
 pub def dv_value_showSource context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -433,57 +390,38 @@ pub def dv_value_showSource context:i64 scopeObject:i64 -> Value
 
 pub def dv_value_rendered context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value53 = (lookup context scopeObject locals "renderable")
-  if truthy value53
-    value53 = (lnot (lookup context scopeObject locals "showSource"))
-  value53
+  value53 = andThen (lookup context scopeObject locals "renderable") (fn () -> Value = (lnot (lookup context scopeObject locals "showSource")))
+  andThen (lookup context scopeObject locals "renderable") (fn () -> Value = (lnot (lookup context scopeObject locals "showSource")))
 
 pub def dv_value_shownMode context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value54 = (lookup context scopeObject locals "showSource")
-  if truthy value54
-    mut value55 = (seq (lookup context scopeObject locals "mode") (str "html"))
-    if not (truthy value55)
-      value55 = (seq (lookup context scopeObject locals "mode") (str "markdown"))
-    value54 = value55
+  value54 = andThen (lookup context scopeObject locals "showSource") (fn () -> Value = orElse (seq (lookup context scopeObject locals "mode") (str "html")) (fn () -> Value = (seq (lookup context scopeObject locals "mode") (str "markdown"))))
   value56 = if truthy value54 then (str "code") else (lookup context scopeObject locals "mode")
   value56
 
 pub def dv_value_treeFormat context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value57 = (seq (lookup context scopeObject locals "mode") (str "code"))
+  value57 = andThen (seq (lookup context scopeObject locals "mode") (str "code")) (fn () -> Value = (sne (lookup context scopeObject locals "path") (str "")))
   if truthy value57
-    value57 = (sne (lookup context scopeObject locals "path") (str ""))
-  mut value58 = undefined
-  if truthy value57
-    mut value59 = (call_method (get (lookup context scopeObject locals "sview") "doc") "formatFor" [(lookup context scopeObject locals "path")])
-    if not (truthy value59)
-      value59 = (lookup context scopeObject locals "sniffed")
-    value58 = value59
+    value59 = orElse (call_method (get (lookup context scopeObject locals "sview") "doc") "formatFor" [(lookup context scopeObject locals "path")]) (fn () -> Value = (lookup context scopeObject locals "sniffed"))
+    value59
   else
-    value58 = (str "")
-  value58
+    (str "")
 
 pub def dv_value_treeChosen context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value60 = (lookup context scopeObject locals "treeable")
-  if truthy value60
-    value60 = (lnot (get (lookup context scopeObject locals "prefs") "treeSource"))
-  value60
+  value60 = andThen (lookup context scopeObject locals "treeable") (fn () -> Value = (lnot (get (lookup context scopeObject locals "prefs") "treeSource")))
+  andThen (lookup context scopeObject locals "treeable") (fn () -> Value = (lnot (get (lookup context scopeObject locals "prefs") "treeSource")))
 
 pub def dv_value_treeFailed context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value61 = (lookup context scopeObject locals "treeChosen")
-  if truthy value61
-    value61 = (sne (get (get (lookup context scopeObject locals "sview") "doc") "error") (str ""))
-  value61
+  value61 = andThen (lookup context scopeObject locals "treeChosen") (fn () -> Value = (sne (get (get (lookup context scopeObject locals "sview") "doc") "error") (str "")))
+  andThen (lookup context scopeObject locals "treeChosen") (fn () -> Value = (sne (get (get (lookup context scopeObject locals "sview") "doc") "error") (str "")))
 
 pub def dv_value_treeShown context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value62 = (lookup context scopeObject locals "treeChosen")
-  if truthy value62
-    value62 = (lnot (lookup context scopeObject locals "treeFailed"))
-  value62
+  value62 = andThen (lookup context scopeObject locals "treeChosen") (fn () -> Value = (lnot (lookup context scopeObject locals "treeFailed")))
+  andThen (lookup context scopeObject locals "treeChosen") (fn () -> Value = (lnot (lookup context scopeObject locals "treeFailed")))
 
 pub def dv_value_formatTitle context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -498,30 +436,19 @@ pub def dv_value_formatTitle context:i64 scopeObject:i64 -> Value
 
 pub def dv_value_diffable context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value66 = (seq (lookup context scopeObject locals "mode") (str "code"))
-  if truthy value66
-    value66 = (sne (lookup context scopeObject locals "path") (str ""))
-  mut value65 = value66
-  if truthy value65
-    mut value67 = (call_method (get (lookup context scopeObject locals "dview") "doc") "isPatchName" [(lookup context scopeObject locals "path")])
-    if not (truthy value67)
-      value67 = (lookup context scopeObject locals "sniffedDiff")
-    value65 = value67
-  value65
+  value66 = andThen (seq (lookup context scopeObject locals "mode") (str "code")) (fn () -> Value = (sne (lookup context scopeObject locals "path") (str "")))
+  value65 = andThen (value66) (fn () -> Value = orElse (call_method (get (lookup context scopeObject locals "dview") "doc") "isPatchName" [(lookup context scopeObject locals "path")]) (fn () -> Value = (lookup context scopeObject locals "sniffedDiff")))
+  andThen (value66) (fn () -> Value = orElse (call_method (get (lookup context scopeObject locals "dview") "doc") "isPatchName" [(lookup context scopeObject locals "path")]) (fn () -> Value = (lookup context scopeObject locals "sniffedDiff")))
 
 pub def dv_value_diffChosen context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value68 = (lookup context scopeObject locals "diffable")
-  if truthy value68
-    value68 = (sne (get (lookup context scopeObject locals "prefs") "diffView") (str "source"))
-  value68
+  value68 = andThen (lookup context scopeObject locals "diffable") (fn () -> Value = (sne (get (lookup context scopeObject locals "prefs") "diffView") (str "source")))
+  andThen (lookup context scopeObject locals "diffable") (fn () -> Value = (sne (get (lookup context scopeObject locals "prefs") "diffView") (str "source")))
 
 pub def dv_value_diffShown context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value69 = (lookup context scopeObject locals "diffChosen")
-  if truthy value69
-    value69 = (seq (get (get (lookup context scopeObject locals "dview") "doc") "error") (str ""))
-  value69
+  value69 = andThen (lookup context scopeObject locals "diffChosen") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dview") "doc") "error") (str "")))
+  andThen (lookup context scopeObject locals "diffChosen") (fn () -> Value = (seq (get (get (lookup context scopeObject locals "dview") "doc") "error") (str "")))
 
 pub def dv_value_paperW context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -539,12 +466,11 @@ pub def dv_value_wrap context:i64 scopeObject:i64 -> Value
   locals = rootScope
   mut value70 = (lookup context scopeObject locals "paper")
   if not (truthy value70)
-    mut value71 = undefined
-    if truthy (lookup context scopeObject locals "diffShown")
-      value71 = (get (lookup context scopeObject locals "prefs") "wrapDiff")
+    value71 = if truthy (lookup context scopeObject locals "diffShown")
+      (get (lookup context scopeObject locals "prefs") "wrapDiff")
     else
       value72 = if truthy (lookup context scopeObject locals "treeShown") then (get (lookup context scopeObject locals "prefs") "wrapTree") else (get (lookup context scopeObject locals "prefs") "wrapText")
-      value71 = value72
+      value72
     value70 = value71
   value70
 
@@ -574,27 +500,19 @@ pub def fm_font_pixelSize context:i64 scopeObject:i64 -> Value
 
 pub def wheel_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value79 = (lnot (get (lookup context scopeObject locals "dv") "rendered"))
-  if truthy value79
-    value79 = (lnot (get (lookup context scopeObject locals "dv") "treeShown"))
-  mut value78 = value79
-  if truthy value78
-    value78 = (lnot (get (lookup context scopeObject locals "dv") "diffShown"))
-  value78
+  value79 = andThen (lnot (get (lookup context scopeObject locals "dv") "rendered")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "treeShown")))
+  value78 = andThen (value79) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
+  andThen (value79) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
 
 pub def sview_value_active context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value80 = (get (lookup context scopeObject locals "dv") "active")
-  if truthy value80
-    value80 = (get (lookup context scopeObject locals "dv") "treeChosen")
-  value80
+  value80 = andThen (get (lookup context scopeObject locals "dv") "active") (fn () -> Value = (get (lookup context scopeObject locals "dv") "treeChosen"))
+  andThen (get (lookup context scopeObject locals "dv") "active") (fn () -> Value = (get (lookup context scopeObject locals "dv") "treeChosen"))
 
 pub def dview_value_active context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value81 = (get (lookup context scopeObject locals "dv") "active")
-  if truthy value81
-    value81 = (get (lookup context scopeObject locals "dv") "diffChosen")
-  value81
+  value81 = andThen (get (lookup context scopeObject locals "dv") "active") (fn () -> Value = (get (lookup context scopeObject locals "dv") "diffChosen"))
+  andThen (get (lookup context scopeObject locals "dv") "active") (fn () -> Value = (get (lookup context scopeObject locals "dv") "diffChosen"))
 
 pub def dview_value_split context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -639,10 +557,8 @@ pub def browser_value_page context:i64 scopeObject:i64 -> Value
 
 pub def browser_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value87 = (get (lookup context scopeObject locals "dv") "active")
-  if truthy value87
-    value87 = (get (lookup context scopeObject locals "dv") "rendered")
-  value87
+  value87 = andThen (get (lookup context scopeObject locals "dv") "active") (fn () -> Value = (get (lookup context scopeObject locals "dv") "rendered"))
+  andThen (get (lookup context scopeObject locals "dv") "active") (fn () -> Value = (get (lookup context scopeObject locals "dv") "rendered"))
 
 pub def browser_value_backgroundColor context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -663,13 +579,9 @@ pub def list_anchors_topMargin context:i64 scopeObject:i64 -> Value
 
 pub def list_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value91 = (lnot (get (lookup context scopeObject locals "dv") "rendered"))
-  if truthy value91
-    value91 = (lnot (get (lookup context scopeObject locals "dv") "treeShown"))
-  mut value90 = value91
-  if truthy value90
-    value90 = (lnot (get (lookup context scopeObject locals "dv") "diffShown"))
-  value90
+  value91 = andThen (lnot (get (lookup context scopeObject locals "dv") "rendered")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "treeShown")))
+  value90 = andThen (value91) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
+  andThen (value91) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
 
 pub def list_value_model context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -678,13 +590,11 @@ pub def list_value_model context:i64 scopeObject:i64 -> Value
 
 pub def list_value_contentWidth context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value93 = undefined
   if truthy (get (lookup context scopeObject locals "dv") "wrap")
-    value93 = (lookup context scopeObject locals "width")
+    (lookup context scopeObject locals "width")
   else
     value94 = if truthy (seq (get (lookup context scopeObject locals "dv") "shownMode") (str "code")) then (add (mul (get (lookup context scopeObject locals "doc") "maxCols") (get (lookup context scopeObject locals "fm") "averageCharacterWidth")) (num 40.0)) else (num 0.0)
-    value93 = (call_method (lookup context scopeObject locals "Math") "max" [(lookup context scopeObject locals "width"), (get (lookup context scopeObject locals "dv") "widest"), value94])
-  value93
+    (call_method (lookup context scopeObject locals "Math") "max" [(lookup context scopeObject locals "width"), (get (lookup context scopeObject locals "dv") "widest"), value94])
 
 pub def opts_value_height context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -707,9 +617,8 @@ pub def GLabel_value_width2 context:i64 scopeObject:i64 -> Value
 
 pub def GLabel_value_text2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value100 = undefined
   if truthy (get (lookup context scopeObject locals "dv") "paper")
-    value100 = (str "")
+    (str "")
   else
     mut value101 = undefined
     if truthy (get (lookup context scopeObject locals "dv") "diffShown")
@@ -741,8 +650,7 @@ pub def GLabel_value_text2 context:i64 scopeObject:i64 -> Value
           value107 = (str "")
         value104 = value107
       value101 = value104
-    value100 = value101
-  value100
+    value101
 
 pub def tools_anchors_rightMargin context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -756,16 +664,10 @@ pub def tools_value_spacing context:i64 scopeObject:i64 -> Value
 
 pub def syntaxPicker_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value115 = (seq (get (lookup context scopeObject locals "dv") "shownMode") (str "code"))
-  if truthy value115
-    value115 = (get (lookup context scopeObject locals "dv") "active")
-  mut value114 = value115
-  if truthy value114
-    value114 = (lnot (get (lookup context scopeObject locals "dv") "treeShown"))
-  mut value113 = value114
-  if truthy value113
-    value113 = (lnot (get (lookup context scopeObject locals "dv") "diffShown"))
-  value113
+  value115 = andThen (seq (get (lookup context scopeObject locals "dv") "shownMode") (str "code")) (fn () -> Value = (get (lookup context scopeObject locals "dv") "active"))
+  value114 = andThen (value115) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "treeShown")))
+  value113 = andThen (value114) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
+  andThen (value114) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
 
 pub def Rectangle_value_height2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -901,10 +803,8 @@ pub def GButton_clicked2 context:i64 scopeObject:i64 arguments:Array[Value] -> V
 
 pub def Rectangle_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value134 = (lnot (get (lookup context scopeObject locals "dv") "paper"))
-  if truthy value134
-    value134 = (lnot (get (lookup context scopeObject locals "dv") "rendered"))
-  value134
+  value134 = andThen (lnot (get (lookup context scopeObject locals "dv") "paper")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "rendered")))
+  andThen (lnot (get (lookup context scopeObject locals "dv") "paper")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "rendered")))
 
 pub def Rectangle_value_height6 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -913,10 +813,8 @@ pub def Rectangle_value_height6 context:i64 scopeObject:i64 -> Value
 
 pub def wrapBtn_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value136 = (lnot (get (lookup context scopeObject locals "dv") "paper"))
-  if truthy value136
-    value136 = (lnot (get (lookup context scopeObject locals "dv") "rendered"))
-  value136
+  value136 = andThen (lnot (get (lookup context scopeObject locals "dv") "paper")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "rendered")))
+  andThen (lnot (get (lookup context scopeObject locals "dv") "paper")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "rendered")))
 
 pub def wrapBtn_value_tip context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -952,22 +850,14 @@ pub def Timer_runningChanged context:i64 scopeObject:i64 arguments:Array[Value] 
 
 pub def GLabel_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value142 = (lnot (get (lookup context scopeObject locals "dv") "rendered"))
-  if truthy value142
-    value142 = (lnot (get (lookup context scopeObject locals "dv") "treeShown"))
-  mut value141 = value142
-  if truthy value141
-    value141 = (lnot (get (lookup context scopeObject locals "dv") "diffShown"))
+  value142 = andThen (lnot (get (lookup context scopeObject locals "dv") "rendered")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "treeShown")))
+  value141 = andThen (value142) (fn () -> Value = (lnot (get (lookup context scopeObject locals "dv") "diffShown")))
   mut value140 = value141
   if truthy value140
     mut value143 = (sne (get (lookup context scopeObject locals "doc") "error") (str ""))
     if not (truthy value143)
-      mut value145 = (get (lookup context scopeObject locals "doc") "loading")
-      if truthy value145
-        value145 = (get (lookup context scopeObject locals "dv") "readingLong")
-      mut value144 = value145
-      if truthy value144
-        value144 = (seq (get (lookup context scopeObject locals "list") "count") (num 0.0))
+      value145 = andThen (get (lookup context scopeObject locals "doc") "loading") (fn () -> Value = (get (lookup context scopeObject locals "dv") "readingLong"))
+      value144 = andThen (value145) (fn () -> Value = (seq (get (lookup context scopeObject locals "list") "count") (num 0.0)))
       value143 = value144
     value140 = value143
   value140
@@ -1108,21 +998,13 @@ def view2 -> ui.Entry
         obj_put value73 "XML" (str "xml")
         obj_put value73 "TOML" (str "toml")
         obj_put value73 "INI" (str "ini")
-        mut value74 = (get (lookup context scopeObject locals "doc") "syntax")
-        if not (truthy value74)
-          value74 = (get (lookup context scopeObject locals "doc") "detected")
+        value74 = orElse (get (lookup context scopeObject locals "doc") "syntax") (fn () -> Value = (get (lookup context scopeObject locals "doc") "detected"))
         obj_put locals "f" (get_idx (object value73) value74)
-        mut value75 = (lookup context scopeObject locals "f")
-        if truthy value75
-          value75 = (seq (get (lookup context scopeObject locals "dv") "mode") (str "code"))
+        value75 = andThen (lookup context scopeObject locals "f") (fn () -> Value = (seq (get (lookup context scopeObject locals "dv") "mode") (str "code")))
         if truthy value75
           set (lookup context scopeObject locals "dv") "sniffed" (lookup context scopeObject locals "f")
-        mut value77 = (get (lookup context scopeObject locals "doc") "syntax")
-        if not (truthy value77)
-          value77 = (get (lookup context scopeObject locals "doc") "detected")
-        mut value76 = (seq value77 (str "Diff"))
-        if truthy value76
-          value76 = (seq (get (lookup context scopeObject locals "dv") "mode") (str "code"))
+        value77 = orElse (get (lookup context scopeObject locals "doc") "syntax") (fn () -> Value = (get (lookup context scopeObject locals "doc") "detected"))
+        value76 = andThen (seq value77 (str "Diff")) (fn () -> Value = (seq (get (lookup context scopeObject locals "dv") "mode") (str "code")))
         if truthy value76
           set (lookup context scopeObject locals "dv") "sniffedDiff" (bool true)
         undefined

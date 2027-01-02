@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -43,15 +44,8 @@ pub def dirOf context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value2 = (lnot (get (lookup context scopeObject locals "nameField") "text"))
-  if not (truthy value2)
-    value2 = (lnot (lookup context scopeObject locals "pwOk"))
-  mut value1 = value2
-  if not (truthy value1)
-    mut value3 = (lookup context scopeObject locals "single")
-    if truthy value3
-      value3 = (sne (get (lookup context scopeObject locals "items") "length") (num 1.0))
-    value1 = value3
+  value2 = orElse (lnot (get (lookup context scopeObject locals "nameField") "text")) (fn () -> Value = (lnot (lookup context scopeObject locals "pwOk")))
+  value1 = orElse (value2) (fn () -> Value = andThen (lookup context scopeObject locals "single") (fn () -> Value = (sne (get (lookup context scopeObject locals "items") "length") (num 1.0))))
   if truthy value1
     return undefined
   value4 = new_obj
@@ -63,9 +57,7 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   obj_put value4 "method" value5
   value6 = if truthy (lookup context scopeObject locals "canEncrypt") then (get (lookup context scopeObject locals "pw1") "text") else (str "")
   obj_put value4 "password" value6
-  mut value7 = (seq (lookup context scopeObject locals "fmt") (str "7z"))
-  if truthy value7
-    value7 = (get (lookup context scopeObject locals "namesBox") "checked")
+  value7 = andThen (seq (lookup context scopeObject locals "fmt") (str "7z")) (fn () -> Value = (get (lookup context scopeObject locals "namesBox") "checked"))
   obj_put value4 "encryptNames" value7
   value8 = if truthy (seq (get (lookup context scopeObject locals "zipEncBox") "currentIndex") (num 1.0)) then (str "zipcrypto") else (str "aes256")
   obj_put value4 "zipEncryption" value8
@@ -94,12 +86,8 @@ pub def go context:i64 scopeObject:i64 arguments:Array[Value] -> Value
           obj_put callbackScope2 "x" (arg inputs2.args 0)
           (call_method (lookup context scopeObject callbackScope2 "app") "refreshTrash" [])
         call_method (lookup context scopeObject replyScopeStage21 "Async") "call" [(get (lookup context scopeObject replyScopeStage21 "app") "grove"), (fun "" onResult1), (fun "" onResult2)]
-      mut value10 = (lookup context scopeObject replyScopeStage21 "reveal")
-      if truthy value10
-        value10 = (get (lookup context scopeObject replyScopeStage21 "r") "files")
-      mut value9 = value10
-      if truthy value9
-        value9 = (get (get (lookup context scopeObject replyScopeStage21 "r") "files") "length")
+      value10 = andThen (lookup context scopeObject replyScopeStage21 "reveal") (fn () -> Value = (get (lookup context scopeObject replyScopeStage21 "r") "files"))
+      value9 = andThen (value10) (fn () -> Value = (get (get (lookup context scopeObject replyScopeStage21 "r") "files") "length"))
       if truthy value9
         call_method (lookup context scopeObject replyScopeStage21 "app") "openOrTab" [(arr [(lookup context scopeObject replyScopeStage21 "dir")]), (get (lookup context scopeObject replyScopeStage21 "r") "files")]
       undefined
@@ -232,9 +220,7 @@ pub def cd_volumeSizeCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] 
   if truthy (ge (lookup context scopeObject locals "v") (num 0.0))
     return (lookup context scopeObject locals "v")
   obj_put locals "n" (invoke context scopeObject locals "parseFloat" [(get (lookup context scopeObject locals "customVol") "text")])
-  mut value54 = (invoke context scopeObject locals "isFinite" [(lookup context scopeObject locals "n")])
-  if truthy value54
-    value54 = (gt (lookup context scopeObject locals "n") (num 0.0))
+  value54 = andThen (invoke context scopeObject locals "isFinite" [(lookup context scopeObject locals "n")]) (fn () -> Value = (gt (lookup context scopeObject locals "n") (num 0.0)))
   value55 = if truthy value54 then (mul (lookup context scopeObject locals "n") (num 1.0e6)) else (num 0.0)
   return value55
   undefined
@@ -242,9 +228,7 @@ pub def cd_volumeSizeCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] 
 pub def PushButton_clickedCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "ps" (arg arguments 0)
-  mut value60 = (lookup context scopeObject locals "ps")
-  if truthy value60
-    value60 = (get (lookup context scopeObject locals "ps") "length")
+  value60 = andThen (lookup context scopeObject locals "ps") (fn () -> Value = (get (lookup context scopeObject locals "ps") "length"))
   if truthy value60
     set (lookup context scopeObject locals "folder") "text" (get_idx (lookup context scopeObject locals "ps") (num 0.0))
   undefined
@@ -350,9 +334,8 @@ def view3 -> ui.Entry
       value12
     ui.bind "stem" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      mut value13 = undefined
       if truthy (seq (get (lookup context scopeObject locals "items") "length") (num 1.0))
-        value13 = (invoke context scopeObject locals "base" [(get_idx (lookup context scopeObject locals "items") (num 0.0))])
+        (invoke context scopeObject locals "base" [(get_idx (lookup context scopeObject locals "items") (num 0.0))])
       else
         mut value14 = undefined
         if truthy (get (lookup context scopeObject locals "items") "length")
@@ -360,8 +343,7 @@ def view3 -> ui.Entry
           value14 = value15
         else
           value14 = (str "Archive")
-        value13 = value14
-      value13
+        value14
     ui.bind "formats" cd_value_formats
     levels:
       value27 = new_obj
@@ -388,10 +370,8 @@ def view3 -> ui.Entry
     fmt:
       (get (get_idx (ui.lookup s "formats") (get (ui.lookup s "fmtBox") "currentIndex")) "v")
     canEncrypt:
-      mut value53 = (seq (ui.lookup s "fmt") (str "7z"))
-      if not (truthy value53)
-        value53 = (seq (ui.lookup s "fmt") (str "zip"))
-      value53
+      value53 = orElse (seq (ui.lookup s "fmt") (str "7z")) (fn () -> Value = (seq (ui.lookup s "fmt") (str "zip")))
+      orElse (seq (ui.lookup s "fmt") (str "7z")) (fn () -> Value = (seq (ui.lookup s "fmt") (str "zip")))
     single:
       (ge (call_method (arr [(str "zst"), (str "xz"), (str "gz"), (str "bz2")]) "indexOf" [(ui.lookup s "fmt")]) (num 0.0))
     level:
@@ -402,13 +382,9 @@ def view3 -> ui.Entry
     outPath:
       (add (add (add (add (call_method (get (ui.lookup s "folder") "text") "replace" [(new_regexp "\\/\$" ""), (str "")]) (str "/")) (get (ui.lookup s "nameField") "text")) (str ".")) (ui.lookup s "fmt"))
     pwOk:
-      mut value57 = (lnot (get (ui.lookup s "pw1") "text"))
-      if not (truthy value57)
-        value57 = (seq (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text"))
-      mut value56 = value57
-      if not (truthy value56)
-        value56 = (get (ui.lookup s "showPw") "checked")
-      value56
+      value57 = orElse (lnot (get (ui.lookup s "pw1") "text")) (fn () -> Value = (seq (get (ui.lookup s "pw1") "text") (get (ui.lookup s "pw2") "text")))
+      value56 = orElse (value57) (fn () -> Value = (get (ui.lookup s "showPw") "checked"))
+      orElse (value57) (fn () -> Value = (get (ui.lookup s "showPw") "checked"))
     width:
       (call_method (ui.lookup s "Math") "round" [(mul (num 560.0) (get (ui.lookup s "Theme") "pt"))])
     height:
@@ -504,10 +480,8 @@ def view3 -> ui.Entry
         GLabel
           x: 148.0
           visible:
-            mut value62 = (get (ui.lookup s "cd") "single")
-            if truthy value62
-              value62 = (sne (get (get (ui.lookup s "cd") "items") "length") (num 1.0))
-            value62
+            value62 = andThen (get (ui.lookup s "cd") "single") (fn () -> Value = (sne (get (get (ui.lookup s "cd") "items") "length") (num 1.0)))
+            andThen (get (ui.lookup s "cd") "single") (fn () -> Value = (sne (get (get (ui.lookup s "cd") "items") "length") (num 1.0)))
           color: get (ui.lookup s "Theme") "danger"
           font.pixelSize: get (ui.lookup s "Theme") "small"
           text: "This format holds one file. Pick 7z, zip or a tar format for folders or several files."
@@ -537,9 +511,7 @@ def view3 -> ui.Entry
             width: 200.0
             ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
               locals = rootScope
-              mut value64 = (get_idx (get (lookup context scopeObject locals "cd") "methods") (get (lookup context scopeObject locals "cd") "fmt"))
-              if not (truthy value64)
-                value64 = (arr [])
+              value64 = orElse (get_idx (get (lookup context scopeObject locals "cd") "methods") (get (lookup context scopeObject locals "cd") "fmt")) (fn () -> Value = (arr []))
               (call_method value64 "map" [(fun "" (fn (invocation:Call) -> Value = (get (arg invocation.args 0) "t")))])
             enabled: gt (get (ui.lookup s "cd") "level") (num 0.0)
             tip:
@@ -548,16 +520,8 @@ def view3 -> ui.Entry
         Row
           spacing: 8.0
           visible:
-            mut value66 = (seq (get (ui.lookup s "cd") "fmt") (str "7z"))
-            if not (truthy value66)
-              mut value67 = (seq (call_method (get (ui.lookup s "cd") "fmt") "indexOf" [(str "tar.")]) (num 0.0))
-              if truthy value67
-                mut value68 = (seq (get (ui.lookup s "cd") "fmt") (str "tar.xz"))
-                if not (truthy value68)
-                  value68 = (seq (get (ui.lookup s "cd") "fmt") (str "tar.zst"))
-                value67 = value68
-              value66 = value67
-            value66
+            value66 = orElse (seq (get (ui.lookup s "cd") "fmt") (str "7z")) (fn () -> Value = andThen (seq (call_method (get (ui.lookup s "cd") "fmt") "indexOf" [(str "tar.")]) (num 0.0)) (fn () -> Value = orElse (seq (get (ui.lookup s "cd") "fmt") (str "tar.xz")) (fn () -> Value = (seq (get (ui.lookup s "cd") "fmt") (str "tar.zst")))))
+            orElse (seq (get (ui.lookup s "cd") "fmt") (str "7z")) (fn () -> Value = andThen (seq (call_method (get (ui.lookup s "cd") "fmt") "indexOf" [(str "tar.")]) (num 0.0)) (fn () -> Value = orElse (seq (get (ui.lookup s "cd") "fmt") (str "tar.xz")) (fn () -> Value = (seq (get (ui.lookup s "cd") "fmt") (str "tar.zst")))))
           CompressDialog.Label2
             text: "Processor cores"
           GCombo
@@ -618,13 +582,9 @@ def view3 -> ui.Entry
         Row
           spacing: 8.0
           visible:
-            mut value74 = (get (ui.lookup s "cd") "canEncrypt")
-            if truthy value74
-              value74 = (lnot (get (ui.lookup s "showPw") "checked"))
-            mut value73 = value74
-            if truthy value73
-              value73 = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0))
-            value73
+            value74 = andThen (get (ui.lookup s "cd") "canEncrypt") (fn () -> Value = (lnot (get (ui.lookup s "showPw") "checked")))
+            value73 = andThen (value74) (fn () -> Value = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0)))
+            andThen (value74) (fn () -> Value = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0)))
           CompressDialog.Label2
             text: "Again"
           GField
@@ -634,10 +594,8 @@ def view3 -> ui.Entry
             tip: "Type the password again to be sure"
           GLabel
             visible:
-              mut value75 = (gt (get (get (ui.lookup s "pw2") "text") "length") (num 0.0))
-              if truthy value75
-                value75 = (lnot (get (ui.lookup s "cd") "pwOk"))
-              value75
+              value75 = andThen (gt (get (get (ui.lookup s "pw2") "text") "length") (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "cd") "pwOk")))
+              andThen (gt (get (get (ui.lookup s "pw2") "text") "length") (num 0.0)) (fn () -> Value = (lnot (get (ui.lookup s "cd") "pwOk")))
             text: "Doesn't match"
             color: get (ui.lookup s "Theme") "danger"
             height: get (ui.lookup s "Theme") "controlHeight"
@@ -646,20 +604,16 @@ def view3 -> ui.Entry
           @id namesBox
           x: 148.0
           visible:
-            mut value76 = (seq (get (ui.lookup s "cd") "fmt") (str "7z"))
-            if truthy value76
-              value76 = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0))
-            value76
+            value76 = andThen (seq (get (ui.lookup s "cd") "fmt") (str "7z")) (fn () -> Value = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0)))
+            andThen (seq (get (ui.lookup s "cd") "fmt") (str "7z")) (fn () -> Value = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0)))
           checked: true
           text: "Hide the file names too"
           tip: "Without the password nobody can even see what's inside (7-Zip's Encrypt file names)"
         Row
           spacing: 8.0
           visible:
-            mut value77 = (seq (get (ui.lookup s "cd") "fmt") (str "zip"))
-            if truthy value77
-              value77 = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0))
-            value77
+            value77 = andThen (seq (get (ui.lookup s "cd") "fmt") (str "zip")) (fn () -> Value = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0)))
+            andThen (seq (get (ui.lookup s "cd") "fmt") (str "zip")) (fn () -> Value = (gt (get (get (ui.lookup s "pw1") "text") "length") (num 0.0)))
           CompressDialog.Label2
             text: "Encryption"
           GCombo
@@ -684,14 +638,10 @@ def view3 -> ui.Entry
             text: "Compress"
             primary: true
             enabled:
-              mut value79 = (gt (get (get (ui.lookup s "nameField") "text") "length") (num 0.0))
-              if truthy value79
-                value79 = (get (ui.lookup s "cd") "pwOk")
+              value79 = andThen (gt (get (get (ui.lookup s "nameField") "text") "length") (num 0.0)) (fn () -> Value = (get (ui.lookup s "cd") "pwOk"))
               mut value78 = value79
               if truthy value78
-                mut value80 = (get (ui.lookup s "cd") "single")
-                if truthy value80
-                  value80 = (sne (get (get (ui.lookup s "cd") "items") "length") (num 1.0))
+                value80 = andThen (get (ui.lookup s "cd") "single") (fn () -> Value = (sne (get (get (ui.lookup s "cd") "items") "length") (num 1.0)))
                 value78 = (lnot value80)
               value78
             tip: "Make the archive (Return)"

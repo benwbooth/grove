@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import orDefault
 import ui_component as ui
 import ui_core
@@ -33,20 +34,17 @@ pub def start context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     set (lookup context scopeObject replyScopeStage11 "fs") "disk" (get (lookup context scopeObject replyScopeStage11 "r") "disk")
     if truthy (lnot (get (lookup context scopeObject replyScopeStage11 "r") "canFormat"))
       set (lookup context scopeObject replyScopeStage11 "fs") "reason" (get (lookup context scopeObject replyScopeStage11 "r") "reason")
-    mut value0 = (get (get (lookup context scopeObject replyScopeStage11 "r") "disk") "parts")
-    if not (truthy value0)
-      value0 = (arr [])
+    value0 = orElse (get (get (lookup context scopeObject replyScopeStage11 "r") "disk") "parts") (fn () -> Value = (arr []))
     onResult1 = fn (inputs1:Call) -> Value
       callbackScope1 = childScope replyScopeStage11
       obj_put callbackScope1 "x" (arg inputs1.args 0)
       (get (lookup context scopeObject callbackScope1 "x") "label")
     obj_put replyScopeStage11 "p" (call_method value0 "find" [(fun "" onResult1)])
-    mut value1 = undefined
-    if truthy (lookup context scopeObject replyScopeStage11 "p")
-      value1 = (get (lookup context scopeObject replyScopeStage11 "p") "label")
+    value1 = if truthy (lookup context scopeObject replyScopeStage11 "p")
+      (get (lookup context scopeObject replyScopeStage11 "p") "label")
     else
       value2 = orDefault (get (get (lookup context scopeObject replyScopeStage11 "r") "disk") "wholeLabel") (str "UNTITLED")
-      value1 = value2
+      value2
     set (lookup context scopeObject replyScopeStage11 "nameField") "text" (call_method value1 "substring" [(num 0.0), (num 11.0)])
     undefined
   call_method (lookup context scopeObject locals "Async") "call" [(get (lookup context scopeObject locals "app") "grove"), (fun "" onResult2), (fun "" onResultStage11)]
@@ -121,16 +119,13 @@ pub def fs_value_formats context:i64 scopeObject:i64 -> Value
 
 pub def fs_value_chosen context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value9 = (get_idx (lookup context scopeObject locals "formats") (get (lookup context scopeObject locals "picker") "currentIndex"))
-  if not (truthy value9)
-    value9 = (get_idx (lookup context scopeObject locals "formats") (num 0.0))
-  value9
+  value9 = orElse (get_idx (lookup context scopeObject locals "formats") (get (lookup context scopeObject locals "picker") "currentIndex")) (fn () -> Value = (get_idx (lookup context scopeObject locals "formats") (num 0.0)))
+  orElse (get_idx (lookup context scopeObject locals "formats") (get (lookup context scopeObject locals "picker") "currentIndex")) (fn () -> Value = (get_idx (lookup context scopeObject locals "formats") (num 0.0)))
 
 pub def fs_value_labelMax context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value10 = undefined
   if truthy (seq (get (lookup context scopeObject locals "chosen") "id") (str "vfat"))
-    value10 = (num 11.0)
+    (num 11.0)
   else
     mut value11 = undefined
     if truthy (seq (get (lookup context scopeObject locals "chosen") "id") (str "exfat"))
@@ -143,26 +138,20 @@ pub def fs_value_labelMax context:i64 scopeObject:i64 -> Value
         value13 = if truthy (seq (get (lookup context scopeObject locals "chosen") "id") (str "ntfs")) then (num 32.0) else (num 64.0)
         value12 = value13
       value11 = value12
-    value10 = value11
-  value10
+    value11
 
 pub def fs_value_driveName context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value14 = undefined
   if truthy (lookup context scopeObject locals "disk")
-    mut value15 = (get (lookup context scopeObject locals "disk") "model")
-    if not (truthy value15)
-      value15 = (get (lookup context scopeObject locals "disk") "device")
-    value14 = value15
+    value15 = orElse (get (lookup context scopeObject locals "disk") "model") (fn () -> Value = (get (lookup context scopeObject locals "disk") "device"))
+    value15
   else
-    value14 = (str "")
-  value14
+    (str "")
 
 pub def fs_value_title context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value16 = undefined
   if truthy (lookup context scopeObject locals "confirming")
-    value16 = (add (add (str "Erase “") (lookup context scopeObject locals "driveName")) (str "”?"))
+    (add (add (str "Erase “") (lookup context scopeObject locals "driveName")) (str "”?"))
   else
     mut value17 = undefined
     if truthy (lookup context scopeObject locals "busy")
@@ -170,14 +159,12 @@ pub def fs_value_title context:i64 scopeObject:i64 -> Value
     else
       value18 = orDefault (lookup context scopeObject locals "driveName") (str "Drive")
       value17 = (add (str "Format ") value18)
-    value16 = value17
-  value16
+    value17
 
 pub def fs_value_message context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value19 = undefined
   if truthy (lookup context scopeObject locals "looking")
-    value19 = (str "Looking at the drive…")
+    (str "Looking at the drive…")
   else
     mut value20 = undefined
     if truthy (sne (lookup context scopeObject locals "reason") (str ""))
@@ -191,8 +178,7 @@ pub def fs_value_message context:i64 scopeObject:i64 -> Value
         value23 = if truthy (lookup context scopeObject locals "busy") then (lookup context scopeObject locals "progressText") else (str "Erases the whole drive and makes it one empty volume. Copy anything you want to keep off it first.")
         value21 = value23
       value20 = value21
-    value19 = value20
-  value19
+    value20
 
 pub def PushButton_value_text context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -211,10 +197,8 @@ pub def PushButton_clicked context:i64 scopeObject:i64 arguments:Array[Value] ->
 
 pub def PushButton_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value27 = (sne (get (lookup context scopeObject locals "fs") "reason") (str ""))
-  if truthy value27
-    value27 = (lnot (lnot (get (lookup context scopeObject locals "fs") "disk")))
-  value27
+  value27 = andThen (sne (get (lookup context scopeObject locals "fs") "reason") (str "")) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "fs") "disk"))))
+  andThen (sne (get (lookup context scopeObject locals "fs") "reason") (str "")) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "fs") "disk"))))
 
 pub def PushButton_clicked2 context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
@@ -231,16 +215,10 @@ pub def PushButton_value_text2 context:i64 scopeObject:i64 -> Value
 
 pub def PushButton_value_enabled context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value32 = (lnot (get (lookup context scopeObject locals "fs") "looking"))
-  if truthy value32
-    value32 = (lnot (get (lookup context scopeObject locals "fs") "busy"))
-  mut value31 = value32
-  if truthy value31
-    value31 = (lnot (lnot (get (lookup context scopeObject locals "fs") "disk")))
-  mut value30 = value31
-  if truthy value30
-    value30 = (sne (call_method (get (lookup context scopeObject locals "nameField") "text") "trim" []) (str ""))
-  value30
+  value32 = andThen (lnot (get (lookup context scopeObject locals "fs") "looking")) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "busy")))
+  value31 = andThen (value32) (fn () -> Value = (lnot (lnot (get (lookup context scopeObject locals "fs") "disk"))))
+  value30 = andThen (value31) (fn () -> Value = (sne (call_method (get (lookup context scopeObject locals "nameField") "text") "trim" []) (str "")))
+  andThen (value31) (fn () -> Value = (sne (call_method (get (lookup context scopeObject locals "nameField") "text") "trim" []) (str "")))
 
 pub def PushButton_value_tip2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -259,16 +237,10 @@ pub def Connections_value_target context:i64 scopeObject:i64 -> Value
 
 pub def Row_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value38 = (lnot (get (lookup context scopeObject locals "fs") "looking"))
-  if truthy value38
-    value38 = (seq (get (lookup context scopeObject locals "fs") "reason") (str ""))
-  mut value37 = value38
-  if truthy value37
-    value37 = (lnot (get (lookup context scopeObject locals "fs") "busy"))
-  mut value36 = value37
-  if truthy value36
-    value36 = (lnot (get (lookup context scopeObject locals "fs") "confirming"))
-  value36
+  value38 = andThen (lnot (get (lookup context scopeObject locals "fs") "looking")) (fn () -> Value = (seq (get (lookup context scopeObject locals "fs") "reason") (str "")))
+  value37 = andThen (value38) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "busy")))
+  value36 = andThen (value37) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "confirming")))
+  andThen (value37) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "confirming")))
 
 pub def nameField_value_width context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -280,16 +252,10 @@ pub def nameField_value_tip context:i64 scopeObject:i64 -> Value
 
 pub def Row_value_visible2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value41 = (lnot (get (lookup context scopeObject locals "fs") "looking"))
-  if truthy value41
-    value41 = (seq (get (lookup context scopeObject locals "fs") "reason") (str ""))
-  mut value40 = value41
-  if truthy value40
-    value40 = (lnot (get (lookup context scopeObject locals "fs") "busy"))
-  mut value39 = value40
-  if truthy value39
-    value39 = (lnot (get (lookup context scopeObject locals "fs") "confirming"))
-  value39
+  value41 = andThen (lnot (get (lookup context scopeObject locals "fs") "looking")) (fn () -> Value = (seq (get (lookup context scopeObject locals "fs") "reason") (str "")))
+  value40 = andThen (value41) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "busy")))
+  value39 = andThen (value40) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "confirming")))
+  andThen (value40) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "confirming")))
 
 pub def picker_value_width context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -301,16 +267,10 @@ pub def picker_value_model context:i64 scopeObject:i64 -> Value
 
 pub def GLabel_value_visible context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value44 = (lnot (get (lookup context scopeObject locals "fs") "looking"))
-  if truthy value44
-    value44 = (seq (get (lookup context scopeObject locals "fs") "reason") (str ""))
-  mut value43 = value44
-  if truthy value43
-    value43 = (lnot (get (lookup context scopeObject locals "fs") "busy"))
-  mut value42 = value43
-  if truthy value42
-    value42 = (lnot (get (lookup context scopeObject locals "fs") "confirming"))
-  value42
+  value44 = andThen (lnot (get (lookup context scopeObject locals "fs") "looking")) (fn () -> Value = (seq (get (lookup context scopeObject locals "fs") "reason") (str "")))
+  value43 = andThen (value44) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "busy")))
+  value42 = andThen (value43) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "confirming")))
+  andThen (value43) (fn () -> Value = (lnot (get (lookup context scopeObject locals "fs") "confirming")))
 
 pub def GLabel_value_width context:i64 scopeObject:i64 -> Value
   locals = rootScope

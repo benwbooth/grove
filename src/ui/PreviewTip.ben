@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -59,42 +60,25 @@ def view1 -> ui.Entry
     truncated: false
     hovering: false
     rich:
-      mut value1 = (ui.lookup s "pane")
-      if truthy value1
-        value1 = (get (ui.lookup s "pane") "app")
-      mut value0 = value1
-      if truthy value0
-        value0 = (get (get (get (ui.lookup s "pane") "app") "settings") "preview_tooltips")
+      value1 = andThen (ui.lookup s "pane") (fn () -> Value = (get (ui.lookup s "pane") "app"))
+      value0 = andThen (value1) (fn () -> Value = (get (get (get (ui.lookup s "pane") "app") "settings") "preview_tooltips"))
       (lnot (lnot value0))
     ui.value "item" (nullValue)
     forced:
-      mut value3 = (lnot (lnot (ui.lookup s "pane")))
-      if truthy value3
-        value3 = (seq (get (ui.lookup s "pane") "testTip") (ui.lookup s "row"))
-      mut value2 = value3
-      if truthy value2
-        value2 = (ge (ui.lookup s "row") (num 0.0))
-      value2
+      value3 = andThen (lnot (lnot (ui.lookup s "pane"))) (fn () -> Value = (seq (get (ui.lookup s "pane") "testTip") (ui.lookup s "row")))
+      value2 = andThen (value3) (fn () -> Value = (ge (ui.lookup s "row") (num 0.0)))
+      andThen (value3) (fn () -> Value = (ge (ui.lookup s "row") (num 0.0)))
     popupType: get (ui.lookup s "Popup") "Item"
     visible:
-      mut value5 = (ui.lookup s "hovering")
-      if not (truthy value5)
-        value5 = (ui.lookup s "forced")
-      mut value4 = value5
-      if truthy value4
-        mut value6 = (ui.lookup s "rich")
-        if not (truthy value6)
-          value6 = (ui.lookup s "truncated")
-        value4 = value6
-      value4
+      value5 = orElse (ui.lookup s "hovering") (fn () -> Value = (ui.lookup s "forced"))
+      value4 = andThen (value5) (fn () -> Value = orElse (ui.lookup s "rich") (fn () -> Value = (ui.lookup s "truncated")))
+      andThen (value5) (fn () -> Value = orElse (ui.lookup s "rich") (fn () -> Value = (ui.lookup s "truncated")))
     delay:
-      mut value7 = undefined
       if truthy (ui.lookup s "forced")
-        value7 = (num 0.0)
+        (num 0.0)
       else
         value8 = if truthy (ui.lookup s "rich") then (num 700.0) else (get (ui.lookup s "Theme") "tooltipDelay")
-        value7 = value8
-      value7
+        value8
     timeout: 15000.0
     padding: 0.0
     topPadding: 0.001
@@ -106,12 +90,8 @@ def view1 -> ui.Entry
     ui.reference "exit" 12
     ui.on "visibleChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
-      mut value20 = (lookup context scopeObject locals "visible")
-      if truthy value20
-        value20 = (lookup context scopeObject locals "rich")
-      mut value19 = value20
-      if truthy value19
-        value19 = (ge (lookup context scopeObject locals "row") (num 0.0))
+      value20 = andThen (lookup context scopeObject locals "visible") (fn () -> Value = (lookup context scopeObject locals "rich"))
+      value19 = andThen (value20) (fn () -> Value = (ge (lookup context scopeObject locals "row") (num 0.0)))
       if truthy value19
         assign context scopeObject locals "item" (call_method (lookup context scopeObject locals "pane") "itemAt" [(lookup context scopeObject locals "row")])
       undefined
@@ -146,35 +126,27 @@ def view1 -> ui.Entry
         Item
           width: get (ui.lookup s "parent") "width"
           height:
-            mut value11 = undefined
             if truthy (get (ui.lookup s "big") "visible")
               value12 = if truthy (gt (get (ui.lookup s "big") "paintedHeight") (num 0.0)) then (get (ui.lookup s "big") "paintedHeight") else (num 200.0)
-              value11 = (call_method (ui.lookup s "Math") "min" [(num 220.0), value12])
+              (call_method (ui.lookup s "Math") "min" [(num 220.0), value12])
             else
-              value11 = (get (ui.lookup s "icon") "height")
-            value11
+              (get (ui.lookup s "icon") "height")
           Image
             @id big
             anchors.horizontalCenter: get (ui.lookup s "parent") "horizontalCenter"
             width: get (ui.lookup s "parent") "width"
             height: 200.0
             visible:
-              mut value13 = (get (ui.lookup s "tip") "thumb")
-              if truthy value13
-                value13 = (seq (ui.lookup s "status") (get (ui.lookup s "Image") "Ready"))
-              value13
+              value13 = andThen (get (ui.lookup s "tip") "thumb") (fn () -> Value = (seq (ui.lookup s "status") (get (ui.lookup s "Image") "Ready")))
+              andThen (get (ui.lookup s "tip") "thumb") (fn () -> Value = (seq (ui.lookup s "status") (get (ui.lookup s "Image") "Ready")))
             fillMode: get (ui.lookup s "Image") "PreserveAspectFit"
             asynchronous: true
             ui.bind "width" big_sourceSize_width "sourceSize"
             ui.bind "height" big_sourceSize_height "sourceSize"
             ui.bind "source" fn (context:i64, scopeObject:i64) -> ui.Value
               locals = rootScope
-              mut value15 = (get (lookup context scopeObject locals "tip") "visible")
-              if truthy value15
-                value15 = (get (lookup context scopeObject locals "tip") "rich")
-              mut value14 = value15
-              if truthy value14
-                value14 = (get (lookup context scopeObject locals "tip") "thumb")
+              value15 = andThen (get (lookup context scopeObject locals "tip") "visible") (fn () -> Value = (get (lookup context scopeObject locals "tip") "rich"))
+              value14 = andThen (value15) (fn () -> Value = (get (lookup context scopeObject locals "tip") "thumb"))
               value16 = if truthy value14 then (add (add (add (str "image://thumb/") (invoke context scopeObject locals "encodeURIComponent" [(get (lookup context scopeObject locals "tip") "path")])) (str "?m=")) (get (lookup context scopeObject locals "tip") "mtime")) else (str "")
               value16
           GIcon
